@@ -10,9 +10,11 @@ is there.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from ...graph import Graph
+from ...hist import Histogram
 from ...stacks import MultiGraph
 from ..core import set_draw_hook
 from ..core.hooks import set_pad_refresh, set_pad_update
@@ -22,15 +24,27 @@ from .snapshot import data_of, is_data
 
 __all__ = ["draw", "install"]
 
+#: ``same``, out of square brackets, where it is part of a cut's name.
+SAME = re.compile(r"same(?![^\[]*\])", re.IGNORECASE)
+
 
 def _clears(obj: Any, option: str) -> bool:
     """Whether drawing ``obj`` with ``option`` starts the pad afresh."""
     upper = option.upper()
-    if not is_data(obj) or "SAME" in upper:
+    if not is_data(obj) or SAME.search(option):
         return False
     if isinstance(data_of(obj), (Graph, MultiGraph)):
         return "A" in upper
     return True
+
+
+def _first(obj: Any, option: str, pad: TPad) -> str:
+    """``option`` without ``SAME`` when ``obj`` is a histogram and ``pad`` is as it was made:
+    there is nothing to be drawn the same as, and ``TH1::Draw`` gives it its own axes."""
+    whole = (pad.GetX1(), pad.GetY1(), pad.GetX2(), pad.GetY2()) == (0, 0, 1, 1)
+    if pad.primitives or not whole or not isinstance(data_of(obj), Histogram):
+        return option
+    return SAME.sub("", option, count=1)
 
 
 def draw(obj: Any, option: str = "") -> None:
@@ -39,6 +53,7 @@ def draw(obj: Any, option: str = "") -> None:
     if isinstance(obj, TPad):
         obj.Draw(option)
         return
+    option = _first(obj, option, pad)
     if _clears(obj, option):
         pad.Clear()
     pad.add(obj, option)

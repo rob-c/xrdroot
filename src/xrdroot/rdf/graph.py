@@ -8,6 +8,7 @@ import sys as _sys
 from pyrdf.engine.graph import (
     Availability as Availability,
 )
+from pyrdf.engine.graph import ByEntry as ByEntry
 from pyrdf.engine.graph import (
     Defined as Defined,
 )
@@ -57,6 +58,7 @@ from pyrdf.engine.graph import (
 from . import RDataFrame as _wired  # noqa: F401 - wires pyrdf.engine hooks
 
 __all__ = [
+    "ByEntry",
     "Availability",
     "Defined",
     "Definition",

@@ -111,7 +111,7 @@ def test_a_palette_is_one_of_roots_by_number_or_name_or_one_of_ones_own():
     ROOT.gStyle.SetPalette(ROOT.kRainBow)
     assert ROOT.gStyle.custom_palette() == rainbow  # laid once
     ROOT.gStyle.SetPalette(1)
-    assert ROOT.gStyle.custom_palette() == list(range(51, 101))
+    assert ROOT.gStyle.custom_palette() == [*range(51, 100), 632]  # as ROOT 6.40's is
     ROOT.gStyle.SetPalette(3, [2, 3, 4])
     assert ROOT.gStyle.palette() == [2, 3, 4] and ROOT.gStyle.GetColorPalette(4) == 3
     ROOT.gStyle.SetPalette(ROOT.kBird)

@@ -11,7 +11,7 @@ from collections.abc import Callable
 from typing import Any
 
 from . import polyshapes, shapes
-from .volumes import TGeoVolume
+from .volumes import TGeoVolume, TGeoVolumeAssembly
 
 __all__ = ["Makers", "MAKERS"]
 
@@ -37,7 +37,11 @@ def _maker(shape: type) -> Callable[..., Any]:
 
 
 class Makers:
-    """``TGeoManager``'s ``Make`` methods, one per shape."""
+    """``TGeoManager``'s ``Make`` methods, one per shape, and one for an assembly of none."""
+
+    def MakeVolumeAssembly(self, name: Any) -> TGeoVolumeAssembly:
+        """A volume that is only what is put in it."""
+        return TGeoVolumeAssembly(name)
 
 
 for _name, _shape in MAKERS.items():

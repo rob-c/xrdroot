@@ -427,6 +427,17 @@ def test_a_tstring_is_searched_as_roots_is():
     )
 
 
+def test_a_string_and_what_it_names_have_the_hash_root_works_out():
+    expect(
+        (ROOT.TString("surf1").Hash(), 3461266013),
+        (ROOT.TString("abc").Hash(), 6382083),
+        (ROOT.TString("").Hash(), 0),
+        (ROOT.TString("ABC").Hash(ROOT.TString.kIgnoreCase), 35843),
+        (ROOT.TString("abc").Hash(ROOT.TString.kIgnoreCase), 35843),
+        (ROOT.TNamed("abc", "d").Hash(), 6382083),
+    )
+
+
 def test_a_tstring_reads_as_numbers():
     expect(
         (ROOT.TString("42").Atoi(), 42),

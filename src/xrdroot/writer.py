@@ -789,7 +789,7 @@ def _written_element(
     elif kind == "number":
         _number_element(buf, name, stype, alen, extras, value, row)
     elif kind == "stl":
-        _stl_element(buf, name, typename, value)
+        _stl_element(buf, name, typename, value, used)
     else:
         raise UnsupportedFeatureError(
             f"{name} is of streamer type {stype}, which this writer does not lay out"
@@ -815,8 +815,12 @@ def _array_written(
         buf.u8(0)
 
 
-def _stl_element(buf: WBuffer, name: str, typename: str, value: Any) -> None:
+def _stl_element(
+    buf: WBuffer, name: str, typename: str, value: Any, used: dict[str, None]
+) -> None:
     """An STL member: the prior a ``TEfficiency`` keeps, or a function's vectors and map."""
+    if typename in HELD_IN:
+        used[HELD_IN[typename]] = None
     if typename == PAIRS:
         _pairs(buf, value)
         return
@@ -989,7 +993,60 @@ ATTRIBUTE_MEMBERS: dict[str, tuple[str, ...]] = {
 
 #: The STL members written a member at a time rather than an object at a time, as ROOT
 #: writes a container of objects: the version the record carries has its member-wise bit set.
-MEMBER_WISE_TYPES = frozenset({"vector<TAttFill>", "vector<TAttLine>"})
+MEMBER_WISE_TYPES = frozenset({"vector<TAttFill>", "vector<TAttLine>", "map<string,double>",
+                               "vector<ROOT::Geom::Vertex_t>", "vector<TGeoFacet>"})  # fmt: skip
+
+
+#: A geometry's constant, as the ``map<string,double>`` of them holds it.
+NAMED_NUMBER = "pair<string,double>"
+
+#: The classes a file describes besides, for a container of objects that is written as their
+#: members: what reads it has nothing else to say what those are.
+HELD_IN = {"map<string,double>": NAMED_NUMBER,
+           "vector<ROOT::Geom::Vertex_t>": "ROOT::Geom::Vertex_t",
+           "vector<TGeoFacet>": "TGeoFacet"}
+
+
+def _member_wise_record(buf: WBuffer, checksum: int, count: int, parts: list[Any]) -> None:
+    """A container of objects, as the one member after another ROOT writes of those with no
+    class version: the checksum that stands in for it, how many, then each part over all."""
+    buf.i16(0)
+    buf.u32(checksum)
+    buf.u32(count)
+    for part in parts:
+        part()
+
+
+def _constants(buf: WBuffer, name: str, value: Any) -> None:
+    """A ``map<string,double>`` - a geometry's constants: its names, a record of their own,
+    then its numbers."""
+
+    def names() -> None:
+        index = buf.start(STL_VERSION)
+        for text in held:
+            buf.string(str(text))
+        buf.end(index)
+
+    held = dict(sorted(dict(value or {}).items()))
+    numbers = [float(one) for one in held.values()]
+    _member_wise_record(buf, INFOS[NAMED_NUMBER][0], len(held),
+                        [names, lambda: _numbers(buf, "d", numbers)])  # fmt: skip
+
+
+def _vertices(buf: WBuffer, name: str, value: Any) -> None:
+    """A ``vector<ROOT::Geom::Vertex_t>``: the three numbers of each."""
+    points = np.asarray(value, dtype=np.float64).reshape(-1, 3)
+    _member_wise_record(buf, INFOS["ROOT::Geom::Vertex_t"][0], len(points),
+                        [lambda: _numbers(buf, "d", points.ravel())])  # fmt: skip
+
+
+def _facets(buf: WBuffer, name: str, value: Any) -> None:
+    """A ``vector<TGeoFacet>``, of each facet's vertices: four for each - ``-1`` for the fourth
+    of a triangle - and then how many there are."""
+    corners = [[*facet, -1][:4] for facet in value]
+    _member_wise_record(buf, INFOS["TGeoFacet"][0], len(corners),
+                        [lambda: _numbers(buf, "i", np.array(corners, dtype=np.int32).ravel()),
+                         lambda: _numbers(buf, "i", [len(facet) for facet in value])])  # fmt: skip
 
 
 #: The STL members of the function classes, by the type the layout names.
@@ -1002,6 +1059,10 @@ STL_WRITERS: dict[str, Callable[[WBuffer, str, Any], None]] = {
     "vector<TAttLine>": _att_line,
     "map<TString,int,TFormulaParamOrder>": _parameter_names,
     "vector<TObject*>": _no_objects,
+    "string": lambda buf, _name, value: buf.string(str(value)),
+    "map<string,double>": _constants,
+    "vector<ROOT::Geom::Vertex_t>": _vertices,
+    "vector<TGeoFacet>": _facets,
 }
 
 
@@ -1097,14 +1158,23 @@ def _number_element(
         _counted(buf, name, FORMS[stype - OFFSET_P], str(extras[1]), value, row)
 
 
+#: A counted array's pointer that points at nothing, whatever the count: a mixture has a number
+#: of atoms for each element only when it was told them. A value left out is still refused.
+NO_ARRAY = object()
+
+
 def _counted(
     buf: WBuffer, name: str, form: str, counter: str, value: Any, row: dict[str, Any]
 ) -> None:
     """A counted array, ``x[n]``: the marker a pointer carries, then ``n`` values.
 
     ROOT marks a null pointer with a zero, and the pointer of an array of
-    nothing is null, so an empty one is marked that way too.
+    nothing is null, so an empty one is marked that way too - as is ``NO_ARRAY``, an array
+    that was never made though there is a count of it.
     """
+    if value is NO_ARRAY:
+        buf.u8(0)
+        return
     try:
         count = int(_find(row, counter))
     except KeyError:

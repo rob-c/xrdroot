@@ -254,3 +254,63 @@ def test_bins_below_the_first_level_given_are_not_coloured() -> None:
     h.SetContour(1, [5.0])
     assert [kind for _, kind in h._pieces("COL")] == []
     assert ROOT.TH2Poly(h).GetContourLevel(0) == 5.0
+
+
+def _levels(h: Any) -> list[float]:
+    return [h.GetContourLevel(level) for level in range(h.GetContour())]
+
+
+@pytest.mark.parametrize("make", [
+    lambda: ROOT.TH2Poly("h", "h", 0, 10, 0, 10), lambda: ROOT.TH2D("g", "g", 1, 0, 5, 1, 0, 5),
+])  # fmt: skip
+def test_contour_levels_are_those_there_were_when_they_were_set(make: Any) -> None:
+    """As ROOT 6.40.04 gives them: filling moves none, and asking for them all makes them
+    again, until a program gives one."""
+    h = make()
+    if isinstance(h, ROOT.TH2Poly):
+        h.AddBin(0, 0, 5, 5)
+        h.AddBin(5, 5, 10, 10)
+        h.Fill(6, 6, 10)
+        h.SetContour(4)
+        assert _levels(h) == [0.0, 2.5, 5.0, 7.5]
+        h.Reset()
+    h.SetContour(4)
+    h.Fill(1, 1, 3)
+    assert _levels(h) == [0.0] * 4
+    h.SetContour(4)
+    before = _levels(h)
+    h.Fill(1, 1, 30)
+    assert _levels(h) == before != [0.0] * 4
+    kept = array("d", [0.0] * 4)
+    assert (h.GetContour(kept), _levels(h)) == (4, list(kept)) and list(kept) != before
+    h.SetContourLevel(2, 9)
+    h.SetContourLevel(7, 9)
+    h.Fill(1, 1, 30)
+    assert h.GetContour(kept) == 4 and list(kept)[1:3] == [_levels(h)[1], 9]
+
+
+def test_twenty_levels_are_made_of_a_histogram_asked_for_all_it_has() -> None:
+    h = ROOT.TH2D("g", "g", 2, 0, 10, 2, 0, 10)
+    h.Fill(1, 1, 20)
+    kept = array("d", [0.0] * 20)
+    assert h.GetContour() == 0
+    assert (h.GetContour(kept), list(kept)) == (20, [float(level) for level in range(20)])
+
+
+def test_painting_a_polygon_histogram_in_colours_makes_its_levels_again() -> None:
+    """``PaintTH2PolyColorLevels`` sets as many as there were, or as the style has."""
+    h = ROOT.TH2Poly("h", "h", 0, 4, 0, 4)
+    h.AddBin(0, 0, 1, 1)
+    h.AddBin(1, 1, 2, 2)
+    h.SetContour(2)
+    h.Fill(0.5, 0.5, 8)
+    canvas = ROOT.TCanvas("c", "c", 300, 300)
+    h.Draw("L")
+    canvas.Update()
+    assert _levels(h) == [0.0, 0.0]
+    h.Draw("COL")
+    canvas.Update()
+    assert _levels(h) == [0.0, 4.0]
+    h.SetContour(0)
+    canvas.Update()
+    assert h.GetContour() == ROOT.gStyle.GetNumberContours()

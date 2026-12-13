@@ -20,9 +20,9 @@ from typing import Any
 
 import numpy as np
 
-from ...function import Function, numeric
+from ...function import Function
 from ...function.members import UNSET
-from .messages import message
+from .boxes import Cells, box_integral, cells, drawn
 from .objects import TAttFill, TAttLine, TAttMarker, TNamed, renamed
 from .refs import store
 from .wrapping import adopt, register, remember, unwrap, wrap
@@ -594,16 +594,14 @@ class TF1(TFormula, TAttLine, TAttFill, TAttMarker):
     def Integral(self, a: float, b: float, *rest: float) -> float:
         """``Integral(a, b[, epsrel])``; a ``TF2`` takes ``(ax, bx, ay, by)``, a ``TF3`` six.
 
-        Over two or three variables each axis is integrated adaptively, as ROOT's
-        ``AdaptiveIntegratorMultiDim`` integrates it, rather than by one product rule
-        over the whole box: a peak much narrower than the range asked for - which is
-        what a fitted two-variable Gaussian is - would lose most of its integral to a
-        fixed grid of nodes.
+        Over two or three variables it is ``AdaptiveIntegratorMultiDim``'s answer, as near as
+        the tolerance asks: ROOT's is the same one.
         """
         if self.GetNdim() == 1:
             return float(self._xrd.integral(float(a), float(b), *(rest[:1] or (1e-12,))))
-        limits = [float(a), float(b), *(float(value) for value in rest[: 2 * self.GetNdim() - 2])]
-        return numeric.integrate_box(self._xrd, limits)
+        ends = 2 * self.GetNdim() - 2
+        limits = [float(a), float(b), *(float(value) for value in rest[:ends])]
+        return box_integral(self, limits, *rest[ends : ends + 1])
 
     def IntegralError(
         self, a: float, b: float, params: Any = None, covmat: Any = None, epsilon: float = 1e-2
@@ -839,25 +837,6 @@ def _solve_root_bracket(
     return None
 
 
-def _gauss_legendre(function: Any, limits: list[float], order: int = 48) -> float:
-    """The integral of a function of two or three variables, by a Gauss-Legendre product rule."""
-    nodes, weights = np.polynomial.legendre.leggauss(order)
-    axes, scale = [], 1.0
-    for at in range(0, len(limits), 2):
-        low, high = limits[at], limits[at + 1]
-        axes.append(0.5 * (high - low) * nodes + 0.5 * (high + low))
-        scale *= 0.5 * (high - low)
-    grids = np.meshgrid(*axes, indexing="ij")
-    weight = np.ones(())
-    for _ in axes:
-        weight = np.multiply.outer(weight, weights)
-    values = np.asarray(function(*grids), dtype=np.float64)
-    return float(scale * np.sum(weight * values))
-
-
-#: The Gauss-Legendre nodes each way a cell of ``GetRandom2``'s table is integrated with:
-#: enough that each cell's integral is ROOT's adaptive one to the last digit it keeps.
-CELL_NODES = 8
 #: ``TF2``'s level not yet given: the painter spreads such levels evenly over the values.
 UNSET_LEVEL = -9999.0
 
@@ -955,47 +934,31 @@ class TF2(TF1):
         if found is not None and 0 <= int(level) < len(found):
             found[int(level)] = float(value)
 
-    def _cells(self) -> tuple[np.ndarray[Any, Any], float, float]:
-        """``GetRandom2``'s table, made once for the function as it is - as ``fIntegral`` is,
-        until a parameter or the range changes."""
-        key = (tuple(self._xrd.parameters), self.GetRange(), self.GetNpx(), self.GetNpy())
+    def _cells(self) -> Cells | None:
+        """The table a point is drawn from, made once for the function as it is - as
+        ``fIntegral`` is, until a parameter, the range or the number of cells changes."""
+        key = (tuple(self._xrd.parameters), self.GetRange(), tuple(self._counts()))
         held = self.__dict__.get("_table")
         if held is None or held[0] != key:
-            held = self.__dict__["_table"] = (key, self._table())
-        return held[1]
+            held = self.__dict__["_table"] = (key, cells(self))
+        found: Cells | None = held[1]
+        return found
 
-    def _table(self) -> tuple[np.ndarray[Any, Any], float, float]:
-        """The running integral over ``Npx`` by ``Npy`` cells, x fastest."""
-        xmin, ymin, xmax, ymax = self.GetRange()
-        dx, dy = (xmax - xmin) / self.GetNpx(), (ymax - ymin) / self.GetNpy()
-        cells = []
-        for j in range(self.GetNpy()):
-            for i in range(self.GetNpx()):
-                corner = [xmin + dx * i, xmin + dx * (i + 1), ymin + dy * j, ymin + dy * (j + 1)]
-                cells.append(_gauss_legendre(self._xrd, corner, CELL_NODES))
-        negative = sum(1 for cell in cells if cell < 0)
-        if negative:
-            message("Warning", "TF2::GetRandom2",
-                    "function:%s has %d negative values: abs assumed", self.GetName(), negative)
-        integral = np.concatenate([[0.0], np.cumsum(np.abs(cells))])
-        return integral / integral[-1], dx, dy
-
-    def GetRandom2(self, x: Any = None, y: Any = None, rng: Any = None) -> tuple[float, float]:
-        """``GetRandom2(x, y)``: a point distributed as the function, by ROOT's grid of cells."""
+    def _drawn(self, into: tuple[Any, ...], rng: Any) -> tuple[float, ...]:
+        """A point drawn, put where it was asked for; nothing is put of a function of nought."""
         from .randoms import current_generator
 
-        generator = unwrap(rng) if rng is not None else current_generator()
-        integral, dx, dy = self._cells()
-        r = float(generator.rndm())
-        cell = int(np.searchsorted(integral[:-1], r, side="right")) - 1
-        width = integral[cell + 1] - integral[cell]
-        ddx = dx * (r - integral[cell]) / width if width > 0 else 0.0
-        j, i = divmod(cell, self.GetNpx())
-        px = self.GetXmin() + dx * i + ddx
-        py = self.GetYmin() + dy * j + dy * float(generator.rndm())
-        store(x, px)
-        store(y, py)
-        return px, py
+        table = self._cells()
+        if table is None:
+            return (0.0,) * self.GetNdim()
+        point = drawn(table, unwrap(rng) if rng is not None else current_generator())
+        for held, value in zip(into, point, strict=True):
+            store(held, value)
+        return tuple(point)
+
+    def GetRandom2(self, x: Any = None, y: Any = None, rng: Any = None) -> tuple[float, ...]:
+        """``GetRandom2(x, y)``: a point distributed as the function, by ROOT's grid of cells."""
+        return self._drawn((x, y), rng)
 
 
 class TF3(TF2):
@@ -1009,6 +972,12 @@ class TF3(TF2):
 
     def GetNpz(self) -> int:
         return int(self._xrd.members.get("fNpz") or 30)
+
+    def GetRandom3(
+        self, x: Any = None, y: Any = None, z: Any = None, rng: Any = None
+    ) -> tuple[float, ...]:
+        """``GetRandom3(x, y, z)``: a point distributed as the function, by ROOT's grid."""
+        return self._drawn((x, y, z), rng)
 
     def GetZmin(self) -> float:
         return self.GetRange()[2]

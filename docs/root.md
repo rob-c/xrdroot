@@ -1421,15 +1421,18 @@ read off the object, the same layers, onto the pad's axes. What a pad adds:
 
 | Class | Drawn as |
 | --- | --- |
-| data | onto the pad's frame, whose range, scales and titles are the pad's; a `COLZ` scale where its `TPaletteAxis` was, or in the pad's right margin; each graph of a multigraph by the option it was added with, and the multigraph's fits over them; in the colours and palette the canvas saved, when it saved any |
-| stats box | a saved `TPaveStats` with the lines it was saved with, a name on the left and its value on the right; a histogram saved without one, not drawn `SAME` nor told `kNoStats`, gets `gStyle`'s — its name, entries, mean and standard deviation (`SetOptStat(1111)`) |
+| data | onto the pad's frame, whose range, scales and titles are the pad's; each graph of a multigraph by the option it was added with, and the multigraph's fits over them; in the colours and palette the canvas saved, when it saved any |
+| `COL`, `COLZ` | a two-dimensional histogram's bins as `PaintColorLevels` shades them: each a box of whole pixels in the palette's colour for its level, of `gStyle`'s twenty or those `SetContour` asked for or gave, from the histogram's minimum to its maximum, in logarithms on a pad drawn `SetLogz`; a bin nothing was filled in is left bare. With `Z`, the scale beside the frame as `TPaletteAxis` paints it, the levels as boxes and their axis — where a saved `TPaletteAxis` was, along the bottom if that is wider than it is tall, and with `CJUST` each level labelled where it starts |
+| `TEXT` | each bin's content at its middle, in `gStyle`'s text font at two hundredths of the pad for each unit of the marker's size; over a one-dimensional histogram's bin and on end, unless `TEXTnn` says an angle |
+| stats box | a saved `TPaveStats` with the lines it was saved with, a name on the left and its value on the right; a histogram saved without one, not drawn `SAME` nor told `kNoStats`, gets `gStyle`'s — its name, entries, mean and standard deviation (`SetOptStat(1111)`). Its lines are `PaintStat`'s to the space: along each axis of two or three, a profile's of what it averages as well, errors for a digit of 2, and what lies round a two-dimensional histogram in its eight places |
 | title | the `title` pave a drawn pad saved; one saved undrawn gets its histogram's or graph's title at the top, as `gStyle` puts it |
 | `TText`, `TLatex` | at `fX`, `fY` in the axes' units or, `SetNDC`, the pad's fractions; `TLatex`'s `#` mathematics laid out as `TLatex` lays it out — Greek letters and symbols from the Symbol font, `^{}` and `_{}`, `#sqrt` and `#sqrt[n]`, `#frac`, `#splitline`, `#sum` and `#int` with their limits, `#bar` and the other accents drawn as lines, `#left` and `#right` brackets grown to fit, `#it`, `#bf`, `#font`, `#color`, `#scale`, `#kern`, `#lower` — and a string whose braces do not match drawn as nothing, as ROOT draws it |
 | `TLine`, `TArrow`, `TBox`, `TEllipse`, `TArc`, `TCrown`, `TMarker`, `TPolyLine`, `TPolyMarker` | as their attributes say; an arrow's head by its `fOption` (`"|>"`, `"<|>"`, `"->-"`...), an ellipse's or a crown's slice by `fPhimin` and `fPhimax`, a polyline filled when drawn `f`, a box outlined only when it is hollow |
 | `TGaxis` | as `TGaxis::PaintAxis` draws one, and a frame's axes too: a line graduated from `fWmin` to `fWmax` in round steps as `fNdiv` asks (`THLimitsFinder`'s), logarithmically for `G` in `fChopt`, its ticks on the side `+` or `-` names and its labels opposite (or with them, `=`; none, `U`), a common `×10^n` where the labels would be long, its title at its far end |
 | `TPave`, `TPaveText`, `TPaveLabel`, `TLegend` | the box, its border and shadow (on the sides `fOption` names), and its lines stacked in it, or its entries in `fNColumns` columns as wide as their widest labels, each a symbol — `l` line, `p` marker, `f` fill, `e` error bar, `h` a header of its own row — drawn in the style of the thing it stands for |
-| `LEGO`, `SURF` | a two-dimensional histogram as `THistPainter::PaintLego` and `PaintSurface` draw it: seen from the pad's `fTheta` and `fPhi` through `TView3D`, its blocks or its mesh drawn front to back with the lines behind them hidden (`TPainter3dAlgorithms`' moving screen), the box's back walls lined at the z axis's divisions, and its three axes along the box's nearer edges |
+| `LEGO`, `SURF` | a two-dimensional histogram as `THistPainter::PaintLego` and `PaintSurface` draw it: seen from the pad's `fTheta` and `fPhi` through `TView3D`, its blocks or its mesh drawn front to back with the lines behind them hidden (`TPainter3dAlgorithms`' moving screen), the box's back walls lined at the z axis's divisions, and its three axes along the box's nearer edges. `SURF1` to `SURF7` and `LEGO1` to `LEGO4` fill the faces as ROOT does, by height in the palette's colours, in the fill colour, or lit by a lamp (`SURF4`), with `Z` for the scale, `FB` and `BB` without the box's front or back, `0` without empty blocks, `SAME`, and a `TCutG` by name in square brackets; on logarithmic axes too |
 | three dimensions | a `TH3` drawn `LEGO` or `BOX` as `PaintH3BoxRaster` draws it, a box in each bin as big as the cube root of its share of the highest, hidden lines hidden by the raster screen; drawn `ISO`, the surface where its contents cross their mean, lit as `PaintH3Iso` lights it and filled in 28 shades of its fill colour - found through tetrahedra where ROOT uses its own marching cubes, so its triangles differ a little |
+| `CONT`, `CONT4` | the levels filled in their colours: what each level's joined segments go round, one over another, or each band of heights between the bins' centres |
 | `CONT1`, `CONT2`, `CONT3` | contour lines as `PaintContour` finds them, cell by cell of the bins' centres at `gStyle`'s twenty levels: each level in its palette colour, its line style, or all in the histogram's own line |
 
 Colours are ROOT's by index, from the table [Drawing](#drawing) uses —
@@ -1639,12 +1642,17 @@ it becomes the `Canvas` and `Pad` a file would have given: data as the
 histogram, graph or function it wraps (`._xrd`), every drawing class as a
 `Primitive` of its members. What ROOT adds when it paints a pad is made then,
 from `gStyle`, the way `THistPainter` makes it: the `TFrame`; the `title`
-pave at `TitleX`/`TitleY` by `TitleAlign`; and a `TPaveStats` after each
-histogram shown with its statistics, and each fitted graph with `SetOptFit`,
-of the lines `PaintStat` writes (`"Entries = 1000"`), at `StatX`/`StatY`, a
-quarter of `StatH` tall per line and 1.8 times as wide for a fit. `Update()`
-makes them at once, so `gPad.GetPrimitive("stats")` finds the box to move,
-and a box moved keeps its place. The colours a session makes and a palette
+pave at `TitleX`/`TitleY` by `TitleAlign`; the `TPaletteAxis` of a histogram
+drawn with a `Z`, named `palette` and first in its `GetListOfFunctions()`,
+whose label, title and tick settings are the histogram's z axis's; and a
+`TPaveStats` after each histogram shown with its statistics, and each fitted
+graph with `SetOptFit`, of the lines `PaintStat` writes
+(`"Entries = 1000   "`), at `StatX`/`StatY`, `StatFontSize` tall per line -
+two for a digit of 2 - and 1.8 times as wide for a fit. `Update()` makes them
+at once, so `gPad.GetPrimitive("stats")` or
+`GetListOfFunctions().FindObject("palette")` finds the box to move, and a box
+moved keeps its place; the stats box keeps the options and formats it was
+made with too. The colours a session makes and a palette
 other than `kBird` go with the canvas as the colour tables a saved one
 carries.
 
@@ -1702,7 +1710,7 @@ loads those fonts says so as ROOT does when they are missing.
 | canvases and pads | `TCanvas`, `TPad`, `gPad`: `cd`, `Divide`, `Draw`, `Clear`, `Close`, `Update`, `Modified`, `Paint`, `SetLogx`/`y`/`z`, `SetGrid`, `SetGridx`/`y`, `SetTicks`, `SetTickx`/`y`, `SetLeftMargin` and the other three, `SetMargin`, `SetFillColor`, `SetFrameFillColor` and the frame's line and border, `SetBorderMode`/`Size`, `Range`, `GetRange`, `GetUxmin`/`Uxmax`/`Uymin`/`Uymax`, `GetFrame`, `DrawFrame`, `BuildLegend`, `GetListOfPrimitives`, `FindObject`, `GetPrimitive`, `GetPad`, `GetMother`, `GetCanvas`, `SaveAs`, `Print`, `ls`, `Write` - the pad and what it draws as ROOT writes them, parallel coordinates with their entry list, so ROOT reads the file back and draws it; a canvas's `GetWw`/`Wh`, `GetWindowWidth`/`Height`, `SetCanvasSize`, `SetWindowSize` |
 | styles | `TStyle`, `gStyle`: a `Set` and `Get` for every field of ROOT's - `SetOptStat` (digits or `"nemruoisk"`), `SetOptFit`, `SetOptTitle`, `SetStatX`..., `SetTitleX`..., `SetTitleFontSize`, `SetLabelSize(size, "xyz")` and every per-axis field, `SetPadTickX`, `SetPalette(number or kBird, kRainBow...)` or colours of one's own; `set_style("Plain")` for `gROOT->SetStyle` - `Modern`, `Plain`, `Classic`, `Default`, `Bold`, `Video`, `Pub`, `ATLAS`, `BELLE2` |
 | colours | `TColor(index, r, g, b)`, `TColor.GetColor(r, g, b)` or `("#rrggbb")` (an existing colour when there is one), `GetFreeColorIndex` (1179 at the start, as in ROOT), `CreateGradientColorTable`, `GetColorBright`/`Dark`/`Transparent`; `DefinedColors` (whether colours have been defined since it was last asked, counted as ROOT counts them: `1` makes it say yes always, `-1` counts afresh - a canvas written here carries the colours made whatever it says); the palettes `kDeepSea` to `kCividis` by name |
-| text | `TText`, `TLatex`, `TMathText`: `DrawText`, `DrawLatex`, `DrawLatexNDC`, `SetNDC`, `SetTextAlign`/`Size`/`Font`/`Angle`/`Color` |
+| text | `TText`, `TLatex`, `TMathText` (TeX's mathematics, `\frac` and all, set as ROOT's `mathtext` sets it): `DrawText`, `DrawLatex`, `DrawLatexNDC`, `DrawMathText`, `SetNDC`, `SetTextAlign`/`Size`/`Font`/`Angle`/`Color` |
 | paves and legends | `TPave`, `TPaveText` (`AddText`, `AddLine`, `GetLine`, `SetAllWith`), `TPaveLabel` (`DrawPaveLabel`), `TPaveStats`, `TLegend` (`AddEntry(obj or name, label, "lpfe")`, `SetHeader`, `SetNColumns`, `SetBorderSize`, `SetMargin`), `TLegendEntry` |
 | shapes | `TLine`, `TArrow`, `TBox`, `TWbox`, `TEllipse`, `TArc`, `TCrown`, `TMarker`, `TPolyLine`, `TPolyMarker`, `TGaxis`, and their `DrawLine`, `DrawBox`, `DrawArrow`, `DrawEllipse`, `DrawArc`, `DrawMarker`, `DrawPolyLine`, `DrawAxis` |
 | the web canvas | `TWebCanvas`: `ProduceImage`, `ProduceImages`, `BatchImageMode`/`SetBatchImageMode`, `CreatePadJSON`, `CreateCanvasJSON`, `StoreCanvasJSON`, `ProduceJSON`, `IsCustomScripts`/`SetCustomScripts`/`GetCustomScripts`, `AddCustomClass`/`IsCustomClass`, `AddFont`, `IsReadOnly`/`SetReadOnly` - the browser window itself is refused, saying what to use instead |
@@ -1781,6 +1789,17 @@ gases made see-through, in natural, flashy or high-contrast colours, with a
 program's own hooks asked first. Drawing picks the visible depth as ROOT's
 painter does: the deepest at which no more than `SetMaxVisNodes` (10000)
 nodes are painted, until `SetVisLevel` fixes one.
+
+**Geometries written to files.** `Export("detector.root")` writes the geometry as
+ROOT does, member for member: elements and isotopes, materials, media, every
+solid above, matrices, volumes with how often each is placed and which of its
+daughters overlap, optical surfaces and the tables they refer to - and, for
+the option `"v"` (the default), each volume's `TGeoVoxelFinder`, its daughters
+sliced along each axis. One that was read is written as it was read. A volume
+divided by a pattern, and the solids there is no class for (`TGeoHalfSpace`,
+`TGeoScaledShape`), are refused by name. A tessellated solid's corners are
+`ROOT::Geom::Vertex_t`, with a vector's arithmetic. A composite's expression
+is read as ROOT's is: `+`, `-` and `*` are done in the order they are written.
 
 **The OpenGL viewer.** `vol->Draw("ogl")`, or `gPad->GetViewer3D("ogl")`,
 gives the pad a `TGLSAViewer`: "ROOT's GL viewer", with ROOT's File, Camera

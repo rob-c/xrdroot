@@ -42,12 +42,6 @@ from pymaths.shapes import (
     _horner as _horner,
 )
 from pymaths.shapes import (
-    _landau_left as _landau_left,
-)
-from pymaths.shapes import (
-    _landau_right as _landau_right,
-)
-from pymaths.shapes import (
     _ratio as _ratio,
 )
 from pymaths.shapes import (

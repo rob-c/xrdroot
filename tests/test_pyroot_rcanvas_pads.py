@@ -7,7 +7,8 @@ import pytest
 import xrdroot.pyroot as ROOT
 from pyrootsupport import fresh
 from xrdroot.errors import UnsupportedFeatureError
-from xrdroot.pyroot.rcanvas.lengths import RPadLength
+from xrdroot.pyroot.rcanvas.lengths import RPadLength, RPadPos
+from xrdroot.pyroot.rcanvas.paint import Rect, _at
 
 
 @pytest.fixture(autouse=True)
@@ -152,3 +153,25 @@ def test_the_web_window_manager_is_there_but_serves_nothing() -> None:
     assert ROOT.Experimental.RCanvas is ROOT.RCanvas
     with pytest.raises(UnsupportedFeatureError, match="RCanvas and what it draws"):
         ROOT.Experimental.RNothing  # noqa: B018
+
+
+def test_a_position_falls_on_a_whole_pixel_counted_from_the_top() -> None:
+    """``getPadLength`` rounds a half upwards, so in a height it rounds it downwards."""
+    pad = Rect(0.0, 0.0, 10.0, 10.0)
+    assert _at(RPadPos(0.25, 0.25), pad) == (3.0, 2.0)
+    assert _at(RPadPos(0.24, 0.24), pad) == (2.0, 2.0)
+    assert _at(RPadPos(0.5, 0.5), Rect(100.0, 50.0, 10.0, 10.0)) == (105.0, 55.0)
+
+
+def test_a_level_line_is_half_on_each_of_the_rows_of_pixels_it_runs_between(tmp_path) -> None:
+    """As a browser draws it: not moved onto the middle of one row."""
+    np = pytest.importorskip("numpy")
+    image = pytest.importorskip("PIL.Image")
+    made = ROOT.Experimental
+    canvas = made.RCanvas.Create("level")
+    canvas.SetSize(40, 20)
+    canvas.Draw[made.RLine]().SetP1((0.0, 0.5)).SetP2((1.0, 0.5))
+    assert canvas.SaveAs(str(tmp_path / "level.png"))
+    grey = np.asarray(image.open(tmp_path / "level.png").convert("L"))[:, 20]
+    assert grey[8] == 255 and grey[11] == 255
+    assert abs(int(grey[9]) - 128) <= 1 and abs(int(grey[10]) - 128) <= 1

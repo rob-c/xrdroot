@@ -2,9 +2,9 @@
 
 ``TLatex`` and ``TText`` are a string at ``(x, y)`` - in the pad's axes'
 units, or its fractions once ``SetNDC`` - and ``DrawLatex``/``DrawText``
-draw a copy at a new place with a new string. ``TMathText`` takes real
-LaTeX, which is drawn by matplotlib's mathtext as it is. ``TGaxis`` is a
-graduated line of its own scale.
+draw a copy at a new place with a new string. ``TMathText`` takes TeX's own
+mathematics, which pycanvas sets by TeX's rules as ROOT's ``mathtext``
+does. ``TGaxis`` is a graduated line of its own scale.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from typing import Any, ClassVar
 
 from .drawn import NDC_BIT, Drawn
 
-__all__ = ["TPaletteAxis", "TGaxis", "TLatex", "TMathText", "TAnnotation", "TText"]
+__all__ = ["TGaxis", "TLatex", "TMathText", "TAnnotation", "TText"]
 
 
 class TText(Drawn):
@@ -97,6 +97,10 @@ class TMathText(TText):
     """A string at ``(x, y)`` in LaTeX's own mathematics, ``\\alpha`` and all."""
 
     classname = "TMathText"
+
+    def PaintMathText(self, x: float, y: float, angle: float, size: float, text: str) -> None:
+        """``PaintMathText``: ``text`` painted at ``(x, y)``, turned by ``angle``, at ``size``."""
+        self._paint_at(x, y, str(text), False, fTextAngle=float(angle), fTextSize=float(size))
 
     def DrawMathText(self, x: float, y: float, text: str) -> Any:
         return self._draw_at(x, y, text, False)
@@ -236,48 +240,3 @@ class TAnnotation(TLatex):
         made.members.update(own)
         made.Draw()
         return made
-
-
-class TPaletteAxis(TGaxis):
-    """``TPaletteAxis``: the colour bar beside a ``COLZ`` histogram.
-
-    ROOT's own colour bar is an axis graduated over the histogram's z range, drawn where the
-    macro puts it - ``new TPaletteAxis(4.05, -15, 4.5, 15, h)`` in ``hist022_TH2_palette`` - so
-    it is a ``TGaxis`` that knows the histogram it graduates and re-graduates when handed
-    another one.
-    """
-
-    classname = "TPaletteAxis"
-    CLASS_TITLE = "palette axis"
-
-    def __init__(self, x1: Any = 0.0, y1: Any = 0.0, x2: Any = 0.0, y2: Any = 0.0,
-                 hist: Any = None, *rest: Any) -> None:  # fmt: skip
-        self._hist = hist
-        low, high = _z_range(hist)
-        super().__init__(float(x1), float(y1), float(x2), float(y2), low, high, *rest)
-        self.members.update(fHmin=low, fHmax=high)
-
-    def GetHistogram(self) -> Any:
-        """The histogram the bar graduates over."""
-        return self._hist
-
-    def SetHistogram(self, hist: Any) -> None:
-        """Graduate the bar over another histogram, which is what ``SetHistogram`` means."""
-        self._hist = hist
-        low, high = _z_range(hist)
-        self.members.update(fHmin=low, fHmax=high, fWmin=low, fWmax=high)
-
-    def GetHmin(self) -> float:
-        return float(self.members["fHmin"])
-
-    def GetHmax(self) -> float:
-        return float(self.members["fHmax"])
-
-
-def _z_range(hist: Any) -> tuple[float, float]:
-    """The z range a colour bar graduates over: the histogram's minimum and maximum."""
-    if hist is None:
-        return 0.0, 1.0
-    low = float(hist.GetMinimum())
-    high = float(hist.GetMaximum())
-    return (low, high) if high > low else (low, low + 1.0)

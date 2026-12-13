@@ -143,12 +143,12 @@ def test_the_manager_finds_what_it_lists_by_name_or_number() -> None:
     expect((geom.GetVolume("BOX"), made["box"]), (geom.GetVolume(99), None),
            (geom.GetShape("LEAF"), made["leaf"].GetShape()), (geom.GetMasterVolume(), made["top"]),
            (geom.GetListOfVolumes().GetEntries(), 5), (geom.GetListOfShapes().GetEntries(), 4),
-           (geom.GetListOfMedia().GetEntries(), 1), (geom.GetListOfMatrices().GetEntries(), 0),
+           (geom.GetListOfMedia().GetEntries(), 1), (geom.GetListOfMatrices().GetEntries(), 6),
            (ROOT.gROOT.FindObject("world"), geom))  # fmt: skip
     geom.AddTransformation(ROOT.TGeoTranslation(1, 0, 0))
     geom.SetNsegments(2)
     geom.SetMaxVisNodes(5)
-    expect((geom.GetListOfMatrices().GetEntries(), 1), (geom.GetNsegments(), 3),
+    expect((geom.GetListOfMatrices().GetEntries(), 7), (geom.GetNsegments(), 3),
            (geom.IsTopVisible(), False))  # fmt: skip
 
 
@@ -185,7 +185,6 @@ def test_the_current_geometry_is_there_only_once_one_is_made() -> None:
     [(lambda g: g.CreateParallelWorld("p"), "CreateParallelWorld needs ROOT's geometry navigator"),
      (lambda g: g.MakePhysicalNode("/TOP_1"), "MakePhysicalNode"),
      (lambda g: g.CheckOverlaps(0.1), "CheckOverlaps"), (lambda g: g.FindNode(0, 0, 0), "FindNode"),
-     (lambda g: g.Export("g.root"), "made in memory"),
      (lambda g: ROOT.TGeoManager.Import(str(DATA / "tgeometry-small-6.40.root")),
       "holds no TGeoManager"),
      (lambda g: g.GetTopVolume().RandomRays(10), "RandomRays tracks rays"),

@@ -20,7 +20,7 @@ from __future__ import annotations
 import threading
 from typing import Any
 
-from .collections import TList
+from .collections import MUTEX, TList
 from .messages import message
 from .objects import Indent, TNamed, templated
 
@@ -143,12 +143,18 @@ class TDirectory(TNamed):
         return TList()
 
     def Append(self, obj: Any, replace: bool = False) -> None:
-        """``Append``: keep ``obj`` here - replacing, with ROOT's warning, one of its name."""
-        if replace and obj.GetName():
-            self._replace(obj)
-        self._list.Add(obj)
-        if "_directory" in getattr(obj, "__dict__", {}):
-            obj._directory = self
+        """``Append``: keep ``obj`` here - replacing, with ROOT's warning, one of its name.
+
+        Finding the old one, taking it out and adding the new are one step to any other
+        thread, as they are under the lock ``TROOT::Append`` takes: two threads booking a
+        name at once would else both find, and both warn of, the one object.
+        """
+        with MUTEX:
+            if replace and obj.GetName():
+                self._replace(obj)
+            self._list.Add(obj)
+            if "_directory" in getattr(obj, "__dict__", {}):
+                obj._directory = self
 
     def _replace(self, obj: Any) -> None:
         old = self._list.FindObject(obj.GetName())
@@ -169,14 +175,16 @@ class TDirectory(TNamed):
 
     def Remove(self, obj: Any) -> Any:
         """``Remove``: stop keeping ``obj`` here, and hand it back."""
-        found = self._list.Remove(obj)
-        if found is not None and getattr(found, "_directory", None) is self:
-            found._directory = None
-        return found
+        with MUTEX:
+            found = self._list.Remove(obj)
+            if found is not None and getattr(found, "_directory", None) is self:
+                found._directory = None
+            return found
 
     def Clear(self, option: str = "") -> None:
-        for obj in list(self._list):
-            self.Remove(obj)
+        with MUTEX:
+            for obj in list(self._list):
+                self.Remove(obj)
 
     def FindObject(self, name: Any) -> Any:
         """``FindObject``: an object in memory here, by name or by being it."""

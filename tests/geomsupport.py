@@ -26,11 +26,12 @@ DATA = pathlib.Path(__file__).parent / "data"
 @pytest.fixture(autouse=True)
 def geometry_session(tmp_path: Any) -> Iterator[None]:
     """No geometry, old or new, no registered matrix, no canvas, a directory of its own."""
-    from xrdroot.pyroot.geom import legacy, manager, matrices
+    from xrdroot.pyroot.geom import imported, legacy, manager, matrices
     from xrdroot.pyroot.graphics import pads
 
     manager._CURRENT.clear()
     manager._SETTINGS.update(verbose=1, precision=17)
+    imported._MEDIA.clear()  # nor numbered a medium
     manager._CACHE["said"] = False  # a fresh process has not yet told the navigator's depth
     legacy._CURRENT.clear()
     matrices.REGISTERED.clear()
