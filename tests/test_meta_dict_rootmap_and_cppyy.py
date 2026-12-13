@@ -211,6 +211,7 @@ def test_the_interpreters_error_code_is_a_class_of_its_own_as_in_pyroot() -> Non
     assert ROOT.TInterpreter.EErrorCode is not int
     assert issubclass(ROOT.TInterpreter.EErrorCode, int)
     assert ROOT.TInterpreter.EErrorCode.kProcessing == ROOT.TInterpreter.kProcessing == 99
+    assert ROOT.TInterpreter.EErrorCode.kNoError == 0
 
 
 def test_tclass_typeid_double32_lookup_precedence() -> None:
