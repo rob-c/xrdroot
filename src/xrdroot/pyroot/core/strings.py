@@ -12,6 +12,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+import numpy as np
+
 from .cformat import c_format
 
 __all__ = ["TString", "TSubString", "MemberString", "kNPOS", "Printf"]
@@ -27,6 +29,19 @@ def Printf(fmt: Any, *args: Any) -> None:
 
 def _text(value: Any) -> str:
     return str(value)
+
+
+def _a_capacity(text: Any, length: Any) -> bool:
+    """``TString(80)``: an empty string with room for eighty characters, as is ``TString(0)``,
+    the null pointer PyROOT scripts write for no text. A macro's ``char`` arrives as text."""
+    return length is None and isinstance(text, (int, np.integer)) and not isinstance(text, bool)
+
+
+def _compared(other: object) -> str:
+    """What a string is compared with: a text, or the one character a C++ ``char`` is here."""
+    if isinstance(other, int) and not isinstance(other, bool) and 0 <= other < 256:
+        return chr(other)
+    return _text(other)
 
 
 def _cased(text: str, case: int) -> str:
@@ -46,7 +61,7 @@ class TString:
     kNPOS = kNPOS
 
     def __init__(self, text: Any = "", length: Any = None) -> None:
-        held = "" if text is None else _text(text)
+        held = "" if text is None or _a_capacity(text, length) else _text(text)
         self._s = held[: int(length)] if length is not None else held
 
     # -- the ROOT object it is ----------------------------------------------------
@@ -99,10 +114,10 @@ class TString:
         return len(self._s)
 
     def __eq__(self, other: object) -> bool:
-        return self._s == _text(other)
+        return self._s == _compared(other)
 
     def __ne__(self, other: object) -> bool:
-        return self._s != _text(other)
+        return self._s != _compared(other)
 
     def __lt__(self, other: object) -> bool:
         return self._s < _text(other)

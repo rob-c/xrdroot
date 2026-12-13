@@ -710,6 +710,34 @@ members; a foam read back is not yet one to make events from, so `ResetRho`
 and `ResetPseRan` are not here, nor `GetnEffev`, `SetInhiDiv`, `SetXdivPRD`,
 `CheckAll`, `PrintCells` and `RootPlot2dim`.
 
+### Limits on a small signal: `TFeldmanCousins`, `TRolke`, `TLimit`
+
+ROOT's three classical limit calculators, on the engine in `pymaths.limits`:
+
+```python
+import ctypes, ROOT
+
+f = ROOT.TFeldmanCousins(0.9)             # the unified interval, 10 seen over 3 expected
+f.CalculateUpperLimit(10, 3), f.GetLowerLimit()        # 13.505, 2.635
+
+t = ROOT.TRolke(0.95)                     # a profile likelihood: a sideband, an efficiency
+t.SetPoissonBkgGaussEff(10, 3, 0.9, 2.5, 0.05)
+low, high = ctypes.c_double(), ctypes.c_double()
+t.GetLimits(low, high)                    # with GetSensitivity, GetLimitsQuantile, ...
+
+level = ROOT.TLimit.ComputeLimit(signal, background, data, 50000)   # histograms or numbers
+level.CLs(), level.GetExpectedCLs_b()
+```
+
+`TRolke` has ROOT's seven models and their accuracy. `TLimit` makes its
+pseudo-experiments from the draws ROOT makes them from, in the same order, so
+for the same seed CLs is ROOT's; it takes each bin's own error (`stat`) and the
+named systematics of a `TLimitDataSource`. The generator has to be one of ROOT's
+own: one whose `Rndm` a script has overridden is refused. Where experiments share
+one statistic, `GetAverageCLs` and `GetAverageCLsb` sum their weights in the order
+they were made, which ROOT's sort does not keep, so those two can differ from
+ROOT's after the fourth digit.
+
 ## Graphs
 
 A `TGraph`, `TGraphErrors`, `TGraphAsymmErrors` or `TGraphMultiErrors` comes
@@ -769,6 +797,23 @@ name that is no text format is a ROOT file, as every `TObject::SaveAs` writes.
 Reading one back takes the columns the extension names, skips a line of fewer
 than two numbers - a header - and leaves a column a line does not have at zero,
 which is how ROOT reads a file it wrote.
+
+### Species told apart by weights: `TSPlot`
+
+`TSPlot` gives every event of a tree a weight for each species, from densities
+that are columns of the tree too, so that a histogram with those weights is of
+one species alone:
+
+```python
+splot = ROOT.TSPlot(0, 3, 5420, 2, tree)         # control and discriminating variables, events, species
+splot.SetTreeSelection("Mes:dE:F:MesSignal:dESignal:FSignal:MesBackground:dEBackground:FBackground")
+splot.SetInitialNumbersOfSpecies([500, 5000])
+splot.MakeSPlot()                                # the fits: "Q" quietly, "VV" with Minuit's print-out
+splot.GetSWeightsHist(-1, 0, 2).Draw("e")        # F for the first species, by the fit without F
+```
+
+The fits are Minuit's own, step for step, so the numbers they print are ROOT's.
+For a `RooDataSet` and a RooFit model there is `RooStats.SPlot`.
 
 ### Several at once
 
@@ -1519,7 +1564,7 @@ ROOT: a new label takes the next free bin, a full axis doubles, and
 | graphs | `TGraph`, `TGraphErrors`, `TGraphAsymmErrors` (`SetPoint` past the end grows it, `GetPoint`, `GetX`, `SetPointError`, `Eval`, `Fit`, `GetHistogram` - ROOT's frame, a tenth wider than the points), `TMultiGraph` |
 | functions and fits | `TF1`, `TF2`, `TF3`, `TFormula` - from a formula, or from a Python `fn(x, p)` as PyROOT calls it - with `SetParameters`, `SetParNames`, `SetParLimits`, `FixParameter`, `Eval`, `Integral`, `Derivative`, `GetMaximumX`, `GetX`, `GetRandom`, `Moment`; `TFitResultPtr` and `TFitResult` (`Parameter`, `ParError`, `Chi2`, `Ndf`, `Prob`, `GetCovarianceMatrix`, `Print`); `TVirtualFitter.GetFitter().GetConfidenceIntervals`, the latest fit's band; `IntegralError`; `TEfficiency`; `TF2`/`TF3`'s `Save` and `GetSave` (the function sampled on a grid and interpolated linearly) |
 | mathematics | `TMath`, `ROOT.Math` (its distributions, `MinimizerOptions`, and GenVector's `PtEtaPhiMVector`, `PxPyPzEVector`, `XYZVector`... kept in their own coordinates and printed as `operator<<` prints them, with `VectorUtil`), `TVector2`, `TVector3`, `TRotation`, `TLorentzVector`, `TRandom`, `TRandom1`, `TRandom2`, `TRandom3`; `ROOT::Minuit2`'s own interface - `FCNBase`, `FCNGradientBase`, `MnUserParameters`, `MnMigrad`, `MnSimplex`, `MnMinimize`, `MnScan`, `MnHesse`, `MnMinos`, `MnContours`, `FunctionMinimum`, `VariableMetricMinimizer`... - driving Minuit2's C++ as iminuit binds it, so the calls and values are ROOT's |
-| particles | `TDatabasePDG` (`Instance`, `GetParticle` by code or by name, `AddParticle`, `AddAntiParticle` with ROOT's warnings, `ParticleList`, `Print`) over ROOT 6.40.04's own `etc/pdg_table.txt`, committed beside this module as `pdg_table.tsv` and read once - the names, codes, masses, widths, charges, classes, tracking codes and decay channels, the antiparticle's channels the charge conjugate of its own, so what a pion weighs is answered without ROOT installed; `TParticlePDG` (`Mass`, `Width`, `Lifetime`, `Charge`, `Stable`, `ParticleClass`, `TrackingCode`, `AntiParticle`/`SetAntiParticle`, `NDecayChannels`, `DecayChannel`, `AddDecayChannel`, `Print` and `PrintDecayChannel`, line for line ROOT's) and `TDecayChannel`; `TParticle` - both of ROOT's constructors and its copy, `GetPdgCode`/`SetPdgCode`, `GetPDG`, `GetMass`, `GetCalcMass`, `GetName`/`GetTitle` (the PDG's, or `XXX` for a code the table has not got), mothers and daughters, `Px`/`Py`/`Pz`/`Energy`/`P`/`Pt`/`Eta`/`Y`/`Phi`/`Theta`/`Ek`/`R`/`Rho`, `PhiX`/`PhiY`/`PhiZ` and `ThetaX`/`ThetaY`/`ThetaZ`, `Vx`/`Vy`/`Vz`/`T`, `Momentum`, `ProductionVertex`, `SetPolarisation`/`GetPolarisation`, `Print` - written and read with ROOT's own description of the class, so a `TClonesArray` of them in a tree is ROOT's file, whole or split - a split one is a branch per member, `particles.fMother[2]` among them, each object contributing the two numbers its `fLen` says, which `Branch(name, clones)` writes and the split level 0 instead writes whole, as ROOT does; `TParticle::Phi()` gives `TLorentzVector::Phi()`'s angle, where ROOT's own adds a full turn to a negative one, and `PhiZ()` is ROOT's `[0, 2 pi)` form; and `TGenPhaseSpace` (`SetDecay` with its constant or `"Fermi"` weight, `Generate`, `GetDecay`, `GetNt`, `GetWtMax`), GENBOD drawing from `gRandom` in ROOT's order so one seed gives ROOT's events and weights |
+| particles | `TDatabasePDG` (`Instance`, `GetParticle` by code or by name, `AddParticle`, `AddAntiParticle` with ROOT's warnings, `ParticleList`, `Print`) over ROOT 6.40.04's own `etc/pdg_table.txt`, committed beside this module as `pdg_table.tsv` and read once - the names, codes, masses, widths, charges, classes, tracking codes and decay channels, the antiparticle's channels the charge conjugate of its own, so what a pion weighs is answered without ROOT installed; `TParticlePDG` (`Mass`, `Width`, `Lifetime`, `Charge`, `Stable`, `ParticleClass`, `TrackingCode`, `AntiParticle`/`SetAntiParticle`, `NDecayChannels`, `DecayChannel`, `AddDecayChannel`, `Print` and `PrintDecayChannel`, line for line ROOT's) and `TDecayChannel`; `TParticle` - both of ROOT's constructors and its copy, `GetPdgCode`/`SetPdgCode`, `GetPDG`, `GetMass`, `GetCalcMass`, `GetName`/`GetTitle` (the PDG's, or `XXX` for a code the table has not got), mothers and daughters, `Px`/`Py`/`Pz`/`Energy`/`P`/`Pt`/`Eta`/`Y`/`Phi`/`Theta`/`Ek`/`R`/`Rho`, `PhiX`/`PhiY`/`PhiZ` and `ThetaX`/`ThetaY`/`ThetaZ`, `Vx`/`Vy`/`Vz`/`T`, `Momentum`, `ProductionVertex`, `SetPolarisation`/`GetPolarisation`, `Print` - written and read with ROOT's own description of the class, so a `TClonesArray` of them in a tree is ROOT's file, whole or split - a split one is a branch per member, `particles.fMother[2]` among them, each object contributing the two numbers its `fLen` says, which `Branch(name, clones)` writes and the split level 0 instead writes whole, as ROOT does; `TParticle::Phi()` gives `TLorentzVector::Phi()`'s angle, where ROOT's own adds a full turn to a negative one, and `PhiZ()` is ROOT's `[0, 2 pi)` form; and `TGenPhaseSpace` (`SetDecay` with its constant or `"Fermi"` weight, `Generate`, `GetDecay`, `GetNt`, `GetWtMax`), GENBOD drawing from `gRandom` in ROOT's order so one seed gives ROOT's events and weights; `TPythia8` (the `pythia` extra) - Pythia 8 itself, as its authors publish it for Python, configured by `ReadString`, `ReadConfigFile` and `Initialize` and read by `ImportParticles` into a `TClonesArray` of `TParticle` numbered as ROOT numbers them, `EventListing`, `PrintStatistics` and the rest its own listings: a seed gives ROOT's events when both have the same Pythia, which for ROOT 6.40.04 is 8.312; and `TGenerator`, the base a generator of a macro's own has |
 | containers | `TList`, `TObjArray`, `THashList`, `THashTable`, `TIter` - each with a Python list's `append`, `extend`, `remove`, `count`, `+` and `*`, and the ordered ones `insert`, `pop`, `reverse`, `sort`, `index` and `[i]`/`[i:j:k]` to read, assign and delete - `TObjString` (compared, measured and shown as its string); `Write` puts a collection under one key with `TObject::kSingleKey` and each object under its own without; `TRef`, `TRefArray` and `TProcessID` (an object numbered by its process when a reference is made to it, found again by `GetObject` - in memory, or read from a file beside the reference, ROOT's `ProcessID` records written and read both ways; `SetAction` with a command; `TTree::BranchRef` is refused); `TBits` (grown, searched, combined and shifted as ROOT's, `operator<<` and all); `TVectorT[float]`, which is `TVectorD`; `TArray`s and `TVectorD` raise `IndexError` past their ends. A range over a collection gives each object the static type C++'s does, so `bcl->Class()` in `for (auto bcl : *list)` is `TObject::Class()` as ROOT has it, and `ROOT::Detail`'s `TRangeStaticCast<T>`/`TRangeDynCast<T>` - indexed by the class's name - say a type of their own, as `ROOT::RangeStaticCast<T *>`/`RangeDynCast<T *>` do for any range, a C array of pointers included |
 
 **UHI, as PyROOT has it.** ROOT's histograms speak the
@@ -1711,9 +1756,19 @@ GEANT3's, and back), `TGeoCombiTrans`, `TGeoHMatrix`; `TGeoVolume`,
 visible depth and the visualisation options (`SetVisLevel`,
 `SetVisOption`, `SetTopVisible`, `VisibleDaughters`); and the old package's
 `TGeometry`, `TNode` with its seven visibility codes and `SetBomb`'s
-exploded view, `TBRIK` and its kin, `TMaterial`, `TRotMatrix`. A pad's 3-D
+exploded view, `TBRIK` and its kin, `TMaterial`, `TMixture`, `TRotMatrix`,
+written to a file and read back as ROOT does both. A pad's 3-D
 view - `TView::CreateView`, `SetRange`, `RotateView`, `Front`/`Top`/`Side`
 - is shared with `TPolyLine3D` and `TPolyMarker3D`.
+
+**Elements, radionuclides and what decays.** `gGeoManager->GetElementTable()` is
+ROOT's `TGeoElementTable`: the 113 elements, and the 3,162 nuclides of ROOT's
+own `RadioNuclides.txt`, found by name, number or ENDF code. A `TGeoMaterial`'s
+radiation and interaction lengths are worked out as ROOT works them out, and a
+`TGeoMixture` takes elements by weight or by number of atoms. A `TGeoElementRN`
+decays through its `TGeoDecayChannel`s, `TGeoElemIter` walks its chains, and
+`FillMaterialEvolution` and `DecayMaterial` give what a material becomes, from
+the `TGeoBatemanSol` of each chain, which draws as a function of time.
 
 **Geometries read from files.** `TGeoManager::Import("detector.root")`, or
 `f.Get("name")` on its key, builds the geometry the file holds, each node where
@@ -1779,12 +1834,19 @@ takes a screenshot with hidden surfaces hidden). Neither is needed for a
 pad's picture; both are the `geom` extra, `pip install xrdroot[geom]`, and
 asking for one that is not installed says so.
 
+**GDML.** `TGeoManager::Import` reads a `.gdml` file and `Export` writes one as
+ROOT's `TGDMLParse` and `TGDMLWrite` do: the same names, numbers and order, every
+solid of the list above but the twisted trapezoid, the eight-cornered solid and
+the tessellated one, joined solids, isotopes, matrices, and the optical surfaces
+(`TGeoOpticalSurface`, `TGeoSkinSurface`, `TGeoBorderSurface`, `TGDMLMatrix`). Two
+things are done as the file says where ROOT does not: a `<D>` density is read in
+the unit it states, and a placement both turned and mirrored is written with its
+`<scale>`, which ROOT leaves out.
+
 **What is refused.** Whatever needs ROOT's navigator - where a point is,
 where a ray goes (`RandomRays`), which volumes overlap (`CheckOverlaps`),
-parallel worlds, physical nodes - is refused by name, as are GDML import
-and export, `TGeoVolume::Divide`, the table of radionuclides (read from a
-data file ROOT installs), and writing a `TGeometry`, whose streamer is
-ROOT's own code. The widgets that exist only to be clicked - `TControlBar`
+parallel worlds, physical nodes - is refused by name, as is
+`TGeoVolume::Divide`. The widgets that exist only to be clicked - `TControlBar`
 and `TSlider` - are refused too; a `TButton` is drawn, as a picture shows
 it.
 
@@ -1948,7 +2010,21 @@ Nothing of the disk is served: `AddLocation` is refused rather than offered, and
 its arithmetic with a real number on either side. `TUrl` takes a URL apart
 as ROOT does - a bare word is a host over `http`, a path a local file - and
 `Compare`s by its text. `TObject`'s comparison operators are ROOT's, through
-`IsEqual` and `Compare`, so a list of `TUrl` or `TNamed` sorts.
+`IsEqual` and `Compare`, so a list of `TUrl` or `TNamed` sorts. A
+`TFileCollection` is a list of files read from a text file, a pattern or
+`Add`, each a `TFileInfo` with its URLs, size and checksum, which
+`TTreeProcessorMP` takes as it takes names.
+
+**Threads.** `TThread(name, function, argument)` is run by `Run`, waited for by
+`Join(&result)` and listed by `TThread::Ps()` as ROOT lists it; `Lock` and
+`UnLock` are ROOT's one mutex. `Kill` ends a thread at its next
+`TThread::CancelPoint()`, there being no way to stop a Python thread anywhere
+else. `TThreadPool` runs the `runTask` of what is pushed onto it.
+
+**Signals.** A pad or canvas tells what `Connect` gave it when it is closed,
+cleared, modified or given a new range: `c->Connect("Closed()", 0, 0,
+"closed(Int_t=1)")` calls a function of the program, and with a receiver a
+method of that object. `Emit` sends one and `Disconnect` stops it.
 
 **Enumerations and the interpreter's table.** `TEnum` is one enumeration of the
 interpreter's - its name as C++ writes it, the comment over it as its title, its
@@ -2315,7 +2391,7 @@ initializes the available samplers.
 **What it refuses.** A class or method RooFit has that this engine does not is refused by
 name, like the rest of the namespace: `ROOT has RooCustomizer; xrdroot.pyroot does not yet`.
 The same goes for, among others:
-- `RooNDKeysPdf`, `RooEffProd`, `RooLagrangianMorphFunc`, `RooMultiPdf`, `RooParamHistFunc`,
+- `RooNDKeysPdf`, `RooLagrangianMorphFunc`, `RooMultiPdf`, `RooParamHistFunc`,
   and the `RooMCStudy` add-on modules;
 - the graph printers.
 
@@ -2371,7 +2447,12 @@ ROOT.RooStats.HypoTestInverterPlot("scan", "CLs scan", result).Draw("CLb 2CL")
 - **Limits**: `HypoTestInverter` - fixed scans and the automatic search - with
   `HypoTestInverterResult` (interpolated and expected limits, `ExclusionCleanup`) and
   `HypoTestInverterPlot`'s observed curve and expected bands.
+- **Files**: `Write` puts a `SamplingDistribution`, a `HypoTestResult` - its toys with it - or a
+  `HypoTestInverterResult` in the current file as ROOT does, and either program reads it back.
 - **Inspection**: `ProfileInspector`.
+- **Models and data**: `SPlot`, whose weights go into the dataset it is given or a copy, and
+  `BernsteinCorrection`, with the sampling distributions its toys fill. `RooJeffreysPrior` is
+  the prior a model has for its own parameters: one fit for each value of it.
 
 **Why the numbers are ROOT's.** The fits are RooFit's, set up as RooStats sets them up - its
 retries included. The one-dimensional minimisation, integration and root finding are
@@ -2383,9 +2464,8 @@ models. Independent posterior integrals keep separate adaptive subdivisions, ROO
 point order and stopping rules. Custom models and unsupported normalization choices
 use the ordinary evaluator.
 
-**What it refuses**, by name: `BernsteinCorrection`, `SPlot`, `HypoTestInverter`'s rebuilt
-limit distributions, the spline interpolation of a scan, keys-based MCMC intervals, and
-PROOF.
+**What it refuses**, by name: `HypoTestInverter`'s rebuilt limit distributions, the
+spline interpolation of a scan, keys-based MCMC intervals, and PROOF.
 
 ## HistFactory
 
@@ -3715,6 +3795,7 @@ with four workers, process start-up included.
 | `df.Snapshot("t", "out.root", {"x"})` | `df.Snapshot("t", "out.root", ["x"])` |
 | `ROOT::RDF::RSnapshotOptions opts; opts.fLazy = true` | `df.Snapshot(..., lazy=True)` |
 | `ROOT::EnableImplicitMT(4)` | `xrdroot.EnableImplicitMT(4)` |
+| `ROOT::RDF::SaveGraph(df)`, `SaveGraph(result, "g.dot")` | `xrdroot.pyroot`'s `RDF.SaveGraph`; `xrdroot.rdf.lineage.lineage_of(df)` gives the steps themselves |
 | `ROOT::RDF::RunGraphs({r1, r2})` | `xrdroot.RunGraphs([r1, r2])` |
 | `ROOT::RDF::Experimental::VariationsFor(r)` | `xrdroot.rdf.variations_for(r)` |
 | `ROOT::Detail::RDF::GetMergeableValue(r)` | `xrdroot.rdf.distributed.mergeable(r)` |
@@ -4174,8 +4255,8 @@ with `Merge`, into the first piece's object, detached from its directory as
 ROOT's workers detach it; the dataset is a file, several, a `TChain` or a
 `TTree`. The pieces run here one after another, a file at a time, which gives
 the merged result ROOT's threads or processes give in whatever order they run.
-`nToProcess` and a `TSelector` in `f`'s place are refused in a sentence, and
-`jFirst` is warned of and ignored, as ROOT ignores it. A translated
+A `TSelector` in `f`'s place is run as ROOT's workers run one, and its output
+list is the result. `nToProcess` is refused in a sentence, and `jFirst` is warned of and ignored, as ROOT ignores it. A translated
 `while (reader.Next()) h->Fill(*value);` fills the histogram from the value's
 branch in one batch, bit for bit what the loop fills. So does a loop over a
 `TTreeReaderArray<ROOT::Math::PxPyPzEVector>` in it whose body only fills

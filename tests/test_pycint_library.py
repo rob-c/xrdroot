@@ -90,6 +90,7 @@ def _isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]
         monkeypatch.delenv(variable, raising=False)
     monkeypatch.setattr(ROOT.gSystem, "_dynamic_path", "")
     monkeypatch.setattr(ROOT.gSystem, "_build_dir", "")
+    monkeypatch.setattr(troot, "_ENUMS", {})  # an enum another test's macro declared
     saved, names = dict(DECLARED), set(vars(ROOT))
     loading.forget_all()
     try:

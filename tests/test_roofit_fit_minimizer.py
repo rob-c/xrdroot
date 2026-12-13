@@ -415,7 +415,6 @@ def test_offsetting_changes_nothing_minuit_finds() -> None:
     assert (m.getVal(), s.getVal()) == pytest.approx((0.04766614084649667, 1.8696945685485702))
 
 
-@pytest.mark.xfail(strict=True, reason="the likelihood's own value keeps the offset")
 def test_an_offset_likelihood_still_has_its_own_value() -> None:
     """ROOT's offset is the minimizer's business: the likelihood's ``getVal`` is 102.31 with
     offsetting on, and after it is turned off."""

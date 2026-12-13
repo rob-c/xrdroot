@@ -1,0 +1,532 @@
+<ftp://ftp.is.co.za/rfc/rfc1808.txt> abs 1 rel 0 uri 1 ref 1 | 1<ftp> 0<> 1<ftp.is.co.za> 0<> 1</rfc/rfc1808.txt> 0<> 0<> | auth <ftp.is.co.za> hier <//ftp.is.co.za/rfc/rfc1808.txt> relpart <//ftp.is.co.za/rfc/rfc1808.txt> 1 1 1| <ftp://ftp.is.co.za/rfc/rfc1808.txt>
+   normal <ftp://ftp.is.co.za/rfc/rfc1808.txt> same 1
+<http://user:pa%20ss@host.org:8080/some/pa%7Eth/./a/../file.avi?key1=value1&x=a/b?c#anchor3> abs 0 rel 0 uri 1 ref 1 | 1<http> 1<user:pa%20ss> 1<host.org> 1<8080> 1</some/pa%7Eth/./a/../file.avi> 1<key1=value1&x=a/b?c> 1<anchor3> | auth <user:pa%20ss@host.org:8080> hier <//user:pa%20ss@host.org:8080/some/pa%7Eth/./a/../file.avi> relpart <//user:pa%20ss@host.org:8080/some/pa%7Eth/./a/../file.avi> 1 1 1| <http://user:pa%20ss@host.org:8080/some/pa%7Eth/./a/../file.avi?key1=value1&x=a/b?c#anchor3>
+   normal <http://user:pa%20ss@host.org:8080/some/pa~th/file.avi?key1=value1&x=a/b?c#anchor3> same 1
+<mailto:John.Doe@example.com> abs 1 rel 0 uri 1 ref 1 | 1<mailto> 0<> 0<> 0<> 1<John.Doe@example.com> 0<> 0<> | auth <> hier <John.Doe@example.com> relpart <John.Doe@example.com> 1 0 1| <mailto:John.Doe@example.com>
+   normal <mailto:John.Doe@example.com> same 1
+<tel:+1-816-555-1212> abs 1 rel 0 uri 1 ref 1 | 1<tel> 0<> 0<> 0<> 1<+1-816-555-1212> 0<> 0<> | auth <> hier <+1-816-555-1212> relpart <+1-816-555-1212> 1 0 1| <tel:+1-816-555-1212>
+   normal <tel:+1-816-555-1212> same 1
+<telnet://192.0.2.16:80/> abs 1 rel 0 uri 1 ref 1 | 1<telnet> 0<> 1<192.0.2.16> 1<80> 1</> 0<> 0<> | auth <192.0.2.16:80> hier <//192.0.2.16:80/> relpart <//192.0.2.16:80/> 1 1 1| <telnet://192.0.2.16:80/>
+   normal <telnet://192.0.2.16:80/> same 1
+[3000] TUri::SetRelativePath: <relative-part> component "oasis:names:x" of URI is not compliant with RFC 3986.
+<urn:oasis:names:x> abs 1 rel 0 uri 1 ref 1 | 1<urn> 0<> 0<> 0<> 1<oasis:names:x> 0<> 0<> | auth <> hier <oasis:names:x> relpart <oasis:names:x> 1 0 0| <urn:oasis:names:x>
+   normal <urn:oasis:names:x> same 1
+<> abs 0 rel 1 uri 0 ref 1 | 0<> 0<> 0<> 0<> 1<> 0<> 0<> | auth <> hier <> relpart <> 1 0 1| <>
+   normal <> same 1
+<g> abs 0 rel 1 uri 0 ref 1 | 0<> 0<> 0<> 0<> 1<g> 0<> 0<> | auth <> hier <g> relpart <g> 1 0 1| <g>
+   normal <g> same 1
+<//g> abs 0 rel 1 uri 0 ref 1 | 0<> 0<> 1<g> 0<> 1<> 0<> 0<> | auth <g> hier <//g> relpart <//g> 1 1 1| <//g>
+   normal <//g> same 1
+</g/h> abs 0 rel 1 uri 0 ref 1 | 0<> 0<> 0<> 0<> 1</g/h> 0<> 0<> | auth <> hier </g/h> relpart </g/h> 1 0 1| </g/h>
+   normal </g/h> same 1
+<?y> abs 0 rel 1 uri 0 ref 1 | 0<> 0<> 0<> 0<> 1<> 1<y> 0<> | auth <> hier <> relpart <> 1 0 1| <?y>
+   normal <?y> same 1
+<#s> abs 0 rel 1 uri 0 ref 1 | 0<> 0<> 0<> 0<> 1<> 0<> 1<s> | auth <> hier <> relpart <> 1 0 1| <#s>
+   normal <#s> same 1
+<../../g> abs 0 rel 1 uri 0 ref 1 | 0<> 0<> 0<> 0<> 1<../../g> 0<> 0<> | auth <> hier <../../g> relpart <../../g> 1 0 1| <../../g>
+   normal </g> same 1
+<HTTP://EXAMPLE.com/%7efoo/%aB> abs 1 rel 0 uri 1 ref 1 | 1<HTTP> 0<> 1<EXAMPLE.com> 0<> 1</%7efoo/%aB> 0<> 0<> | auth <EXAMPLE.com> hier <//EXAMPLE.com/%7efoo/%aB> relpart <//EXAMPLE.com/%7efoo/%aB> 1 1 1| <HTTP://EXAMPLE.com/%7efoo/%aB>
+   normal <http://example.com/~foo/%AB> same 1
+<http:> abs 1 rel 0 uri 1 ref 1 | 1<http> 0<> 0<> 0<> 1<> 0<> 0<> | auth <> hier <> relpart <> 1 0 1| <http:>
+   normal <http:> same 1
+<http://> abs 1 rel 0 uri 1 ref 1 | 1<http> 0<> 0<> 0<> 1<> 0<> 0<> | auth <> hier <> relpart <> 1 0 1| <http:>
+   normal <http:> same 1
+<http:///x> abs 1 rel 0 uri 1 ref 1 | 1<http> 0<> 0<> 0<> 1</x> 0<> 0<> | auth <> hier </x> relpart </x> 1 0 1| <http:/x>
+   normal <http:/x> same 1
+[3000] TUri::SetScheme: <scheme> component "1http" of URI is not compliant with RFC 3986.
+<1http://a> abs 0 rel 1 uri 0 ref 1 | 0<> 0<> 0<> 0<> 0<> 0<> 0<> | auth <> hier <> relpart <> 1 0 1| <>
+   normal <> same 1
+[3000] TUri::SetPath: <path> component "a b" of URI is not compliant with RFC 3986.
+<a b> abs 0 rel 1 uri 0 ref 1 | 0<> 0<> 0<> 0<> 0<> 0<> 0<> | auth <> hier <> relpart <> 1 0 1| <>
+   normal <> same 1
+[3000] TUri::SetHost: <host> component "a b" of URI is not compliant with RFC 3986.
+<http://a b/c> abs 0 rel 1 uri 0 ref 1 | 0<> 0<> 0<> 0<> 0<> 0<> 0<> | auth <> hier <> relpart <> 1 0 1| <>
+   normal <> same 1
+[3000] TUri::SetPort: <port> component "80a" of URI is not compliant with RFC 3986.
+<http://host:80a/> abs 0 rel 1 uri 0 ref 1 | 0<> 0<> 0<> 0<> 0<> 0<> 0<> | auth <> hier <> relpart <> 1 0 1| <>
+   normal <> same 1
+[3000] TUri::SetPath: <path> component "/%zz" of URI is not compliant with RFC 3986.
+<http://h/%zz> abs 0 rel 1 uri 0 ref 1 | 0<> 0<> 0<> 0<> 0<> 0<> 0<> | auth <> hier <> relpart <> 1 0 1| <>
+   normal <> same 1
+[3000] TUri::SetQuery: <query> component "q[" of URI is not compliant with RFC 3986.
+<http://h/?q[> abs 0 rel 1 uri 0 ref 1 | 0<> 0<> 0<> 0<> 0<> 0<> 0<> | auth <> hier <> relpart <> 1 0 1| <>
+   normal <> same 1
+[3000] TUri::SetFragment: <fragment> component "f#g" of URI is not compliant with RFC 3986.
+<http://h/#f#g> abs 0 rel 1 uri 0 ref 1 | 0<> 0<> 0<> 0<> 0<> 0<> 0<> | auth <> hier <> relpart <> 1 0 1| <>
+   normal <> same 1
+[3000] TUri::SetRelativePath: <relative-part> component "h:i" of URI is not compliant with RFC 3986.
+<g:h:i> abs 1 rel 0 uri 1 ref 1 | 1<g> 0<> 0<> 0<> 1<h:i> 0<> 0<> | auth <> hier <h:i> relpart <h:i> 1 0 0| <g:h:i>
+   normal <g:h:i> same 1
+<./g:h> abs 0 rel 1 uri 0 ref 1 | 0<> 0<> 0<> 0<> 1<./g:h> 0<> 0<> | auth <> hier <./g:h> relpart <./g:h> 1 0 1| <./g:h>
+   normal </g:h> same 1
+[3000] TUri::SetHost: <host> component "[" of URI is not compliant with RFC 3986.
+[3000] TUri::SetPort: <port> component "1]" of URI is not compliant with RFC 3986.
+<http://[::1]/x> abs 0 rel 1 uri 0 ref 1 | 0<> 0<> 0<> 0<> 0<> 0<> 0<> | auth <> hier <> relpart <> 1 0 1| <>
+   normal <> same 1
+<file:/etc/x> abs 1 rel 0 uri 1 ref 1 | 1<file> 0<> 0<> 0<> 1</etc/x> 0<> 0<> | auth <> hier </etc/x> relpart </etc/x> 1 0 1| <file:/etc/x>
+   normal <file:/etc/x> same 1
+[3000] TUri::SetUserInfo: <userinfo> component "a@b" of URI is not compliant with RFC 3986.
+<http://a@b@c/> abs 0 rel 1 uri 0 ref 1 | 0<> 0<> 0<> 0<> 0<> 0<> 0<> | auth <> hier <> relpart <> 1 0 1| <>
+   normal <> same 1
+<http://h:/p> abs 1 rel 0 uri 1 ref 1 | 1<http> 0<> 1<h> 1<> 1</p> 0<> 0<> | auth <h> hier <//h/p> relpart <//h/p> 1 1 1| <http://h/p>
+   normal <http://h/p> same 1
+<http://1.2.3.4> abs 1 rel 0 uri 1 ref 1 | 1<http> 0<> 1<1.2.3.4> 0<> 1<> 0<> 0<> | auth <1.2.3.4> hier <//1.2.3.4> relpart <//1.2.3.4> 1 1 1| <http://1.2.3.4>
+   normal <http://1.2.3.4> same 1
+<http://1.2.3.400/> abs 1 rel 0 uri 1 ref 1 | 1<http> 0<> 1<1.2.3.400> 0<> 1</> 0<> 0<> | auth <1.2.3.400> hier <//1.2.3.400/> relpart <//1.2.3.400/> 1 1 1| <http://1.2.3.400/>
+   normal <http://1.2.3.400/> same 1
+<x://u@/p> abs 1 rel 0 uri 1 ref 1 | 1<x> 1<u> 1<> 0<> 1</p> 0<> 0<> | auth <u@> hier <//u@/p> relpart <//u@/p> 1 1 1| <x://u@/p>
+   normal <x://u@/p> same 1
+             01111011 101001 111
+a            11111010 100110 111
+A1+-.        11111010 100110 111
+1a           01111010 100110 111
+a/b          01000000 100110 111
+/a/b         01000000 111000 111
+//a          01000000 101000 111
+[3000] TUri::SetRelativePath: <relative-part> component "a:b" of URI is not compliant with RFC 3986.
+a:b          01010000 100010 110
+[3000] TUri::SetRelativePath: <relative-part> component "a:b/c" of URI is not compliant with RFC 3986.
+a:b/c        01000000 100010 110
+%41b         01111010 100110 111
+[3000] TUri::SetHierPart: <hier-part> component "%4" of URI is not compliant with RFC 3986.
+[3000] TUri::SetRelativePath: <relative-part> component "%4" of URI is not compliant with RFC 3986.
+%4           00000000 000000 000
+1.2.3.4      01111110 100110 111
+1.2.3        01111010 100110 111
+256.1.1.1    01111110 100110 111
+999.1.1.1    01111110 100110 111
+80           01111011 100110 111
+8a           01111010 100110 111
+[3000] TUri::SetHierPart: <hier-part> component "a?b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetRelativePath: <relative-part> component "a?b" of URI is not compliant with RFC 3986.
+a?b          00000000 000000 110
+[3000] TUri::SetHierPart: <hier-part> component "a#b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetRelativePath: <relative-part> component "a#b" of URI is not compliant with RFC 3986.
+a#b          00000000 000000 000
+a@b          01100000 100110 111
+[3000] TUri::SetHierPart: <hier-part> component "x y" of URI is not compliant with RFC 3986.
+[3000] TUri::SetRelativePath: <relative-part> component "x y" of URI is not compliant with RFC 3986.
+x y          00000000 000000 000
+~_-.         01111010 100110 111
+!$&'()*+,;=  01111010 100110 111
+//a@b:1/c    01000000 101000 111
+/            01000000 111000 111
+//           01000000 101000 111
+.            01111010 100110 111
+a//b         01000000 100110 111
+[3000] TUri::SetHierPart: <hier-part> component "[1]" of URI is not compliant with RFC 3986.
+[3000] TUri::SetRelativePath: <relative-part> component "[1]" of URI is not compliant with RFC 3986.
+[1]          00000000 000000 000
+unres  1
+unres a 1
+unres A1+-. 0
+unres 1a 1
+unres a/b 0
+unres /a/b 0
+unres //a 0
+unres a:b 0
+unres a:b/c 0
+unres %41b 0
+unres %4 0
+unres 1.2.3.4 1
+unres 1.2.3 1
+unres 256.1.1.1 1
+unres 999.1.1.1 1
+unres 80 1
+unres 8a 1
+unres a?b 0
+unres a#b 0
+unres a@b 0
+unres x y 0
+unres ~_-. 1
+unres !$&'()*+,;= 0
+unres //a@b:1/c 0
+unres / 0
+unres // 0
+unres . 1
+unres a//b 0
+unres [1] 0
+pct <a%20b%2Fc%3Fd%23e~%5B%5D%40> <a b/c?d#e~[]@> <a b/c?d#e~[]@> <a b/c?d#e~[]@>
+pct <%2541%257e%252f%255a> <A~/Z> <A~%2FZ> <%41%7E%2F%5A>
+dots </a/b/c/./../../g> </a/g>
+dots <mid/content=5/../6> <mid/6>
+dots <> <>
+dots </..> </>
+dots </.> </>
+dots <./a> </a>
+dots </a/../../b> </b>
+dots <//a//..//b> <//a//b>
+dots <a/./> <a/>
+dots <...> <...>
+dots </a/b/..> </a/>
+merge </b/g> </g> <x/g>
+null <>
+[3000] TUri::SetScheme: <scheme> component "" of URI is not compliant with RFC 3986.
+set <> 0111111111 <http://?#>
+[3000] TUri::SetPort: <port> component "a" of URI is not compliant with RFC 3986.
+set <a> 1111101111 <a:a?a#a>
+[3000] TUri::SetPort: <port> component "A1+-." of URI is not compliant with RFC 3986.
+set <A1+-.> 1111101111 <A1+-.:A1+-.?A1+-.#A1+-.>
+[3000] TUri::SetScheme: <scheme> component "1a" of URI is not compliant with RFC 3986.
+[3000] TUri::SetPort: <port> component "1a" of URI is not compliant with RFC 3986.
+set <1a> 0111101111 <http:1a?1a#1a>
+[3000] TUri::SetScheme: <scheme> component "a/b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetHost: <host> component "a/b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetUserInfo: <userinfo> component "a/b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetHost: <host> component "a/b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetPort: <port> component "a/b" of URI is not compliant with RFC 3986.
+set <a/b> 0100001111 <http:a/b?a/b#a/b>
+[3000] TUri::SetScheme: <scheme> component "/a/b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetHost: <host> component "/a/b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetUserInfo: <userinfo> component "/a/b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetHost: <host> component "/a/b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetPort: <port> component "/a/b" of URI is not compliant with RFC 3986.
+set </a/b> 0100001111 <http://u@h:1/a/b?/a/b#/a/b>
+[3000] TUri::SetScheme: <scheme> component "//a" of URI is not compliant with RFC 3986.
+[3000] TUri::SetHost: <host> component "//a" of URI is not compliant with RFC 3986.
+[3000] TUri::SetUserInfo: <userinfo> component "//a" of URI is not compliant with RFC 3986.
+[3000] TUri::SetHost: <host> component "//a" of URI is not compliant with RFC 3986.
+[3000] TUri::SetPort: <port> component "//a" of URI is not compliant with RFC 3986.
+set <//a> 0100001111 <http://u@a:1?//a#//a>
+[3000] TUri::SetScheme: <scheme> component "a:b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetPort: <port> component "b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetHost: <host> component "a:b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetPort: <port> component "a:b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetRelativePath: <relative-part> component "a:b" of URI is not compliant with RFC 3986.
+set <a:b> 0101001110 <http:a:b?a:b#a:b>
+[3000] TUri::SetScheme: <scheme> component "a:b/c" of URI is not compliant with RFC 3986.
+[3000] TUri::SetPort: <port> component "b/c" of URI is not compliant with RFC 3986.
+[3000] TUri::SetUserInfo: <userinfo> component "a:b/c" of URI is not compliant with RFC 3986.
+[3000] TUri::SetHost: <host> component "a:b/c" of URI is not compliant with RFC 3986.
+[3000] TUri::SetPort: <port> component "a:b/c" of URI is not compliant with RFC 3986.
+[3000] TUri::SetRelativePath: <relative-part> component "a:b/c" of URI is not compliant with RFC 3986.
+set <a:b/c> 0100001110 <http:a:b/c?a:b/c#a:b/c>
+[3000] TUri::SetScheme: <scheme> component "%41b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetPort: <port> component "%41b" of URI is not compliant with RFC 3986.
+set <%41b> 0111101111 <http:%41b?%41b#%41b>
+[3000] TUri::SetScheme: <scheme> component "%4" of URI is not compliant with RFC 3986.
+[3000] TUri::SetHierPart: <hier-part> component "%4" of URI is not compliant with RFC 3986.
+[3000] TUri::SetHost: <host> component "%4" of URI is not compliant with RFC 3986.
+[3000] TUri::SetUserInfo: <userinfo> component "%4" of URI is not compliant with RFC 3986.
+[3000] TUri::SetHost: <host> component "%4" of URI is not compliant with RFC 3986.
+[3000] TUri::SetPort: <port> component "%4" of URI is not compliant with RFC 3986.
+[3000] TUri::SetPath: <path> component "%4" of URI is not compliant with RFC 3986.
+[3000] TUri::SetQuery: <query> component "%4" of URI is not compliant with RFC 3986.
+[3000] TUri::SetFragment: <fragment> component "%4" of URI is not compliant with RFC 3986.
+[3000] TUri::SetRelativePath: <relative-part> component "%4" of URI is not compliant with RFC 3986.
+set <%4> 0000000000 <http://u@h:1/p?q#f>
+[3000] TUri::SetScheme: <scheme> component "1.2.3.4" of URI is not compliant with RFC 3986.
+[3000] TUri::SetPort: <port> component "1.2.3.4" of URI is not compliant with RFC 3986.
+set <1.2.3.4> 0111101111 <http:1.2.3.4?1.2.3.4#1.2.3.4>
+[3000] TUri::SetScheme: <scheme> component "1.2.3" of URI is not compliant with RFC 3986.
+[3000] TUri::SetPort: <port> component "1.2.3" of URI is not compliant with RFC 3986.
+set <1.2.3> 0111101111 <http:1.2.3?1.2.3#1.2.3>
+[3000] TUri::SetScheme: <scheme> component "256.1.1.1" of URI is not compliant with RFC 3986.
+[3000] TUri::SetPort: <port> component "256.1.1.1" of URI is not compliant with RFC 3986.
+set <256.1.1.1> 0111101111 <http:256.1.1.1?256.1.1.1#256.1.1.1>
+[3000] TUri::SetScheme: <scheme> component "999.1.1.1" of URI is not compliant with RFC 3986.
+[3000] TUri::SetPort: <port> component "999.1.1.1" of URI is not compliant with RFC 3986.
+set <999.1.1.1> 0111101111 <http:999.1.1.1?999.1.1.1#999.1.1.1>
+[3000] TUri::SetScheme: <scheme> component "80" of URI is not compliant with RFC 3986.
+set <80> 0111111111 <http:80?80#80>
+[3000] TUri::SetScheme: <scheme> component "8a" of URI is not compliant with RFC 3986.
+[3000] TUri::SetPort: <port> component "8a" of URI is not compliant with RFC 3986.
+set <8a> 0111101111 <http:8a?8a#8a>
+[3000] TUri::SetScheme: <scheme> component "a?b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetHierPart: <hier-part> component "a?b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetHost: <host> component "a?b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetUserInfo: <userinfo> component "a?b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetHost: <host> component "a?b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetPort: <port> component "a?b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetPath: <path> component "a?b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetRelativePath: <relative-part> component "a?b" of URI is not compliant with RFC 3986.
+set <a?b> 0000000110 <http://u@h:1/p?a?b#a?b>
+[3000] TUri::SetScheme: <scheme> component "a#b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetHierPart: <hier-part> component "a#b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetHost: <host> component "a#b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetUserInfo: <userinfo> component "a#b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetHost: <host> component "a#b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetPort: <port> component "a#b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetPath: <path> component "a#b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetQuery: <query> component "a#b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetFragment: <fragment> component "a#b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetRelativePath: <relative-part> component "a#b" of URI is not compliant with RFC 3986.
+set <a#b> 0000000000 <http://u@h:1/p?q#f>
+[3000] TUri::SetScheme: <scheme> component "a@b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetUserInfo: <userinfo> component "a@b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetHost: <host> component "a@b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetPort: <port> component "a@b" of URI is not compliant with RFC 3986.
+set <a@b> 0110001111 <http:a@b?a@b#a@b>
+[3000] TUri::SetScheme: <scheme> component "x y" of URI is not compliant with RFC 3986.
+[3000] TUri::SetHierPart: <hier-part> component "x y" of URI is not compliant with RFC 3986.
+[3000] TUri::SetHost: <host> component "x y" of URI is not compliant with RFC 3986.
+[3000] TUri::SetUserInfo: <userinfo> component "x y" of URI is not compliant with RFC 3986.
+[3000] TUri::SetHost: <host> component "x y" of URI is not compliant with RFC 3986.
+[3000] TUri::SetPort: <port> component "x y" of URI is not compliant with RFC 3986.
+[3000] TUri::SetPath: <path> component "x y" of URI is not compliant with RFC 3986.
+[3000] TUri::SetQuery: <query> component "x y" of URI is not compliant with RFC 3986.
+[3000] TUri::SetFragment: <fragment> component "x y" of URI is not compliant with RFC 3986.
+[3000] TUri::SetRelativePath: <relative-part> component "x y" of URI is not compliant with RFC 3986.
+set <x y> 0000000000 <http://u@h:1/p?q#f>
+[3000] TUri::SetScheme: <scheme> component "~_-." of URI is not compliant with RFC 3986.
+[3000] TUri::SetPort: <port> component "~_-." of URI is not compliant with RFC 3986.
+set <~_-.> 0111101111 <http:~_-.?~_-.#~_-.>
+[3000] TUri::SetScheme: <scheme> component "!$&'()*+,;=" of URI is not compliant with RFC 3986.
+[3000] TUri::SetPort: <port> component "!$&'()*+,;=" of URI is not compliant with RFC 3986.
+set <!$&'()*+,;=> 0111101111 <http:!$&'()*+,;=?!$&'()*+,;=#!$&'()*+,;=>
+[3000] TUri::SetScheme: <scheme> component "//a@b:1/c" of URI is not compliant with RFC 3986.
+[3000] TUri::SetUserInfo: <userinfo> component "//a" of URI is not compliant with RFC 3986.
+[3000] TUri::SetPort: <port> component "1/c" of URI is not compliant with RFC 3986.
+[3000] TUri::SetUserInfo: <userinfo> component "//a@b:1/c" of URI is not compliant with RFC 3986.
+[3000] TUri::SetHost: <host> component "//a@b:1/c" of URI is not compliant with RFC 3986.
+[3000] TUri::SetPort: <port> component "//a@b:1/c" of URI is not compliant with RFC 3986.
+set <//a@b:1/c> 0100001111 <http://a@b:1/c?//a@b:1/c#//a@b:1/c>
+[3000] TUri::SetScheme: <scheme> component "/" of URI is not compliant with RFC 3986.
+[3000] TUri::SetHost: <host> component "/" of URI is not compliant with RFC 3986.
+[3000] TUri::SetUserInfo: <userinfo> component "/" of URI is not compliant with RFC 3986.
+[3000] TUri::SetHost: <host> component "/" of URI is not compliant with RFC 3986.
+[3000] TUri::SetPort: <port> component "/" of URI is not compliant with RFC 3986.
+set </> 0100001111 <http://u@h:1/?/#/>
+[3000] TUri::SetScheme: <scheme> component "//" of URI is not compliant with RFC 3986.
+[3000] TUri::SetHost: <host> component "//" of URI is not compliant with RFC 3986.
+[3000] TUri::SetUserInfo: <userinfo> component "//" of URI is not compliant with RFC 3986.
+[3000] TUri::SetHost: <host> component "//" of URI is not compliant with RFC 3986.
+[3000] TUri::SetPort: <port> component "//" of URI is not compliant with RFC 3986.
+set <//> 0100001111 <http:?//#//>
+[3000] TUri::SetScheme: <scheme> component "." of URI is not compliant with RFC 3986.
+[3000] TUri::SetPort: <port> component "." of URI is not compliant with RFC 3986.
+set <.> 0111101111 <http:.?.#.>
+[3000] TUri::SetScheme: <scheme> component "a//b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetHost: <host> component "a//b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetUserInfo: <userinfo> component "a//b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetHost: <host> component "a//b" of URI is not compliant with RFC 3986.
+[3000] TUri::SetPort: <port> component "a//b" of URI is not compliant with RFC 3986.
+set <a//b> 0100001111 <http:a//b?a//b#a//b>
+[3000] TUri::SetScheme: <scheme> component "[1]" of URI is not compliant with RFC 3986.
+[3000] TUri::SetHierPart: <hier-part> component "[1]" of URI is not compliant with RFC 3986.
+[3000] TUri::SetHost: <host> component "[1]" of URI is not compliant with RFC 3986.
+[3000] TUri::SetUserInfo: <userinfo> component "[1]" of URI is not compliant with RFC 3986.
+[3000] TUri::SetHost: <host> component "[1]" of URI is not compliant with RFC 3986.
+[3000] TUri::SetPort: <port> component "[1]" of URI is not compliant with RFC 3986.
+[3000] TUri::SetPath: <path> component "[1]" of URI is not compliant with RFC 3986.
+[3000] TUri::SetQuery: <query> component "[1]" of URI is not compliant with RFC 3986.
+[3000] TUri::SetFragment: <fragment> component "[1]" of URI is not compliant with RFC 3986.
+[3000] TUri::SetRelativePath: <relative-part> component "[1]" of URI is not compliant with RFC 3986.
+set <[1]> 0000000000 <http://u@h:1/p?q#f>
+seturi <> 1 <>
+seturi <a> 1 <a>
+seturi <A1+-.> 1 <A1+-.>
+seturi <1a> 1 <1a>
+seturi <a/b> 1 <a/b>
+seturi </a/b> 1 </a/b>
+seturi <//a> 1 <//a>
+seturi <a:b> 1 <a:b>
+seturi <a:b/c> 1 <a:b/c>
+seturi <%41b> 1 <%41b>
+[3000] TUri::SetPath: <path> component "%4" of URI is not compliant with RFC 3986.
+seturi <%4> 0 <>
+seturi <1.2.3.4> 1 <1.2.3.4>
+seturi <1.2.3> 1 <1.2.3>
+seturi <256.1.1.1> 1 <256.1.1.1>
+seturi <999.1.1.1> 1 <999.1.1.1>
+seturi <80> 1 <80>
+seturi <8a> 1 <8a>
+seturi <a?b> 1 <a?b>
+seturi <a#b> 1 <a#b>
+seturi <a@b> 1 <a@b>
+[3000] TUri::SetPath: <path> component "x y" of URI is not compliant with RFC 3986.
+seturi <x y> 0 <>
+seturi <~_-.> 1 <~_-.>
+seturi <!$&'()*+,;=> 1 <!$&'()*+,;=>
+seturi <//a@b:1/c> 1 <//a@b:1/c>
+seturi </> 1 </>
+seturi <//> 1 <>
+seturi <.> 1 <.>
+seturi <a//b> 1 <a//b>
+[3000] TUri::SetPath: <path> component "[1]" of URI is not compliant with RFC 3986.
+seturi <[1]> 0 <>
+0 1 1 <> 1
+http://u:p@h:1/p?q#f
+URI: <http://u:p@h:1/p?q#f>
+(t) |--scheme---------<http>
+    |--hier-----------<//u:p@h:1/p>
+(t)     |--authority------<u:p@h:1>
+(t)         |--userinfo---<u:p>
+(t)         |--host-------<h>
+(t)         |--port-------<1>
+(t)     |--path-------</p>
+(t) |--query------<q>
+(t) |--fragment---<f>
+path flags: abempty absolute 
+URI flags: URI URI-reference 
+http://u:p@h:1/p?q#f
+--- 
+URI: <>
+(f) |--scheme---------<>
+    |--hier-----------<>
+(f)     |--authority------<>
+(f)         |--userinfo---<>
+(f)         |--host-------<>
+(f)         |--port-------<>
+(t)     |--path-------<>
+(f) |--query------<>
+(f) |--fragment---<>
+path flags: abempty empty 
+URI flags: relative-ref URI-reference 
+
+--- mailto:a@b
+URI: <mailto:a@b>
+(t) |--scheme---------<mailto>
+    |--hier-----------<a@b>
+(f)     |--authority------<>
+(f)         |--userinfo---<>
+(f)         |--host-------<>
+(f)         |--port-------<>
+(t)     |--path-------<a@b>
+(f) |--query------<>
+(f) |--fragment---<>
+path flags: rootless 
+URI flags: absolute-URI URI URI-reference 
+mailto:a@b
+--- ../x?
+URI: <../x?>
+(f) |--scheme---------<>
+    |--hier-----------<../x>
+(f)     |--authority------<>
+(f)         |--userinfo---<>
+(f)         |--host-------<>
+(f)         |--port-------<>
+(t)     |--path-------<../x>
+(t) |--query------<>
+(f) |--fragment---<>
+path flags: rootless 
+URI flags: relative-ref URI-reference 
+/x?
+--- #f
+URI: <#f>
+(f) |--scheme---------<>
+    |--hier-----------<>
+(f)     |--authority------<>
+(f)         |--userinfo---<>
+(f)         |--host-------<>
+(f)         |--port-------<>
+(t)     |--path-------<>
+(f) |--query------<>
+(t) |--fragment---<f>
+path flags: abempty empty 
+URI flags: relative-ref URI-reference 
+#f
+--- //h
+URI: <//h>
+(f) |--scheme---------<>
+    |--hier-----------<//h>
+(t)     |--authority------<h>
+(f)         |--userinfo---<>
+(t)         |--host-------<h>
+(f)         |--port-------<>
+(t)     |--path-------<>
+(f) |--query------<>
+(f) |--fragment---<>
+path flags: abempty empty 
+URI flags: relative-ref URI-reference 
+//h
+--- x://h:/
+URI: <x://h/>
+(t) |--scheme---------<x>
+    |--hier-----------<//h/>
+(t)     |--authority------<h>
+(f)         |--userinfo---<>
+(t)         |--host-------<h>
+(t)         |--port-------<>
+(t)     |--path-------</>
+(f) |--query------<>
+(f) |--fragment---<>
+path flags: abempty absolute 
+URI flags: absolute-URI URI URI-reference 
+x://h/
+--- a:b:c
+URI: <a:b:c>
+(t) |--scheme---------<a>
+    |--hier-----------<b:c>
+(f)     |--authority------<>
+(f)         |--userinfo---<>
+(f)         |--host-------<>
+(f)         |--port-------<>
+(t)     |--path-------<b:c>
+(f) |--query------<>
+(f) |--fragment---<>
+path flags: rootless 
+URI flags: absolute-URI URI URI-reference 
+a:b:c
+--- /x//y
+URI: </x//y>
+(f) |--scheme---------<>
+    |--hier-----------</x//y>
+(f)     |--authority------<>
+(f)         |--userinfo---<>
+(f)         |--host-------<>
+(f)         |--port-------<>
+(t)     |--path-------</x//y>
+(f) |--query------<>
+(f) |--fragment---<>
+path flags: abempty absolute 
+URI flags: relative-ref URI-reference 
+/x//y
+--- HTTP://U%7e%aB@H%7e:/p?%7e%aB#%7e%aB
+URI: <HTTP://U%7e%aB@H%7e/p?%7e%aB#%7e%aB>
+(t) |--scheme---------<HTTP>
+    |--hier-----------<//U%7e%aB@H%7e/p>
+(t)     |--authority------<U%7e%aB@H%7e>
+(t)         |--userinfo---<U%7e%aB>
+(t)         |--host-------<H%7e>
+(t)         |--port-------<>
+(t)     |--path-------</p>
+(t) |--query------<%7e%aB>
+(t) |--fragment---<%7e%aB>
+path flags: abempty absolute 
+URI flags: URI URI-reference 
+http://U~%AB@h~/p?~%AB#~%AB
+g + http://a/b/c?q#f = <http://a/b/g> merge </b/g>
+g + http://a = <http://a/g> merge </g>
+g + x = <g> merge <g>
+g + y:z/w = <y:z/g> merge <z/g>
+//x/../y + http://a/b/c?q#f = <http://x/y> merge </b//../y>
+//x/../y + http://a = <http://x/y> merge <//../y>
+//x/../y + x = <//x/y> merge </../y>
+//x/../y + y:z/w = <y://x/y> merge <z//../y>
+http:g/../h + http://a/b/c?q#f = <http:/h> merge </b/g/../h>
+http:g/../h + http://a = <http:/h> merge </g/../h>
+http:g/../h + x = <http:/h> merge <g/../h>
+http:g/../h + y:z/w = <http:/h> merge <z/g/../h>
+?q + http://a/b/c?q#f = <http://a/b/c?q> merge </b/>
+?q + http://a = <http://a?q> merge </>
+?q + x = <x?q> merge <>
+?q + y:z/w = <y:z/w?q> merge <z/>
+/a/./b + http://a/b/c?q#f = <http://a/a/b> merge </b//a/./b>
+/a/./b + http://a = <http://a/a/b> merge <//a/./b>
+/a/./b + x = </a/b> merge </a/./b>
+/a/./b + y:z/w = <y:/a/b> merge <z//a/./b>
+s: + http://a/b/c?q#f = <s:> merge </b/>
+s: + http://a = <s:> merge </>
+s: + x = <s:> merge <>
+s: + y:z/w = <s:> merge <z/>
+ + http://a/b/c?q#f = <http://a/b/c?q> merge </b/>
+ + http://a = <http://a> merge </>
+ + x = <x> merge <>
+ + y:z/w = <y:z/w> merge <z/>
+# + http://a/b/c?q#f = <http://a/b/c?q#> merge </b/>
+# + http://a = <http://a#> merge </>
+# + x = <x#> merge <>
+# + y:z/w = <y:z/w#> merge <z/>
+1 <http:/p>
+0 0 0 <http:/p>
+[3000] TUri::SetHierPart: <hier-part> component "//x y/%4" of URI is not compliant with RFC 3986.
+0 <http://u:p@h:1/p>
+[3000] TUri::SetHierPart: <hier-part> component "//k/%4" of URI is not compliant with RFC 3986.
+0 <http://u:p@h:1/p>
+1 <http://h:1/p>
+1 <http://:8/p>
+[3000] TUri::SetPort: <port> component "b:9" of URI is not compliant with RFC 3986.
+0 <http://a:8/p>
+1 <http://w@:8/p>
+1 <http://w:8/p>

@@ -226,6 +226,18 @@ class TXMLFile(TNamed):
         key = str(name).split(";", 1)[0]
         return self._keys.get(key)
 
+    def GetObject(self, name: Any, target: Any) -> Any:
+        """``GetObject(name, ptr)``: fetch ``name`` and store it in ``target`` when a cell."""
+        found = self.Get(name)
+        if hasattr(target, "value"):
+            target.value = found
+        return found
+
+    def cd(self, path: Any = "") -> bool:
+        """``cd()``: report whether this XML file is open as the current directory."""
+        del path
+        return self._open_flag
+
     def GetListOfKeys(self) -> TList:
         """``GetListOfKeys()``: ``TList`` of ``TNamed`` descriptors for stored keys."""
         made = TList()

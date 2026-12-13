@@ -188,7 +188,6 @@ def test_the_current_geometry_is_there_only_once_one_is_made() -> None:
      (lambda g: g.Export("g.root"), "made in memory"),
      (lambda g: ROOT.TGeoManager.Import(str(DATA / "tgeometry-small-6.40.root")),
       "holds no TGeoManager"),
-     (lambda g: g.GetElementTable(), "RadioNuclides.txt"),
      (lambda g: g.GetTopVolume().RandomRays(10), "RandomRays tracks rays"),
      (lambda g: g.GetTopVolume().CheckOverlaps(), "CheckOverlaps needs"),
      (lambda g: g.GetTopVolume().Divide("s", 1, 4), "place the slices with AddNode")],

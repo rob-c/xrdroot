@@ -21,6 +21,7 @@ from ..core.collections import TList
 from ..core.messages import Info
 from ..core.objects import TNamed
 from .makers import Makers
+from .optical import OpticalTables
 from .painting import walk
 
 __all__ = ["TGeoManager", "gGeoManager", "current_manager", "TVirtualGeoPainter"]
@@ -67,7 +68,7 @@ class TVirtualGeoPainter(TNamed):
         """``SetRaytracing``: ROOT's ray-traced picture is not drawn here; the wireframe stays."""
 
 
-class TGeoManager(Makers, TNamed):
+class TGeoManager(Makers, OpticalTables):
     """``TGeoManager(name, title)``: a geometry, made current as it is made."""
 
     def __init__(self, name: Any = "Geometry", title: Any = "default geometry",
@@ -86,6 +87,7 @@ class TGeoManager(Makers, TNamed):
         self._settings = {"nsegments": 20, "vislevel": 3, "visoption": 1, "topvisible": False,
                           "maxvisnodes": 10000}  # fmt: skip
         self._closed = False
+        self._elements: Any = None
         #: Whether this geometry was made from a record a file keeps, by ``TFile::Get``.
         self._from_record = False
         #: ``GetTopNode``'s node, made the first time it is asked for.
@@ -399,11 +401,13 @@ class TGeoManager(Makers, TNamed):
         return from_file(str(filename))
 
     def GetElementTable(self) -> Any:
-        raise UnsupportedFeatureError(
-            "TGeoManager::GetElementTable is ROOT's table of elements and radionuclides, read "
-            "from the RadioNuclides.txt data file ROOT installs and xrdroot does not ship; the "
-            "decays it computes are not available here"
-        )
+        """``GetElementTable``: the elements, and the radionuclides, by number; made when first
+        asked for, and this geometry's own, as its materials mark the ones they use."""
+        if self._elements is None:
+            from .elementtable import TGeoElementTable
+
+            self._elements = TGeoElementTable()
+        return self._elements
 
     def Export(self, filename: str, name: str = "", option: str = "vg") -> Any:
         """``Export``: the geometry written as the file ``filename`` names.
@@ -416,14 +420,13 @@ class TGeoManager(Makers, TNamed):
         script - both are refused by name, since writing a file ROOT would misread is worse
         than saying so.
         """
-        from ...geom.gdml import write
-        from .gdmlwrite import geometry_of
+        from .gdmlwrite import to_gdml
 
         target = str(filename)
         if target.endswith(".gdml"):
             _said("TGeoManager::Export", f"Exporting {self.GetName()} {self.GetTitle()} as "
                                          f"gdml code")
-            write(target, geometry_of(self))
+            to_gdml(self, target, _SETTINGS["precision"])
             return 1
         if target.endswith(".C"):
             raise UnsupportedFeatureError(

@@ -15,6 +15,7 @@ class rule: Foo``, as both rootcling and genreflex warn and carry on.
 
 from __future__ import annotations
 
+import re
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -24,9 +25,9 @@ from ...pycxx import cache
 from ...pycxx.errors import CxxError
 from ..dialect import LIBRARY as DIALECT
 from . import checks
-from .manifest import SUFFIX, Library, read, write
-from .selection import requested, selected, xml_attributes
-from .translate import Declared, digest, rename_rules, translated_unit
+from .manifest import SUFFIX, Library, read, write, write_rootmap
+from .selection import linkdef_rules, requested, selected, selection_metadata
+from .translate import Declared, declared_in, digest, rename_rules, translated_unit
 
 __all__ = [
     "BuildError",
@@ -84,7 +85,7 @@ def _unit(
         headers=headers, digest=digest(inputs + headers),
         translator=translator_version(), names=found.top, namespaces=found.namespaces,
         classes=found.classes, enums=[note.as_stored() for note in found.enums],
-        rules=rename_rules(source), aliases=found.aliases,
+        rules=rename_rules(source), aliases=found.aliases, functions=made.functions,
     ), found  # fmt: skip
 
 
@@ -119,11 +120,24 @@ def _elsewhere(rule: str) -> bool:
     return hasattr(pyroot, head)
 
 
-def _selection_attributes(selection: Path | None) -> dict[str, dict[str, str]]:
-    """Extract genreflex XML class attributes when a selection file is supplied."""
-    if selection is None:
-        return {}
-    return xml_attributes(selection.read_text(encoding="utf-8", errors="replace"))
+def _finish_dictionary(
+    library: Library,
+    place: Path,
+    *,
+    linkdef: Path | None,
+    selection: Path | None,
+    rootmap: bool,
+    rootmap_file: Path | None,
+) -> Path:
+    """Attach selection metadata, write ``.xrdlib``, and optionally emit a ``.rootmap``."""
+    attrs, excluded = selection_metadata(linkdef, selection)
+    library.kind, library.rootmap = "dictionary", rootmap
+    library.selected = [item for item in selected(linkdef, selection) if item not in excluded]
+    library.attributes = attrs
+    written = write(library, place)
+    if rootmap_file is not None:
+        write_rootmap(library, rootmap_file)
+    return written
 
 
 def build_dictionary(
@@ -135,6 +149,7 @@ def build_dictionary(
     includes: Sequence[Path] = (),
     out: Path | None = None,
     rootmap: bool = True,
+    rootmap_file: Path | None = None,
     libraries: Sequence[str] = (),
     strict: Strictness | None = None,
 ) -> Path:
@@ -154,11 +169,11 @@ def build_dictionary(
     library, found = _unit(named, inputs, includes)
     warnings = _unused(requested(linkdef, selection), found)
     _warned(warnings + checks.io_targets(parsed, found.members), strict.fail_on_warnings)
-    library.kind, library.rootmap = "dictionary", rootmap
-    library.selected = selected(linkdef, selection)
-    library.attributes = _selection_attributes(selection)
     library.libraries = _joined(existing, libraries)
-    return write(library, place)
+    return _finish_dictionary(
+        library, place, linkdef=linkdef, selection=selection,
+        rootmap=rootmap, rootmap_file=rootmap_file,
+    )
 
 
 @dataclass(frozen=True)
@@ -234,6 +249,15 @@ def _library_name(name: str) -> str:
     return name if name.startswith("lib") else f"lib{name}"
 
 
+def _aclic_selected(raw_text: str, found: Declared) -> list[str]:
+    """Classes ACLiC gives a dictionary to: macro-local classes plus ``#pragma link``."""
+    stripped = re.sub(r"^\s*#\s*include\b.*$", "", raw_text, flags=re.M)
+    own = declared_in(stripped).classes
+    linked = [rule for rule in linkdef_rules(raw_text) if "*" not in rule]
+    chosen = list(dict.fromkeys([*own, *linked]))
+    return chosen if chosen and len(chosen) < len(found.classes) else []
+
+
 def build_aclic(
     macro: Path,
     name: str,
@@ -245,10 +269,12 @@ def build_aclic(
     translator refuses is raised as it refuses it. ``defines`` is a header of the
     ``#define`` s the compiler would have been given, read before the macro."""
     _missing([macro], "ACLiC")
-    text = macro.read_text(encoding="utf-8", errors="replace")
+    raw_text = macro.read_text(encoding="utf-8", errors="replace")
+    text = raw_text
     if defines is not None:
         text = f'#include "{defines.resolve()}"\n#include "{macro.resolve()}"\n'
     made, found = translated_unit(text, str(macro), [macro.parent, *includes])
+    own_selected = _aclic_selected(raw_text, found)
     inputs = [str(macro.resolve())]
     headers = _absolute(made.included)
     library = Library(
@@ -257,7 +283,7 @@ def build_aclic(
         translator=translator_version(),
         names=found.top, namespaces=found.namespaces, classes=found.classes, rootmap=False,
         enums=[note.as_stored() for note in found.enums], rules=rename_rules(text),
-        aliases=found.aliases,
+        aliases=found.aliases, functions=made.functions, selected=own_selected,
     )  # fmt: skip
     write(library, out)
     return library

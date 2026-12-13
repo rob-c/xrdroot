@@ -14,14 +14,10 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
+from pymaths.linalg import decompose_svd, diagonal_product, solve_lu
 
-from ...numerics.linalg import (
-    decompose_svd,
-    diagonal_product,
-    product,
-    solve_lu,
-)
 from ..core.objects import TObject
+from ..products import multiplied
 from ..vectors import TVectorD
 from .matrices import TOLERANCE, TMatrixD, TMatrixDSym, TMatrixT, crout, hand_back, values_of
 
@@ -171,10 +167,10 @@ class TDecompSVD(_Decomp):
     def _solved(self, b: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:
         """``V S^-1 U^T b``, a singular value that is nought beside the largest left out."""
         sizes = self._sig.reshape(-1, *[1] * (b.ndim - 1))
-        along = product(self._u[:, : len(sizes)].T, b, adjacent=True)
+        along = multiplied(self._u[:, : len(sizes)].T, b, adjacent=True)
         kept = np.divide(along, sizes, out=np.zeros(along.shape),
                          where=sizes > self._sig[0] * self._tol)  # fmt: skip
-        return np.asarray(product(self._v, kept, adjacent=True))
+        return np.asarray(multiplied(self._v, kept, adjacent=True))
 
     def _inverse(self) -> np.ndarray[Any, Any]:
         """The pseudo-inverse, the inverse of a square matrix."""

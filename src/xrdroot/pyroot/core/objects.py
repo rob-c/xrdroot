@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import copy
 import inspect
+import weakref
 from typing import Any
 
 from ...rootobject import TObjectBase
@@ -182,8 +183,26 @@ class Indent:
         cls.level = max(0, cls.level + by)
 
 
+#: Python ownership overrides recorded via ``ROOT.SetOwnership`` or ``__python_owns__``.
+_OWNED_WEAK: weakref.WeakKeyDictionary[Any, bool] = weakref.WeakKeyDictionary()
+_OWNED_FALLBACK: dict[int, bool] = {}
+
+
+def get_ownership(obj: Any) -> bool:
+    """Return whether Python owns ``obj``'s lifetime (default ``True``)."""
+    try:
+        return _OWNED_WEAK.get(obj, True)
+    except TypeError:
+        return _OWNED_FALLBACK.get(id(obj), True)
+
+
 def SetOwnership(obj: Any, owned: bool) -> None:
-    """``ROOT.SetOwnership``: who deletes an object, which Python's collector decides here."""
+    """``ROOT.SetOwnership``: record whether Python or ROOT owns ``obj``'s lifetime."""
+    flag = bool(owned)
+    try:
+        _OWNED_WEAK[obj] = flag
+    except TypeError:
+        _OWNED_FALLBACK[id(obj)] = flag
 
 
 class _NullPointer:
@@ -302,6 +321,15 @@ class TObject(TObjectBase):
         self._unique_id = 0
         if args and isinstance(args[0], TObject):
             args[0].Copy(self)
+
+    @property
+    def __python_owns__(self) -> bool:
+        """Whether Python owns this object's lifetime (matches PyROOT/cppyy)."""
+        return get_ownership(self)
+
+    @__python_owns__.setter
+    def __python_owns__(self, owned: bool) -> None:
+        SetOwnership(self, owned)
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         """A class C++ derives from one of ROOT's: its overrides take the defaults the base
@@ -767,10 +795,15 @@ def _getter(group: str, member: str) -> Any:
 
 def _alpha_setter(group: str, member: str) -> Any:
     def setter(self: Any, color: Any, alpha: float) -> None:
-        attribute_home(self, group)[member] = int(color)
-        attribute_home(self, group)[member.replace("Color", "Alpha")] = float(alpha)
+        from ..graphics.colors import TColor
 
-    setter.__doc__ = f"``Set{member[1:]}Alpha``: a colour, and how opaque to draw it."
+        seen_through = TColor.GetColorTransparent(int(color), float(alpha))
+        attribute_home(self, group)[member] = seen_through
+
+    setter.__doc__ = (
+        f"``Set{member[1:]}Alpha``: a colour let through, which is a colour of its own - the one "
+        f"``TColor::GetColorTransparent`` finds or makes, whose number ``{member}`` then is."
+    )
     return setter
 
 

@@ -11,7 +11,7 @@ then fits shows the fit first and its own line at the very end; ROOT's
 tutorials' expected output is in that order, and xrdroot keeps it.
 
 :func:`split` stands in for ``sys.stdout`` while a script runs: what code
-in xrdroot, its engines or a translated C++ line writes goes out at once, as ROOT's
+in xrdroot (or a translated C++ line) writes goes out at once, as ROOT's
 flushed C++ output would, and what anything else writes goes to Python's
 own buffered stream as it always did. :func:`printf` and :func:`unflushed`
 are for what ROOT prints with ``printf`` and never flushes: it waits in a
@@ -31,11 +31,15 @@ __all__ = ["split", "active", "cwrite", "printf", "unflushed", "CStdout"]
 
 #: The size of the C library's buffer on a pipe: it is written out whenever it fills.
 C_BUFFER = 4096
-#: The module names whose writes are ROOT's own rather than the script's.
-ROOT_SIDE = ("xrdroot", "__cint")
-#: The engines that print what ROOT's own C++ prints: projects of their own by name, and
-#: ROOT's side of the output all the same, whichever package a fit's table is written from.
-ENGINES = frozenset({"pyfit", "pyfoam", "pyhist", "pyminuit", "pyrdf", "pyroofit", "pytmva"})
+#: The packages whose writes are ROOT's own rather than the script's: this one, and the engines
+#: that are projects of their own - ``cout`` is ``pycxx``'s, and a fit's table ``pyfit``'s.
+ROOT_SIDE = frozenset(
+    {"xrdroot", "pycanvas", "pycxx", "pydatabrowse", "pyfit", "pyfitslite", "pyfoam", "pyformula",
+     "pygeom", "pyhist", "pymaths", "pyminuit", "pymultiplot", "pyrandom", "pyrdf", "pyroofit",
+     "pyrootfile", "pyspectrum", "pytmva"}
+)  # fmt: skip
+#: How the name of a module a macro was translated into starts.
+TRANSLATED = "__cint"
 
 
 class CStdout:
@@ -68,7 +72,7 @@ def _root_side(depth: int) -> bool:
     name = sys._getframe(depth + 1).f_globals.get("__name__", "")
     if not isinstance(name, str):
         return False
-    return name.startswith(ROOT_SIDE) or name.partition(".")[0] in ENGINES
+    return name.startswith(TRANSLATED) or name.partition(".")[0] in ROOT_SIDE
 
 
 class _Split:

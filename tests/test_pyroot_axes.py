@@ -10,6 +10,7 @@ import pytest
 
 import xrdroot.pyroot as ROOT
 from pyrootsupport import expect, fresh
+from xrdroot.cppstd import contraction
 from xrdroot.pyroot.core import axes as core_axes
 
 DATA = pathlib.Path(__file__).parent / "data"
@@ -442,3 +443,16 @@ def test_an_axis_no_one_labelled_writes_no_list_at_all() -> None:
     with xrdroot.open_root("plain.root") as f:
         expect((f["plain"].members["TH1"]["fXaxis"]["fLabels"], None))  # fmt: skip
     expect((ROOT.TFile("plain.root").Get("plain").GetXaxis().GetLabels(), None))  # fmt: skip
+
+
+#: ROOT 6.40.04's centres of seven bins from 0.1 to 0.93 whose last bit the fusing moves.
+FUSED_CENTRES = {2: 0.27785714285714286, 6: 0.7521428571428572}
+APART_CENTRES = {2: 0.2778571428571429, 6: 0.7521428571428571}
+
+
+@pytest.mark.parametrize(("fuses", "centres"), [(True, FUSED_CENTRES), (False, APART_CENTRES)])
+def test_a_bins_centre_is_rounded_once_where_roots_compiler_fuses(monkeypatch, fuses, centres):
+    monkeypatch.setattr(contraction, "CONTRACTS", fuses)
+    axis = ROOT.TAxis(7, 0.1, 0.93)
+    assert {bin: axis.GetBinCenter(bin) for bin in centres} == centres
+    assert (axis.GetBinLowEdge(1), axis.GetBinUpEdge(7)) == (0.1, 0.93)

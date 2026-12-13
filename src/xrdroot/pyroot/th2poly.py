@@ -251,9 +251,8 @@ class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker):
         if found is None:
             return 0
         self._xrd_bins.contents[found - 1] += w
-        self._xrd_bins.sums[6] += 1  # ROOT's ``Fill(name, w)`` counts an entry, no moments
-        if self._xrd_bins.squares is not None:
-            self._xrd_bins.squares[self._xrd_bins.slot(int(found))] += w * w
+        # ROOT's ``Fill(name, w)`` counts an entry, and keeps no moments and no squared weight
+        self._xrd_bins.sums[6] += 1
         return int(found)
 
     def FindBin(self, x: Any, y: Any, z: Any = 0.0) -> int:

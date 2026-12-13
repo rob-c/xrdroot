@@ -36,6 +36,7 @@ from .experimental import Experimental
 from .helpers import Not, PassAsVec
 from .histmodels import MODELLED, of_histogram, weighted_by_type
 from .jitted import retried
+from .savegraph import save_graph
 from .snapshot import ESnapshotOutputFormat, RSnapshotOptions
 
 __all__ = ["RDataFrame", "RResultPtr", "RDF"]
@@ -273,6 +274,49 @@ KEYWORDS = {
 }
 
 
+#: The actions on one column, whose name C++ takes as a ``std::string_view``.
+ONE_COLUMN = frozenset({"Sum", "Mean", "Min", "Max", "StdDev", "Stats", "Take"})
+
+#: Fundamental and 1-D container Python types that Numba signature inference supports.
+_NUMBA_COMPATIBLE = (bool, int, float, np.generic, np.ndarray)
+
+
+def _probe_column_type(defined: dict[str, Any], col: str) -> None:
+    """Validate that a nullary jitted column produces a Numba-compatible value type."""
+    from ..stl import _Vector
+
+    sample_fn = getattr(getattr(defined.get(col), "compute", None), "_rdf_sample_fn", None)
+    if not callable(sample_fn):
+        return
+    sample = sample_fn()
+    if not isinstance(sample, (*_NUMBA_COMPATIBLE, _Vector, list, tuple)):
+        raise TypeError(
+            f"Cannot infer Numba signature for column {col!r} of type "
+            f"{type(sample).__name__!r}; provide an explicit @ROOT.Numba.Declare signature"
+        )
+
+
+def _script_define_columns(name: str, frame: Any, given: list[Any]) -> tuple[Any, ...]:
+    """Return column names to validate for an undecorated PyROOT script ``Define``, else ``()``."""
+    from .entrywise import is_scripts
+
+    if name not in ("Define", "Redefine") or frame is None or len(given) < 3:
+        return ()
+    if not is_scripts(given[1]) or hasattr(given[1], "numba_func"):
+        return ()
+    return tuple(given[2]) if given[2] else ()
+
+
+def _check_script_signature(name: str, frame: Any, given: list[Any]) -> None:
+    """Refuse an undecorated PyROOT script callable on columns whose type cannot be inferred."""
+    cols = _script_define_columns(name, frame, given)
+    if not cols:
+        return
+    defined = getattr(frame, "_columns", {})
+    for col in cols:
+        _probe_column_type(defined, col)
+
+
 class _Method:
     """A frame's method, called with PyROOT's objects; ``m['double']`` - a macro's C++ template
     arguments - is the same method, since a column's type is read from the data."""
@@ -285,6 +329,7 @@ class _Method:
     def __call__(self, *arguments: Any, **options: Any) -> Any:
         arguments = _bound_extra(arguments, options.pop("extra_args", None))
         given = weighted_by_type(self.name, _given(self.name, arguments), self.types)
+        _check_script_signature(self.name, getattr(self.found, "__self__", None), given)
         given = per_entry(self.name, given)
         renamed = KEYWORDS.get(self.name, {})
         keywords = {renamed.get(key, key): _unwrapped(value) for key, value in options.items()}
@@ -302,6 +347,7 @@ class _Method:
         any result knowing the type its booking named - ``Sum<float>`` - which is the type
         an ``RResultHandle`` of it has to be asked for as."""
         if isinstance(found, _rdf.Result):
+            found.typed = found.typed or bool(self.types)
             return RResultPtr(found, taken=self.name == "Take", kinds=self.types)
         return _wrapped(found)
 
@@ -333,6 +379,8 @@ def _given(name: str, arguments: tuple[Any, ...]) -> list[Any]:
     given = [_unwrapped(each) for each in arguments]
     if name in MODELLED and given and isinstance(given[0], Histogram):
         given[0] = of_histogram(given[0])
+    if name in ONE_COLUMN and given and isinstance(given[0], list) and len(given[0]) == 1:
+        given[0] = given[0][0]  # ``Sum<double>({"x"})``: the braces make the string itself
     return given
 
 
@@ -486,37 +534,9 @@ def _from_numpy(columns: dict[str, Any]) -> RDataFrame:
     with create(buffer) as out:
         out["numpy"] = {str(name): _numpy_column(str(name), values) for name, values in
                         columns.items()}
-    return RDataFrame(open_root(io.BytesIO(buffer.getvalue()))["numpy"])
-
-
-def _save_graph(node: Any, output_file: str = "") -> str:
-    """``ROOT::RDF::SaveGraph``: the computation as DOT text, and a file when one is named.
-
-    ROOT draws every node it was built from. xrdroot knows the chain each frame is: a
-    selector names its parent, so walking back from this node and reversing gives the
-    filters and definitions in the order they were asked for.
-    """
-    chain: list[str] = []
-    step = getattr(getattr(node, "_inner", None), "_node", None)
-    while step is not None:
-        name = getattr(step, "name", "")
-        if name:
-            chain.append(str(name))
-        step = getattr(step, "parent", None)
-    lines = ["digraph {", "  node [shape=rectangle];", '  "Head" [label="Head"];']
-    previous = "Head"
-    for index, name in enumerate(reversed(chain)):
-        lines.append(f'  "node{index}" [label="{name}"];')
-        lines.append(f'  "{previous}" -> "node{index}";')
-        previous = f"node{index}"
-    lines.append('  "Output" [label="Output"];')
-    lines.append(f'  "{previous}" -> "Output";')
-    lines.append("}")
-    text = "\n".join(lines) + "\n"
-    if output_file:
-        with open(str(output_file), "w", encoding="utf-8") as written:
-            written.write(text)
-    return text
+    made = RDataFrame(open_root(io.BytesIO(buffer.getvalue()))["numpy"])
+    made._inner._graph.source.data_source = "RVecDS"
+    return made
 
 
 def _from_pandas(frames: Any) -> RDataFrame:
@@ -538,7 +558,7 @@ def _trivial(size: int, skipEvenEntries: bool = False) -> RDataFrame:
     numbers = np.arange(int(size), dtype=np.uint64)
     held = {"col0": numbers[1::2] if skipEvenEntries else numbers}
     # a data source of its own, as it is ROOT's: of no file, and a range of entries a slot
-    return RDataFrame(Columns(held, {"col0": "ULong64_t"}, "datasource TrivialDS"))
+    return RDataFrame(Columns(held, {"col0": "ULong64_t"}, "TrivialDS"))
 
 
 def _from_csv(*arguments: Any, **options: Any) -> RDataFrame:
@@ -589,7 +609,7 @@ class _RDF:
     RunGraphs = staticmethod(_run_graphs)
     FromNumpy = staticmethod(_from_numpy)
     FromPandas = staticmethod(_from_pandas)
-    SaveGraph = staticmethod(_save_graph)
+    SaveGraph = staticmethod(save_graph)
     MakeNumpyDataFrame = staticmethod(_from_numpy)
     FromCSV = staticmethod(_from_csv)
     MakeCsvDataFrame = staticmethod(_from_csv)

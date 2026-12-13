@@ -17,10 +17,15 @@ import enum
 from typing import Any
 
 from .. import tmva as _tmva
+from ..rdf.frame import GetThreadPoolSize
 from ..tmva import batches as _batches
 from ..tmva import dnn as _dnn
+from ..tmva.log import CONFIG
 
 __all__ = ["DNN", "Experimental", "TMVA"]
+
+# TMVA asks ROOT's thread pool how many threads it may use, and prints the answer.
+CONFIG.threads = GetThreadPoolSize
 
 
 class _Namespace:

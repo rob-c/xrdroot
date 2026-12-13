@@ -24,7 +24,17 @@ from typing import Any
 
 from ...pycxx.translation import Translation
 
-__all__ = ["FORMAT", "SUFFIX", "LIBRARY_SUFFIXES", "Library", "read", "write", "stem_of"]
+__all__ = [
+    "FORMAT",
+    "SUFFIX",
+    "LIBRARY_SUFFIXES",
+    "Library",
+    "read",
+    "write",
+    "generate_rootmap",
+    "write_rootmap",
+    "stem_of",
+]
 
 #: What a library file says it is in its ``format`` field.
 FORMAT = "xrdroot-library"
@@ -85,6 +95,8 @@ class Library:
     rootmap: bool = True
     #: The libraries to load before it.
     libraries: list[str] = field(default_factory=list)
+    #: What each of its functions takes: the translation's own note of them.
+    functions: dict[str, list[list[Any]]] = field(default_factory=dict)
     #: Where it was read from - not stored.
     path: Path | None = None
 
@@ -93,6 +105,7 @@ class Library:
         return Translation(
             self.python, self.file, dict(self.source_map), self.entry,
             self.resolved(self.headers), self.unnamed, self.returns,
+            functions=self.functions,
         )  # fmt: skip
 
     def resolved(self, stored: list[str]) -> list[str]:
@@ -157,3 +170,31 @@ def read(where: Path) -> Library | None:
         return None
     library.path = where
     return library
+
+
+def _rootmap_entries(library: Library) -> list[tuple[str, list[str]]]:
+    """Pairs of ``(rootmap_kind, symbol_names)`` describing ``library``."""
+    enums = [name for e in library.enums if (name := e.get("qualified") or e.get("name", ""))]
+    return [
+        ("class", list(library.classes)),
+        ("namespace", list(library.namespaces)),
+        ("typedef", list(library.aliases)),
+        ("enum", enums),
+        ("header", [Path(header).name for header in library.headers]),
+    ]
+
+
+def generate_rootmap(library: Library) -> str:
+    """Format a ROOT ``.rootmap`` index describing every symbol ``library`` provides."""
+    lines = [f"[ {library.name}.so ]"]
+    for kind, items in _rootmap_entries(library):
+        lines.extend(f"{kind} {item}" for item in items)
+    return "\n".join(lines) + "\n"
+
+
+def write_rootmap(library: Library, destination: Path) -> Path:
+    """Write ``library``'s ``.rootmap`` text to ``destination`` (file or directory)."""
+    target = destination / f"{library.name}.rootmap" if destination.is_dir() else destination
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(generate_rootmap(library), encoding="utf-8")
+    return target

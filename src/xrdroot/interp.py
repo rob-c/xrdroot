@@ -136,6 +136,11 @@ CLONES = ("TClonesArray",)
 #: member at a time.
 SELF_STREAMING = frozenset(LISTS + OBJECT_ARRAYS + CLONES + tuple(ARRAYS))
 
+#: Classes whose description, in a file that has one, is not what they write: RooFit's array of
+#: a node's proxies is described as the ``TObjArray`` it derives from and streams itself as
+#: references. A node is then its class's name, as in a file that does not describe it.
+MISDESCRIBED = frozenset({"RooRefArray"})
+
 #: The two bases ROOT gives its own classes, which stream themselves rather
 #: than being written out the way the streamer information describes them.
 TOBJECT, TNAMED = 66, 67
@@ -1904,7 +1909,8 @@ def _container_step(member: Member, source: Source, seen: tuple[str, ...]) -> St
     if node is not None:
         return _parsed_step(member, node, named)
     if held is None:
-        mapped = _pointer_map(named, source, seen) or _pair_map(named, source, seen)
+        mapped = (_pointer_map(named, source, seen) or _pair_map(named, source, seen)
+                  or _pair_sequence(named, source, seen))
         if mapped is not None:
             return mapped
         return _nested_containers(named, source, seen)
@@ -2262,7 +2268,7 @@ def _steps(name: str, source: Source, seen: tuple[str, ...] = ()) -> list[tuple[
     """Every member of one class, in the order the class declares them."""
     if name in seen:
         raise _Unreadable(f"{name}, which is written inside itself")
-    described = _description(source, name)
+    described = None if name in MISDESCRIBED else _description(source, name)
     if described is None:
         raise _Unreadable(
             f"a member of type {name or 'with no name'}, which this file's streamer "
@@ -2377,6 +2383,23 @@ def _whole_container(name: str, source: Source) -> Column | None:
     # A container of one class is one of the shapes `_container_step` lays out - it answers
     # `None` only for a member that is no container at all, which this name has just said it is.
     return Values("list", lambda buf: cast(Step, step)(buf, {}))
+
+
+def _pair_sequence(named: str, source: Source, seen: tuple[str, ...]) -> Step | None:
+    """``vector<pair<TObject*,string> >``, as a ``RooPlot`` keeps what it draws: a pair whose
+    parts are not both values its name spells, read by the file's description of it.
+
+    Each item is the tuple of its parts, as a pair of values is; ``None`` for anything else.
+    """
+    head, _angle, rest = named.replace("std::", "").strip().partition("<")
+    pair = rest.removesuffix(">").strip()
+    if head not in SEQUENCES or not pair.startswith("pair<"):
+        return None
+    columns = _columns(pair, source, seen)
+    if columns is None:
+        return None
+    rows = _objects(_members(pair, source, seen), columns)
+    return _plainly(lambda buf: [tuple(row.values()) for row in rows(buf)])
 
 
 def _nested_containers(named: str, source: Source, seen: tuple[str, ...]) -> Step | None:

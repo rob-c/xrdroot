@@ -19,9 +19,10 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
+from pymaths.linalg import diagonal_product, eigen_symmetric
 
-from ...numerics.linalg import diagonal_product, eigen_symmetric
 from ..core.objects import TObject
+from ..products import multiplied
 from ..vectors import TVectorD
 from .decompositions import _Decomp
 from .matrices import (
@@ -113,7 +114,7 @@ class TMatrixTBase(TMatrixT):
 
     def E2Norm(self) -> float:
         """``E2Norm()``: the sum of the squared elements."""
-        return float(np.square(self.values).sum())
+        return TMatrixT.E2Norm(self)
 
     def NonZeros(self) -> int:
         """``NonZeros()``: how many elements are not exactly zero."""
@@ -341,24 +342,118 @@ class TMatrixTSub_const(TMatrixTSub):
         """A constant window cannot be written."""
 
 
+def _sparse_entries_from_dense(
+    arr: np.ndarray[Any, Any], rowlwb: int = 0, collwb: int = 0
+) -> dict[tuple[int, int], float]:
+    """Build a ``(row, col) -> value`` dict from non-zero entries of ``arr``."""
+    return {
+        (int(r) + rowlwb, int(c) + collwb): float(arr[r, c])
+        for r, c in zip(*np.nonzero(arr), strict=False)
+    }
+
+
+def _sparse_dense(obj: Any) -> np.ndarray[Any, Any]:
+    """Dense 2-D view of either a ``TMatrixTSparse`` or a dense ``TMatrixT``."""
+    return obj._dense() if isinstance(obj, TMatrixTSparse) else values_of(obj)
+
+
+#: Binary sparse-matrix operations: ``op -> (fn(a, b), row_lwb_fn, col_lwb_fn)``.
+_SPARSE_OPS: dict[Any, Any] = {
+    TMatrixT.kMult: lambda a, b, f, s: (a @ b, f.GetRowLwb(), s.GetColLwb()),
+    TMatrixT.kMultTranspose: lambda a, b, f, s: (a @ b.T, f.GetRowLwb(), s.GetRowLwb()),
+    TMatrixT.kTransposeMult: lambda a, b, f, s: (a.T @ b, f.GetColLwb(), s.GetColLwb()),
+    TMatrixT.kPlus: lambda a, b, f, _s: (a + b, f.GetRowLwb(), f.GetColLwb()),
+    TMatrixT.kMinus: lambda a, b, f, _s: (a - b, f.GetRowLwb(), f.GetColLwb()),
+}
+
+
+def _sparse_binary(first: Any, op: Any, second: Any) -> tuple[np.ndarray[Any, Any], int, int]:
+    """Compute a binary sparse matrix operation ``(A, op, B)``."""
+    handler = _SPARSE_OPS.get(op, _SPARSE_OPS[TMatrixT.kMinus])
+    arr, rlwb, clwb = handler(_sparse_dense(first), _sparse_dense(second), first, second)
+    return arr, int(rlwb), int(clwb)
+
+
 class TMatrixTSparse(TObject):
     """``TMatrixTSparse``: only the non-zero entries, in a ``(row, column)`` map."""
 
     CPP = "TMatrixTSparse<double>"
+    kZero, kUnit, kTransposed, kInverted, kAtA = (
+        TMatrixT.kZero,
+        TMatrixT.kUnit,
+        TMatrixT.kTransposed,
+        TMatrixT.kInverted,
+        TMatrixT.kAtA,
+    )
+    kMult, kTransposeMult, kMultTranspose, kPlus, kMinus = (
+        TMatrixT.kMult,
+        TMatrixT.kTransposeMult,
+        TMatrixT.kMultTranspose,
+        TMatrixT.kPlus,
+        TMatrixT.kMinus,
+    )
 
     #: The shape the entries live in, and the entries themselves: ``(row, column) -> value``.
     _rows: int = 0
     _cols: int = 0
+    _rowlwb: int = 0
+    _collwb: int = 0
     _entries: dict[tuple[int, int], float]
 
     def __init__(self, rows: Any = 0, cols: Any = None, *rest: Any) -> None:
         super().__init__()
         self._entries = {}
-        if isinstance(rows, TMatrixTSparse):
-            self._rows, self._cols, self._entries = rows._rows, rows._cols, dict(rows._entries)
+        self._rowlwb = 0
+        self._collwb = 0
+        if len(rest) == 1 and isinstance(rows, (TMatrixTSparse, TMatrixT)):
+            self._init_from_dense(*_sparse_binary(rows, cols, rest[0]))
+        elif isinstance(cols, (TMatrixTSparse, TMatrixT)) and not rest:
+            self._init_unary(rows, cols)
+        elif isinstance(rows, (TMatrixTSparse, TMatrixT)):
+            self._init_copy(rows)
+        elif len(rest) in (2, 6):
+            self._init_bounds(rows, cols, rest)
+        else:
+            self._rows = int(rows)
+            self._cols = int(rows if cols is None else cols)
+
+    def _init_from_dense(self, arr: np.ndarray[Any, Any], rowlwb: int, collwb: int) -> None:
+        """Populate shape, bounds, and sparse entries from dense array ``arr``."""
+        self._rows, self._cols = int(arr.shape[0]), int(arr.shape[1])
+        self._rowlwb, self._collwb = rowlwb, collwb
+        self._entries = _sparse_entries_from_dense(arr, rowlwb, collwb)
+
+    def _init_copy(self, source: Any) -> None:
+        """Copy shape, bounds, and non-zero entries from a sparse or dense matrix."""
+        if isinstance(source, TMatrixTSparse):
+            self._rows, self._cols = source._rows, source._cols
+            self._rowlwb, self._collwb = source._rowlwb, source._collwb
+            self._entries = dict(source._entries)
             return
-        self._rows = int(rows)
-        self._cols = int(rows if cols is None else cols)
+        self._init_from_dense(values_of(source), source.GetRowLwb(), source.GetColLwb())
+
+    def _init_bounds(self, rowlwb: Any, rowupb: Any, rest: tuple[Any, ...]) -> None:
+        """Initialise from ``(rowlwb, rowupb, collwb, colupb[, nnz, rows, cols, data])``."""
+        self._rowlwb, self._collwb = int(rowlwb), int(rest[0])
+        self._rows = int(rowupb) - self._rowlwb + 1
+        self._cols = int(rest[1]) - self._collwb + 1
+        if len(rest) == 6:
+            self.SetMatrixArray(rest[2], rest[3], rest[4], rest[5])
+
+    def _init_unary(self, op: Any, source: Any) -> None:
+        """Initialise from a unary matrix operation ``(op, A)`` (``kTransposed``, ``kAtA``)."""
+        arr = _sparse_dense(source)
+        if op == TMatrixT.kAtA:
+            prod = arr.T @ arr
+            lwb = int(source.GetColLwb())
+            self._rows, self._cols = int(prod.shape[0]), int(prod.shape[1])
+            self._rowlwb, self._collwb = lwb, lwb
+            self._entries = _sparse_entries_from_dense(prod, lwb, lwb)
+            return
+        trans = arr.T
+        self._rows, self._cols = int(trans.shape[0]), int(trans.shape[1])
+        self._rowlwb, self._collwb = int(source.GetColLwb()), int(source.GetRowLwb())
+        self._entries = _sparse_entries_from_dense(trans, self._rowlwb, self._collwb)
 
     def GetNrows(self) -> int:
         return self._rows
@@ -367,9 +462,25 @@ class TMatrixTSparse(TObject):
         return self._cols
 
     def GetRowLwb(self) -> int:
-        return 0
+        return self._rowlwb
 
-    GetColLwb = GetRowLwb
+    def GetColLwb(self) -> int:
+        return self._collwb
+
+    def GetRowUpb(self) -> int:
+        return self._rowlwb + self._rows - 1
+
+    def GetColUpb(self) -> int:
+        return self._collwb + self._cols - 1
+
+    def SetMatrixArray(self, nnz: int, rows: Any, cols: Any, data: Any) -> Any:
+        """``SetMatrixArray(nnz, rows, cols, data)``: load ``nnz`` sparse entries."""
+        self._entries.clear()
+        for i in range(int(nnz)):
+            val = float(data[i])
+            if val:
+                self._entries[(int(rows[i]), int(cols[i]))] = val
+        return self
 
     def __call__(self, row: int, col: int) -> float:
         return float(self._entries.get((int(row), int(col)), 0.0))
@@ -426,8 +537,15 @@ class TMatrixTSparse(TObject):
     def _dense(self) -> Any:
         made = np.zeros((self._rows, self._cols))
         for (row, col), value in self._entries.items():
-            made[row, col] = value
+            made[row - self._rowlwb, col - self._collwb] = value
         return made
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, (TMatrixTSparse, TMatrixT)):
+            return False
+        return bool(np.allclose(self._dense(), _sparse_dense(other)))
+
+    __hash__ = None  # type: ignore[assignment]
 
     def Abs(self) -> Any:
         """``Abs()``: every stored entry replaced by its magnitude."""
@@ -453,19 +571,25 @@ class TMatrixTSparse(TObject):
 
     def Mult(self, other: Any) -> Any:
         """``Mult(m)``: the sparse product with another matrix, as ROOT's ``Mult``."""
-        product = self._dense() @ values_of(other)
+        product = multiplied(self._dense(), values_of(other))
         made = TMatrixTSparse(product.shape[0], product.shape[1])
         made._entries = {(int(row), int(col)): float(product[row, col])
                          for row, col in zip(*np.nonzero(product), strict=False)}  # fmt: skip
         return made
 
     def T(self) -> Any:
-        """``T()``: the transpose, sparsely."""
-        made = TMatrixTSparse(self._cols, self._rows)
-        made._entries = {(col, row): value for (row, col), value in self._entries.items()}
-        return made
+        """``T()``: transpose this sparse matrix in place, as ROOT's ``TMatrixTSparse::T`` does."""
+        self._rows, self._cols = self._cols, self._rows
+        self._rowlwb, self._collwb = self._collwb, self._rowlwb
+        self._entries = {(col, row): value for (row, col), value in self._entries.items()}
+        return self
 
-    Transpose = T
+    def Transpose(self, source: Any = None) -> Any:
+        """``Transpose([source])``: transpose from ``source`` in place, or return a copy."""
+        if source is None:
+            return TMatrixTSparse(self).T()
+        self._init_unary(TMatrixT.kTransposed, source)
+        return self
 
     def Use(self, rows: int, cols: int, row_lwb: int = 0, col_lwb: int = 0) -> Any:
         """``Use(rows, cols)``: the shape set, the entries kept."""

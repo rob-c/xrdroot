@@ -1,8 +1,8 @@
 """``ROOT::Math::GSLMultiRootFinder``, named ``MultiRootFinder`` too: where several functions
 of as many variables are all nothing.
 
-The methods are :mod:`xrdroot.numerics.multiroots`'s, which take GSL's steps; here is ROOT's
-loop around them - when it stops, what it prints, and the codes it answers with.
+The methods are :mod:`pymaths.multiroots`'s, which take GSL's steps; here is ROOT's loop around
+them - when it stops, what it prints, and the codes it answers with.
 """
 
 from __future__ import annotations
@@ -10,8 +10,8 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
+from pymaths.multiroots import NoProgress, Singular, solver
 
-from ...numerics.multiroots import NoProgress, Singular, solver
 from .messages import message
 
 __all__ = ["GSLMultiRootFinder", "MultiRootFinder"]

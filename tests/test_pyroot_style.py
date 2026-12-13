@@ -177,3 +177,49 @@ def test_a_palette_by_number_takes_a_null_for_its_colours_and_an_opacity():
     assert len(laid) == 255 and colors.ALPHA[laid[0]] == pytest.approx(0.6)
     ROOT.gStyle.SetPalette(ROOT.kBird, 0)
     assert ROOT.gStyle.palette() != laid
+
+
+def _drawn_in_ninths():
+    hist = ROOT.TH1F("inthepad", "", 9, 0.0, 9.0)
+    for at in range(9):
+        hist.Fill(at + 0.5, 10 - abs(at - 4))
+    return hist
+
+
+def test_an_option_of_the_stats_set_on_the_current_style_paints_the_pad_again():
+    canvas, hist = ROOT.TCanvas("painted", ""), _drawn_in_ninths()
+    hist.Draw()
+    ROOT.gPad.GetListOfPrimitives().Add(ROOT.TLine(0, 0, 1, 1))
+    ROOT.TLine(0, 0, 1, 1).Draw()  # has no functions to look through
+    ROOT.TGraph(2).Draw("L")  # has, and no box among them
+    assert hist.GetListOfFunctions().FindObject("stats") is None
+    ROOT.gStyle.SetOptStat(1100)
+    box = hist.GetListOfFunctions().FindObject("stats")
+    assert box is not None and not canvas.IsModified()
+    ROOT.gStyle.SetOptStat(11)
+    ROOT.gStyle.SetOptFit(1)
+    assert (box.GetOptStat(), box.GetOptFit()) == (11, 1)
+
+
+def test_a_style_that_is_not_the_current_one_paints_nothing():
+    _canvas, hist = ROOT.TCanvas("unpainted", ""), _drawn_in_ninths()
+    hist.Draw()
+    ROOT.TStyle("aside", "").SetOptStat(11)
+    assert hist.GetListOfFunctions().FindObject("stats") is None
+
+
+def test_a_fit_draws_its_histogram_unless_the_pad_has_it_or_the_option_says_not_to():
+    hist, other = _drawn_in_ninths(), _drawn_in_ninths()
+    hist.Fit("gaus", "q0")
+    hist.Fit("gaus", "qn")
+    assert not ROOT.gPad  # neither asked for a drawing
+    hist.Fit("gaus", "q")
+    assert ROOT.gPad.GetName() == "c1"  # ROOT makes its default canvas for it
+    ROOT.gPad.Modified(False)
+    hist.Fit("gaus", "q")
+    assert list(ROOT.gPad.GetListOfPrimitives()) == [hist]
+    assert ROOT.gPad.IsModified()
+    other.Fit("gaus", "q", "same")
+    assert len(ROOT.gPad.primitives) == 2
+    ROOT.TH1F("empty", "", 2, 0.0, 1.0).Fit("gaus", "q")
+    assert len(ROOT.gPad.primitives) == 2  # nothing was fitted, and nothing drawn

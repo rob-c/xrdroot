@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from pymaths.multiroots import NoProgress, Singular
 
 from xrdroot import pyroot as ROOT
-from xrdroot.numerics.multiroots import NoProgress, Singular
 from xrdroot.pyroot.core.multiroots import GSLMultiRootFinder
 
 WHERE = "<ROOT::Math::GSLMultiRootFinder::Solve>"

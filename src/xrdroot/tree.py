@@ -191,15 +191,28 @@ class Basket:
 
 
 def _held_on(basket: Basket, taken: int) -> bool:
-    """Whether a basket is worth keeping after a read took ``taken`` of its entries.
+    """Whether a basket is worth keeping after a read took ``taken`` of its entries, as
+    :func:`_share_of` counts them.
 
     A page of rows is a hundred entries of a basket that may hold a hundred thousand, and what it
     takes out of the megabytes the basket decoded to is a few bytes each: keeping one of those per
     branch is a page of rows costing the whole tree's first basket, every variable-length branch
     of it. A basket read nearly whole is the one the next step asks the rest of, and a small one
-    is worth little either way.
+    is worth little either way. A read of :data:`DEFAULT_STEP` entries or more is no page: it is
+    a step of a loop, and a basket of a million entries dropped after each step of it would be
+    fetched and decoded ten times over.
     """
-    return taken * 4 >= basket.nevbuf or len(basket.data) <= SMALL_BASKET
+    large = taken * 4 >= basket.nevbuf or taken >= DEFAULT_STEP
+    return large or len(basket.data) <= SMALL_BASKET
+
+
+def _share_of(read: int, taken: int) -> int:
+    """What a read of ``read`` entries counts as having taken from a basket it took ``taken`` of.
+
+    A step of a loop may end a few entries into a basket, and the next step wants the rest of
+    it: however thin the slice, the basket is worth what the whole step is.
+    """
+    return read if read >= DEFAULT_STEP else taken
 
 
 def _inline_offsets(buf: Buffer, flag: int, entries: int) -> tuple[int, np.ndarray[Any, Any]]:
@@ -322,7 +335,7 @@ class Branch:
             low, high = bounds[index], bounds[index + 1]
             if high <= start or low >= stop:
                 continue
-            self._share = min(stop, high) - max(start, low)
+            self._share = _share_of(stop - start, min(stop, high) - max(start, low))
             yield index, max(start, low) - low, min(stop, high) - low
 
     def basket(self, index: int) -> Basket:
@@ -361,9 +374,23 @@ class Branch:
             from .friends import basket_source
 
             source = basket_source(self.record.file_name, source)
+        streamed = source.stream()
+        if streamed is not None:
+            found = streamed.take(self.record, index)
+            if found is not None:
+                self._ahead = {}
+                return cast(Basket, found)
+        basket = self._read_run(source, index)
+        if streamed is not None:
+            streamed.served(self.record, max(self._ahead, default=index))
+        return basket
+
+    def _read_run(self, source: Source, index: int) -> Basket:
+        """This basket, in one read with the ones after it that are near enough."""
         seeks, sizes = self.record.basket_seek, self.record.basket_bytes
         has_offsets = self.record.entry_offset_len > 0
         run = _ahead_run(seeks, sizes, index, self.num_baskets, _remote(source))
+        self._ahead = {}
         if len(run) == 1:
             return Basket.keyed(source, seeks[index], sizes[index], has_offsets)
         start, end = seeks[index], seeks[run[-1]] + sizes[run[-1]]

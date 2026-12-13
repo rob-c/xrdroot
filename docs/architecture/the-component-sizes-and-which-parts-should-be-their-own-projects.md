@@ -142,7 +142,7 @@ exist; the ones that *cross* a product boundary are the contracts to pin:
 | `display.plot`, `display.html` | drawing a figure in a notebook | `plot`, `plot.notebook` | escaped `repr` |
 | `io.workspace`, `io.layouts`, `workspace.maker` | a RooWorkspace is read or written | `histfactory`, `roofit/io` | the file is refused as unsupported |
 | `formula.user_function` | a `TF1` calls a Python function | `pyroot` | the formula refuses the name |
-| `roofit.binding_name`, `roofit.contour_graph`, `roofit.current_directory` | RooFit finds ROOT names and objects | `pyroot/roofit` | plain Python objects |
+| `roofit.binding_name`, `roofit.contour_graph`, `roofit.current_directory`, `roofit.drawn_record` | RooFit finds ROOT names and objects | `pyroot/roofit` | plain Python objects |
 | `root.class` | a file names a class only ROOT has | `pyroot` | a plain dict |
 
 Three **registrations** are the other kind of seam: a lower component is handed a callback once,

@@ -36,6 +36,9 @@ from pycxx.runtime.namespace import (
     contextmanager as contextmanager,
 )
 from pycxx.runtime.namespace import (
+    open_namespace as open_namespace,
+)
+from pycxx.runtime.namespace import (
     use_namespace as use_namespace,
 )
 
@@ -44,6 +47,7 @@ __all__ = [
     "DECLARED",
     "HostNamespace",
     "contextmanager",
+    "open_namespace",
     "use_namespace",
 ]
 

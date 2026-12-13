@@ -7,16 +7,18 @@ the top, and ``cd()``-ed to, if none was. Drawing a node paints the tree
 below it through the pad's perspective, as the geometry package does:
 each visible node's shape, in the node's own colour, the drawn node at the
 origin. A geometry read from a file is made one of these again, nodes,
-shapes and all. Writing one is refused: its streamer is ROOT's own code.
+shapes and all; :mod:`.legacywrite` says what is written of one.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
+import numpy as np
+
 from ...canvas import Primitive
-from ...errors import UnsupportedFeatureError
 from ...geom import Matrix
+from ...random import libm
 from ..core.collections import THashList, TList
 from ..core.objects import TAttFill, TAttLine, TNamed
 
@@ -101,13 +103,6 @@ class TGeometry(TNamed):
         if self._nodes.GetEntries():
             self._nodes.First().Draw(option)
 
-    def Write(self, name: Any = None, option: int = 0, bufsize: int = 0) -> int:
-        raise UnsupportedFeatureError(
-            "writing a TGeometry is not supported: its streamer is ROOT's own code, not a "
-            "layout this writer carries; the geometry can be built, drawn, and read back from "
-            "a file ROOT wrote"
-        )
-
 
 def current_geometry() -> TGeometry:
     """``gGeometry``, made - as a default geometry - if there is none yet."""
@@ -129,6 +124,14 @@ class _Current:
 gGeometry: Any = _Current()
 
 
+def take_style(obj: Any) -> None:
+    """Give a new shape or node the lines and fill ``gStyle`` gives whatever draws itself."""
+    from ..graphics.style import gStyle
+
+    for member in ("LineColor", "LineStyle", "LineWidth", "FillColor", "FillStyle"):
+        getattr(obj, f"Set{member}")(getattr(gStyle, f"Get{member}")())
+
+
 class TMaterial(TNamed, TAttFill):
     """``TMaterial(name, title, a, z, density[, radl, inter])``: a material of the old package."""
 
@@ -137,6 +140,8 @@ class TMaterial(TNamed, TAttFill):
         super().__init__(str(name), str(title))
         self._a, self._z, self._density = float(a), float(z), float(density)
         self._radl, self._inter = float(radl), float(inter)
+        for member, value in (("FillColor", 0), ("FillStyle", 1)):  # TMaterial's TAttFill(0, 1)
+            getattr(self, f"Set{member}")(value)
         self._number = current_geometry().add("materials", self)
 
     def GetA(self) -> float:
@@ -148,49 +153,101 @@ class TMaterial(TNamed, TAttFill):
     def GetDensity(self) -> float:
         return self._density
 
+    def GetRadLength(self) -> float:
+        return self._radl
+
+    def GetInterLength(self) -> float:
+        return self._inter
+
     def GetNumber(self) -> int:
         return self._number
 
 
 class TMixture(TMaterial):
-    """``TMixture(name, title, nmixt)``: elements by weight, given by ``DefineElement``."""
+    """``TMixture(name, title, nmixt)``: elements by weight - or, for a negative ``nmixt``, by
+    atoms in a molecule - given by ``DefineElement``."""
 
     def __init__(self, name: Any = "", title: Any = "", nmixt: int = 0) -> None:
         super().__init__(name, title)
-        self._elements = [(0.0, 0.0, 0.0)] * abs(int(nmixt))
+        self._nmixt = int(nmixt)
+        self._elements = [(0.0, 0.0, 0.0)] * abs(self._nmixt)
 
     def DefineElement(self, index: int, a: float, z: float, weight: float) -> None:
-        self._elements[int(index)] = (float(a), float(z), float(weight))
+        """Element ``index``, if the mixture is of that many."""
+        if 0 <= int(index) < len(self._elements):
+            self._elements[int(index)] = (float(a), float(z), float(weight))
 
     def GetNmixt(self) -> int:
-        return len(self._elements)
+        return self._nmixt
 
 
-def _rotation(args: tuple[Any, ...]) -> Matrix:
-    """``TRotMatrix``'s turn: GEANT3's six angles, or the nine numbers row by row."""
+#: The radians in a degree, as ``TRotMatrix::SetAngles`` spells them.
+DEGREE = 0.0174532925199432958
+
+
+def _direction(theta: float, phi: float) -> list[float]:
+    """One local axis, by its angles: in the mother's ``x``, ``y`` and ``z``."""
+    flat = libm.sin(theta * DEGREE)
+    return [flat * libm.cos(phi * DEGREE), flat * libm.sin(phi * DEGREE),
+            libm.cos(theta * DEGREE)]  # fmt: skip
+
+
+def _rotation(args: tuple[Any, ...]) -> np.ndarray[Any, Any]:
+    """``TRotMatrix``'s nine numbers: each axis by GEANT3's two angles, or given row by row."""
     if len(args) == 1:
-        rows = [float(v) for v in args[0][:9]]
-        return Matrix([rows[0::3], rows[1::3], rows[2::3]])
+        return np.array([float(v) for v in args[0][:9]])
     if len(args) >= 6:
-        return Matrix.geant(*(float(v) for v in args[:6]))
+        turns = [float(v) for v in args[:6]]
+        return np.array([_direction(*turns[at : at + 2]) for at in (0, 2, 4)]).reshape(9)
     print("ERROR: This form of TRotMatrix constructor not implemented yet")
-    return Matrix()
+    return np.zeros(9)
+
+
+#: ``TRotMatrix``'s bit and its type for a matrix that mirrors as well as turns.
+REFLECTION, MIRRORED = 1 << 23, 1
 
 
 class TRotMatrix(TNamed):
-    """``TRotMatrix(name, title, theta1, phi1, ..., phi3)``, or ``(name, title, matrix)``."""
+    """``TRotMatrix(name, title, theta1, phi1, ..., phi3)``, or ``(name, title, matrix)``.
+
+    What kind of matrix it is, its type, is 0 for the one named ``Identity``, 1 for one that
+    mirrors and 2 for any other; the three angles it keeps are its first, second and third.
+    """
 
     def __init__(self, name: Any = "", title: Any = "", *args: Any) -> None:
         super().__init__(str(name), str(title))
-        self._xrd = _rotation(args) if args else Matrix()
+        self._kept = _rotation(args) if args else np.zeros(9)
+        self._xrd = Matrix(self._kept.reshape(3, 3).T if self._kept.any() else None)
+        turned = len(args) >= 6
+        self._angles = (float(args[0]), float(args[1]), float(args[2])) if turned else (0.0,) * 3
+        self._type = 0 if not args or (turned and self.GetName() == "Identity") else 2
+        if self._xrd.is_reflection():
+            self._type = MIRRORED
+            self.SetBit(REFLECTION)
         self._number = current_geometry().add("matrices", self)
+
+    def keep_angles(self, angles: tuple[float, float, float], kind: int) -> None:
+        """Have the three angles and the type a file keeps beside the nine numbers."""
+        self._angles, self._type = angles, int(kind)
 
     def GetMatrix(self) -> Any:
         """The nine numbers, each row a local axis in the mother, as ROOT keeps them."""
-        return self._xrd.rotation.T.reshape(9)
+        return self._kept
 
     def GetNumber(self) -> int:
         return self._number
+
+    def GetType(self) -> int:
+        return self._type
+
+    def GetTheta(self) -> float:
+        return float(self._angles[0])
+
+    def GetPhi(self) -> float:
+        return float(self._angles[1])
+
+    def GetPsi(self) -> float:
+        return float(self._angles[2])
 
     def IsReflection(self) -> bool:
         return self._xrd.is_reflection()
@@ -204,6 +261,12 @@ def _found(kind: str, given: Any) -> Any:
     return geometry.GetShape(given) if kind == "shape" else geometry.GetRotMatrix(given)
 
 
+def _unturned() -> TRotMatrix:
+    """The matrix of a node given none: the geometry's ``Identity``, made the first time."""
+    found = current_geometry().GetRotMatrix("Identity")
+    return found or TRotMatrix("Identity", "Identity matrix", 90, 0, 90, 90, 0, 0)
+
+
 class TNode(TNamed, TAttLine, TAttFill):
     """``TNode(name, title, shape[, x, y, z, matrix, option])``: a shape placed in its mother."""
 
@@ -211,10 +274,11 @@ class TNode(TNamed, TAttLine, TAttFill):
                  y: float = 0.0, z: float = 0.0, matrix: Any = "",
                  option: str = "") -> None:  # fmt: skip
         super().__init__(str(name), str(title))
+        take_style(self)
         geometry = current_geometry()
         self._shape = _found("shape", shape)
         self._at = (float(x), float(y), float(z))
-        self._matrix = _found("matrix", matrix) if matrix else None
+        self._matrix = _found("matrix", matrix) if matrix else _unturned()
         self._nodes: list[TNode] = []
         self._visibility, self._bits, self._option = 1, 0, str(option)
         self._parent = geometry.GetCurrentNode()
@@ -262,6 +326,9 @@ class TNode(TNamed, TAttLine, TAttFill):
 
     def GetMatrix(self) -> Any:
         return self._matrix
+
+    def GetOption(self) -> str:
+        return self._option
 
     def GetNode(self, name: Any) -> Any:
         """The node of that name: this one, or the first found below it."""

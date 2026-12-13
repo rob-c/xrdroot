@@ -76,12 +76,13 @@ def test_a_density_says_whether_it_expects_a_number_of_events() -> None:
 
 def test_the_extended_term_is_roots_poisson_term() -> None:
     """``expected - observed log(expected)``, nothing for nothing, scaled by ``sumw2/observed``
-    for weighted events, and NaN for a negative expectation: ROOT's values."""
+    for weighted events, and NaN for a negative expectation: ROOT's values - on arm64, where
+    the product and the difference are rounded once, ROOT's is -2.5745151027113233."""
     g, _, _ = _gauss()
     e = RooExtendPdf("e", "e", g, RooRealVar("n", "n", 7, 0, 100))
-    assert e.extendedTerm(5, 7.5) == -2.5745151027113238
+    assert e.extendedTerm(5, 7.5) == roots(-2.5745151027113238, rel=1e-15)
     assert e.extendedTerm(0.0, 0.0) == 0.0
-    assert e.extendedTerm(5, 7.5, 4.0) == -2.059612082169059
+    assert e.extendedTerm(5, 7.5, 4.0) == roots(-2.059612082169059, rel=1e-15)
     assert math.isnan(e.extendedTerm(5, -1.0))
 
 

@@ -13,8 +13,6 @@ with the hooks of :mod:`.emit` for the patterns of ROOT's that need code.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
-from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -50,6 +48,7 @@ TEMPLATES = frozenset(
     TElementActionT TElementPosActionT
     TTreeReaderArray RResultPtr RNode TArrayT RVecOps TNDArrayT THnT THnSparseT RHist RTensor
     TMatrixTRow TMatrixTColumn TMatrixTDiag dynamic_range_cast static_range_cast
+    TIterCategory
     TCpu TCuda TReference TCpuMatrix TCpuTensor TCpuBuffer TDeepNet TNet ATensor
     TGeneralLayer VGeneralLayer TDenseLayer TBatchNormLayer TConvLayer TMaxPoolLayer
     TReshapeLayer TTensorDataLoader TDataLoader TSGD TAdam TAdagrad TRMSProp TAdadelta"""
@@ -217,6 +216,7 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     ("HSV2RGB", 6): (3, 4, 5),
     ("RGB2HSV", 6): (3, 4, 5),
     ("GetRGB", 3): (0, 1, 2),
+    ("DecayShift", 3): (0, 1, 2), ("GetCoeff", 3): (1, 2),  # a decay channel's, a chain's
     ("GetHLS", 3): (0, 1, 2),
     ("AbsPixeltoXY", 4): (2, 3),
     ("GetPadPar", 4): (0, 1, 2, 3),
@@ -258,6 +258,17 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     ("GetWtParams", 4): (1, 2, 3),
     ("GetMCwt", 1): (0,),
     ("GetPrimary", 1): (0,),
+    # ``TRolke``'s limits, and the count each is for: ``tr.GetLimits(low, high)``.
+    ("GetLimits", 2): (0, 1),
+    ("GetSensitivity", 2): (0, 1),
+    ("GetSensitivity", 3): (0, 1),
+    ("GetLimitsQuantile", 3): (0, 1, 2),
+    ("GetLimitsQuantile", 4): (0, 1, 2),
+    ("GetLimitsML", 3): (0, 1, 2),
+    ("GetCriticalNumber", 1): (0,),
+    ("GetCriticalNumber", 2): (0,),
+    # ``LikelihoodInterval``'s ends: ``interval->FindLimits(s, lower, upper)``.
+    ("FindLimits", 3): (1, 2),
 }
 
 
@@ -372,18 +383,6 @@ VECTOR_ALIASES = {"RVecC": "char", "RVecD": "double", "RVecF": "float", "RVecI":
                   "RVecUL": "unsigned long", "RVecULL": "unsigned long long"}  # fmt: skip
 
 
-@contextmanager
-def _session() -> Iterator[None]:
-    """A macro runs as cling runs it: compiled RooFit code streams a null pointer as ``0``."""
-    from ..roofit.printing import NULL_POINTER
-
-    before, NULL_POINTER[0] = NULL_POINTER[0], "0"
-    try:
-        yield
-    finally:
-        NULL_POINTER[0] = before
-
-
 def _loaded(module: dict[str, Any], made: Any) -> None:
     """A macro's names from a header a loaded library was built from are the library's."""
     from .library.loading import rebind
@@ -467,7 +466,7 @@ ROOT = Dialect(
     string_methods={"Data": _data},
     guards=frozenset({"TFile", "TMemFile", "FileRaii", "ROOT::TestSupport::FileRaii",
                      "TIter", "RNTupleWriter", "RFile",
-                     "TServerSocket",
+                     "TServerSocket", "TTaskGroup", "TThread", "ROOT::Experimental::TTaskGroup",
                      "ofstream", "std::ofstream"}),  # TIter deletes the iterator it holds
     value_readers=frozenset({"TTreeReaderValue"}),
     array_readers=frozenset({"TTreeReaderArray"}),
@@ -487,7 +486,6 @@ ROOT = Dialect(
     spelling=returned.spelling,
     shown=returned.shown,
     status=returned.status,
-    session=_session,
     loaded=_loaded,
     parsed=_parsed,
     noted=_noted,

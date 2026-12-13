@@ -28,6 +28,7 @@ ADDRESS = r"0x[0-9a-f]+"
 def _fresh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv(cache.ENVIRONMENT, str(tmp_path / "cache"))
     monkeypatch.setattr(terminal, "HISTORY", tmp_path / "history")
+    monkeypatch.setattr(commands, "SOURCES", {})  # the macros other tests loaded, for .typedef
     yield from fresh(tmp_path)
 
 

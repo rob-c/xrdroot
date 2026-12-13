@@ -75,12 +75,14 @@ def test_materials_are_listed_with_the_geometry_and_vacuums_have_huge_lengths() 
     carbon = ROOT.TGeoMaterial("C", ROOT.TGeoElement("C", "carbon", 6, 12.011), 2.2)
     aluminium.SetTransparency(40)
     aluminium.SetDensity(2.7)
-    expect((vacuum.GetRadLen(), 1e30), (aluminium.GetIntLen(), 39.0), (aluminium.GetName(), "Al"),
+    expect((vacuum.GetRadLen(), 1e30), (aluminium.GetIntLen(), pytest.approx(38.8622932983373)),
+           (aluminium.GetName(), "Al"),
            (carbon.GetZ(), 6.0), (carbon.GetIndex(), 2), (geom.GetMaterial("Al"), aluminium),
            (geom.GetMaterial(0), vacuum), (geom.GetMaterial(9), None),
            (aluminium.GetTransparency(), 40), (vacuum.IsMixture(), False),
            (carbon.GetElement(0).GetName(), "C"), (carbon.GetNelements(), 1),
-           (aluminium.GetElement(), None))  # fmt: skip
+           (aluminium.GetElement().GetTitle(), "ALUMINIUM"),
+           (aluminium.GetBaseElement(), None))  # fmt: skip
 
 
 def test_a_mixture_is_its_elements_by_weight() -> None:
@@ -93,7 +95,7 @@ def test_a_mixture_is_its_elements_by_weight() -> None:
            (mylar.GetA(),
            pytest.approx((12.01 * .625 + 1.008 * .042 + 16 * .333) / 1.0)),
            (mylar.GetWmixt().tolist(), [0.625, 0.042, 0.333]),
-           (mylar.GetElement(2), oxygen), (mylar.GetElement(0), None),
+           (mylar.GetElement(2), oxygen), (mylar.GetElement(0).GetName(), "C"),
            (mylar.GetElement(3), None), (mylar.GetElement(-1), None))  # fmt: skip
 
 

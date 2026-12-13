@@ -101,7 +101,13 @@ def save(pad: Any, filename: str, option: str = "") -> None:
     from matplotlib import rc_context
 
     from ...canvas.styles import DRAWING
+    from . import gifs
 
+    frame = gifs.asked(str(filename))
+    if frame is not None:  # one more picture of an animation, which ROOT adds without a word
+        if frame.name:
+            gifs.append(_decoded(png_bytes(pad)), frame)
+        return
     name, kind, bracket = _split(str(filename), str(option))
     if kind == "macro":
         from .macro import write
@@ -205,6 +211,13 @@ def png_bytes(pad: Any) -> bytes:
         written = io.BytesIO()
         figure.savefig(written, format="png", dpi=figure.dpi)
     return written.getvalue()
+
+
+def _decoded(png: bytes) -> Any:
+    """A PNG's bytes as a Pillow image."""
+    from PIL import Image
+
+    return Image.open(io.BytesIO(png))
 
 
 def _pil(figure: Any, name: str, pil_format: str) -> None:

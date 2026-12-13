@@ -158,7 +158,7 @@ def test_a_volumes_icon_is_its_shapes_name_and_a_plain_objects_is_its_classs() -
     assert unnamed.GetIconName() == "TGeoTube"
     assert mimes.class_icon(mimes.icon_name(unnamed)) == "geotube"
     assert mimes.class_icon(mimes.icon_name(boxed)) == "geobox"
-    assert ROOT.TGeoVolumeAssembly("A").GetIconName() == ""
+    assert ROOT.TGeoVolumeAssembly("A").GetIconName() == "TGeoShapeAssembly"
     assert mimes.icon_name(ROOT.TH1F("icon_h", "", 1, 0, 1)) == "TH1F"
 
 

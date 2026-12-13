@@ -17,6 +17,7 @@ from pyroofit.fitting import hfnative as _pr_hfnative
 from .. import library as _library
 from .. import plugins as _plugins
 from .. import stdio as _stdio
+from ..cppstd.containers import std as _std
 from ..cppstd.objects import CppInvalidArgument as _CppInvalidArgument
 from ..cppstd.objects import CppRuntimeError as _CppRuntimeError
 from ..errors import FormatError, UnsupportedFeatureError
@@ -46,6 +47,7 @@ _pr_hooks.use_plugin_hooks(_plugins.lookup, _plugins.require)
 _pr_hooks.use_stdio(_stdio)
 _pr_hooks.use_graph_cls(_Graph)
 _pr_hooks.use_module_loader(_library._module)
+_pr_hooks.use_numbers(_std.vector("double"))
 _pr_hooks.use_writer_hooks(
     wbuffer=_writer("WBuffer"),
     create=_writer("create"),

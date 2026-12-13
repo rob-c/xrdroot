@@ -19,7 +19,7 @@ from ..pycxx.emit_module import Translator
 from ..pycxx.parse_decl import parse
 from ..pycxx.preprocessor import preprocess
 from ..pycxx.program import Program
-from ..pycxx.runtime.namespace import DECLARED
+from ..pycxx.runtime.overloads import forget_functions
 from ..pycxx.translation import Translation
 from .dialect import ROOT as DIALECT
 
@@ -31,19 +31,22 @@ def translate_declaring(
     file: str = "<macro>",
     directories: list[Path] | None = None,
     dialect: Any = None,
+    shared: frozenset[str] = frozenset(),
 ) -> tuple[Translation, dict[str, tuple[str, str | None]]]:
     """``source`` translated, with each variable it declares at its top: Python name and C++ type.
 
     Each type is spelled as cling prints it, ``const char *`` or
     ``std::vector<int>``, or is ``None`` where the translator does not know it
     (``auto`` of a call into ROOT). ``dialect`` is ROOT's unless given: the session's,
-    with the macros defined so far.
+    with the macros defined so far. ``shared`` are the functions of it that those macros have
+    more overloads of, whose calls return what only the call says.
     """
     with using(dialect or DIALECT):
         tokens, included = preprocess(source, file, directories)
         unit = parse(tokens)
         program = Program(unit)
         translator = Translator(program, file, Path(file).stem)
+        translator.shared = shared
         out = translator.translate()
         declared: dict[str, tuple[str, str | None]] = {}
         for name in program.globals:
@@ -52,7 +55,7 @@ def translate_declaring(
             declared[name] = symbol.py, _spelled(symbol.ctype)
     made = Translation(out.text(), file, out.source_map(), translator.entry,
                        [str(path) for path in included], unit.unnamed is not None,
-                       translator.entry_returns)  # fmt: skip
+                       translator.entry_returns, functions=translator.functions)  # fmt: skip
     return made, declared
 
 
@@ -75,7 +78,8 @@ def _named(ctype: Any) -> str:
     return name + (f"<{', '.join(map(str, args))}>" if args else "")
 
 
-def forget(names: Sequence[str]) -> None:
-    """``.U file``: what an unloaded macro declared is no longer found by lines run later."""
+def forget(names: Sequence[str], file: str) -> None:
+    """``.U file``: what an unloaded macro declared is no longer found by lines run later - a
+    function of the same name that another declared is, with the parameters it has."""
     for name in names:
-        DECLARED.pop(name, None)
+        forget_functions(name, file)

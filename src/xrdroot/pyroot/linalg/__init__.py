@@ -116,10 +116,27 @@ __all__ = [
     "SVector", "SMatrix", "MatRepStd", "MatRepSym", "AssignSym", "Dot", "Transpose", "Similarity",
     "SMatrixIdentity", "SimilarityT", "Mag", "Mag2", "Cross", "Unit", "Square", "Times",
     "TMatrixTBase", "TMatrixTFlat", "TMatrixTFlat_const", "TMatrixTSub", "TMatrixTSub_const",
-    "TMatrixTSparse", "TMatrixTSparseRow", "TMatrixTSparseRow_const", "TMatrixTSparseDiag",
-    "TMatrixTSparseDiag_const", "TMatrixDEigen", "TMatrixDSymEigen", "TDecompBase",
+    "TMatrixTSparse", "TMatrixDSparse", "TMatrixFSparse",
+    "TMatrixTSparseRow", "TMatrixDSparseRow", "TMatrixFSparseRow",
+    "TMatrixTSparseRow_const", "TMatrixDSparseRow_const", "TMatrixFSparseRow_const",
+    "TMatrixTSparseDiag", "TMatrixDSparseDiag", "TMatrixFSparseDiag",
+    "TMatrixTSparseDiag_const", "TMatrixDSparseDiag_const", "TMatrixFSparseDiag_const",
+    "TMatrixDEigen", "TMatrixDSymEigen", "TDecompBase",
     "TDecompSparse", "THaarMatrixT", "THilbertMatrixT", "THilbertMatrixTSym",
 ]  # fmt: skip
+
+
+#: Double- and single-precision sparse matrix aliases matching ROOT's typedefs.
+TMatrixDSparse = TMatrixTSparse
+TMatrixFSparse = TMatrixTSparse
+TMatrixDSparseRow = TMatrixTSparseRow
+TMatrixFSparseRow = TMatrixTSparseRow
+TMatrixDSparseRow_const = TMatrixTSparseRow_const
+TMatrixFSparseRow_const = TMatrixTSparseRow_const
+TMatrixDSparseDiag = TMatrixTSparseDiag
+TMatrixFSparseDiag = TMatrixTSparseDiag
+TMatrixDSparseDiag_const = TMatrixTSparseDiag_const
+TMatrixFSparseDiag_const = TMatrixTSparseDiag_const
 
 
 def _verified(where: str, one: Any, two: Any, verbose: Any, allowed: Any) -> bool:

@@ -537,7 +537,7 @@ def _list(
     writing it wrongly would be worse than refusing.
     """
     held = list(entries or ())
-    strangers = [type(entry).__name__ for entry in held if not _streamable(entry)]
+    strangers = _strangers(classname, held)
     if strangers:
         raise UnsupportedFeatureError(
             f"a {classname} holding {', '.join(strangers)} is not written: a list of "
@@ -552,7 +552,7 @@ def _list(
     if classname == "TObjArray":  # where its slots are counted from, and no options
         buf.i32(0)
         for entry in held:
-            _listed(buf, entry, used)
+            _pointed(buf, "", entry, used)
     else:
         options = list(getattr(entries, "options", None) or ())
         for at, entry in enumerate(held):
@@ -564,6 +564,13 @@ def _list(
 #: The version each list class streams itself with: ``TList::Streamer`` writes ``TList``'s
 #: own for itself and a ``THashList`` alike, and ``TObjArray``'s is ``ClassDef``'s 3.
 LIST_VERSIONS = {"TList": 5, "THashList": 5, "TObjArray": 3}
+
+
+def _strangers(classname: str, held: list[Any]) -> list[str]:
+    """The kinds of what ``held`` holds that cannot be written. A ``TObjArray``'s slot may be
+    empty, which is a null pointer in the file; a list's entry may not."""
+    kept = [entry for entry in held if entry is not None or classname != "TObjArray"]
+    return [type(entry).__name__ for entry in kept if not _streamable(entry)]
 
 
 def _streamable(entry: Any) -> bool:
@@ -672,7 +679,7 @@ def _pointed(buf: WBuffer, typename: str, value: Any, used: dict[str, None]) -> 
     ):
         buf.u32(0)
         return
-    if isinstance(value, WRITABLE) or _names_class(value):
+    if isinstance(value, (*WRITABLE, ObjString)) or _names_class(value):
         _listed(buf, value, used)
         return
     classname = typename.rstrip("*")
@@ -1534,6 +1541,32 @@ CANVAS_WINDOW = (("fWindowTopX", "i"), ("fWindowTopY", "i"), ("fWindowWidth", "I
 CANVAS_FLAGS = ("fBatch", "kShowEventStatus", "kAutoExec", "kMenuBar")
 
 
+def _tmaterial(buf: WBuffer, members: dict[str, Any]) -> tuple[str, ...]:
+    """``TMaterial::Streamer``: its fill after its density, where its members have it before
+    its number. ROOT describes the fill and the name in the file, and not the material."""
+    index = buf.start(3)
+    used: dict[str, None] = {}
+    _record(buf, "TNamed", members["TNamed"], used)
+    buf.i32(int(members["fNumber"]))
+    _numbers(buf, "f", [members[name] for name in ("fA", "fZ", "fDensity")])
+    _record(buf, "TAttFill", members["TAttFill"], used)
+    _numbers(buf, "f", [members[name] for name in ("fRadLength", "fInterLength")])
+    buf.end(index)
+    return tuple(used)
+
+
+def _tmixture(buf: WBuffer, members: dict[str, Any]) -> tuple[str, ...]:
+    """``TMixture::Streamer``: its ``TMaterial``, how many elements it is of - its sign is
+    ROOT's way of saying how they were given - and three arrays that say how long they are."""
+    index = buf.start(1)
+    described = _tmaterial(buf, members["TMaterial"])
+    buf.i32(int(members["fNmixt"]))
+    for name in ("fAmixt", "fZmixt", "fWmixt"):
+        _array(buf, "TArrayF", members[name])
+    buf.end(index)
+    return described
+
+
 def _tcanvas(buf: WBuffer, members: dict[str, Any]) -> tuple[str, ...]:
     """``TCanvas::Streamer``: the pad by its description, then the canvas's own members a
     member at a time in an order of its own - which the file describes nowhere."""
@@ -1564,6 +1597,8 @@ BY_HAND: dict[str, Callable[[WBuffer, dict[str, Any]], tuple[str, ...]]] = {
     "TProcessID": _tprocessid,
     "TBits": _tbits,
     "TCanvas": _tcanvas,
+    "TMaterial": _tmaterial,
+    "TMixture": _tmixture,
 }
 
 
@@ -1989,6 +2024,12 @@ def _array_payload(value: Any) -> tuple[str, bytes, tuple[str, ...]]:
     buf.i32(len(value))
     _numbers(buf, ARRAYS[classname].typecode, value)
     return classname, bytes(buf.data), ()
+
+
+def embedded_payload(obj: Any) -> tuple[str, bytes, tuple[str, ...]]:
+    """What ``obj`` writes as inside another object's record: its class, its bytes, the layouts
+    it needs. No class is referred back to, so the bytes are the same wherever they go."""
+    return _payload(obj)
 
 
 def _object_payload(
@@ -2462,8 +2503,12 @@ class WritableDirectory:
         ROOT's ``kOverwrite`` leaves the newest cycle in the place the key it replaces held,
         so a tree written twice lists its second cycle first - ``T;2`` then its backup ``T;1``
         - and an object written once is listed where nothing of its name was, which is the
-        end: looking for its name costs nothing while no other cycle of it is there.
+        end: a first cycle is, so that a file of ten thousand objects is not read through
+        for each of them.
         """
+        if cycle == 1:
+            self._keys.append(header)
+            return
         older = (at for at, held in enumerate(self._keys) if Key(Buffer(held)).name == name)
         self._keys.insert(next(older, len(self._keys)), header)
 

@@ -73,7 +73,7 @@ def test_a_script_drawn_from_a_tree_writes_root_s_proxy_and_fills_htemp(capsys):
     f = _ntuple()
     ntuple = f.Get("ntuple")
     Path("hsimpleProxy.C").write_text("double hsimpleProxy() {\n   return px;\n}\n")
-    assert ntuple.Draw("hsimpleProxy.C+") == 2000
+    assert ntuple.Draw("hsimpleProxy.C+") == 0  # the selector's status, as ROOT's
     header = Path("generatedSel.h").read_text()
     for piece in HSIMPLE_PIECES:
         assert piece in header
@@ -90,7 +90,7 @@ def test_a_script_drawn_from_a_tree_writes_root_s_proxy_and_fills_htemp(capsys):
 def test_a_script_named_without_aclic_s_plus_is_compiled_all_the_same(capsys):
     f = _ntuple(entries=10)
     Path("x.C").write_text("double x() { return py; }\n")
-    assert f.Get("ntuple").Draw("x.C", "", "goff") == 10
+    assert f.Get("ntuple").Draw("x.C", "", "goff") == 0
     err = capsys.readouterr().err
     assert "TTreeProxy does not work in interpreted mode yet. The script will be compiled." in err
     assert "using generatedSel.h+" in err
@@ -105,9 +105,9 @@ def test_a_cut_script_chooses_the_entries_and_nohist_fills_nothing(capsys):
     assert "   if (big()) show();\n" in header
     assert '      htemp->SetTitle("show.C {big.C}");\n' in header
     assert '#include "show.C"\n#include "big.C"\n};' in header
-    assert tree.Process("withCut.h+") == 5
+    assert tree.Process("withCut.h+") == 0
     assert capsys.readouterr().out.split() == ["4.5", "6"]
-    assert tree.Draw("show.C", "big.C", "goff") == 5
+    assert tree.Draw("show.C", "big.C", "goff") == 0
     assert "   if (big()) htemp->Fill(show());\n" in Path("generatedSel.h").read_text()
 
 
@@ -118,7 +118,7 @@ def test_every_kind_of_leaf_has_root_s_proxy_and_reads_as_its_entry(capsys):
         "   for (int k = 0; k < var.GetEntries(); ++k) sum += var[k];\n"
         '   printf("%g\\n", sum);\n   return sum;\n}\n'
     )
-    assert tree.Draw("total.C+", "", "goff") == 5
+    assert tree.Draw("total.C+", "", "goff") == 0
     assert capsys.readouterr().out.split() == ["3", "17", "31.5", "46.5", "62"]
     header = Path("generatedSel.h").read_text()
     assert "   TArrayProxy<TArrayType<Float_t,3> >   m;\n" in header

@@ -445,23 +445,30 @@ def test_a_selector_runs_the_entries_it_is_given(tmp_path, capsys):
             "bool Tree::Process(Long64_t entry)\n{\n   fReader.SetEntry(entry);\n"
             '   fprintf(stderr, "%.1f\\n", *px);\n   return true;\n}\n'
         )
-        assert tree.Process(str(macro), "", 2, 1) == 2
+        assert tree.Process(str(macro), "", 2, 1) == 0  # its status, not a count
         assert capsys.readouterr().err.split() == ["101.0", "102.0"]
     finally:
         monkeypatch.undo()
 
 
+def test_the_base_selector_is_of_version_0_keeps_no_entry_and_starts_at_status_0():
+    selector = made.TSelector()  # each as ROOT 6.40.04 answers
+    assert selector.Version() == 0 and selector.GetStatus() == 0
+    assert selector.ProcessCut(0) and not selector.Process(0)
+    assert selector.ProcessFill(0) is None
+
+
 def test_the_base_selector_answers_as_root_s_does():
     selector = made.TSelector()
-    assert selector.Version() == 2
     selector.SetOption("x")
     assert selector.GetOption() == "x"
     obj, inputs = object(), [1]
     selector.SetObject(obj)
     selector.SetInputList(inputs)
     assert selector.fObject is obj and selector.fInput == inputs
-    assert selector.GetOutputList() is None
-    assert selector.Notify() and selector.Process(0)
+    assert selector.GetInputList() == inputs
+    assert selector.GetOutputList().ClassName() == "TSelectorList"
+    assert selector.Notify()
     for call in (selector.Init, selector.Begin, selector.SlaveBegin):
         assert call(None) is None
     assert selector.SlaveTerminate() is None and selector.Terminate() is None
@@ -593,3 +600,108 @@ def test_a_collection_its_writer_did_not_split_reads_as_its_elements(monkeypatch
     monkeypatch.delitem(declared, "Particle", raising=False)
     kept = ROOT.TTreeReaderArray[Particle](FakeReader(), "vp")
     assert list(kept) == [{"fPosX": 110.0}, {"fPosX": 111.0}]
+
+
+#: A selector of ROOT's kind that says each of its calls, over a branch of one number.
+SAYING = """
+#include <TSelector.h>
+class NAME : public TSelector { public:
+ TTree *fChain = nullptr; TBranch *b_v = nullptr; int v = 0;
+ int Version() const override { return VERSION; }
+ void Init(TTree *t) override { printf("Init\\n"); if (!t) return; fChain = t;
+   t->SetBranchAddress("v", &v, &b_v); }
+ void Begin(TTree *) override { printf("Begin %s\\n", fOption.Data()); }
+ void SlaveBegin(TTree *t) override { if (Version() < 2) Init(t);
+   fOutput->Add(new TH1F("seen", "", 10, 0, 20)); }
+ Bool_t Notify() override { printf("Notify %s\\n", fChain->GetCurrentFile()->GetName());
+   return true; }
+ Bool_t Process(Long64_t e) override { b_v->GetEntry(e); printf("%lld:%d\\n", e, v); fStatus++;
+   ((TH1F *)fOutput->FindObject("seen"))->Fill(v); STOP return true; }
+ void Terminate() override { printf("Terminate %g\\n",
+   ((TH1F *)fOutput->FindObject("seen"))->GetEntries()); }
+};
+"""
+
+
+def _saying(name, version=2, stop=""):
+    text = SAYING.replace("NAME", name).replace("VERSION", str(version)).replace("STOP", stop)
+    Path(f"{name}.C").write_text(text)
+    return f"{name}.C"
+
+
+@pytest.fixture
+def numbers(tmp_path, monkeypatch):
+    """A chain of two files, ``v`` running 0 to 2 in the first and 10 to 14 in the second."""
+    monkeypatch.chdir(tmp_path)
+    for name, values in (("s0.root", range(3)), ("s1.root", range(10, 15))):
+        f = ROOT.TFile(name, "RECREATE")
+        t, v = ROOT.TTree("t", "t"), np.zeros(1, dtype=np.int32)
+        t.Branch("v", v, "v/I")
+        for v[0] in values:
+            t.Fill()
+        t.Write()
+        f.Close()
+    ROOT.gROOT.cd()
+    chain = ROOT.TChain("t")
+    chain.Add("s0.root")
+    chain.Add("s1.root")
+    yield chain
+    chain._backing().close()
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_a_selector_is_told_of_each_file_and_the_entry_in_it(numbers, capfd, version):
+    assert numbers.Process(_saying(f"Told{version}", version), "opt") == 8
+    assert capfd.readouterr().out.split("\n")[:-1] == [
+        "Begin opt", "Init", "Notify s0.root", "0:0", "1:1", "2:2",
+        "Notify s1.root", "0:10", "1:11", "2:12", "3:13", "4:14", "Terminate 8",
+    ]  # fmt: skip
+    assert numbers.GetNotify() is None
+
+
+def test_a_selector_that_aborts_ends_its_loop_and_one_that_aborts_a_file_goes_on(numbers, capfd):
+    whole = _saying("Whole", stop='if (v == 1) Abort("enough", kAbortProcess);')
+    assert numbers.Process(whole) == -1
+    said = capfd.readouterr()
+    assert said.out.split("\n")[-2] == "1:1" and "Info in <Whole::AbortProcess>: enough" in said.err
+    part = _saying("Part", stop='if (v == 1) Abort("next", kAbortFile);')
+    assert numbers.Process(part) == 6  # the next file's first entry is missed, as ROOT misses it
+    said = capfd.readouterr()
+    assert "1:1\nNotify s1.root\n1:11\n" in said.out and "AbortFile>: next" in said.err
+
+
+def test_a_selector_goes_through_the_entries_a_list_names_in_each_file(numbers, capfd):
+    chosen = ROOT.TEntryList("chosen", "", "t", "s1.root")
+    chosen.Enter(1)
+    chosen.Enter(3)
+    numbers.SetEntryList(chosen)
+    selector = ROOT.TSelector.GetSelector(_saying("Listed"))
+    assert numbers.Process(selector) == 2
+    assert capfd.readouterr().out.endswith("Notify s1.root\n1:11\n3:13\nTerminate 2\n")
+
+
+def test_a_selector_of_version_0_is_asked_by_process_cut_and_process_fill(numbers):
+    asked = []
+
+    class Old(ROOT.TSelector):
+        def ProcessCut(self, entry):
+            return entry % 2 == 0
+
+        def ProcessFill(self, entry):
+            asked.append(entry)
+
+    assert numbers.Process(Old()) == 0
+    assert asked == [0, 2, 0, 2, 4]
+
+
+def test_get_selector_finds_a_macro_s_class_or_says_there_is_none(numbers, capfd):
+    assert ROOT.TSelector.GetSelector("None.C") is None
+    assert "The file None.C does not define a class named None." in capfd.readouterr().err
+    assert ROOT.TSelector.GetSelector("TSelector").ClassName() == "TSelector"
+    assert ROOT.TSelector.GetSelector("TH1F") is None
+    assert "class TH1F does not exist or does not derive from TSelector" in capfd.readouterr().err
+    assert ROOT.TSelector.GetSelector("NoSuchClass") is None
+    assert "class NoSuchClass could not be loaded" in capfd.readouterr().err
+    selector = ROOT.TSelector()
+    selector.SetStatus(3)
+    assert selector.GetStatus() == 3

@@ -9,12 +9,10 @@ as ROOT's do, unless ``SetMaximum`` fixed them.
 
 from __future__ import annotations
 
-import math
 from typing import Any
 
 import numpy as np
 
-from ...fillrandom import AXIS_RANGE
 from .refs import store
 
 __all__: list[str] = []
@@ -31,7 +29,6 @@ class Stats:
     _xrd: Any
     _core: Any
     _contents: Any
-    _errors: Any
     _widths: Any
     GetXaxis: Any
     GetYaxis: Any
@@ -52,30 +49,6 @@ class Stats:
             found = found * width + grid
         return found.ravel(order="F")
 
-    def _ranged(self) -> bool:
-        return any(axis.TestBit(AXIS_RANGE) for axis in self._axes())
-
-    def _range_moments(self, axis: int) -> tuple[float, float, float]:
-        """The sum of weights, the mean and the spread along ``axis``, from the bins in range."""
-        bins = self._displayed()
-        weights = self._contents()[bins].astype(np.float64)
-        parts = self._bin_parts(bins)[axis]
-        centres = np.array([self._axes()[axis].GetBinCenter(int(b)) for b in parts])
-        total = float(np.sum(weights))
-        if total == 0:
-            return 0.0, 0.0, 0.0
-        mean = float(np.sum(weights * centres) / total)
-        variance = float(np.sum(weights * centres * centres) / total) - mean * mean
-        return total, mean, math.sqrt(max(variance, 0.0))
-
-    def _bin_parts(self, bins: np.ndarray[Any, Any]) -> list[np.ndarray[Any, Any]]:
-        """The bin along each axis of every global bin in ``bins``."""
-        found, rest = [], np.asarray(bins, dtype=np.int64)
-        for width in self._widths():
-            rest, part = np.divmod(rest, width)
-            found.append(part)
-        return found
-
     # -- counts and sums ---------------------------------------------------------------------
 
     def GetEntries(self) -> float:
@@ -87,12 +60,7 @@ class Stats:
     def GetEffectiveEntries(self) -> float:
         """``GetEffectiveEntries``: the total weight squared over the sum of squared errors - of
         the bins in range, once an axis has one, as ROOT's ``GetStats`` then counts them."""
-        if not self._ranged():
-            return float(self._xrd.effective_entries)
-        bins = self._displayed()
-        total = float(np.sum(self._contents()[bins].astype(np.float64)))
-        squares = float(np.sum(self._errors()[bins] ** 2))
-        return total * total / squares if squares else abs(total)
+        return float(self._xrd.effective_entries)
 
     def IsEmpty(self) -> bool:
         """``TH1::IsEmpty``: nothing was filled - no running sum, no entry, no bin content.
@@ -137,8 +105,6 @@ class Stats:
         """``GetMean(axis)``: 1, 2, 3 for x, y, z; 11, 12, 13 for the error on each."""
         if axis > 10:
             return self.GetMeanError(axis - 10)
-        if self._ranged():
-            return self._range_moments(axis - 1)[1]
         return float(self._xrd.mean(axis - 1))
 
     def GetMeanError(self, axis: int = 1) -> float:
@@ -147,8 +113,6 @@ class Stats:
     def GetStdDev(self, axis: int = 1) -> float:
         if axis > 10:
             return self.GetStdDevError(axis - 10)
-        if self._ranged():
-            return self._range_moments(axis - 1)[2]
         return float(self._xrd.std(axis - 1))
 
     def GetStdDevError(self, axis: int = 1) -> float:
@@ -163,20 +127,26 @@ class Stats:
     def GetKurtosis(self, axis: int = 1) -> float:
         return float(self._xrd.kurtosis_error() if axis > 10 else self._xrd.kurtosis(axis - 1))
 
+    def _two_axes(self, asked: str, axis1: int, axis2: int) -> bool:
+        """Whether both are axes of this histogram, with ROOT's word where one is not."""
+        ndim = len(self._xrd.axes)
+        if 1 <= axis1 <= ndim and 1 <= axis2 <= ndim:
+            return True
+        from .messages import message
+
+        message("Error", f"{self._xrd.classname}::{asked}", "Wrong parameters")
+        return False
+
     def GetCovariance(self, axis1: int = 1, axis2: int = 2) -> float:
-        """``GetCovariance``: of two axes, from the running sums."""
-        names = {(1, 2): "fTsumwxy", (1, 3): "fTsumwxz", (2, 3): "fTsumwyz"}
-        low, high = sorted((axis1, axis2))
-        if low == high:
-            return self.GetStdDev(low) ** 2
-        sums = self._xrd._moment_homes()
-        total = float(sums["fTsumw"]["fTsumw"])
-        product = float(sums[names[(low, high)]][names[(low, high)]])
-        return product / total - self.GetMean(low) * self.GetMean(high) if total else 0.0
+        """``GetCovariance``: how two axes vary together, from what ``GetStats`` answers."""
+        if not self._two_axes("GetCovariance", axis1, axis2):
+            return 0.0
+        return float(self._xrd.covariance(axis1 - 1, axis2 - 1))
 
     def GetCorrelationFactor(self, axis1: int = 1, axis2: int = 2) -> float:
-        spread = self.GetStdDev(axis1) * self.GetStdDev(axis2)
-        return self.GetCovariance(axis1, axis2) / spread if spread else 0.0
+        if not self._two_axes("GetCorrelationFactor", axis1, axis2):
+            return 0.0
+        return float(self._xrd.correlation(axis1 - 1, axis2 - 1))
 
     # -- contours -------------------------------------------------------------------------
 

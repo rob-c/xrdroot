@@ -6,10 +6,13 @@ numbers across the chain and within each file can both be checked.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
 import xrdroot
+import xrdroot.pyroot as ROOT
 from xrdroot.pyroot.stl import std
 from xrdroot.pyroot.trees import (
     TChain,
@@ -19,6 +22,7 @@ from xrdroot.pyroot.trees import (
     TTreeReaderValue,
     wrap,
 )
+from xrdroot.pyroot.trees.entrylist import file_name
 
 PER_FILE = 10
 
@@ -289,3 +293,63 @@ def test_a_chain_of_ntuples_copies_as_an_ntuple_even_from_a_directory(tmp_path):
     chain._xrd.close()
     with xrdroot.open_root(str(tmp_path / "merged.root")) as merged:
         assert merged.classnames() == {"nt": "TNtuple"}
+
+
+def test_an_entry_list_of_one_file_names_its_entries_by_their_place_in_the_chain(files, capsys):
+    chain = TChain("events")
+    for path in files:
+        chain.Add(str(path))
+    second = ROOT.TEntryList("second", "", "events", str(files[1]))
+    second.Enter(2)
+    second.Enter(4)
+    chain.SetEntryList(second)
+    assert chain.GetEntryList() is second
+    assert [chain.GetEntryNumber(i) for i in range(3)] == [12, 14, -1]
+    assert chain.Draw("x", "", "goff") == 2
+    assert list(chain.GetV1()[:2]) == [12.0, 14.0]
+    second.Enter(6)  # the list is followed as it is, not as it was
+    assert chain.GetEntryNumber(2) == 16
+    chain.SetEntryList(ROOT.TEntryList("unnamed", ""))
+    assert "No list found for the trees in this chain" in capsys.readouterr().err
+    assert chain.GetEntryList() is None and chain.GetEntryNumber(0) == 0
+
+
+def test_a_selection_over_a_chain_is_a_list_per_file_even_where_nothing_passes(files, capsys):
+    chain = TChain("events")
+    for path in files:
+        chain.Add(str(path))
+    assert chain.Draw(">>picked", "x>=8 && x<11", "entrylist") == 3
+    picked = ROOT.gDirectory.Get("picked")
+    assert [(sub.GetFileName(), list(sub)) for sub in picked.GetLists()] == [
+        (str(Path(files[0]).resolve()), [8, 9]), (str(Path(files[1]).resolve()), [0]),
+        (str(Path(files[2]).resolve()), []),
+    ]  # fmt: skip
+    chain.SetEntryList(picked)
+    assert [chain.GetEntryNumber(i) for i in range(4)] == [8, 9, 10, -1]
+    assert chain.Draw(">>again", "x>8", "entrylist") == 2
+    assert [list(sub) for sub in ROOT.gDirectory.Get("again").GetLists()] == [[9], [0], []]
+    picked.Print("all")
+    names = [str(Path(path).resolve()) for path in files]
+    assert capsys.readouterr().out.split("\n")[:-1] == [
+        f"events {names[0]} 2", "8", "9", f"events {names[1]} 1", "0", f"events {names[2]} 0",
+    ]  # fmt: skip
+
+
+def test_a_variable_in_a_file_s_name_is_kept_in_the_chain_and_looked_up_to_open_it(
+    files, monkeypatch
+):
+    monkeypatch.setenv("RUNS", str(Path(files[0]).parent))
+    chain = TChain("events")
+    assert chain.Add("$RUNS/run0.root") == 1
+    assert chain.Add("$RUNS/run[12].root") == 2
+    assert [each.GetTitle() for each in chain.GetListOfFiles()] == [
+        "$RUNS/run0.root", "$RUNS/run1.root", "$RUNS/run2.root",
+    ]  # fmt: skip
+    assert chain.GetEntries() == 3 * PER_FILE
+    chain.GetEntry(PER_FILE)
+    assert chain.GetCurrentFile().GetName() == str(files[1])
+    assert ROOT.TFile("$RUNS/run2.root").GetName() == str(files[2])
+
+
+def test_an_entry_list_keeps_a_url_as_it_is():
+    assert file_name("root://host//store/a.root") == "root://host//store/a.root"

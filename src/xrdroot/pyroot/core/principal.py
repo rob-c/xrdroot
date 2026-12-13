@@ -2,7 +2,7 @@
 
 The rows go into a running mean and covariance, ``MakePrincipals`` diagonalises what they left,
 and from then on a row can be changed into its components and back, by this object or by the
-C++ it writes. The arithmetic is :class:`~xrdroot.numerics.linalg.PrincipalComponents`, whose
+C++ it writes. The arithmetic is :class:`~pymaths.linalg.PrincipalComponents`, whose
 eigenvectors point the way ROOT's do: a file of them says which, so it has to be the same one.
 """
 
@@ -13,9 +13,9 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 import numpy as np
+from pymaths.linalg import PrincipalComponents
 
 from ...cppstd.contraction import fmuladd
-from ...numerics.linalg import PrincipalComponents
 from .collections import TList
 from .messages import message
 from .objects import TNamed

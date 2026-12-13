@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 import xrdroot.pyroot as ROOT
+from refmachine import roots
 from xrdroot.roostats.markov import SequentialProposal
 from xrdroot.roostats.mcmc import MCMCCalculator
 from xrdroot.roostats.modelconfig import ModelConfig
@@ -64,11 +65,17 @@ def summary(interval: Any, w: Any) -> tuple[float, float, float]:
     return interval.LowerLimit(mu), interval.UpperLimit(mu), interval.GetActualConfidenceLevel()
 
 
+def shortest(low: float, high: float, level: float) -> tuple[Any, Any, float]:
+    """An interval whose ends are bins' edges: to the last digit on ROOT's machine, and an ulp
+    or so off it, where the edges' multiply and add are rounded once."""
+    return roots(low, rel=1e-15), roots(high, rel=1e-15), level
+
+
 def test_the_shortest_interval_of_a_uniform_proposals_chain_is_roots(capfd) -> None:
     """The default: uniform proposals, the shortest interval of the chain's histogram."""
     w, mc = calculator()
     interval = mc.GetInterval()
-    assert summary(interval, w) == (-0.75, 0.4500000000000002, 0.9157088122605364)
+    assert summary(interval, w) == shortest(-0.75, 0.4500000000000002, 0.9157088122605364)
     assert interval.GetHistCutoff() == 9.0
     chain = interval.GetChain()
     assert chain.Size() == 147
@@ -96,7 +103,7 @@ def test_a_flat_prior_leaves_the_chain_as_it_is() -> None:
     w.factory("Uniform::prior(mu)")
     mc.SetPriorPdf(w["prior"])
     interval = mc.GetInterval()
-    assert summary(interval, w) == (-0.75, 0.4500000000000002, 0.9157088122605364)
+    assert summary(interval, w) == shortest(-0.75, 0.4500000000000002, 0.9157088122605364)
     assert entry(interval.GetChain(), 0) == FIRST
 
 
@@ -105,7 +112,7 @@ def test_sequential_proposals_move_one_parameter_at_a_time() -> None:
     w, mc = calculator()
     mc.SetProposalFunction(SequentialProposal(0.1))
     interval = mc.GetInterval()
-    assert summary(interval, w) == (-0.6499999999999999, 0.9500000000000002, 0.91015625)
+    assert summary(interval, w) == shortest(-0.6499999999999999, 0.9500000000000002, 0.91015625)
     assert interval.GetHistCutoff() == 8.0
     chain = interval.GetChain()
     assert (chain.Size(), entry(chain, 1)) == (

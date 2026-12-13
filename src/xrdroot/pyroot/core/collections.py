@@ -38,6 +38,7 @@ __all__ = [
     "TClonesArray",
     "TOrdCollection",
     "TIter",
+    "TIterCategory",
     "TIterator",
     "TCollectionIter",
     "TListIter",
@@ -555,6 +556,17 @@ class TList(TSeqCollection):
         del checkObjValidity
         self._capacity = max(int(newCapacity), len(self._items))
 
+    def link(self, obj: Any, option: str) -> None:
+        """``obj`` at the end, its link keeping ``option`` - what ROOT's ``TObjOptLink`` keeps
+        for whatever draws the list, as a pad's primitives are each drawn with one."""
+        self.AddLast(obj)
+        if option:
+            self.__dict__.setdefault("_options", {})[id(obj)] = option
+
+    def option_of(self, obj: Any) -> str:
+        """The option ``obj`` was linked with, or none."""
+        return str(self.__dict__.get("_options", {}).get(id(obj), ""))
+
     def FirstLink(self) -> TObjLink | None:
         return TObjLink(self, 0) if self._items else None
 
@@ -674,6 +686,25 @@ class TObjArray(TSeqCollection):
     def __init__(self, size: int = 16, lower: int = 0) -> None:
         super().__init__()
         self._lower = int(lower)
+        #: The slots there is room for, which is what ROOT's ``GetSize`` counts of an array.
+        self._room = int(size) if size > 0 else 16
+
+    def GetSize(self) -> int:
+        """``GetSize``: the slots there is room for, filled or not."""
+        return max(self._room, len(self._items))
+
+    def _changed(self) -> None:
+        super()._changed()
+        self._make_room()
+
+    def _included(self, obj: Any) -> None:
+        super()._included(obj)
+        self._make_room()
+
+    def _make_room(self) -> None:
+        """Room is doubled when it runs out, or made for what is there when that is more."""
+        if len(self._items) > self._room:
+            self._room = max(len(self._items), self._room + max(self._room, 2))
 
     def MakeIterator(self, dir: bool = True) -> TIterator:
         """``MakeIterator``: an array's walk leaves its empty slots out, as ROOT's does."""
@@ -698,6 +729,7 @@ class TObjArray(TSeqCollection):
     def Expand(self, size: int) -> None:
         del self._items[size:]
         self._items.extend([None] * (size - len(self._items)))
+        self._room = int(size)
         self._changed()
 
     def GetEntries(self) -> int:
@@ -816,7 +848,11 @@ class TObjLink:
         return TObjLink(self._held, self._at - 1) if self._at > 0 else None
 
     def GetOption(self) -> str:
-        return ""
+        """The option the object was added to its list with, or none."""
+        held = self._held
+        return held.option_of(self.GetObject()) if isinstance(held, TList) else ""
+
+    GetAddOption = GetOption
 
 
 class TIterator(TObject):
@@ -991,6 +1027,36 @@ class TIter:
         if not getattr(self, "_cxx_released", False) and not getattr(self, "_torn", False):
             self._torn = True
             self._destruct()
+
+
+class TIterCategory(TIter):
+    """``TIterCategory<TList>``: a ``TIter`` the standard algorithms can be handed.
+
+    ROOT's adds the ``iterator_traits`` an algorithm asks for, and the two ends: ``Begin``
+    puts the walk *at* the first object, where a plain ``TIter`` stands before it, and
+    ``End`` is the walk over nothing that every walk past its last object compares equal to.
+    An algorithm therefore starts with the object the walk is at.
+    """
+
+    def Begin(self) -> TIterCategory:
+        """``Begin``: the walk, moved to its first object."""
+        self.Reset()
+        self.Next()
+        return self
+
+    @staticmethod
+    def End() -> TIterCategory:
+        return TIterCategory(None)
+
+    def __iter__(self) -> Iterator[Any]:
+        held = None if self._iterator is None else self._iterator()
+        while held is not None:
+            yield held
+            held = self.Next()
+
+    def __class_getitem__(cls, collection: Any) -> type[TIterCategory]:
+        """``TIterCategory<TList>``: one walk serves every collection's iterator."""
+        return cls
 
 
 def _held_iterator(collection: Any, dir: bool = True) -> TIterator | None:

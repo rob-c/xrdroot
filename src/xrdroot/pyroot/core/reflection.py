@@ -25,6 +25,7 @@ from ...wdeclared import ROOT_TYPEDEFS as TYPEDEFS
 from ...winfo import INFOS, Element
 from . import datatypes as _datatypes
 from .classedit import TClassEdit
+from .collections import TList
 from .messages import message
 from .objects import TNamed, TObject
 
@@ -57,6 +58,7 @@ __all__ = [
     "TBaseClass",
     "TMethod",
     "TMethodArg",
+    "TListOfFunctions",
     "TProtoClass",
     "TFunctionTemplate",
     "kIsClass",
@@ -1373,14 +1375,10 @@ class TClass(TNamed):
         text = _known_as(str(spelled if spelled is not None else name))
         if text in FUNDAMENTAL:
             return None
-        if load and _declared(text) is None and _class_named(text) is None:
-            from .interpmeta import get_class_shared_libs
-
-            lib = get_class_shared_libs(text)
-            if lib:
-                from .system import gSystem
-
-                gSystem.Load(lib)
+        alias = _double32_alias(spelled, text)
+        if alias is not None:
+            return alias
+        _autoload_shared_lib(text, load)
         found = TClass(text)
         LOADED_CLASSES[found.GetName()] = found
         return found
@@ -1525,12 +1523,18 @@ class TClass(TNamed):
         return -1
 
     def Size(self) -> int:
+        head = self._name.removeprefix("std::").split("<", 1)[0]
+        if head in _STL_CLASS_SIZES:
+            return _STL_CLASS_SIZES[head]
         return 8 * max(1, len(self._fields()))
 
     GetClassSize = Size
 
     def CanSplit(self) -> bool:
-        return True
+        if self._name in _CUSTOM_STREAMER_CLASSES:
+            return False
+        return not any(base.GetName() in _CUSTOM_STREAMER_CLASSES or not base.CanSplit()
+                       for base in self._base_classes())
 
     def GetCollectionProxy(self) -> Any:
         """``GetCollectionProxy``: for a standard container, what iterates it - and null for a
@@ -1844,7 +1848,7 @@ class TClass(TNamed):
         kept = self.__dict__.get("_infos_kept")
         if kept is not None and kept[0] == signature:
             return kept[1]
-        made = TObjArray()
+        made = TObjArray(STREAMER_INFO_SLOTS)
         slots: dict[int, TStreamerInfo] = {}
         mine = self._layout()
         if self._own_dictionary():
@@ -1855,8 +1859,8 @@ class TClass(TNamed):
             # that is not in the walk at all.
             for entry in held:
                 made.Add(entry)
-                slots[made.GetSize() - 1] = entry
-            made.Expand(max(made.GetSize(), STREAMER_INFO_SLOTS))
+                slots[made.GetEntriesFast() - 1] = entry
+            made.Expand(max(made.GetEntriesFast(), STREAMER_INFO_SLOTS))
         elif self._indexed_by_version(mine):
             # A versioned class's layouts, and an emulated class's, are **indexed by class
             # version**: ``At(n)`` is version ``n``'s, a version the class has no layout of is an
@@ -1875,12 +1879,12 @@ class TClass(TNamed):
                 taken.add(version)
                 made.AddAt(entry, version)
                 slots[version] = entry
-            made.Expand(max(made.GetSize(), STREAMER_INFO_SLOTS))
+            made.Expand(max(made.GetEntriesFast(), STREAMER_INFO_SLOTS))
         else:
             # A class in memory lists its own layout first and each file's as it was met.
             for entry in held:
                 made.Add(entry)
-                slots[made.GetSize() - 1] = entry
+                slots[made.GetEntriesFast() - 1] = entry
         self.__dict__["_infos_kept"] = (signature, made)
         self.__dict__["_slots"] = (signature, slots)
         return made
@@ -2110,9 +2114,7 @@ class TClass(TNamed):
         A class only the interpreter describes lists the functions a search has made so far, as
         ROOT's list of them holds what the interpreter has been asked for.
         """
-        from .collections import TList
-
-        made = TList()
+        made = TListOfFunctions()
         for method in self._methods():
             made.Add(method)
         return made
@@ -3302,6 +3304,70 @@ class TMethod(TNamed):
             return False
         return all(_matches(one, other, mode)
                    for one, other in zip(wanted, declared, strict=True))  # fmt: skip
+
+
+def _double32_alias(spelled: Any, text: str) -> TClass | None:
+    """Resolve ``typeid`` of ``...<double>`` to a previously loaded ``Double32_t`` class."""
+    if spelled is None or text in LOADED_CLASSES or "double" not in text:
+        return None
+    alt = re.sub(r"\bdouble\b", "Double32_t", text)
+    return LOADED_CLASSES.get(alt)
+
+
+def _autoload_shared_lib(text: str, load: bool) -> None:
+    """Load any library manually mapped to ``text`` via ``SetClassSharedLibs``."""
+    if not load or _declared(text) is not None or _class_named(text) is not None:
+        return
+    from .interpmeta import get_class_shared_libs
+
+    lib = get_class_shared_libs(text)
+    if lib:
+        from .system import gSystem
+
+        gSystem.Load(lib)
+
+
+#: LP64 ``sizeof`` for standard library containers reported by ``TClass::GetClassSize``.
+_STL_CLASS_SIZES: dict[str, int] = {
+    "deque": 48,
+    "vector": 24,
+    "list": 24,
+    "forward_list": 8,
+    "set": 24,
+    "multiset": 24,
+    "map": 24,
+    "multimap": 24,
+    "unordered_set": 40,
+    "unordered_multiset": 40,
+    "unordered_map": 40,
+    "unordered_multimap": 40,
+    "string": 24,
+    "basic_string": 24,
+}
+
+#: ROOT classes with custom streamers that forbid branch splitting (ROOT-10728).
+_CUSTOM_STREAMER_CLASSES: frozenset[str] = frozenset({
+    "TH1", "TH1C", "TH1S", "TH1I", "TH1F", "TH1D", "TH1L",
+    "TH2", "TH2C", "TH2S", "TH2I", "TH2F", "TH2D", "TH2L",
+    "TH3", "TH3C", "TH3S", "TH3I", "TH3F", "TH3D", "TH3L",
+    "TProfile", "TProfile2D", "TProfile3D",
+    "TGraph", "TGraphErrors", "TGraphAsymmErrors", "TGraph2D",
+    "TFormula", "TF1", "TF2", "TF3",
+    "TClonesArray", "TObjArray", "TList", "THashList", "TString",
+})
+
+
+class TListOfFunctions(TList):
+    """``TListOfFunctions``: a ``TClass``'s method table supporting overload-group lookup."""
+
+    def GetListForObject(self, name: Any) -> TList | None:
+        """Return a ``TList`` of all methods named ``name`` (or ``None`` if absent)."""
+        wanted = str(name)
+        found = TList()
+        for item in self:
+            if getattr(item, "GetName", lambda: "")() == wanted:
+                found.Add(item)
+        return found if found.GetSize() > 0 else None
 
 
 class TFunctionTemplate(TMethod):

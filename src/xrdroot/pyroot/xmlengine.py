@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..xmldoc import Document, Namespace, Node, parse, save
+from ..xmldoc import Document, Namespace, Node, parse, parse_string, save, to_string
 from .core.objects import TObject
 
 __all__ = ["TXMLEngine"]
@@ -43,10 +43,23 @@ class TXMLEngine(TObject):
         return doc.root
 
     def SaveDoc(self, doc: Document, filename: str, layout: int = 1) -> None:
-        save(doc, str(filename))
+        save(doc, str(filename), layout)
+
+    def SaveDocToString(self, doc: Document, out: Any = None, layout: int = 1) -> str:
+        """``SaveDocToString``: render ``doc`` to XML text (storing into ``out`` if given)."""
+        rendered = to_string(doc, layout)
+        if hasattr(out, "value"):
+            out.value = rendered
+        return rendered
 
     def ParseFile(self, filename: str, maxbuf: int = 100000) -> Document | None:
+        del maxbuf
         return parse(str(filename))
+
+    def ParseString(self, text: Any, maxbuf: int = 100000) -> Document | None:
+        """``ParseString``: parse XML text into a document, or ``None`` on syntax error."""
+        del maxbuf
+        return parse_string(str(text))
 
     def FreeDoc(self, doc: Any) -> None:
         """``FreeDoc``: Python frees it when nothing holds it."""
@@ -58,10 +71,16 @@ class TXMLEngine(TObject):
 
     def NewChild(self, parent: Node | None, ns: Namespace | None, name: str,
                  content: str | None = None) -> Node:  # fmt: skip
-        node = Node(str(name), ns, None if content is None else str(content))
+        node = Node(str(name), ns or None, None if content is None else str(content))
         if parent is not None:
             parent.add(node)
         return node
+
+    def AddComment(self, parent: Node | None, comment: str) -> bool:
+        """``AddComment``: a comment after the node's other children; ``false`` with no node."""
+        if parent is not None:
+            parent.add(Node(str(comment), kind="comment"))
+        return parent is not None
 
     def AddChild(self, parent: Node, child: Node) -> None:
         parent.add(child)
@@ -74,18 +93,36 @@ class TXMLEngine(TObject):
             node.parent.children.remove(node)
             node.parent = None
 
-    def GetChild(self, node: Node) -> Node | None:
-        return node.children[0] if node.children else None
+    def GetChild(self, node: Node, only_xml: bool = True) -> Node | None:
+        for child in node.children:
+            if not only_xml or child.kind == "xml":
+                return child
+        return None
 
-    def GetNext(self, node: Node) -> Node | None:
-        return node.following()
+    def GetNext(self, node: Node, only_xml: bool = True) -> Node | None:
+        cur = node.following()
+        while cur is not None:
+            if not only_xml or cur.kind == "xml":
+                return cur
+            cur = cur.following()
+        return None
+
+    def IsXmlNode(self, node: Node | None) -> bool:
+        return node is not None and node.kind == "xml"
+
+    def IsContentNode(self, node: Node | None) -> bool:
+        return node is not None and node.kind == "content"
+
+    def IsCommentNode(self, node: Node | None) -> bool:
+        return node is not None and node.kind == "comment"
 
     def GetParent(self, node: Node) -> Node | None:
         return node.parent
 
     def ShiftToNext(self, node: Any) -> None:
-        """``ShiftToNext(xmlnode)``: the pointer moved to the next sibling, in the cell given."""
-        node.value = node.value.following()
+        """``ShiftToNext(xmlnode)``: the pointer moved to the next element beside it, in the
+        cell given."""
+        node.value = self.GetNext(node.value)
 
     def GetNodeName(self, node: Node) -> str:
         return node.name

@@ -12,12 +12,13 @@ one of its attributes, and every prefixed node below it takes it.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 from xml.dom import minidom
 from xml.parsers.expat import ExpatError
 
-__all__ = ["Node", "Namespace", "Document", "save", "parse"]
+__all__ = ["Node", "Namespace", "Document", "save", "to_string", "parse", "parse_string"]
 
 
 class Namespace:
@@ -28,14 +29,38 @@ class Namespace:
 
 
 class Node:
-    """An element: its name, namespace, attributes, text and children."""
+    """An element: its name, namespace, attributes and children - or, by its ``kind``, the
+    text (``"content"``) or a comment among an element's children, which its name then is."""
 
-    def __init__(self, name: str, ns: Namespace | None = None, content: str | None = None) -> None:
-        self.name, self.ns, self.content = name, ns, content
+    def __init__(
+        self,
+        name: str,
+        ns: Namespace | None = None,
+        content: str | None = None,
+        kind: str = "xml",
+    ) -> None:
+        self.name, self.ns = name, ns
+        self.kind = kind
         self.attrs: list[tuple[str, str]] = []
         self.declared: list[Namespace] = []
         self.children: list[Node] = []
         self.parent: Node | None = None
+        if content is not None:
+            self.content = content
+
+    @property
+    def content(self) -> str | None:
+        """Its text: the first of its children, when that one is text, as ``GetNodeContent``."""
+        first = self.children[0] if self.children else None
+        return first.name if first is not None and first.kind == "content" else None
+
+    @content.setter
+    def content(self, text: str) -> None:
+        if self.content is not None:
+            self.children[0].name = text
+            return
+        self.add(Node(text, kind="content"))
+        self.children.insert(0, self.children.pop())
 
     def add(self, child: Node, after: Node | None = None) -> None:
         """``child`` among this node's children: after ``after``, or at the end - moved there,
@@ -67,36 +92,41 @@ class Document:
 
 
 def _written(node: Node, depth: int) -> list[str]:
+    """The lines of a node: text alone in an element on the element's own line, and among
+    other children on one of its own, as a comment is."""
     pad = "  " * depth
+    if node.kind != "xml":
+        return [f"{pad}{node.name}" if node.kind == "content" else f"{pad}<!--{node.name}-->"]
     attrs = [f' xmlns:{ns.name}="{ns.reference}"' for ns in node.declared]
     attrs += [f' {name}="{value}"' for name, value in node.attrs]
     head = f"{pad}<{node.tag()}{''.join(attrs)}"
     if not node.children:
-        text = node.content
-        return [f"{head}/>" if text is None else f"{head}>{text}</{node.tag()}>"]
+        return [f"{head}/>"]
+    if len(node.children) == 1 and node.content is not None:
+        return [f"{head}>{node.content}</{node.tag()}>"]
     lines = [f"{head}>"]
     for child in node.children:
         lines += _written(child, depth + 1)
     return [*lines, f"{pad}</{node.tag()}>"]
 
 
-def save(document: Document, path: Any) -> None:
-    """``SaveDoc``: the document written as ``TXMLEngine`` lays one out."""
+def to_string(document: Document, layout: int = 1) -> str:
+    """Format ``document`` as an XML string laid out like ``TXMLEngine::SaveDoc``: a line a
+    node, or everything on one line for a ``layout`` of 0."""
     lines = [f'<?xml version="{document.version}"?>']
     lines += _written(document.root, 0) if document.root is not None else []
-    Path(path).write_text("\n".join(lines) + "\n")
+    return "".join(line.lstrip() for line in lines) if not layout else "\n".join(lines) + "\n"
+
+
+def save(document: Document, path: Any, layout: int = 1) -> None:
+    """``SaveDoc``: the document written as ``TXMLEngine`` lays one out."""
+    Path(path).write_text(to_string(document, layout))
 
 
 def _declared(element: Any) -> list[Namespace]:
     """The namespaces an element declares, ``xmlns:prefix="reference"``."""
     return [Namespace(name[6:], value) for name, value in element.attributes.items()
             if name.startswith("xmlns:")]  # fmt: skip
-
-
-def _text(element: Any) -> str | None:
-    """An element's own text, the blanks between its children left out; ``None`` for none."""
-    texts = [c.data for c in element.childNodes if c.nodeType == c.TEXT_NODE and c.data.strip()]
-    return "".join(texts) if texts else None
 
 
 def _namespace(tag: str, declared: list[Namespace], scope: dict[str, Namespace]) -> Any:
@@ -107,26 +137,57 @@ def _namespace(tag: str, declared: list[Namespace], scope: dict[str, Namespace])
     return declared[0] if declared else None
 
 
+#: External SYSTEM entity declarations inside a ``<!DOCTYPE ... [ ... ]>`` subset.
+_ENTITY_DECL = re.compile(r'<!ENTITY\s+(\w+)\s+SYSTEM\s+"([^"]+)"\s*>')
+_DOCTYPE_BLOCK = re.compile(r"<!DOCTYPE\b[^>]*\[(.*?)\]\s*>", re.S)
+
+
+def _expand_entities(text: str, base_dir: Path) -> str:
+    """Resolve local ``<!ENTITY name SYSTEM "path">`` declarations against ``base_dir``."""
+    entities: dict[str, str] = {}
+    for block in _DOCTYPE_BLOCK.finditer(text):
+        for name, rel in _ENTITY_DECL.findall(block.group(1)):
+            target = base_dir / rel
+            if target.exists():
+                entities[name] = target.read_text(encoding="utf-8")
+    cleaned = _DOCTYPE_BLOCK.sub("", text)
+    for name, body in entities.items():
+        cleaned = cleaned.replace(f"&{name};", body)
+    return cleaned
+
+
 def _node(element: Any, scope: dict[str, Namespace]) -> Node:
-    """One element read, with the namespaces it and its ancestors declared."""
+    """One element read, with namespaces plus child text/comment nodes preserved."""
     declared = _declared(element)
     scope = {**scope, **{ns.name: ns for ns in declared}}
     node = Node(element.tagName.rpartition(":")[2], _namespace(element.tagName, declared, scope))
     node.declared = declared
     node.attrs = [(k, v) for k, v in element.attributes.items() if not k.startswith("xmlns:")]
-    node.content = _text(element)
     for child in element.childNodes:
         if child.nodeType == child.ELEMENT_NODE:
             node.add(_node(child, scope))
+        elif child.nodeType == child.TEXT_NODE and child.data.strip():
+            node.add(Node(child.data.lstrip(), kind="content"))
+        elif child.nodeType == child.COMMENT_NODE:
+            node.add(Node(child.data, kind="comment"))
     return node
+
+
+def parse_string(text: str, base_dir: Path | None = None) -> Document | None:
+    """Parse XML text (with optional local ``SYSTEM`` entities) into a :class:`Document`."""
+    expanded = _expand_entities(str(text), base_dir or Path.cwd())
+    try:
+        read = minidom.parseString(expanded)
+    except ExpatError:
+        return None
+    document = Document(read.version or "1.0")
+    document.root = _node(read.documentElement, {}) if read.documentElement else None
+    return document
 
 
 def parse(path: Any) -> Document | None:
     """``ParseFile``: the document in ``path``, or ``None`` for one that is not there or not XML."""
-    try:
-        read = minidom.parse(str(path))
-    except (OSError, ExpatError):
+    target = Path(path)
+    if not target.exists():
         return None
-    document = Document(read.version or "1.0")
-    document.root = _node(read.documentElement, {})
-    return document
+    return parse_string(target.read_text(encoding="utf-8", errors="replace"), target.parent)

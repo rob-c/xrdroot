@@ -170,8 +170,8 @@ def _sparse_and_dense():
 def test_a_sparse_matrix_multiplies_and_transposes():
     sparse, other = _sparse_and_dense()
     assert sparse.Mult(other)(0, 1) == pytest.approx(8)
-    assert sparse.T()(1, 0) == pytest.approx(2)
     assert sparse.Transpose()(1, 0) == pytest.approx(2)
+    assert sparse.T()(1, 0) == pytest.approx(2)
 
 
 def test_a_sparse_matrix_takes_a_shape_and_a_copy():

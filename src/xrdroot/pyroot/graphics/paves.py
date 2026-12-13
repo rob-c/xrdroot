@@ -94,6 +94,23 @@ class TPave(Drawn):
             self.members[f"f{name}"] = float(value)
 
 
+    def note_painted(self, reach: tuple[float, float, float, float]) -> None:
+        """Note the pad's range - its ends in its own units - as it paints this pave, which is
+        when ROOT works out the corners a pave placed in fractions has in those units."""
+        self.__dict__["_painted_in"] = reach
+
+    def written_members(self) -> dict[str, float]:
+        """What painting left in the members a file keeps: ``ConvertNDCtoPad``'s corners, for
+        a pave placed in fractions that has been painted - and nothing for any other."""
+        reach = self.__dict__.get("_painted_in")
+        if reach is None or not self.is_ndc():
+            return {}
+        x1, y1, x2, y2 = reach
+        made = {f"fX{n}": x1 + self.members[f"fX{n}NDC"] * (x2 - x1) for n in (1, 2)}
+        made.update({f"fY{n}": y1 + self.members[f"fY{n}NDC"] * (y2 - y1) for n in (1, 2)})
+        return {**made, "fInit": 1}
+
+
 class TPaveText(TPave):
     """A pave of lines of text, stacked from the top."""
 
