@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 import xrdroot.pyroot as ROOT
@@ -112,7 +114,6 @@ def test_a_legend_shares_its_height_between_its_rows_and_bars_an_error(tmp_path)
     canvas = canvas_of(400, 400)
     canvas.AddFrame().margins = 0.0
     legend = canvas.Draw[ROOT.RLegend](ROOT.RPadPos(0, 0), ROOT.RPadExtent(1, 1))
-    legend.border.style, legend.border.width = ROOT.RAttrLine.kNone, 0
     sample = ROOT.RLegendCustomDrawable()
     sample.line.color, sample.line.width = ROOT.RColor(255, 0, 0), 4
     entry = ROOT.RLegendEntry("", "le", sample)
@@ -189,11 +190,34 @@ def test_a_font_is_root_6s_of_its_family_style_and_weight() -> None:
 
 
 def test_a_legends_labels_are_as_tall_as_their_rows_and_room_let_them_be() -> None:
+    from matplotlib.font_manager import FontProperties
+    from matplotlib.textpath import text_to_path
+
     legend = ROOT.RLegend()
     tall = paint._fitted(legend, [("a", paint.Rect(0, 0, 500, 60))])
     narrow = ("a label of many words", paint.Rect(0, 0, 100, 60))
     long = paint._fitted(legend, [("a", paint.Rect(0, 0, 500, 60)), narrow])
-    assert tall == 50.0 and 1.0 <= long < tall
+    face = FontProperties(family=paint._family(legend.text.font), size=100.0)
+    wide = 1.05 * text_to_path.get_text_width_height_descent("HHHHHH", face, False)[0]
+    # A row of 120 made ROOT 6.40.04 draw an H 77 pixels tall, which is Arial of 107.
+    assert paint._fitted(legend, [("H", paint.Rect(0, 0, 276, 120))]) == 107.0
+    assert paint._fitted(legend, [("HHHHHH", paint.Rect(0, 0, 276, 120))]) < 62.0
+    assert tall == 53.0 and 1.0 <= long < tall
+    within = paint._fitted(legend, [("H", paint.Rect(0, 0, 276, 120)),
+                                    ("HHHHHH", paint.Rect(0, 0, wide, 120))])  # fmt: skip
+    assert within == 100.0  # near enough to its room to be left as it is
+
+
+def test_a_text_of_no_family_is_drawn_in_arial_or_what_stands_in_for_it(monkeypatch) -> None:
+    from matplotlib.font_manager import fontManager
+
+    font = ROOT.RAttrText().font
+    for names, family in ((["Arial", "Helvetica"], "Arial"), (["Liberation Sans"],
+                          "Liberation Sans"), (["DejaVu Sans"], None)):  # fmt: skip
+        monkeypatch.setattr(fontManager, "ttflist", [SimpleNamespace(name=n) for n in names])
+        assert paint._family(font) == family
+    font.family = "Verdana"
+    assert paint._family(font) == "Verdana"
 
 
 def test_a_legend_of_nothing_is_its_box(tmp_path) -> None:

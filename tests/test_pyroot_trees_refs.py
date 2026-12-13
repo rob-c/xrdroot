@@ -19,7 +19,7 @@ from pyrootsupport import fresh
 from xrdroot.buffer import Buffer
 from xrdroot.errors import UnsupportedFeatureError
 from xrdroot.pycint.runtime import Cell
-from xrdroot.pyroot.trees.branches import TBranchRef, TRefTable, _referenced
+from xrdroot.pyroot.trees.branches import TBranchRef, TRefTable, _referenced, read_referenced
 from xrdroot.writer import WBuffer
 
 
@@ -420,3 +420,10 @@ def test_a_clones_slot_with_no_address_to_read_is_read_from_its_columns():
     assert slot._live() is None  # no source tree at all
     slot._follows = [SimpleNamespace(tree=SimpleNamespace(_addresses={}))]
     assert slot._live() is None  # a tree with no address for this collection
+
+
+def test_a_reference_asked_for_while_no_tree_is_read_files_nothing(monkeypatch):
+    monkeypatch.setattr(TRefTable, "_tree", None)
+    filed = TRefTable._filed
+    read_referenced(None)
+    assert TRefTable._filed is filed

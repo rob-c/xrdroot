@@ -29,13 +29,17 @@ def ink(path) -> np.ndarray:
     return pixels[..., :3].mean(axis=2) < 0.5
 
 
-def coloured(path, colour) -> np.ndarray:
-    """A mask of the pixels of one of ROOT's colours, as ``RColor`` holds it."""
+def _pixels(path) -> np.ndarray:
+    """An image's pixels, each colour out of one."""
     from matplotlib import image
 
     pixels = np.asarray(image.imread(str(path)), dtype=float)
-    if pixels.max(initial=0.0) > 1.0:
-        pixels = pixels / 255.0
+    return pixels / 255.0 if pixels.max(initial=0.0) > 1.0 else pixels
+
+
+def coloured(path, colour) -> np.ndarray:
+    """A mask of the pixels of one of ROOT's colours, as ``RColor`` holds it."""
+    pixels = _pixels(path)
     return np.abs(pixels[..., :3] - np.array(colour) / 255.0).max(axis=2) < 0.08
 
 
@@ -94,7 +98,7 @@ def test_a_sample_shows_only_the_parts_its_option_letters_name(tmp_path) -> None
     legend.corner = ROOT.RPave.kTopLeft
     legend.offsetX = legend.offsetY = 0
     legend.text.size = 0.2
-    legend.border.style = ROOT.RAttrLine.kNone  # neither filled nor bordered: no box at all
+    legend.border.color = ROOT.RColor("white")  # neither filled nor seen to be bordered
     legend.fill.style = ROOT.RAttrFill.kHollow
     legend.AddEntry("marker only", "m").marker.style = 4
     legend.GetEntry(0).SetLine(False)  # the letters add parts; only a setter turns one off
@@ -105,15 +109,46 @@ def test_a_sample_shows_only_the_parts_its_option_letters_name(tmp_path) -> None
     assert len(_bands(ink(image))) == 3  # one label a row, a sample beside the first two
 
 
-def test_a_line_root_draws_none_of_leaves_no_ink(tmp_path) -> None:
+@pytest.mark.parametrize(("style", "width"), [(0, 1), (1, 0), (0, 0)])
+def test_a_line_of_no_style_or_no_width_is_drawn_solid_and_a_pixel_wide(
+    tmp_path, style, width
+) -> None:
+    """ROOT 6.40.04's page drew each of these the same: 298 reddened pixels of 10,000."""
     canvas = ROOT.RCanvas.Create("no line")
     canvas.SetSize(100, 100)
     line = canvas.Draw[ROOT.RLine]([0.0, 0.0], [1.0, 1.0])
-    line.line.style = ROOT.RAttrLine.kNone
+    line.line.style, line.line.width = style, width
     line.line.color = ROOT.RColor("red")
     image = tmp_path / "no-line.png"
     assert canvas.SaveAs(str(image)) is True
-    assert not coloured(image, (255, 0, 0)).any()
+    pixels = _pixels(image)
+    assert 250 < (pixels[..., 0] - pixels[..., 1] > 60 / 255.0).sum() < 350
+
+
+#: The first 24 pixels of a line four pixels wide in each of ROOT 6.40.04's line styles, as its
+#: page drew them: a dash is so many pixels long however wide the line is.
+DRAWN = {
+    1: "########################", 2: "###...###...###...###...",
+    3: "#..#..#..#..#..#..#..#..", 4: "###....#....###....#....",
+    5: "#####...#...#####...#...", 6: "#####...#...#...#...####",
+    7: "#####.....#####.....####", 8: "#####...#...#...#####...",
+    9: "####################....", 10: "####################....",
+    11: "#...#...#...#...#...#...",
+}  # fmt: skip
+
+
+def test_each_line_style_is_dashed_in_the_pixels_roots_page_dashes_it_in(tmp_path) -> None:
+    canvas = ROOT.RCanvas.Create("dashes")
+    canvas.SetSize(100, 120)
+    for style in DRAWN:
+        at = style / 12
+        line = canvas.Draw[ROOT.RLine](ROOT.RPadPos(0.0, at), ROOT.RPadPos(1.0, at))
+        line.line.style, line.line.width = style, 4
+    image = tmp_path / "dashes.png"
+    assert canvas.SaveAs(str(image)) is True
+    dark = _pixels(image)[..., 0] < 0.5
+    drawn = {style: "".join(".#"[on] for on in dark[120 - 10 * style, :24]) for style in DRAWN}
+    assert drawn == DRAWN
 
 
 def test_a_legend_takes_its_title_alone_or_with_its_place() -> None:
@@ -173,7 +208,7 @@ def test_the_picture_holds_the_primitives_each_pad_draws(tmp_path) -> None:
     pave = canvas.Draw[ROOT.RPaveText]()
     pave.AddLine("one")
     pave.AddLine("two")
-    pave.border.color = ROOT.RColor(255, 165, 0)
+    pave.border.color, pave.border.width = ROOT.RColor(255, 165, 0), 3
     canvas.Draw[ROOT.RFrameTitle]("titled")
     axis = canvas.Draw[ROOT.RAxisDrawable]([0.1, 0.9], False, 0.5)
     axis.SetLabels(["left", "right"])
