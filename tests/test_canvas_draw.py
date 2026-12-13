@@ -355,7 +355,7 @@ MIDDLES = [98, 154, 210, 266, 322, 378, 434, 490, 546, 602]
 
 def _levels(outline):
     """The rows a histogram's outline runs along, a bin at a time."""
-    points = outline.lines[0][1:-1]  # ROOT drops it to the baseline at either end
+    points = outline.lines[0]  # which ROOT drops to the baseline only inside the frame
     return [int(points[i, 1]) for i in range(0, len(points), 2)]
 
 
@@ -466,14 +466,15 @@ def test_an_option_the_picture_refuses_draws_as_without_it_and_says_so():
     with pytest.warns(CanvasWarning, match=r"drawn without its option '\*h'"):
         _fig, ax = _drawn(filled(), "*h")
     (outline,) = lines(ax, clipped=True)  # HIST, as without it
-    assert len(outline.lines[0]) == 22  # both ends of ten bins, and of the drops beside them
+    assert len(outline.lines[0]) == 20  # both ends of ten bins, and no drop on the frame's sides
 
 
 def test_a_histogram_drawn_bar_is_a_bar_per_bin():
     _fig, ax = _drawn(filled(), "bar")
     bars = [line for line in polylines(ax, clipped=True) if len(line) == 5]
     assert len(bars) == 10
-    assert bars[3] == [[244, 450], [288, 450], [288, 69], [244, 69], [244, 450]]  # a tenth in
+    # As wide as its bin: ROOT's ``fBarWidth`` is the whole of it until a script sets another.
+    assert bars[3] == [[238, 450], [294, 450], [294, 69], [238, 69], [238, 450]]
 
 
 def test_a_histogram_drawn_text_writes_each_bin_that_is_not_empty():
@@ -852,11 +853,11 @@ def test_a_stack_is_drawn_each_histogram_on_the_ones_added_before_it():
     (ax,) = fig.axes
     outlines = lines(ax, clipped=True)
     tops = [int(min(y for _, y in outline.lines[0])) for outline in outlines]
-    assert tops == [round(450 - 3 / 6.3 * 400), round(450 - 6 / 6.3 * 400)]  # the second on top
-    first, second = fills(ax)
-    assert (first.get_facecolor()[:3], second.get_facecolor()[:3]) == ((1, 0, 0), (0, 0, 1))
-    bottom = np.asarray(second.get_xy())[len(second.get_xy()) // 2 :, 1]
-    assert min(bottom) == tops[0]  # filled down to the first's top, which still shows
+    first, second = round(450 - 3 / 6.3 * 400), round(450 - 6 / 6.3 * 400)
+    assert tops == [second, first, first]  # the sum of both, then the first over white, and it
+    colours = [fill.get_facecolor()[:3] for fill in fills(ax)]
+    assert colours == [(0, 0, 1), pytest.approx((254 / 255,) * 3), (1, 0, 0)]  # 10, ROOT's white
+    assert [min(np.asarray(fill.get_xy())[:, 1]) for fill in fills(ax)] == tops
     assert ax.get_ylim()[1] == pytest.approx(6.3)
 
 

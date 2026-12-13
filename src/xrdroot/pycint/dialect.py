@@ -157,6 +157,7 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     ("GetRandom2", 3): (0, 1),
     ("GetRandom3", 3): (0, 1, 2),
     ("GetRandom3", 4): (0, 1, 2),
+    ("ComputeRange", 4): (0, 1, 2, 3),
     ("GetPoint", 3): (1, 2),
     ("GetPoint", 4): (1, 2, 3),
     # ``TSpline::GetKnot(i, x, y)`` and ``GetCoeff(i, x, y, b, c, d)``, with two more for a

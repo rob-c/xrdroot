@@ -178,6 +178,11 @@ class TGraphMultiErrors(TGraph):
         """``GetEYhigh()``: the y high errors the layers sum to, or one layer's."""
         return self._y_side(1, e)
 
+    def _bars_along(self, axis: str) -> tuple[Any, Any]:
+        """The bars along ``axis`` that ``ComputeRange`` reaches to: in y, the layers' sum."""
+        return (self.GetEXlow(), self.GetEXhigh()) if axis == "x" else (
+            self.GetEYlow(), self.GetEYhigh())  # fmt: skip
+
     def _y_side(self, side: int, e: Any) -> Any:
         """One side of the y bars: a layer's own, or every point's summed over the layers."""
         if e is not None:

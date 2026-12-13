@@ -11,7 +11,6 @@ from __future__ import annotations
 import functools
 import math
 import operator
-import sys
 from functools import partial
 from typing import Any
 
@@ -22,6 +21,7 @@ from ...stacks import MultiGraph, Stack
 from .collections import TList, TObjArray
 from .hooks import update_pad
 from .objects import TNamed
+from .padlogs import log_axes
 from .wrapping import adopt, register, unwrap, wrap
 
 __all__ = ["THStack", "TMultiGraph"]
@@ -39,19 +39,6 @@ LOG_UP = 0.2
 LOG_FLOOR = 0.001
 #: The fewest bins a multigraph's frame is booked with, however few points it spans.
 LEAST_BINS = 100
-
-
-def _log_axes() -> tuple[bool, bool]:
-    """Whether the current pad draws its x and y axes logarithmically.
-
-    The pad belongs to the graphics component above this one, so it is reached through the
-    namespace rather than imported - as ``TAxis::UnZoom`` reaches it - and ROOT's ``gPad &&
-    gPad->GetLogx()`` is false for both when no canvas has been made.
-    """
-    pad = getattr(sys.modules.get("xrdroot.pyroot"), "gPad", None)
-    if not pad:
-        return False, False
-    return bool(pad.GetLogx()), bool(pad.GetLogy())
 
 
 def _merged(spans: list[tuple[float, float, float, float]]) -> tuple[float, float, float, float]:
@@ -101,7 +88,8 @@ class _Holder(TNamed):
         members: dict[str, Any] = {"TNamed": {"fName": self.GetName(), "fTitle": self.GetTitle()},
                    self.HELD: _Listed([unwrap(item) for item in self._held], self._options),
                    "fFunctions": [],
-                   "fHistogram": None, "fMinimum": self._extremes[0],
+                   "fHistogram": None if self._histogram is None else unwrap(self._histogram),
+                   "fMinimum": self._extremes[0],
                    "fMaximum": self._extremes[1]}  # fmt: skip
         return self.XRD(self.ClassName(), members)
 
@@ -165,10 +153,10 @@ class THStack(_Holder):
     def GetStack(self) -> TObjArray:
         """``GetStack``: the running sums, each histogram with all those before it added."""
         made = TObjArray()
-        total: Any = None
-        for item in self._held:
-            total = unwrap(item).copy() if total is None else total + unwrap(item)
-            made.Add(wrap(total.copy()))
+        below: Any = None
+        for item in self._held:  # each in the look of its own histogram, as ROOT's copies are
+            below = unwrap(item).copy() if below is None else unwrap(item) + below
+            made.Add(wrap(below.copy()))
         return made
 
     def GetMaximum(self, option: str = "") -> float:
@@ -202,14 +190,66 @@ class THStack(_Holder):
         kept to throw away."""
 
     def GetHistogram(self) -> Any:
-        """``GetHistogram``: the frame - an empty copy of the first histogram's axes."""
+        """``GetHistogram``: the frame, an empty ``TH1F`` - or ``TH2F`` - with as many bins as the
+        first histogram has, over the ranges of all of them.
+
+        Its axes are its own: the first histogram's bin labels are copied, its attributes are
+        not. ROOT makes it as it first paints the stack.
+        """
         if self._histogram is None and self._held:
-            first = self._held[0]
-            made = wrap(unwrap(first).copy(self.GetName()))
-            made.Reset()
-            made.SetTitle(self.GetTitle())
-            self._histogram = made
+            self._histogram = _booked(self.GetName(), self.GetTitle(), self._held)
         return self._histogram
+
+    def at_paint(self) -> None:
+        """What ``Paint`` does first: the frame made if there is none, and given the stack's
+        title, axis titles and all, if that has any."""
+        frame = self.GetHistogram()
+        if frame is not None:
+            frame.SetTitle(self.GetTitle())
+
+
+def _span(axes: list[Any]) -> tuple[Any, ...]:
+    """The bins of a stack's frame along an axis: the first histogram's edges if it reaches as
+    far as any, or as many bins of one width from the least of them to the greatest."""
+    low, high = min(axis.GetXmin() for axis in axes), max(axis.GetXmax() for axis in axes)
+    first, count = axes[0], axes[0].GetNbins()
+    if first.IsVariableBinSize() and (first.GetXmin(), first.GetXmax()) == (low, high):
+        return count, np.array([first.GetBinLowEdge(at) for at in range(1, count + 2)])
+    return count, low, high
+
+
+def _booked(name: str, title: str, held: list[Any]) -> Any:
+    """The frame of a stack of the histograms ``held``: nobody's directory entry, with no
+    statistics box."""
+    from .hists import TH1F, TH2F
+
+    first = held[0]
+    if first.GetDimension() > 2:
+        made = wrap(unwrap(first).copy(name))
+        made.Reset()
+        made.SetTitle(title)
+        return made
+    reached = [operator.methodcaller(name) for name in ("GetXaxis", "GetYaxis")][
+        : first.GetDimension()
+    ]
+    kept = TH1F.AddDirectoryStatus()
+    TH1F.AddDirectory(False)
+    try:
+        spans = [each for axis in reached for each in _span([axis(h) for h in held])]
+        made = (TH1F, TH2F)[len(reached) - 1](name, title, *spans)
+    finally:
+        TH1F.AddDirectory(kept)
+    made.SetStats(False)
+    for axis in reached:
+        _labelled(axis(made), axis(first))
+    return made
+
+
+def _labelled(axis: Any, like: Any) -> None:
+    """``axis`` with the bin labels ``like`` has."""
+    if like.GetLabels():
+        for at in range(1, like.GetNbins() + 1):
+            axis.SetBinLabel(at, like.GetBinLabel(at))
 
 
 def _reach(hist: Any, highest: bool, errors: bool) -> float:
@@ -278,8 +318,8 @@ class TMultiGraph(_Holder):
         with most, over the widened range of every graph's points."""
         from .graphs import _frame_histogram
 
-        logx, logy = _log_axes()
-        spans = [graph._point_range() for graph in self._held if graph.GetN() > 0]
+        logx, logy = log_axes()
+        spans = [graph.ComputeRange() for graph in self._held if graph.GetN() > 0]
         count = max([LEAST_BINS, *(graph.GetN() for graph in self._held)])
         low, down, high, up = _merged(spans)
         high += 1.0 if low == high else 0.0

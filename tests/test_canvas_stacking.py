@@ -95,6 +95,34 @@ def test_the_stats_box_a_histogram_already_has_hides_the_frame_where_it_overlaps
     assert not _line_across(pixels[top - 1: top + 2, inside_columns])
 
 
+def test_painting_a_stack_gives_its_frame_the_stacks_titles_and_keeps_its_range() -> None:
+    """ROOT's ``Paint`` titles the frame each time: an axis title given by hand lasts until then
+    if the stack's title has axis titles, and its range and its limits are the pad's."""
+    stack, held = ROOT.THStack("hs", "st;sx;sy"), ROOT.TH1D("held", "one;its x;its y", 4, 0, 4)
+    stack.Add(held)
+    canvas = ROOT.TCanvas("stacked", "", 400, 400)
+    stack.Draw("hist")
+    canvas.Update()
+    axis = stack.GetXaxis()
+    axis.SetTitle("mine")
+    axis.SetRangeUser(1, 3)
+    stack.SetMaximum(20)
+    canvas.Modified()
+    canvas.Update()
+    assert (axis.GetTitle(), axis.GetFirst(), axis.GetLast()) == ("sx", 2, 3)
+    assert [canvas.GetUxmin(), canvas.GetUxmax(), canvas.GetUymax()] == [1, 3, 20]
+    stack.SetTitle("plain")
+    axis.SetTitle("mine")
+    canvas.Modified()
+    canvas.Update()
+    assert (axis.GetTitle(), stack.GetHistogram().GetTitle()) == ("mine", "plain")
+    empty = ROOT.THStack("none", "")
+    empty.Draw()
+    canvas.Update()
+    assert empty.GetHistogram() is None
+    canvas.Close()
+
+
 def test_a_frame_with_no_heights_kept_for_it_is_drawn_over_what_came_before() -> None:
     """Nothing owned the frame - no data was painted - so it stands over the pad's drawing."""
     from xrdroot.canvas.scene import Scene

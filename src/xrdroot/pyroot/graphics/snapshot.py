@@ -89,6 +89,8 @@ def _painted(pad: TPad) -> list[tuple[Any, str]]:
     for obj, _ in list(pad.primitives):
         if _lays_out(obj):
             obj.paint_pad()
+        if callable(getattr(type(obj), "at_paint", None)):  # a stack, whose frame is made now
+            obj.at_paint()
     from .cutg import cut_drawn
 
     cut = [cut_drawn(obj, option) for obj, option in pad.primitives if not _lays_out(obj)]
