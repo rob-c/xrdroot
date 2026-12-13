@@ -82,6 +82,7 @@ FAMILIES = (
     "fitters",
     "fractionfit",
     "binomialfit",
+    "multidimfit",
     "graphs",
     "graphs2d",
     "graphsmooth",

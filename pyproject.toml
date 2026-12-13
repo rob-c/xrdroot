@@ -466,7 +466,7 @@ hard = ["numpy", "pycxx"]
 [tool.xrdroot.components.ownership.pyroot]
 modules = ["xrdroot.pyroot", "xrdroot.session"]
 depends = ["@engines", "pycxx"]
-hard = ["numpy", "pymaths", "pycxx", "pyminuit"]
+hard = ["numpy", "pymaths", "pycxx", "pyminuit", "pyfit"]
 optional = ["matplotlib", "scipy", "PIL", "skimage", "numba", "pythia8mc", "dask", "distributed"]
 
 # ROOT's dialect of the translator, its macro runner, and the former translator's names.

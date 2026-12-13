@@ -12,7 +12,6 @@ from xrdroot.pyroot.core.fitters_extra import (
     TFitEditor,
     TFitPanel,
     TFractionFitFCN,
-    TMultiDimFit,
 )
 from xrdroot.pyroot.core.fumili import TFumili, TFumiliMinimizer
 
@@ -139,31 +138,6 @@ def test_tfumili_minimizer_answers_as_fumili_and_minimises() -> None:
     assert minimizer.NCalls() > 0
     assert minimizer.Status() == 0
     assert minimizer.Edm() >= 0.0
-
-
-def test_the_multi_dimensional_fit_solves_a_plane() -> None:
-    fit = TMultiDimFit(2, [1, 1])
-    for x, y in ((0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (2.0, 3.0)):
-        fit.AddRow([x, y], 1.0 + 2.0 * x + 3.0 * y)
-    assert fit.FindMultiDimFit() == 0
-    assert fit.GetNrows() == 4
-    assert fit.GetDimension() == 2
-    assert fit.GetMaxPower(0) == 1
-    assert fit.Eval([2.0, 3.0]) == pytest.approx(14.0, abs=1e-8)
-    assert fit.GetCoefficients().shape == (4,)
-
-
-def test_the_multi_dimensional_fit_sets_its_powers_and_needs_rows() -> None:
-    fit = TMultiDimFit()
-    fit.SetPower(0, 2)
-    assert fit.GetMaxPower(0) == 2
-    fit.SetMaxPowers([1, 2])
-    assert fit.GetDimension() == 2
-    assert fit.FindMultiDimFit() == 1
-    fit.AddRow([1.0, 1.0], 2.0)
-    fit.AddRow([2.0, 2.0], 3.0)
-    fit.FindMultiDimFit()
-    assert fit.GetParameter(0) == pytest.approx(fit.GetCoefficients()[0])
 
 
 def test_the_fraction_fcn_evaluates_and_keeps_its_parameters() -> None:
