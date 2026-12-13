@@ -409,6 +409,8 @@ def _known_as(name: str) -> str:
 def forget_dictionaries() -> None:
     """A fresh session's state: the dictionaries a library gave are not there any more."""
     GENERATED.clear()
+    NATIVE_CLASSES.clear()
+    PCM_CLASSES.clear()
     _FOUND_CLASSES.clear()
 
 
@@ -1107,6 +1109,13 @@ def _class_named(name: str) -> type | None:
     return None
 
 
+#: ABI metadata is kept separate from translated classes that can be streamed.
+NATIVE_CLASSES: dict[str, type] = {}
+
+#: Saved class layouts are a fallback when no executable declaration exists.
+PCM_CLASSES: dict[str, type] = {}
+
+
 def _declared(name: str) -> type | None:
     """The class declared as ``name``, or - for a template instance whose argument is one of
     :data:`PRECISION` - the class declared under the plain spelling of that argument.
@@ -1119,7 +1128,10 @@ def _declared(name: str) -> type | None:
     """
     from .declared import find_class
 
-    return find_class(name) or find_class(_plain_spelling(name))
+    return (
+        NATIVE_CLASSES.get(name) or find_class(name) or find_class(_plain_spelling(name))
+        or PCM_CLASSES.get(name)
+    )
 
 
 def _plain_spelling(name: str) -> str:
@@ -1264,8 +1276,9 @@ class TClassTable(TObject):
         class is the last part of it, which is the name the dictionary is under.
         """
         normal = _known_as(str(name))
-        text = normal if "<" in normal else _last(normal)
-        return TClass.GetClass(text, False, silent) if text in _with_dictionary() else None
+        known = _with_dictionary()
+        text = normal if normal in known or "<" in normal else _last(normal)
+        return TClass.GetClass(text, False, silent) if text in known else None
 
     @staticmethod
     def GetDictAny(name: Any) -> TClass | None:
@@ -1316,7 +1329,7 @@ def _last(name: str) -> str:
 
 def _with_dictionary() -> list[str]:
     """The classes a dictionary here describes: ROOT's own the kit carries, and a library's."""
-    return sorted({*INFOS, *GENERATED})
+    return sorted({*INFOS, *GENERATED, *NATIVE_CLASSES, *PCM_CLASSES})
 
 
 #: ROOT's global table of the classes that have a dictionary - ``gClassTable``.
@@ -1555,7 +1568,7 @@ class TClass(TNamed):
     def _declaration(self) -> tuple[str, int, str]:
         """Where a class was declared, excluding the interpreter's unnamed input."""
         file, line, kind = getattr(self._declared(), "_cxx_decl_", ("", -1, "class"))
-        if self._name not in GENERATED:
+        if self._name not in GENERATED and self._name not in NATIVE_CLASSES:
             return "", -1, kind
         return file, line, kind
 
@@ -2253,7 +2266,9 @@ class TClass(TNamed):
             found.append(TMethod(signature[0], self, tuple(signature)))
             spelled.add(_python_name(signature[0]))
         for name in sorted(vars(cls)):
-            if name in spelled or name.startswith("_") or not callable(getattr(cls, name)):
+            # Each overload's generated helper is already represented by its C++ signature.
+            public = re.sub(r"__[0-9]+$", "", name)
+            if public in spelled or name.startswith("_") or not callable(getattr(cls, name)):
                 continue
             found.append(TMethod(name, self))
         return found
@@ -2336,6 +2351,8 @@ class TClass(TNamed):
         cls = self._class()
         if cls is None:
             raise TypeError(f"xrdroot.pyroot has no class {self._name} to make one of")
+        if self._name in NATIVE_CLASSES:
+            return cls(*args)
         return _construct_for_io(cls)
 
     def DynamicCast(self, base: TClass, obj: Any, up: bool = True) -> Any:

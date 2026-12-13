@@ -5303,9 +5303,99 @@ layout when available. Opaque types still use fallback sizes. Use the native
 dictionary for ABI layout, including field offsets in bits. Neither dictionary
 format supplies a compiled CERN ROOT streamer.
 
+### Reading a rootcling dictionary
+
+A ROOT 6.40 `*_rdict.pcm` file stores class layouts as `TProtoClass` records.
+Read them offline with `cppyy.load_reflection_info("libData_rdict.pcm")`.
+Then `ROOT.TClass.GetClass("experiment::Reading")` reports the stored class
+size, base names, data members, array dimensions and byte offsets. The reader
+uses xrdroot's ROOT file I/O and loads no shared library. Executable declarations
+take precedence over saved metadata. Construction and method calls require a
+header or a native binding. Clang module files use a different format.
+
+### Python overrides and native reflection
+
+With the optional native toolchain, Python can derive from a C++ class. A call
+through a C++ base reference uses the Python override. A qualified call through
+Python's `super()` reaches the C++ implementation.
+
+```python
+from pycxx.native import Session
+
+client = Session()
+api = client.declare("""
+#include <vector>
+namespace samples {
+    struct Weight {
+        virtual ~Weight() = default;
+        virtual double apply(double x) const { return x; }
+    };
+    std::vector<double> run(const Weight& w, std::vector<double> data) {
+        for (double& x : data) x = w.apply(x);
+        return data;
+    }
+}
+""")
+samples = client.gbl.samples
+
+class Doubled(samples.Weight):
+    def apply(self, x):
+        return 2 * super().apply(x)
+
+assert samples.run(Doubled(), [1, 2.5]) == [2.0, 5.0]
+assert client.evaluate("samples::Weight{}.apply(4)") == 4.0
+print(client.describe("samples::Weight::apply"))
+```
+
+The callback bridge supports one native base, scalar arguments and scalar or
+void results. Keep the Python instance alive while C++ holds a reference. Final
+and noexcept methods cannot be overridden. Exceptions from synchronous Python
+callbacks propagate to the caller. Use a C++ adapter for callbacks on other
+threads or for signatures carrying references to class objects.
+
+The compiler resolves overloaded operators and ordinary calls. Use
+`obj.method.__overload__("int", True)` to select a const overload by its
+canonical parameter types. The translated path also supports
+`obj.__dispatch__("method", "int")`. Native sequences, sets, pairs, tuples
+and maps convert by value, including nested numeric and string elements.
+Choose the overload explicitly when the element type of an empty container
+would otherwise be ambiguous. Read a polymorphic reference's dynamic type with
+`client.dynamic_type(obj)`. A failed `client.dynamic_cast(samples.Weight, obj)`
+returns a typed null pointer.
+
+### Distributing compiled calls
+
+After exercising the required calls, run
+`client.compile_dictionary(api, "samples.so")` in the example above. This
+bundles the declaration index and compiled adapters for those argument types.
+In another process, use the same Python subclass definition with the new
+session's symbols.
+
+```python
+from pycxx.native import Dictionary, Session
+
+client = Session()
+client.register(Dictionary.from_library("samples.so"))
+samples = client.gbl.samples
+print(client.describe("samples::Weight"))
+```
+
+Only open trusted binaries. Use a matching platform, C++ ABI and PyCXX bridge
+version. An existing adapter can run without the header or a compiler. New
+signatures still need the original header and toolchain. Distribute linked
+libraries alongside the binary. The PyCXX entry point is `pycxx_dictionary_v1`.
+It does not consume Cling PCM modules or implement ROOT streamers.
+
+Use `cppyy.cppdef(source, native=True)` for a trusted native declaration in
+a fresh session. Native class dictionaries provide `TClass` with the class
+size, declaration location, bases, field offsets and method prototypes.
+`cppyy.load_compiled_dictionary("samples.so")` publishes the saved symbols
+through `cppyy.gbl` and PyROOT. Use a fresh process when an existing session
+already owns those names.
+
 ### Using PyCXX independently
 
-[PyCXX](https://github.com/rob-c/pycxx/tree/v2.4.0) can translate programs and
+[PyCXX](https://github.com/rob-c/pycxx/tree/v2.5.0) can translate programs and
 inspect class declarations without importing xrdroot. For native calls, install
 the `native` extra and use an independent session. The compiler selects the
 overload and checks constraints on the supplied template arguments.
