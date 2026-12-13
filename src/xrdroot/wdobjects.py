@@ -146,6 +146,24 @@ def write_value(buf: WBuffer, classname: str, value: Any, catalogue: Catalogue) 
         writer.record(_describe_complex(catalogue, found) or classname, value)
 
 
+def holds_objects(catalogue: Catalogue, typename: str) -> bool:
+    """Does the container ``typename`` hold objects, or the pairs of a map: what ROOT splits a
+    member that is one into a branch per member of, where any other container is one branch?"""
+    found = parse_type(typename)
+    if found.name in MAPS:
+        return True
+    if bitset_width(found) is not None or not found.args:  # bits, or a string's characters
+        return False
+    return _member_wise(catalogue, found.args[0])
+
+
+def _member_wise(catalogue: Catalogue, content: Spelled) -> bool:
+    """Is a container of ``content`` written member by member: is it of objects?"""
+    if content.stars or content.name in STL_KINDS:
+        return False
+    return catalogue.basic(content) is None and content.name not in ("string", "TString")
+
+
 def _describe_complex(catalogue: Catalogue, found: Spelled) -> str | None:
     """The name a bare ``std::complex`` is written under, once the catalogue describes it -
     ``WriteObjectAny`` is handed the class by name and nothing else knows its layout."""
@@ -738,10 +756,7 @@ class _Writer:
         self.buf.end(at)
 
     def _member_wise(self, content: Spelled) -> bool:
-        """Is a container of ``content`` written member by member: is it of objects?"""
-        if content.stars or content.name in STL_KINDS:
-            return False
-        return self.catalogue.basic(content) is None and content.name not in ("string", "TString")
+        return _member_wise(self.catalogue, content)
 
     def container_array(self, found: Spelled, value: Any) -> None:
         """An array of containers, as ``vector<double> f[4]`` is: ROOT writes the whole array

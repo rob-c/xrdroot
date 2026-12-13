@@ -47,8 +47,8 @@ from .wbranch import (
     Spec,
 )
 from .wcolumns import CounterColumn, HeldCount, MemberColumn, MemberRows, StreamedColumn, StringRows
-from .wdeclared import Catalogue
-from .wdobjects import Clones, Instance, _Writer
+from .wdeclared import STL, Catalogue
+from .wdobjects import Clones, Instance, _Writer, holds_objects
 from .winfo import Element
 from .wpacking import BASIC
 from .writer import Record, WBuffer
@@ -74,6 +74,8 @@ ITSELF = (66, 67)
 RECORDED = frozenset(stype + OFFSET_L for stype in (TSTRING, *ITSELF))
 #: The streamer types of a pointer to an object, which ROOT does not split but to a clones array.
 POINTERS = frozenset({63, 64, 68, 69})
+#: The elements of a member that is one of C++'s containers, ``std::string`` among them.
+CONTAINERS = ("TStreamerSTL", "TStreamerSTLstring")
 #: ROOT's one array of objects that splits.
 CLONES_CLASS = "TClonesArray"
 #: The classes of ROOT's a member of which is written whole: each streams itself by hand, and
@@ -174,6 +176,11 @@ def _class_of(element: Element) -> str | None:
     return str(element[8]).rstrip("*").strip()
 
 
+def _streams_no_object(element: Element) -> bool:
+    """Is it a string or a container, which no entry adds to the buffer's map of objects?"""
+    return element[0] in CONTAINERS or _class_of(element) == "TString"
+
+
 def _a_pointer(element: Element) -> bool:
     return int(element[3]) in POINTERS or str(element[8]).endswith("*")
 
@@ -221,15 +228,23 @@ class _Unroller:
             return self.base(node)
         if _class_of(element) == CLONES_CLASS:
             return self.clones(node)
-        if element[0] == "TStreamerSTL":
-            raise UnsupportedFeatureError(
-                f"{owner}::{element[1]} is a container, and a container member of a split "
-                f"object is not split here yet; give the branch split level 0 and it is "
-                f"written whole"
-            )
+        if element[0] in CONTAINERS:
+            return self.container(node)
         if node.stype in (OBJECT, ANY) and not _a_pointer(element):
             return self.object_member(node)
         return self.held_whole(node)
+
+    def container(self, node: Node) -> Node:
+        """A container member's branch: one, of split level 0, for numbers, strings, pointers
+        and containers, which ``TBranchElement::Init`` finds nothing to split in."""
+        held = str(node.element[8])  # which the element of a base does not give
+        if not held or holds_objects(self.catalogue, held):
+            raise UnsupportedFeatureError(
+                f"{node.owner}::{node.element[1]} is a container of objects, or a base that is a "
+                f"container, which is not split here yet; give the branch split level 0 and the "
+                f"object is written whole"
+            )
+        return self.held_whole(node._replace(split=0))
 
     def base(self, node: Node) -> Node:
         """A base's branch: its elements' branches under it, ``fType`` 1."""
@@ -315,7 +330,7 @@ class _Unroller:
         held = _class_of(element)
         if at.split > 1 and element[0] in ("TStreamerObject", "TStreamerObjectAny"):
             return self.split_object(at, element, branch)
-        if element[0] == "TStreamerSTL":
+        if element[0] in CONTAINERS:
             return [self.member(branch, at.owner, at.fid, 0 if at.btype else at.split - 1,
                                 at.btype, at.parent, at.path)]  # fmt: skip
         if at.btype not in (CLONES_MEMBER, STL_MEMBER) and held == CLONES_CLASS:
@@ -343,9 +358,9 @@ class _Unroller:
         if str(element[2]).startswith("||"):
             return True
         held = _class_of(element)
-        if held is None or element[0] == "TStreamerSTL":  # a container: see :meth:`member`
+        if held is None or element[0] in CONTAINERS:  # see :meth:`container`
             return False
-        if _a_pointer(element) and held != CLONES_CLASS and element[0] != "TStreamerSTL":
+        if _a_pointer(element) and held != CLONES_CLASS:
             return True
         if int(element[3]) in UNSPLIT_ARRAYS:
             return True
@@ -377,12 +392,12 @@ class _Unroller:
         it - ``TStreamerElement::CannotSplit`` refuses the array, and the branch holds the
         whole of it - measured on the 6.40 oracle: the branch named with its dimensions,
         ``a4[42]``, one leaf typed the class, and ``kBranchAny``, the first fill's bit for a
-        childless sub-branch whose streamer type is past ``kObject``. Anything else, a
-        container or a pointer, keeps the whole object unsplit, which is how it was
-        written before."""
+        childless sub-branch whose streamer type is past ``kObject``. A container is one
+        record. Anything else, a pointer, keeps the whole object unsplit, which is how it
+        was written before."""
         if node.btype != CLONES_MEMBER and _counts_numbers(node):
             return node._replace(title=f"{node.name}[{_counter(node.element)}]")
-        if _itself(node) or self._an_object(node):
+        if _itself(node) or _a_container(node) or self._an_object(node):
             return node
         raise UnsupportedFeatureError(
             f"{node.owner}::{node.element[1]} is a member this writer does not write into a branch "
@@ -489,6 +504,11 @@ def _itself(node: Node) -> bool:
     if kind == "TStreamerBase":
         return node.btype != CLONES_MEMBER
     return kind == "TStreamerBasicType" and (node.stype in BASIC or _numbers(node.stype))
+
+
+def _a_container(node: Node) -> bool:
+    """Is it one container or ``std::string``, held by value and not by a collection's objects?"""
+    return node.btype != CLONES_MEMBER and node.stype == STL and bool(node.element[8])
 
 
 def _counts_numbers(node: Node) -> bool:
@@ -603,11 +623,12 @@ class SplitDeclared(Spec):
         so what ROOT asks. The first fill's ``InitializeOffsets`` then leaves ``kBranchAny``,
         whatever the class, only on a branch with none under it whose streamer type is past
         ``kObject``: a member without a ``ClassDef``, an array of objects, ``TObject``,
-        ``TNamed``. Writing an entry of a leaf with either puts its object in the buffer's
-        map, which is the end of ``kDoNotUseBufferMap``. Measured on the 6.40 oracle over
-        every kind of member and base of owners of both sorts, at split levels 1 to 99."""
+        ``TNamed`` - but no container, nor a string. Writing an entry of a leaf with either
+        puts its object in the buffer's map, which is the end of ``kDoNotUseBufferMap``.
+        Measured on the 6.40 oracle over every kind of member and base of owners of both
+        sorts, at split levels 1 to 99."""
         own = node.stype in SELF_REFERENCING and self.catalogue.tobject(node.owner)
-        past = node.leafy and node.stype > OBJECT and _class_of(node.element) != "TString"
+        past = node.leafy and node.stype > OBJECT and not _streams_no_object(node.element)
         kept = ELEMENT_BITS if not node.leafy or not (own or past) else WHOLE_BITS & ~BRANCH_OBJECT
         return kept | (BRANCH_OBJECT if own else 0) | (BRANCH_ANY if past else 0)
 
