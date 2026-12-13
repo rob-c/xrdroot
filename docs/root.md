@@ -2367,13 +2367,6 @@ initializes the available samplers.
   ranges, slices, projections over data, error bands, `chiSquare`, `residHist`, `pullHist`
   and `paramOn`.
 - **The workspace**: `RooWorkspace` with its factory language (`SUM`, `PROD`, `EXPR`,
-  `SIMUL`...).
-- **ASCII configuration files**: `RooArgSet.writeToFile` writes the set as ROOT writes it -
-  `f =  0.45 +/- 0.03 L(0 - 1) `, five significant figures by the error's precision, then
-  `C`, `L(lo - hi)`, `B(n)` and the unit - and `readFromFile` reads such a file back:
-  sections, `include`, `echo`, `abort`, `if`/`else`/`endif`, and the deprecated `P(...)`
-  and `F(...)`, with ROOT's own warnings and errors. Values are read as `RooFit::toDouble`
-  reads them, so an unbounded `L(-INF - +INF)` line does not read back, as in ROOT.
   `SIMUL`...). `writeToFile(filename)` writes native ROOT records for Gaussian,
   Chebychev, polynomial and Bernstein models, formulas, wrapped functions, polynomials in several
   variables, sums and recursive fractions, real variables and
@@ -2383,6 +2376,17 @@ initializes the available samplers.
   writes into the current `TFile` or subdirectory and returns the written workspace
   key's byte count. Unsupported model or dataset forms are refused before an existing
   file is truncated.
+- **HS3**: `RooJSONFactoryWSTool` writes a workspace as the JSON document ROOT 6.40.04 writes,
+  and reads one back: densities, functions, HistFactory channels, binned and unbinned data,
+  domains, likelihoods, `ModelConfig`s and snapshots. `RooFit.JSONIO` takes exporters and
+  importers of your own (`registerExporter`, `registerImporter`) and ROOT's tables of keys and
+  factory expressions. A class nothing can write is refused; ROOT leaves it out of the document.
+- **ASCII configuration files**: `RooArgSet.writeToFile` writes the set as ROOT writes it -
+  `f =  0.45 +/- 0.03 L(0 - 1) `, five significant figures by the error's precision, then
+  `C`, `L(lo - hi)`, `B(n)` and the unit - and `readFromFile` reads such a file back:
+  sections, `include`, `echo`, `abort`, `if`/`else`/`endif`, and the deprecated `P(...)`
+  and `F(...)`, with ROOT's own warnings and errors. Values are read as `RooFit::toDouble`
+  reads them, so an unbounded `L(-INF - +INF)` line does not read back, as in ROOT.
 - **Messages**: `RooMsgService` and `RooAbsReal` evaluation-error logging controls.
   `setEvalErrorLoggingMode` accepts the constants or names `PrintErrors`, `CollectErrors`,
   `CountErrors` and `Ignore`. `logEvalError` follows that policy; `numEvalErrors` counts

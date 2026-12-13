@@ -58,6 +58,12 @@ VERSION_DATE = 20260827
 #: own is the compiler's ``__TIME__``, which for the 6.40.04 build this follows is 0.
 VERSION_TIME = 0
 
+
+def release() -> str:
+    """``gROOT->GetVersion()``, for what writes it beneath the namespace: an HS3 document."""
+    return RELEASE
+
+
 #: Whatever runs a line of C++ once the translator installs it with
 #: :func:`set_line_processor`.
 _PROCESSOR: list[Callable[..., Any]] = []

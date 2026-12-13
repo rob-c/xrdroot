@@ -183,6 +183,7 @@ PROVIDERS: dict[tuple[str, str], tuple[str, str, str]] = {
     ('formula.user_function', 'default'): (
         'pyroot', 'xrdroot.pyroot.trees.formula', 'registered_function',
     ),
+    ('root.release', 'default'): ('pyroot', 'xrdroot.pyroot.core.troot', 'release'),
     ('root.class', 'TBox'): ('pyroot', 'xrdroot.pyroot.graphics.shapes', 'TBox'),
     ('root.class', 'TDecompLU'): (
         'pyroot', 'xrdroot.pyroot.linalg.decompositions', 'TDecompLU',

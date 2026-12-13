@@ -267,7 +267,7 @@ class _Namespace:
         #: ``RooFit::Detail``: the JSON document RooFit's own writers build.
         self.Detail = detail.Detail
         #: ``RooFit::JSONIO``: the exporters and importers an HS3 document is written through.
-        self.JSONIO = hs3.JSONIO()
+        self.JSONIO = hs3.JSONIO
         self.NumIntegration = messages.TOPICS["NumericIntegration"]
         self.Raw, self.Relative, self.NumEvent, self.RelativeExpected = 0, 1, 2, 3
 
