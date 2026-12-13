@@ -262,6 +262,9 @@ PROVIDERS: dict[tuple[str, str], tuple[str, str, str]] = {
     ('interpreter.compile_macro', 'default'): (
         'pycint', 'xrdroot.pycint.library.aclic', 'compile_macro',
     ),
+    ('interpreter.generate_dictionary', 'default'): (
+        'pycint', 'xrdroot.pycint.library.build', 'generate_dictionary',
+    ),
     ('interpreter.autoload', 'default'): ('pycint', 'xrdroot.pycint.library.loading', 'autoload'),
     ('interpreter.autoload_enum', 'default'): (
         'pycint', 'xrdroot.pycint.library.loading', 'autoload_enum',

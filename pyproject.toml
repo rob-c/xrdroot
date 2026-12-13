@@ -46,7 +46,7 @@ dependencies = [
   "pyfoam @ git+https://github.com/rob-c/pyfoam@v1.2.0",
   "pyformula @ git+https://github.com/rob-c/pyformula@v1.1.2",
   "pymaths @ git+https://github.com/rob-c/pymaths@v2.2.0",
-  "pycxx @ git+https://github.com/rob-c/pycxx@v2.3.0",
+  "pycxx @ git+https://github.com/rob-c/pycxx@v2.4.0",
   "pyspectrum @ git+https://github.com/rob-c/pyspectrum@v1.0.2",
   "pyminuit @ git+https://github.com/rob-c/pyminuit@v2.2.1",
   "pyrdf @ git+https://github.com/rob-c/pyrdf@v2.2.1",
@@ -67,6 +67,8 @@ dependencies = [
 xrdroot = "xrdroot.cli:main"
 
 [project.optional-dependencies]
+# Native dictionary generation is opt-in. Reading a saved dictionary needs no libclang.
+native = ["libclang>=16"]
 plot = ["matplotlib>=3.5"]
 # The other two libraries plots are drawn with, and the experiments' styles.
 plotly = ["plotly>=5.11"]
@@ -368,6 +370,7 @@ extensions = [
     { caller = "xrdroot.pyroot.core.troot", point = "interpreter.unload_library", provider = "pycint", target = "xrdroot.pycint.library.loading:unload" },
     { caller = "xrdroot.pyroot.core.troot", point = "interpreter.loaded_libraries", provider = "pycint", target = "xrdroot.pycint.library.loading:loaded_names" },
     { caller = "xrdroot.pyroot.core.troot", point = "interpreter.compile_macro", provider = "pycint", target = "xrdroot.pycint.library.aclic:compile_macro" },
+    { caller = "xrdroot.pyroot.core.troot", point = "interpreter.generate_dictionary", provider = "pycint", target = "xrdroot.pycint.library.build:generate_dictionary" },
     { caller = "xrdroot.pyroot.core.troot", point = "interpreter.autoload", provider = "pycint", target = "xrdroot.pycint.library.loading:autoload" },
     { caller = "xrdroot.pyroot.core.troot", point = "interpreter.autoload_enum", provider = "pycint", target = "xrdroot.pycint.library.loading:autoload_enum" },
 ]
@@ -477,7 +480,7 @@ optional = ["matplotlib", "scipy", "PIL", "skimage", "numba", "pythia8mc", "dask
 [tool.xrdroot.components.ownership.pycint]
 modules = ["xrdroot.pycint", "xrdroot.cint"]
 depends = ["pycxx", "@facade"]
-hard = ["numpy"]
+hard = ["numpy", "pycxx"]
 
 # cppyy's interface, over ROOT's dialect of the translator: ``import cppyy`` without cppyy.
 [tool.xrdroot.components.ownership.cppyy]

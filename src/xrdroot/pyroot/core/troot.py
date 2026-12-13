@@ -19,6 +19,7 @@ from __future__ import annotations
 import importlib
 import importlib.util
 import os
+import shlex
 import sys
 import warnings
 from collections.abc import Callable
@@ -1056,8 +1057,15 @@ class TInterpreter:
         return gSystem.Load(filename)
 
     def IsLoaded(self, filename: Any) -> bool:
-        """``IsLoaded``: whether ``LoadMacro`` has loaded this macro already."""
-        return str(filename) in self.__dict__.get("_loaded", set())
+        """Look for macros kept by the interpreter and libraries loaded by the system."""
+        text = str(filename)
+        if text in self.__dict__.get("_loaded", set()):
+            return True
+        listed = _translator("loaded_libraries")
+        stem = os.path.splitext(os.path.basename(text))[0]
+        return listed is not None and any(
+            os.path.splitext(os.path.basename(name))[0] == stem for name in listed()
+        )
 
     def LoadMacro(self, filename: Any, error: Any = None, check: bool = False) -> None:
         """``LoadMacro``: ``.L filename``, by the translator."""
@@ -1068,18 +1076,22 @@ class TInterpreter:
         return gROOT.ProcessLine(f".x {filename}", error)
 
     def AddIncludePath(self, path: Any) -> None:
-        """``AddIncludePath``: nothing is compiled, so there is nothing to include."""
+        """Add a header directory to the same search path ACLiC and dictionaries use."""
+        from .system import gSystem
+
+        gSystem.AddIncludePath(shlex.quote("-I" + str(path).removeprefix("-I").strip()))
 
     def GenerateDictionary(self, classes: Any, headers: Any = "", *rest: Any) -> int:
-        """``GenerateDictionary``: a dictionary for the classes named - a semicolon separated
-        list - which ``TClass::GetState`` reports as ``kHasTClassInit`` from then on.
+        """Read the headers before registering the dictionary for the requested classes.
 
-        Nothing is compiled here: the classes such a dictionary would describe are the ones
-        this kit already builds, so what it adds is that ROOT's own answer about them - that a
-        dictionary is there - is the one a program gets.
+        Without a header the declarations are already in the session, as they are
+        for a container such as ``std::vector<int>``.
         """
         from .reflection import note_generated_dictionary
 
+        if headers:
+            generate = plugins.require("interpreter.generate_dictionary")
+            return int(generate(str(classes), str(headers)))
         note_generated_dictionary(classes)
         return 0
 
@@ -1113,7 +1125,7 @@ class TInterpreter:
     def AutoLoad(self, classname: Any, knowDictNotLoaded: bool = False) -> int:
         """``AutoLoad``: ``1`` if the library providing ``classname`` is loaded now."""
         autoload = _translator("autoload")
-        return int(bool(autoload is not None and autoload(str(classname).split("::")[0])))
+        return int(bool(autoload is not None and autoload(str(classname))))
 
     def LoadLibraryMap(self, rootmapfile: Any = None) -> int:
         """``LoadLibraryMap``: a translated library carries its own map, read when needed."""
@@ -1203,6 +1215,12 @@ class TInterpreter:
 
     def ClassInfo_FullName(self, ci: Any) -> str:
         return self.ClassInfo_Name(ci)
+
+    def ClassInfo_FileName(self, ci: Any) -> str:
+        return "" if ci is None else str(ci.FileName())
+
+    def ClassInfo_Property(self, ci: Any) -> int:
+        return 0 if ci is None else int(ci.Property())
 
     def ClassInfo_Size(self, ci: Any) -> int:
         return 0 if ci is None else int(ci.Size())
