@@ -841,6 +841,17 @@ class TTree(Drawable):
             )
         return friends[holders[0]][name] if holders else None
 
+    def expect(self, names: Sequence[str], entry: int) -> None:
+        """A loop is about to read these columns in order, from ``entry`` on.
+
+        Of a file on a network their first baskets are sent for now, all together. Nothing
+        is done for a file that is here, nor for a branch whose baskets are in another file.
+        """
+        streamed = self._source.stream()
+        if streamed is not None:
+            found = [self.branches[name].record for name in names if name in self.branches]
+            streamed.expect([record for record in found if not record.file_name], entry)
+
     def keys(self) -> list[str]:
         """Every column, readable here or not."""
         return list(self.branches)

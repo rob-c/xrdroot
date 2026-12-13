@@ -209,6 +209,11 @@ class Chain(Drawable):
             if low < high:
                 yield index, low - starts[index], high - starts[index]
 
+    def expect(self, names: Sequence[str], entry: int) -> None:
+        """:meth:`~.tree.TTree.expect` of the file that holds ``entry``."""
+        for index, inside, _ in self.spans(entry, entry + 1):
+            self.tree(index).expect(names, inside)
+
     def __iter__(self) -> Iterator[str]:
         return iter(self.keys())
 
