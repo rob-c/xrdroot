@@ -147,6 +147,11 @@ class TCollection(TObject):
 
     CLASS_TITLE = "Collection abstract base class"
 
+    def __str__(self) -> str:
+        """What PyROOT's ``print`` shows of a collection: where each of its objects is."""
+        held = ", ".join(f"@{hex(id(one))}" for one in self)
+        return f"{{ {held} }}" if held else "{}"
+
     def IsFolder(self) -> bool:
         """``IsFolder``: a collection is opened in a browser, not drawn."""
         return True

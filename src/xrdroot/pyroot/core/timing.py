@@ -260,6 +260,9 @@ class TDatime(TObject):
         """``AsString``: as ``ctime`` writes it, ``Thu Sep 25 12:00:00 2026``."""
         return time.asctime(self._t)
 
+    def __str__(self) -> str:
+        return self.AsString()
+
     def AsSQLString(self) -> str:
         return time.strftime("%Y-%m-%d %H:%M:%S", self._t)
 

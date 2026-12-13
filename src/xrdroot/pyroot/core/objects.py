@@ -698,6 +698,10 @@ class TObject(TObjectBase):
     def __repr__(self) -> str:
         return f"<cppyy.gbl.{self.ClassName()} object at {hex(id(self))}>"
 
+    def __str__(self) -> str:
+        """What PyROOT's ``print`` shows of any ``TObject``: cling's name and title of it."""
+        return f"Name: {self.GetName()} Title: {self.GetTitle()}"
+
 
 # ``TObject::kSingleKey``, ``TObject::kCanDelete``...: the bits and write options, as members.
 for _bit, _value in BITS.items():
