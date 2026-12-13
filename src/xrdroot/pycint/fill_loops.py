@@ -5,7 +5,8 @@ one at a time, and fills each in turn. ``TRandom``'s draws take ``n`` for an
 array of the stream's next ``n``, and a histogram's ``Fill`` of arrays fills
 each in turn to the last bit - so the loop is the same as one draw of ``n``
 and one ``Fill`` of them, without a turn of Python for each. This finds the
-loops that are; :mod:`xrdroot.pycint.emit` writes them.
+loops that are; :mod:`xrdroot.pycint.emit` writes them. So is a loop that does nothing
+with its draws, and leaves the last of them behind (:func:`last_draw`).
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from typing import Any
 
 from ..pycxx.loops import descendants
 from ..pycxx.nodes import (
+    Assign,
     Binary,
     Block,
     Call,
@@ -29,7 +31,7 @@ from ..pycxx.nodes import (
     Unary,
 )
 
-__all__ = ["VectorDraw", "vector_fill"]
+__all__ = ["LastDraw", "VectorDraw", "last_draw", "vector_fill"]
 
 #: ``TRandom``'s draws that take ``n`` for an array of them, the stream's next ``n`` in order.
 DRAWS = frozenset(
@@ -40,6 +42,8 @@ RANDOMS = frozenset(
     """TRandom TRandom1 TRandom2 TRandom3 TRandomMixMax TRandomMixMax17 TRandomMixMax256
     TRandomRanlux48 TRandomRanluxpp""".split()
 )
+#: What else a macro draws numbers from, one a call with nothing given: what its methods are.
+SOURCES = {"TF1": ("GetRandom",), "TUnuran": ("Sample", "SampleDiscr")}
 #: The draws that are whole numbers.
 INTEGRAL_DRAWS = frozenset(("Integer", "Poisson", "Binomial"))
 #: The histograms - and ntuples - whose ``Fill`` of arrays is ``Fill`` of each in turn, to the
@@ -72,11 +76,61 @@ def vector_fill(body: Stmt, counter: str, typeof: Typeof) -> VectorDraw | None:
     stmts = body.body if isinstance(body, Block) else [body]
     plan = _Plan(counter, typeof)
     pair = plan.rannor(stmts[0]) if stmts else None
-    if not plan.scanned(stmts[1:] if pair is not None else stmts):
-        return None
     if pair is not None:
-        return VectorDraw(pair, _cells_of(pair)) if not plan.draws else None
-    return VectorDraw(plan.draws[0], ()) if len(plan.draws) == 1 else None
+        return _paired(plan, pair, stmts[1:])
+    found = plan.scanned(stmts) and len(plan.draws) == 1
+    return VectorDraw(plan.draws[0], ()) if found else None
+
+
+def _paired(plan: _Plan, pair: Call, rest: list[Stmt]) -> VectorDraw | None:
+    """A body that ``Rannor`` begins: with fills from its pair after it, or nothing more."""
+    if rest and (not plan.scanned(rest) or plan.draws):
+        return None
+    return VectorDraw(pair, _cells_of(pair))
+
+
+@dataclass(eq=False)
+class LastDraw:
+    """``x = r->Gaus(0, 1);``: the variable, the method that draws, and what it is given, and
+    whether the variable is single precision, which the last draw is rounded to."""
+
+    target: Name
+    single: bool
+    draw: Member
+    args: list[Expr]
+
+
+def last_draw(body: Stmt, counter: str, typeof: Typeof) -> LastDraw | None:
+    """The draw a loop body is, when it is nothing but ``x = r->Gaus(0, 1);`` and what it is
+    given is the same on every turn - ``Rndm``'s argument, which it ignores, aside."""
+    kept = _kept(body)
+    if kept is None:
+        return None
+    target, func, args = kept
+    held = typeof(target)
+    if held is None or held.name not in ("double", "float") or not held.scalar:
+        return None
+    if not _Plan(counter, typeof).repeats(func, args, target.last):
+        return None
+    return LastDraw(target, held.name == "float", func, args)
+
+
+def _kept(body: Stmt) -> tuple[Name, Member, list[Expr]] | None:
+    """``x``, ``r->Gaus`` and what it is given, of a body that is ``x = r->Gaus(0, 1);``."""
+    found = _alone(body)
+    if not isinstance(found, Assign) or found.op != "=" or not isinstance(found.value, Call):
+        return None
+    target, func = found.target, found.value.func
+    if not isinstance(target, Name) or not isinstance(func, Member):
+        return None
+    return target, func, [] if func.name == "Rndm" else found.value.args
+
+
+def _alone(body: Stmt) -> Expr | None:
+    """The expression a body is, when it is nothing but one."""
+    stmts = body.body if isinstance(body, Block) else [body]
+    only = stmts[0] if len(stmts) == 1 else None
+    return only.expr if isinstance(only, ExprStmt) else None
 
 
 def _fill_of(stmt: Stmt, typeof: Typeof) -> Call | None:
@@ -255,6 +309,16 @@ class _Plan:
             return False
         self.draws.append(expr)
         return True
+
+    def repeats(self, func: Member, args: list[Expr], target: str) -> bool:
+        """Is ``func`` a draw, given no draw and not ``target``, which the last turn changed?"""
+        owner = self.typeof(func.obj) if isinstance(func.obj, Name) else None
+        if owner is not None and func.name in SOURCES.get(owner.name, ()):
+            return not args and not owner.dims
+        if func.name not in DRAWS or not self._generator(func):
+            return False
+        self.vectors.add(target)
+        return all(self.plain(arg) and not self.vectored(arg) for arg in args)
 
     def _generator(self, func: Member) -> bool:
         """Is the method's object a ``TRandom`` the macro declared, or ``gRandom``?"""

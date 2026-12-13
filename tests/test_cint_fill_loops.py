@@ -13,10 +13,13 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from pymaths.contraction import CONTRACTS
 
 import xrdroot.pyroot as ROOT
 from xrdroot.pycint import translate
 from xrdroot.pycint.execute import run_source
+from xrdroot.pycint.runtime import drawing
+from xrdroot.pycint.runtime.drawing import last_drawn
 from xrdroot.pycxx.runtime import arith
 
 OBJECTS = (
@@ -89,7 +92,17 @@ def test_a_fill_loop_of_one_draw_is_written_as_arrays(statements: str, fragment:
         "r.Rannor(px, py); h->Fill(j);",
         "r.Rannor(px, py); h->Fill(3);",
         "r.Rannor(px, k); h->Fill(px);",
-        "r.Rannor(px, py);",
+        "r.Rannor(px, py); k++;",
+        "k = r.Integer(10);",
+        "qx = r.Gaus(qx);",
+        "qx = r.Gaus(j, 1);",
+        "qx = r.Gaus(r.Rndm());",
+        "qx += r.Gaus();",
+        "qx = k;",
+        "qx = sqrt(2.0);",
+        "qx = h->GetRandom();",
+        "unknown = r.Gaus();",
+        "h->Fill(1), qx = r.Gaus();",
     ],
 )
 def test_a_loop_the_arrays_would_not_keep_the_same_stays_a_loop(statements: str) -> None:
@@ -99,7 +112,9 @@ def test_a_loop_the_arrays_would_not_keep_the_same_stays_a_loop(statements: str)
     floating, a temporary declared without its value, a generator of no known type or not
     named plainly, one
     histogram filled twice, ``Rannor`` into one variable twice, with a second draw, with
-    the counter or nothing of the pair filled, into an integer, or alone."""
+    the counter or nothing of the pair filled, into an integer, or beside another
+    statement; and of the loops that keep a draw, one into an integer, of what the last
+    turn drew, of the counter, of another draw, added up, or of no generator's draw."""
     text = body(statements)
     assert "for j in range(0, 1000):" in text
     assert "n=" not in text
@@ -212,3 +227,73 @@ def test_an_ntuple_takes_a_column_for_each_variable_at_once() -> None:
     assert (list(nt.GetV1()), list(nt.GetV2())) == ([1.0, 2.0, 5.0], [3.0, 4.0, 6.0])
     with pytest.raises(ValueError, match="different lengths"):
         nt.Fill(np.array([1.0]), np.array([1.0, 2.0]))
+
+
+#: Each loop draws as many numbers as ROOT's and leaves the last of them: what ROOT 6.40.04
+#: prints for it on arm64 is :data:`LAST_DRAWN`.
+LAST = """
+void t() {
+   TRandom *a = new TRandom3(7), *b = new TRandom2(9), *c = new TRandomMixMax(3);
+   double x = -1, y = -1; float z; int i, n = 3000000;
+   for (i = 0; i < n; i++) { x = a->Gaus(0, 1); }
+   printf("%d %.17g %.17g\\n", i, x, a->Rndm());
+   for (i = 0; i < n; i++) x = b->Poisson(10);
+   printf("%.17g %.17g\\n", x, b->Rndm());
+   for (i = 0; i < 1000; i++) z = c->Rndm(i);
+   printf("%.17g %.17g\\n", z, c->Rndm());
+   for (i = 0; i < n; i += 2) { a->Rannor(x, y); }
+   printf("%d %.17g %.17g %.17g\\n", i, x, y, a->Rndm());
+   for (i = 0; i < 0; i++) x = a->Exp(1);
+   for (i = 0; i < 100; i++) x = a->Gaus(x, 1);
+   printf("%.17g\\n", x);
+   TF1 *f = new TF1("f", "gaus", -4, 4); f->SetParameters(1, 0, 1); gRandom = b;
+   for (i = 0; i < n; i++) x = f->GetRandom();
+   printf("%.17g %.17g\\n", x, b->Rndm());
+}
+"""
+LAST_DRAWN = """\
+3000000 -0.1145058092661202 0.87288390402682126
+20 0.76469883299432695
+0.053602039813995361 0.65117752333056411
+3000000 1.0412441581615803 3.0123627329403022 0.54145583254285157
+-8.7454279500290344
+0.620807569219887 0.17109709186479449
+"""
+
+
+def test_a_loop_that_keeps_the_last_of_its_draws_draws_them_at_once(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    made = translate(LAST, "t.C")
+    assert made.count("last_drawn(") == 5 and "Rannor(n=count" in made
+    held = ROOT.gRandom
+    try:
+        run_source(LAST, "t.C", root=ROOT)
+    finally:
+        ROOT.gRandom = held
+    ours, roots = (text.split() for text in (capsys.readouterr().out, LAST_DRAWN))
+    if CONTRACTS:
+        assert ours == roots
+    # elsewhere a product is rounded before its sum is, an ulp or a few in each number drawn,
+    # which the hundred draws of the fifth line, each about the last, add up
+    assert [float(one) for one in ours] == pytest.approx([float(one) for one in roots], rel=1e-12)
+
+
+def test_what_draws_one_number_at_a_time_is_asked_for_each(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``TUnuran`` has no draw of many, and neither has a generator of a macro's own."""
+    taken = iter(range(10))
+    assert last_drawn(lambda: next(taken), 4) == 3
+    monkeypatch.setattr(drawing, "BATCH", 3)
+    one, many = ROOT.TRandom3(5), ROOT.TRandom3(5)
+    assert last_drawn(many.Uniform, 8, 2.0) == [one.Uniform(2.0) for _ in range(8)][-1]
+    assert one.Rndm() == many.Rndm()
+
+
+def test_a_loop_of_a_unuran_samples_is_the_last_of_them() -> None:
+    loop = "for (int i = 0; i < 9; i++)"
+    made = translate(f"void t() {{ TUnuran u; double x; {loop} x = u.Sample(); }}")
+    assert "x = last_drawn(u.Sample, count_1)" in made
+    single = translate(f"void t() {{ float x; {loop} x = gRandom->Exp(2); }}")
+    assert "x = f32(last_drawn(ROOT.gRandom.Exp, count_1, 2))" in single

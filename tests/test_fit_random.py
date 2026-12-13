@@ -4,7 +4,8 @@ The histograms ROOT filled are in ``test_fit_root.py``; here the arrays at a
 time are held to ROOT's loops written out one draw at a time, on
 ``rootrandom``'s transcription of ``TRandom3``: the cumulative table, the
 parabola in each interval, ``TMath::BinarySearch`` and the straight line
-across a bin, statement for statement. The integrals are ROOT's closed forms,
+across a bin, statement for statement, each product fused with the sum it goes into
+where the machine's compiler fuses ROOT's (``fmuladd``). The integrals are ROOT's closed forms,
 checked against the numerical integral of the same density, and Cephes's
 error function against the C library's.
 """
@@ -15,6 +16,7 @@ import math
 
 import numpy as np
 import pytest
+from pymaths.contraction import fmuladd
 
 import rootrandom
 from xrdroot import Function, Histogram, TRandom3, UnsupportedFeatureError
@@ -33,7 +35,7 @@ def roots_table(f):
     low, high = f.range
     npx = f._npx()
     dx = (high - low) / npx
-    xx = [low + i * dx for i in range(npx)] + [high]
+    xx = [fmuladd(float(i), dx, low) for i in range(npx)] + [high]
     integral = [0.0]
     for i in range(npx):
         integral.append(integral[-1] + abs(f.integral(xx[i], xx[i + 1], 0.0)))
@@ -45,7 +47,7 @@ def roots_table(f):
         r1 = f.integral(xx[i], xx[i] + 0.5 * dx, 0.0) / total
         r3 = 2 * r2 - 4 * r1
         g = r3 / (dx * dx) if abs(r3) > 1e-8 else 0.0
-        beta.append(r2 / dx - g * dx)
+        beta.append(fmuladd(-g, dx, r2 / dx))
         alpha.append(xx[i])
         gamma.append(2 * g)
     return npx, integral, alpha, beta, gamma
@@ -59,7 +61,7 @@ def roots_get_random(f, draws):
         b = binary_search(np.array(integral), npx, r)
         rr = r - integral[b]
         if gamma[b] != 0:
-            yy = (-beta[b] + math.sqrt(beta[b] * beta[b] + 2 * gamma[b] * rr)) / gamma[b]
+            yy = (-beta[b] + math.sqrt(fmuladd(beta[b], beta[b], 2 * gamma[b] * rr))) / gamma[b]
         else:
             yy = rr / beta[b]
         out.append(alpha[b] + yy)

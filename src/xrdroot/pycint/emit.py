@@ -17,7 +17,7 @@ from typing import Any
 from ..pycxx.base import Out, P
 from ..pycxx.ctype import CType
 from ..pycxx.nodes import Block, Call, Expr, For, Name, RangeFor, VarDecl, While
-from .fill_loops import VectorDraw, vector_fill
+from .fill_loops import LastDraw, VectorDraw, last_draw, vector_fill
 from .tree_loops import ArrayFill, NtupleFill, array_fill, ntuple_fill, reader_fill
 
 __all__ = ["formatted", "class_version", "changing", "counted_loop", "range_loop",
@@ -64,12 +64,29 @@ def changing(emitter: Any, owner: CType, target: str, name: str, args: list[str]
 
 
 def counted_loop(emitter: Any, node: For, decl: VarDecl, turns: str) -> bool:
-    """A counted loop filling histograms from a random draw, written all at once if it is one."""
+    """A counted loop filling histograms from a random draw, or keeping the last of its draws,
+    written all at once if it is one."""
+    last = last_draw(node.body, decl.name, emitter.typeof)
+    if last is not None:
+        _last_drawn(emitter, node, last, turns)
+        return True
     draw = vector_fill(node.body, decl.name, emitter.typeof)
     if draw is None:
         return False
     _all_at_once(emitter, node, draw, turns)
     return True
+
+
+def _last_drawn(emitter: Any, node: For, last: LastDraw, turns: str) -> None:
+    """``x`` as the last of the loop's draws leaves it, if there is a turn at all."""
+    count = emitter.fresh("count")
+    emitter.out.line(f"{count} = len({turns})", node.where)
+    emitter.out.line(f"if {count}:", node.where)
+    given = "".join(f", {emitter.value(arg)}" for arg in last.args)
+    drawn = f"last_drawn({emitter.value(last.draw)}, {count}{given})"
+    stored = f"f32({drawn})" if last.single else drawn
+    with emitter.out.indented():
+        emitter.out.line(f"{emitter.value(last.target)} = {stored}", last.target.where)
 
 
 def range_loop(emitter: Any, node: RangeFor) -> bool:
