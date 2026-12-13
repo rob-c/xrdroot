@@ -2009,7 +2009,10 @@ entries back. ROOT shows these in a web browser; run in batch there is none, so
 `Show` and `Update` show nothing, as in ROOT's batch mode, and `SaveAs` - which
 ROOT renders through a headless browser - draws the canvas with matplotlib
 instead and writes the image its suffix names (PNG, JPEG, SVG, PDF, EPS, PS),
-with a warning naming what it leaves out: a ROOT 6 object, and a frame's axes.
+with a warning naming what it leaves out: the axes of a frame with no ROOT 6
+object on it, and a font to be fetched. A `TObjectDrawable`'s histogram, graph,
+function or legend is drawn by ROOT 6's painters, inside its pad's frame, on
+the frame's own axes when `drawAxes` is set and they have a range.
 `gEnv`, ROOT's resources from `.rootrc` files, is there for the settings macros
 read and set.
 

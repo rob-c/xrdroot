@@ -15,7 +15,7 @@ from .attrs import Attrs, RColor, frozen
 from .lengths import RPadLength, length
 
 __all__ = ["RAttrLine", "RAttrFill", "RAttrBorder", "RAttrFont", "RAttrText", "RAttrMarker",
-           "RAttrMargins"]  # fmt: skip
+           "RAttrMargins", "Unset"]  # fmt: skip
 
 
 def _black() -> RColor:
@@ -106,10 +106,18 @@ class RAttrMarker(Attrs):
     MEMBERS = frozen({"color": _black, "size": lambda: 0.01, "style": lambda: 1})
 
 
-class RAttrMargins(Attrs):
-    """``RAttrMargins``: the space left at each side - all four set at once by one length."""
+class Unset(RPadLength):
+    """A length nothing was given for, which reads as none and is drawn as the style has it."""
 
-    MEMBERS = frozen(dict.fromkeys(("left", "right", "top", "bottom"), RPadLength))
+    __slots__ = ()
+
+
+class RAttrMargins(Attrs):
+    """``RAttrMargins``: the space left at each side - all four set at once by one length.
+
+    A side given none has ``gStyle``'s pad margin in the picture, as ROOT's page draws it."""
+
+    MEMBERS = frozen(dict.fromkeys(("left", "right", "top", "bottom"), Unset))
 
     def _assign(self, value: Any) -> None:
         for side in ("left", "right", "top", "bottom"):

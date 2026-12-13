@@ -22,17 +22,22 @@ while the attributes' default of 12 is twelve pixels. And a length in ``user``
 units is drawn as the same fraction of the pad, those being the frame's axes
 and this picture having no axis to map them onto.
 
-What the picture cannot hold is named once, in a warning: a ROOT 6 object,
-which ROOT 7 draws through ROOT 6's own painters, and a frame's axes.
+A sub-pad's place is the one height counted from the top: ``RPadPos(0, 0)`` is the pad's top
+left corner, as ROOT's page puts it. A ROOT 6 object is drawn by ROOT 6's painters
+(:mod:`.rootobjects`), over what its pad drew before the first of them and under what it drew
+after. What the picture cannot hold is named once, in a warning: a frame's axes, and a font to
+be fetched.
 """
 
 from __future__ import annotations
 
+import copy
 import math
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any, NamedTuple
 
+from ...canvas import styles
 from ...errors import UnsupportedFeatureError
 from ..core.messages import message
 from .attrs import RColor
@@ -48,15 +53,26 @@ from .drawables import (
     RPave,
     RPaveText,
     RText,
+    TObjectDrawable,
 )
-from .kinds import RAttrBorder, RAttrFill, RAttrLine, RAttrMarker, RAttrText
+from .kinds import RAttrBorder, RAttrFill, RAttrLine, RAttrMarker, RAttrText, Unset
 from .lengths import length, position
 from .pads import RFrame, RPad
+from .rootobjects import (
+    Formula,
+    Held,
+    holds,
+    is_formula,
+    paint_formulas,
+    paint_objects,
+    sample_of,
+)
 
 __all__ = ["FORMATS", "Rect", "Site", "paint", "save"]
 
-#: The figure's resolution: ROOT 7's lengths are pixels, matplotlib's points, and at
-#: 72 to the inch a point is a pixel.
+#: matplotlib's points to the inch. A figure of this resolution has a point to the pixel, and
+#: is what a canvas is drawn on unless it holds a ROOT 6 object: ROOT 6's painters have a
+#: resolution of their own, at which a pixel is :func:`_points` long.
 DPI = 72.0
 
 #: The suffixes a canvas is written with.
@@ -76,6 +92,10 @@ MARKERS = {1: ".", 2: "+", 3: "*", 4: "o", 5: "x", 6: "s", 7: "o", 8: "*"}
 ALIGNS = {11: ("left", "bottom"), 12: ("left", "center"), 13: ("left", "top"),
           21: ("center", "bottom"), 22: ("center", "center"), 23: ("center", "top"),
           31: ("right", "bottom"), 32: ("right", "center"), 33: ("right", "top")}  # fmt: skip
+
+
+#: The space a legend leaves at each side of a sample or a label, as a fraction of its width.
+MARGIN = 0.02
 
 
 class Rect(NamedTuple):
@@ -100,6 +120,8 @@ class Site(NamedTuple):
 
     pad: Rect
     frame: Rect
+    #: Whether the frame's axes are drawn for the ROOT 6 objects of the pad.
+    axes: bool = False
 
     def place(self, on_frame: bool) -> Rect:
         """The rectangle a primitive's lengths are fractions of."""
@@ -172,6 +194,11 @@ def _hatch(fill: RAttrFill) -> str | None:
     return HATCHES[(style - 3001) % len(HATCHES)] if style >= 3001 else None
 
 
+def _points(axes: Any, pixels: float) -> float:
+    """A length in pixels in matplotlib's points, on the figure ``axes`` are on."""
+    return pixels * DPI / float(axes.figure.dpi)
+
+
 def _box(axes: Any, rect: Rect, border: RAttrBorder, fill: RAttrFill) -> None:
     """``rect`` drawn as ROOT 7 draws a box: its fill - a hatching or a colour - then its border."""
     from matplotlib.patches import FancyBboxPatch
@@ -189,7 +216,7 @@ def _box(axes: Any, rect: Rect, border: RAttrBorder, fill: RAttrFill) -> None:
                              edgecolor=_rgba(fill.color), linewidth=0.0, hatch=hatch))  # fmt: skip
     if _lined(border):
         axes.add_patch(patch(facecolor="none", edgecolor=_rgba(border.color),
-                             linewidth=float(border.width),
+                             linewidth=_points(axes, float(border.width)),
                              linestyle=_dashes(border)))  # fmt: skip
 
 
@@ -199,7 +226,8 @@ def _write(axes: Any, at: tuple[float, float], content: str, text: RAttrText,
     font = text.font
     horizontal, placed = ALIGNS.get(int(text.align), ("center", "center"))
     axes.text(
-        at[0], at[1], content, ha=horizontal, va=vertical or placed, fontsize=_size(text, height),
+        at[0], at[1], content, ha=horizontal, va=vertical or placed,
+        fontsize=_points(axes, _size(text, height)),
         color=_hex(text.color), alpha=_alpha(text.color), rotation=float(text.angle),
         rotation_mode="anchor", fontfamily=font.family or None, fontstyle=font.style or None,
         fontweight=font.weight or None,
@@ -216,7 +244,8 @@ def _stroke(axes: Any, start: tuple[float, float], end: tuple[float, float],
     if not _lined(line):
         return
     axes.plot([start[0], end[0]], [start[1], end[1]], color=_hex(line.color),
-              alpha=_alpha(line.color), linewidth=float(line.width), linestyle=_dashes(line),
+              alpha=_alpha(line.color), linestyle=_dashes(line),
+              linewidth=_points(axes, float(line.width)),
               solid_capstyle="butt", snap=False)  # fmt: skip
 
 
@@ -224,7 +253,8 @@ def _spot(axes: Any, at: tuple[float, float], marker: RAttrMarker, height: float
     """A marker at ``at``, sized as a text is."""
     made = _rgba(marker.color)
     axes.plot([at[0]], [at[1]], marker=MARKERS.get(int(marker.style), "o"),
-              markersize=_marker_size(marker, height), markerfacecolor=made,
+              markersize=_points(axes, _marker_size(marker, height)),
+              markerfacecolor=made,
               markeredgecolor=made, linestyle="None")  # fmt: skip
 
 
@@ -242,9 +272,18 @@ def _paved(pave: RPave, site: Site) -> Rect:
 
 
 def _inset(rect: Rect, margins: Any) -> Rect:
-    """The frame inside a pad: ``rect`` less the margins the frame leaves."""
-    left, right = _span(margins.left, rect.width), _span(margins.right, rect.width)
-    bottom, top = _span(margins.bottom, rect.height), _span(margins.top, rect.height)
+    """The frame inside a pad: ``rect`` less the margins the frame leaves, or the style's where
+    it was given none."""
+    from ..graphics.style import gStyle
+
+    def left_at(side: str, span: float) -> float:
+        given = getattr(margins, side)
+        if isinstance(given, Unset):
+            given = getattr(gStyle, f"GetPad{side.capitalize()}Margin")()
+        return _span(given, span)
+
+    left, right = left_at("left", rect.width), left_at("right", rect.width)
+    bottom, top = left_at("bottom", rect.height), left_at("top", rect.height)
     return Rect(rect.x + left, rect.y + bottom, rect.width - left - right,
                 rect.height - bottom - top)  # fmt: skip
 
@@ -257,9 +296,10 @@ def _rectangle(p1: Any, p2: Any, rect: Rect) -> Rect:
 
 
 def _frame(axes: Any, item: RFrame, site: Site, skipped: list[str]) -> None:
-    """The pad's frame: its fill, its border, and - not drawn - the axes it would carry."""
+    """The pad's frame: its fill, its border, and - unless ROOT 6's painters draw them, for the
+    objects of its pad - not the axes it would carry."""
     _box(axes, site.frame, item.border, item.fill)
-    if item.drawAxes or item.gridX or item.gridY:
+    if not site.axes and (item.drawAxes or item.gridX or item.gridY):
         skipped.append("the frame's axes")
 
 
@@ -273,7 +313,19 @@ def _box_drawn(axes: Any, item: RBox, site: Site, skipped: list[str]) -> None:
     _box(axes, _rectangle(item.p1, item.p2, place), item.border, item.fill)
 
 
+def _formulas(walked: list[tuple[Any, Site]]) -> list[Formula]:
+    """The texts with ``TLatex``'s markup in them, for ROOT 6's painter to lay out."""
+    return [
+        Formula(item.content, _at(item.pos, site.place(item.onFrame)),
+                _size(item.text, site.pad.height), item.text)
+        for pad, site in walked for item in pad.GetPrimitives()
+        if isinstance(item, RText) and is_formula(item.content)
+    ]  # fmt: skip
+
+
 def _text(axes: Any, item: RText, site: Site, skipped: list[str]) -> None:
+    if is_formula(item.content):
+        return  # drawn by ROOT 6's painter
     _write(axes, _at(item.pos, site.place(item.onFrame)), item.content, item.text,
            site.pad.height)  # fmt: skip
 
@@ -305,6 +357,8 @@ def _pave_text(axes: Any, item: RPaveText, site: Site, skipped: list[str]) -> No
 
 def _sample(entry: RLegendEntry) -> tuple[RAttrLine, RAttrFill, RAttrMarker]:
     """The attributes an entry's sample is drawn with, taken from the drawable it names."""
+    if isinstance(entry.drawable, TObjectDrawable) and holds(entry.drawable):
+        return sample_of(entry.drawable)
     found = [getattr(entry.drawable, name, None) for name in ("line", "fill", "marker")]
     defaults = (RAttrLine(), RAttrFill(), RAttrMarker())
     return tuple(held if isinstance(held, type(made)) else made  # type: ignore[return-value]
@@ -312,39 +366,69 @@ def _sample(entry: RLegendEntry) -> tuple[RAttrLine, RAttrFill, RAttrMarker]:
 
 
 def _sample_drawn(axes: Any, entry: RLegendEntry, row: Rect) -> None:
-    """An entry's sample: its fill, then its line, then its marker, as its options ask."""
+    """An entry's sample, a quarter of the legend wide: its fill, then its line and the bar of
+    its error, then its marker, as its options ask."""
     line, fill, marker = _sample(entry)
-    start, end = row.x + row.width * 0.05, row.x + row.width * 0.25
+    start = row.x + row.width * MARGIN
+    end = start + row.width / 4.0
     if entry.fill:
-        _box(axes, Rect(start, row.middle - row.height * 0.3, end - start, row.height * 0.6),
+        _box(axes, Rect(start, row.y + row.height * 0.1, end - start, row.height * 0.8),
              RAttrBorder(), fill)  # fmt: skip
     if entry.line:
         _stroke(axes, (start, row.middle), (end, row.middle), line)
+    if entry.error:
+        across = (start + end) / 2.0
+        _stroke(axes, (across, row.middle - row.height * 0.3),
+                (across, row.middle + row.height * 0.3), line)  # fmt: skip
     if entry.marker:
         _spot(axes, ((start + end) / 2.0, row.middle), marker, row.height * 0.6)
 
 
-def _label(axes: Any, item: RLegend, entry: RLegendEntry, row: Rect, height: float) -> None:
-    """An entry's label, placed across the row the way the legend's text attributes align it."""
+def _label(axes: Any, item: RLegend, label: str, room: Rect, size: float) -> None:
+    """``label`` in its room of a row, ``size`` pixels tall, at the end of it the legend's text
+    attributes align it to."""
     horizontal = ALIGNS.get(int(item.text.align), ("center", "center"))[0]
-    across = {"left": 0.36, "right": 0.97}.get(horizontal, 0.65)
-    _write(axes, (row.x + row.width * across, row.middle), entry.GetLabel(), item.text,
-           height, "center")  # fmt: skip
+    across = {"left": 0.0, "right": 1.0}.get(horizontal, 0.5)
+    written = copy.copy(item.text)
+    written.size = size
+    _write(axes, (room.x + room.width * across, room.middle), label, written, 0.0, "center")
+
+
+def _fitted(item: RLegend, rooms: list[tuple[str, Rect]]) -> float:
+    """How tall a legend's text is: the most that fits every label in its room, whatever size
+    its attributes say."""
+    from matplotlib.font_manager import FontProperties
+    from matplotlib.textpath import TextPath
+
+    font = item.text.font
+    face = FontProperties(family=font.family or None, style=font.style or None,
+                          weight=font.weight or None)  # fmt: skip
+    size = rooms[0][1].height / 1.2
+    wide = max((float(TextPath((0, 0), label, size=size, prop=face).get_extents().width)
+                / room.width for label, room in rooms if label.strip()), default=1.0)  # fmt: skip
+    return max(float(math.floor(size / max(wide, 1.0))), 1.0)
 
 
 def _legend(axes: Any, item: RLegend, site: Site, skipped: list[str]) -> None:
-    """The legend: its box, its title, and a sample and a label for each entry."""
+    """The legend: its box, shared evenly between its title and its entries, each a sample and
+    a label."""
     _pave(axes, item, site, skipped)
     box = _paved(item, site)
-    _, row = _rows(item, site)
-    top = box.top - (row if item.title else 0.0)
-    if item.title:
-        _write(axes, (box.x + box.width / 2.0, box.top - row / 2.0), item.title, item.text,
-               site.pad.height, "center")  # fmt: skip
-    for number, entry in enumerate(item.entries):
-        drawn = Rect(box.x, top - row * (number + 1), box.width, row)
-        _sample_drawn(axes, entry, drawn)
-        _label(axes, item, entry, drawn, site.pad.height)
+    titled = 1 if item.title else 0
+    row = box.height / max(titled + len(item.entries), 1)
+    rows = [Rect(box.x, box.top - row * (n + 1), box.width, row)
+            for n in range(titled + len(item.entries))]  # fmt: skip
+    margin = box.width * MARGIN
+    rooms = [(str(item.title), Rect(box.x + margin, rows[0].y, box.width - 2 * margin, row))
+             ] if titled else []  # fmt: skip
+    for entry, place in zip(item.entries, rows[titled:], strict=True):
+        _sample_drawn(axes, entry, place)
+        rooms.append((entry.GetLabel(), Rect(box.x + 2 * margin + box.width / 4.0, place.y,
+                                             0.75 * box.width - 3 * margin, row)))  # fmt: skip
+    if rooms:
+        size = _fitted(item, rooms)
+        for label, room in rooms:
+            _label(axes, item, label, room, size)
 
 
 def _title(axes: Any, item: RFrameTitle, site: Site, skipped: list[str]) -> None:
@@ -395,20 +479,60 @@ def _draw(axes: Any, item: Primitive, site: Site, skipped: list[str]) -> None:
 
 
 def _pad_rect(pad: Any, rect: Rect) -> Rect:
-    """Where a sub-pad sits and how big it is, on the pad that holds it."""
-    x, y = _at(pad.pos, rect)
-    return Rect(x, y, _span(pad.size.x, rect.width), _span(pad.size.y, rect.height))
+    """Where a sub-pad sits and how big it is, on the pad that holds it: its ``pos`` is how far
+    its top left corner is from that pad's, unlike every other primitive's."""
+    width, height = _span(pad.size.x, rect.width), _span(pad.size.y, rect.height)
+    across, down = _span(pad.pos.x, rect.width), _span(pad.pos.y, rect.height)
+    return Rect(rect.x + across, rect.top - down - height, width, height)
 
 
-def _draw_pad(axes: Any, pad: Any, rect: Rect, skipped: list[str]) -> None:
-    """A pad's primitives, in the order it drew them, within ``rect``."""
+def _walk(pad: Any, rect: Rect) -> Iterator[tuple[Any, Site]]:
+    """A pad and every pad within it, each with where it is and where its frame is."""
     frame = pad.GetFrame()
-    site = Site(rect, rect if frame is None else _inset(rect, frame.margins))
+    axes = any(holds(item) for item in pad.GetPrimitives())
+    yield pad, Site(rect, rect if frame is None else _inset(rect, frame.margins), axes)
     for item in pad.GetPrimitives():
-        if isinstance(item, RPad):  # a sub-pad, drawn where it sits
-            _draw_pad(axes, item, _pad_rect(item, rect), skipped)
-        else:
+        if isinstance(item, RPad):
+            yield from _walk(item, _pad_rect(item, rect))
+
+
+def _margins(site: Site) -> tuple[float, float, float, float]:
+    """What a pad's frame leaves at its left, right, bottom and top, as fractions of the pad."""
+    pad, frame, _ = site
+    return ((frame.x - pad.x) / pad.width,
+            (pad.x + pad.width - frame.x - frame.width) / pad.width,
+            (frame.y - pad.y) / pad.height, (pad.top - frame.top) / pad.height)  # fmt: skip
+
+
+def _held(walked: list[tuple[Any, Site]], width: float, height: float) -> list[Held]:
+    """The pads that hold ROOT 6 objects, as ROOT 6's painters are given them."""
+    found = [(pad, site, [i for i in pad.GetPrimitives() if holds(i)]) for pad, site in walked]
+    return [
+        Held((site.pad.x / width, site.pad.y / height, site.pad.width / width,
+              site.pad.height / height),
+             None if pad.GetFrame() is None else _margins(site), pad.GetFrame(), items)
+        for pad, site, items in found if items
+    ]  # fmt: skip
+
+
+def _draw_pad(layers: tuple[Any, Any], pad: Any, site: Site, skipped: list[str]) -> None:
+    """A pad's own primitives, in the order it drew them: on the axes under the ROOT 6 objects
+    until the first of those, and from then on over them."""
+    axes = layers[0]
+    for item in pad.GetPrimitives():
+        if isinstance(item, TObjectDrawable):  # drawn already, or the style it is drawn in
+            axes = layers[1] if holds(item) else axes
+        elif not isinstance(item, RPad):
             _draw(axes, item, site, skipped)
+
+
+def _sheet(figure: Any, width: float, height: float, above: int) -> Any:
+    """Axes over the whole figure, in its pixels from the bottom left."""
+    axes = figure.add_axes((0.0, 0.0, 1.0, 1.0), zorder=above)
+    axes.set_xlim(0, width)
+    axes.set_ylim(0, height)
+    axes.set_axis_off()
+    return axes
 
 
 def paint(canvas: Any) -> Any:
@@ -424,14 +548,20 @@ def paint(canvas: Any) -> Any:
     from matplotlib import rc_context
 
     with rc_context({"hatch.linewidth": 0.4}):  # ROOT's hatchings are lines, not slabs
-        figure = Figure(figsize=(width / DPI, height / DPI), dpi=DPI)
-        figure.set_facecolor("white")
-        axes = figure.add_axes((0.0, 0.0, 1.0, 1.0))
-        axes.set_xlim(0, width)
-        axes.set_ylim(0, height)
-        axes.set_axis_off()
         skipped: list[str] = []
-        _draw_pad(axes, canvas, Rect(0.0, 0.0, float(width), float(height)), skipped)
+        walked = list(_walk(canvas, Rect(0.0, 0.0, float(width), float(height))))
+        held = _held(walked, float(width), float(height))
+        formulas = _formulas(walked)
+        dots = float(styles.DPI) if held or formulas else DPI
+        figure = Figure(figsize=(width / dots, height / dots), dpi=dots)
+        figure.set_facecolor("white")
+        if held:  # first, as ROOT 6's painters put all a figure has on whole pixels
+            paint_objects(figure, (width, height), held)
+        if formulas:
+            paint_formulas(figure, (width, height), formulas)
+        layers = (_sheet(figure, width, height, -1), _sheet(figure, width, height, 1))
+        for pad, site in walked:
+            _draw_pad(layers, pad, site, skipped)
     if skipped:
         named = ", ".join(dict.fromkeys(skipped))
         message("Warning", "RCanvas::SaveAs", "canvas %s holds %d things this does not draw, "
@@ -442,5 +572,8 @@ def paint(canvas: Any) -> Any:
 def save(canvas: Any, filename: Any) -> int:
     """``canvas`` written to ``filename`` in the format its suffix names, as its size in bytes."""
     figure = paint(canvas)
-    figure.savefig(str(filename), dpi=DPI, facecolor=figure.get_facecolor())
+    from matplotlib import rc_context
+
+    with rc_context({"text.hinting": "no_hinting"}):  # text is drawn when saved, as a page's is
+        figure.savefig(str(filename), dpi=figure.dpi, facecolor=figure.get_facecolor())
     return os.path.getsize(str(filename))
