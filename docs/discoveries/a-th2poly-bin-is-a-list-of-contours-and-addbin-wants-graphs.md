@@ -28,7 +28,7 @@ flowchart LR
     B --> C["list of contours"]
     C --> D["one contour = (xs, ys)"]
     D --> E["IsInsideBin: crossing count over every contour"]
-    E --> F["bin 1..N; 0 and negatives are the outside regions"]
+    E --> F["counted from 0, unlike the bin numbers"]
 ```
 
 ## The two traps
@@ -37,4 +37,4 @@ flowchart LR
 
 ## What `IsInsideBin` has to do
 
-`TH2Poly` keeps one *or more* contours per bin, so membership is "inside any of them", each tested by the crossing count; the bin number must be in `1..len(polygons)`, and ROOT's out-of-range regions (0, negatives, beyond the last bin) answer `False`. Landed at `32cd50ee` with the contour helper `_crosses(contour, x, y)` at module level in `src/xrdroot/pyroot/th2poly.py`.
+`TH2Poly` keeps one *or more* contours per bin, so membership is "inside any of them", each tested by the crossing count; ROOT counts its argument **from 0**, as the index into its list of bins, where every other bin number of a `TH2Poly` is counted from 1: bin 1 is `IsInsideBin(0, x, y)`. One past the last answers `False` here, where ROOT reads past its list. Landed at `32cd50ee` with the contour helper `_crosses(contour, x, y)` at module level in `src/xrdroot/pyroot/th2poly.py`.
