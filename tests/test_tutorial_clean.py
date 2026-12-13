@@ -253,3 +253,23 @@ def test_a_root_file_by_another_name_is_compared_as_one(tmp_path):
     text.write_text("not one of them")
     plain = compared(text)
     assert (plain.kind, plain.differences) == ("bytes", ["made: contents differ"])
+
+
+def test_a_copy_has_the_class_roots_build_brings_in_from_its_tests(tmp_path) -> None:
+    """``tree108_tree.C`` compiles the ``Event`` beside it, which is kept in ``test/``."""
+    source = tmp_path / "root" / "tutorials"
+    (source / "io" / "tree").mkdir(parents=True)
+    (tmp_path / "root" / "test").mkdir()
+    (tmp_path / "root" / "test" / "Event.h").write_text("class Event;")
+    (tmp_path / "root" / "test" / "Event.cxx").write_text('#include "Event.h"')
+    copied = clean.clean_copy(source, tmp_path / "run")
+    assert (copied / "io" / "tree" / "Event.h").read_text() == "class Event;"
+    assert (copied / "io" / "tree" / "Event.cxx").is_file()
+
+
+def test_a_copy_without_the_tree_tutorials_or_roots_tests_is_made_all_the_same(tmp_path) -> None:
+    (tmp_path / "root" / "tutorials" / "hist").mkdir(parents=True)
+    (tmp_path / "root" / "test").mkdir()
+    (tmp_path / "root" / "test" / "Event.h").write_text("class Event;")
+    copied = clean.clean_copy(tmp_path / "root" / "tutorials", tmp_path / "run")
+    assert [path.name for path in copied.iterdir()] == ["hist"]

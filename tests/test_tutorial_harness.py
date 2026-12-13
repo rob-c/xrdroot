@@ -7,6 +7,7 @@ import os
 import stat
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -1015,6 +1016,16 @@ def test_roots_own_tutorial_directory_is_masked_as_the_tutorials(harness):
         "Current directory: '<tutorials>/io/tcontext_2.root'."
     ]
     assert compare.normalise("/opt/root/lib", paths) == ["<rootsys>/lib"]
+
+
+def test_what_root_keeps_in_its_etc_is_masked_as_what_this_library_keeps_in_its_own(harness):
+    """``CreateExampleFile.C`` prints where ``HistFactorySchema.dtd`` is, on either side."""
+    harness.oracle = Oracle(root="root", version="v", rootsys="/opt/root")
+    harness.settings = replace(harness.settings, xrdroot_src=Path("/work/src"))
+    paths = harness._paths(runner.RunResult([], 0, False, 0.0, "", "", workdir="/w"))
+    name = "etc/HistFactorySchema.dtd"
+    assert compare.normalise(f"/work/src/xrdroot/{name}", paths) == [f"<rootsys>/{name}"]
+    assert compare.normalise(f"/opt/root/{name}", paths) == [f"<rootsys>/{name}"]
 
 
 def test_a_cached_result_is_masked_by_the_clean_copies_of_the_run_that_made_it(harness):

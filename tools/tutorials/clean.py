@@ -39,6 +39,12 @@ SKIPPED = (
     "*_cxx.d",
     "*_ACLiC_dict_rdict.pcm",
 )
+#: What ROOT's CMake copies in among its tutorials from elsewhere in its sources, by where it
+#: goes: the ``Event`` class of ROOT's own tests, which ``tree108_tree.C`` compiles and fills.
+BROUGHT = {
+    "io/tree/Event.h": "test/Event.h",
+    "io/tree/Event.cxx": "test/Event.cxx",
+}
 #: The parts of an installation ROOT finds its prefix from: these are copied, not linked.
 LOCATED = ("bin", "lib")
 
@@ -47,7 +53,8 @@ def clean_copy(source: Path, destination: Path, built: Sequence[Path] = ()) -> P
     """A fresh copy of the tutorials at ``source``, as ``destination/tutorials``.
 
     Whatever an earlier run left there is removed first. The files in ``built`` - what ROOT
-    makes as it installs its tutorials - are copied in beside them.
+    makes as it installs its tutorials - are copied in beside them, and so is what its build
+    brings in from the rest of its sources (:data:`BROUGHT`), if ``source`` is among them.
     """
     target = destination / "tutorials"
     if target.exists():
@@ -57,6 +64,10 @@ def clean_copy(source: Path, destination: Path, built: Sequence[Path] = ()) -> P
     for path in built:
         if path.is_file():
             shutil.copy2(path, target / path.name)
+    for name, origin in BROUGHT.items():
+        path, place = source.parent / origin, target / name
+        if path.is_file() and place.parent.is_dir():
+            shutil.copy2(path, place)
     return target
 
 
