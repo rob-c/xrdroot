@@ -260,8 +260,7 @@ class _TreeCore(_TObjectLike):
             if len({tree for _, tree in getattr(friend, "_files", [])}) > 1:
                 continue  # a chain of trees of names of their own is read as a patchwork
             other = friend._backing()
-            known = getattr(backing, "friends", None)
-            if known is None or alias in known:
+            if not hasattr(backing, "add_friend") or alias in backing.friends:
                 continue
             # A tree with no entries of its own takes its friends' count, so a friend is
             # attached to it however long it is; otherwise the two read entry for entry.

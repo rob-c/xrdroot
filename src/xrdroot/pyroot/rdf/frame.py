@@ -507,10 +507,13 @@ class RDataFrame:
         if isinstance(columns, tuple):
             columns = list(columns)
         columns = None if columns == "" else columns
+        inner = self._inner
+        if columns is None:
+            inner, columns = _snapshot_with_friends(inner)
         given = {**keywords_of(options), **keywords}
         bind_result("Snapshot", ())
-        return _Method("Snapshot", self._inner.Snapshot)(str(treename), str(filename), columns,
-                                                         **given)  # fmt: skip
+        return _Method("Snapshot", inner.Snapshot)(str(treename), str(filename), columns,
+                                                   **given)  # fmt: skip
 
     def Vary(self, *arguments: Any, **keywords: Any) -> RDataFrame:
         """``Vary(column, expression, ...)``: other values for a column, one for each tag,
@@ -555,6 +558,34 @@ class RDataFrame:
         bind_result("AsNumpy", ())  # its columns' ``Take``s
         made = AsNumpyResult(lambda: inner.AsNumpy(names, left_out), columns_of)
         return made if lazy else made.GetValue()
+
+
+def _friend_tables(inner: Any) -> list[tuple[str, Any]]:
+    """Friend ``(alias, tree)`` pairs on ``inner``'s backing tree, or empty if none."""
+    source = getattr(getattr(inner, "_graph", None), "source", None)
+    table = getattr(source, "table", None)
+    friends = getattr(table, "friends", None)
+    return list(friends.items()) if isinstance(friends, dict) and friends else []
+
+
+def _snapshot_with_friends(inner: Any) -> tuple[Any, list[str] | None]:
+    """Include friend-tree columns in default ``Snapshot``, renaming collisions ``alias_col``."""
+    friends = _friend_tables(inner)
+    if not friends:
+        return inner, None
+    cols = list(inner._names(None, None, "Snapshot"))
+    seen = set(cols)
+    for alias, tree in friends:
+        for col in tree.readable():
+            if col not in seen:
+                cols.append(col)
+                seen.add(col)
+            else:
+                clean = f"{alias}_{col}".replace(".", "_")
+                inner = inner.Define(clean, f"{alias}.{col}")
+                cols.append(clean)
+                seen.add(clean)
+    return inner, cols
 
 
 def columns_of(found: dict[str, Any]) -> dict[str, Any]:

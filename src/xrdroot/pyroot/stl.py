@@ -217,6 +217,38 @@ def _move(value: Any) -> Any:
     return mover() if callable(mover) else value
 
 
+def _ifstream_rdbuf(self: Any) -> str:
+    """``std::ifstream::rdbuf()``: remaining text so ``ss << stream.rdbuf()`` copies a file."""
+    text = str(getattr(self, "_text", ""))
+    pos = int(getattr(self, "_at", 0))
+    self._at = len(text)
+    return text[pos:]
+
+
+from typing import NamedTuple  # noqa: E402
+
+from ..cppstd.containers import _Set as _StdSet  # noqa: E402
+from ..cppstd.istreams import ifstream as _ifstream  # noqa: E402
+
+_orig_set_insert = _StdSet.insert
+
+
+class _InsertResult(NamedTuple):
+    """``std::pair<iterator, bool>`` returned by ``std::set::insert``."""
+
+    first: Any
+    second: bool
+
+
+def _set_insert(self: Any, value: Any) -> _InsertResult:
+    """``std::set::insert(value)``: return ``(iterator, inserted)`` as in C++."""
+    before = len(self._items)
+    _orig_set_insert(self, value)
+    return _InsertResult(self.begin(), len(self._items) > before)
+
+
+_StdSet.insert = _set_insert  # type: ignore[method-assign,assignment]
+_ifstream.rdbuf = _ifstream_rdbuf  # type: ignore[attr-defined]
 std.array = _StdArrayTemplate()
 std.move = staticmethod(_move)  # type: ignore[method-assign]
 
