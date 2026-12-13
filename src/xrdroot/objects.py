@@ -56,6 +56,12 @@ UNSIGNED = {"b": "B", "h": "H", "i": "I", "q": "Q"}
 #: the largest value a counter ever held is what a copy of it has to say too.
 LIMITS = {"TLeafB": "i8", "TLeafS": "i16", "TLeafI": "i32", "TLeafL": "i64"}
 
+#: What an ``fIOFeatures`` takes, which a ``TTree`` has from version 20 and a ``TBranch`` from 13:
+#: a byte count, a version of none, a checksum and one byte of bits.
+FEATURES_BYTES = 11
+#: What a null in an array of pointers takes.
+NULL_BYTES = 4
+
 
 class LeafRecord:
     """One column's description, as the file states it."""
@@ -141,10 +147,14 @@ class BranchRecord:
         "split",
         "element",
         "compress",
+        "regrown",
     )
 
     def __init__(self) -> None:
         self.name = self.title = ""
+        #: How many bytes more ROOT 6.40 streams the branch in, once read, than the file holds
+        #: it in: ``TTree::Print`` counts a tree as it would be written now.
+        self.regrown = 0
         #: ``fSplitLevel``: how far ``TTree::Branch`` was asked to split what it holds.
         self.split = 0
         #: What a ``TBranchElement`` says beyond its ``TBranch``, as ``(fParentName,
@@ -284,8 +294,8 @@ def _branch_header(
     buf.i64() if modern else buf.i32()
     if version >= 13:
         buf.skip_record()  # TIOFeatures
-    else:
-        _branch_features(buf)  # a TBranchElement says its base's version, not its own
+    elif not _branch_features(buf):  # a TBranchElement says its base's version, not its own
+        branch.regrown += FEATURES_BYTES
     buf.i32()
     max_baskets = buf.i32()
     if version > 6:
@@ -294,8 +304,9 @@ def _branch_header(
     return write_basket, max_baskets
 
 
-def _branch_features(buf: Buffer) -> None:
-    """Step over an ``fIOFeatures`` record if one is here, and over nothing if none is.
+def _branch_features(buf: Buffer) -> bool:
+    """Step over an ``fIOFeatures`` record if one is here, and over nothing if none is, and say
+    which.
 
     ``TBranch`` is version 13 from ROOT 6.40 on and 12 in the files before it, and a
     ``TBranchElement`` of version 10 carries its base's version rather than its own - so a
@@ -305,11 +316,11 @@ def _branch_features(buf: Buffer) -> None:
     """
     start = buf.pos
     word = buf.u32()
-    if (word >> 24) == BYTE_COUNT_MASK >> 24 and (word & ~BYTE_COUNT_MASK) < 64:
-        buf.pos = start
+    found = (word >> 24) == BYTE_COUNT_MASK >> 24 and (word & ~BYTE_COUNT_MASK) < 64
+    buf.pos = start
+    if found:
         buf.skip_record()
-    else:
-        buf.pos = start
+    return found
 
 
 def _branch_counts(buf: Buffer, branch: BranchRecord, version: int, modern: bool) -> None:
@@ -326,7 +337,10 @@ def _branch_counts(buf: Buffer, branch: BranchRecord, version: int, modern: bool
 def _branch_contents(buf: Buffer, branch: BranchRecord) -> None:
     branch.branches = [item for item in buf.objarray(CLASSES) if isinstance(item, BranchRecord)]
     branch.leaves = [item for item in buf.objarray(CLASSES) if isinstance(item, LeafRecord)]
-    branch.baskets = _held(buf.objarray(CLASSES))
+    slots = buf.objarray(CLASSES)
+    branch.baskets = _held(slots)
+    # A null at the array's end is not read into it, so it is not written again either.
+    branch.regrown -= NULL_BYTES * (len(slots) - len(branch.baskets))
 
 
 def _basket_tables(
@@ -489,6 +503,8 @@ def read_tree(buf: Buffer, source: Source, name: str, classname: str = "TTree") 
     tree = TTree(name, title, clustering.entries, branches, source, friends)
     tree.clustering = clustering
     tree.index = index
+    tree.regrown = sum(below.regrown for top in branches for below in top.walk())
+    tree.regrown += FEATURES_BYTES if version < 20 else 0
     return tree
 
 

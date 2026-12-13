@@ -415,8 +415,16 @@ class _Player(_Friends):
         """``TTree::Print``: the tree, then every branch, in ROOT's table."""
         layout = self._layout()
         record, packed = self._record(layout)
+        regrown = getattr(self._source, "regrown", 0) if self._tree_key is not None else 0
         lines = tree_lines(
-            self._name, self._title, self.GetEntries(), layout, self._tree_key, record, packed
+            self._name,
+            self._title,
+            self.GetEntries(),
+            layout,
+            self._tree_key,
+            record,
+            packed,
+            regrown,
         )
         wanted = str(option or "")
         pattern = wanted if wanted and wanted not in ("all", "toponly") else "*"
