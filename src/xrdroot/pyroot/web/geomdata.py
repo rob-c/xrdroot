@@ -71,14 +71,15 @@ def entries_of(top: Any, volume: Any) -> tuple[list[Entry], list[Any], list[Any]
 
 def _packed(matrix: Any) -> list[float]:
     """A placement as a page is sent it: nothing for one that moves nothing, the three numbers
-    of a shift, the nine of a turn, row by row, or all sixteen, column by column."""
-    moved, turned = matrix.IsTranslation(), matrix.IsRotation() or matrix.IsScale()
+    of a shift, the three of a stretch and a one, the nine of a turn, row by row, or all
+    sixteen, column by column."""
+    moved, turned = matrix.IsTranslation(), matrix.IsRotation()
     shift = [float(x) for x in matrix.GetTranslation()]
-    if not turned:
+    if matrix.IsScale() and not (moved or turned):
+        return [*map(float, matrix.parts()[1]), 1.0]
+    if not (turned or matrix.IsScale()):
         return shift if moved else []
-    turn = np.reshape(matrix.GetRotationMatrix(), (3, 3))
-    if matrix.IsScale():
-        turn = turn * np.reshape(matrix.GetScale(), (1, 3))
+    turn = np.reshape(matrix.GetRotationMatrix(), (3, 3))  # and what it stretches by
     if not moved:
         return list(map(float, turn.ravel()))
     columns = np.column_stack([turn.T, np.zeros(3)]).ravel()
@@ -355,10 +356,19 @@ class RGeomDescription:
                 and not entry.children)  # fmt: skip
 
     def FindNodeId(self, way: Any) -> int:
-        return self.tree.numbers([int(at) for at in way])[-1]
+        """``FindNodeId``: the node at the end of the way down; -1 for no such way."""
+        try:
+            return self.tree.numbers([int(at) for at in way])[-1]
+        except WrongChild:
+            return -1
 
     def MakeIdsByStack(self, way: Any) -> list[int]:
-        return self.tree.numbers([int(at) for at in way])
+        """``MakeIdsByStack``: the nodes on the way down; none, and a word, for no such way."""
+        try:
+            return self.tree.numbers([int(at) for at in way])
+        except WrongChild:
+            print("Fail to convert stack into list of nodes")
+            return []
 
     def MakeStackByIds(self, numbers: Any) -> list[int]:
         try:

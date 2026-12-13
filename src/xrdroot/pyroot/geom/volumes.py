@@ -430,6 +430,10 @@ class TGeoVolumeAssembly(TGeoVolume):
     def IsAssembly(self) -> bool:
         return True
 
+    def IsVisible(self) -> bool:
+        """``IsVisible``: never: there is nothing of its own to be seen."""
+        return False
+
 
 class TGeoNodeOffset(TGeoNode):
     """``TGeoNodeOffset``: one slice of a divided volume, placed by its pattern and index."""

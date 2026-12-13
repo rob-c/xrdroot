@@ -239,7 +239,7 @@ def _voxels(volume: Any, told: Told) -> Record | None:
 
 
 def _shown(volume: Any) -> int:
-    return (TRACKED | (SHOWN if volume.IsVisible() else 0)
+    return (TRACKED | (SHOWN if volume._visible else 0)
             | (DAUGHTERS_SHOWN if volume.IsVisDaughters() else 0))  # fmt: skip
 
 

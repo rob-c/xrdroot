@@ -37,9 +37,6 @@ class Record:
         self.f_sec_idcs = {int(i) for i in parts}
         self.f_implied: list[Any] = []
 
-    def is_secondary(self) -> bool:
-        return self.f_is_sec
-
     def imply(self) -> None:
         """Pick what is to be picked with the element, and let go of what no longer is."""
         chosen = _Chosen()

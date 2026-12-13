@@ -13,7 +13,7 @@ from dataclasses import dataclass, field, replace
 from typing import NamedTuple
 
 from . import rungekutta
-from .algebra import Vector, added, crossed, dot, length, minus, single, times, unit
+from .algebra import Vector, added, crossed, dot, length, minus, times, unit
 from .rungekutta import Flight
 from .trans import from_to
 

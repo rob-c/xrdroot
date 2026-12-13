@@ -27,13 +27,8 @@ __all__ = ["REveGeoPolyShape", "solid_mesh"]
 
 
 def solid_mesh(shape: Any, parts: int) -> Mesh:
-    """The buffer of any solid: ROOT's own, that of one cut out of others, or a poly shape's."""
-    if isinstance(shape, REveGeoPolyShape):
-        return shape.as_mesh()
-    if not hasattr(shape, "GetBoolNode"):
-        return mesh_of(shape, parts)
-    made = _cut_out(shape, parts)
-    return from_faces(made.points, [face.corners for face in made.faces])
+    """The buffer of any solid that is not cut out of others: ROOT's own, or a poly shape's."""
+    return shape.as_mesh() if isinstance(shape, REveGeoPolyShape) else mesh_of(shape, parts)
 
 
 def _cut_out(shape: Any, parts: int, placed: Matrix = IDENTITY) -> Solid:

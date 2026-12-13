@@ -223,11 +223,9 @@ class REveManager(Rooted):
 
         name = os.path.expandvars(str(filename))
         print(f"REveManager::GetGeometry loading: '{filename}' -> '{name}'.")
-        found = self.fGeometries.get(name) or TGeoManager.Import(name)
-        if found is None:
-            raise ValueError(f"REveManager::GetGeometry TGeoManager::Import() failed for '{name}'.")
-        self.fGeometries[name] = found
-        return found
+        if name not in self.fGeometries:
+            self.fGeometries[name] = TGeoManager.Import(name)
+        return self.fGeometries[name]
 
     def RegisterGeometryAlias(self, alias: Any, filename: Any) -> None:
         self.fGeometryAliases[str(alias)] = str(filename)
