@@ -7,9 +7,10 @@ put on an axis make a selection, whose entries are drawn again over the others i
 
 The pieces are what ``TParallelCoord::Paint`` paints - a ``TPolyLine`` per entry, a ``TBox``
 per bar, a ``TLine`` per stretch of an axis, a ``TLatex`` per label - so a pad holding one
-draws as ROOT's does, and saving it is saving those. Only the vertical layout ROOT starts in
-is drawn; the horizontal one, the candle chart, logarithmic axes and a scale shared by every
-axis are refused in a sentence.
+draws as ROOT's does, and saving it is saving those. A candle chart - option ``candle`` - has
+one scale for every axis, drawn at the left, and a box plot of each variable in the entries'
+place. Only the vertical layout ROOT starts in is drawn; the horizontal one and logarithmic
+axes are refused in a sentence.
 """
 
 from __future__ import annotations
@@ -22,9 +23,10 @@ from ...errors import UnsupportedFeatureError
 from ..core.collections import TList
 from ..core.objects import TAttFill, TAttLine, TNamed, attribute_home
 from .pads import current
+from .parallelcandle import candle
 from .shapes import TBox, TLine, TPolyLine
 from .style import gStyle
-from .text import TLatex
+from .text import TGaxis, TLatex
 
 __all__ = [
     "TParallelCoord",
@@ -42,6 +44,9 @@ BAR_COLOUR = 800 + 9
 SELECTION_COLOUR = 4
 #: The line style ``SetDotsSpacing`` draws the entries in, its dashes set in ``gStyle``.
 DOTTED = 11
+#: ``TParallelCoord``'s bits for one scale on every axis and for a candle chart, and
+#: ``TParallelCoordVar``'s for a candle on its axis.
+GLOBAL_SCALE, CANDLE_CHART, SHOW_BOX = 1 << 19, 1 << 20, 1 << 15
 #: How far, in the pad's fractions, a range's slider reaches out from its axis.
 SLIDER = 0.01
 
@@ -175,13 +180,14 @@ class TParallelCoordVar(TNamed, TAttLine, TAttFill):
 
     def _limits(self) -> None:
         """``GetMinMaxMean``: the range of the entries drawn, which the axis spans."""
-        shown = self._shown_values()
+        shown = self.shown_values()
         low, high = (float(shown.min()), float(shown.max())) if shown.size else (0.0, 0.0)
         self._min = self._min_init = low
         self._max = self._max_init = high
         self._mean = float(shown.mean()) if shown.size else 0.0
 
-    def _shown_values(self) -> np.ndarray[Any, Any]:
+    def shown_values(self) -> np.ndarray[Any, Any]:
+        """The values of the entries drawn."""
         first = self._parallel.GetCurrentFirst()
         return self._values[first : first + self._parallel.GetCurrentN()]
 
@@ -240,6 +246,13 @@ class TParallelCoordVar(TNamed, TAttLine, TAttFill):
     def SetHistogramLineWidth(self, lw: int) -> None:
         """``SetHistogramLineWidth``: the width of the axis coloured by the palette; 0 plain."""
         self._line_width = int(lw)
+
+    def SetBoxPlot(self, box: bool) -> None:
+        """``SetBoxPlot``: a candle on the axis, or the axis coloured along its length again."""
+        self.SetBit(SHOW_BOX, bool(box))
+        self.SetHistogramHeight(0.5 if box else 0.0)
+        if not box:
+            self.SetHistogramLineWidth(2)
 
     def SetLogScale(self, log: bool) -> None:
         if log:
@@ -304,7 +317,7 @@ class TParallelCoordVar(TNamed, TAttLine, TAttFill):
     def histogram(self) -> np.ndarray[Any, Any]:
         """``GetHistogram``'s contents: the entries drawn, in ``fNbins`` bins over the axis,
         the last bin stretched by a ten-thousandth of the range to hold the largest value."""
-        shown = self._shown_values()
+        shown = self.shown_values()
         shown = shown[(shown >= self._min) & (shown <= self._max)]
         high = self._max + 0.0001 * (self._max - self._min)
         width = (high - self._min) / self._nbins if high > self._min else 1.0
@@ -316,6 +329,8 @@ class TParallelCoordVar(TNamed, TAttLine, TAttFill):
         made = [piece for held in self._ranges for piece in held.pieces()]
         if self._nbins > 0:
             made += self._bars() + self._body()
+        if self.TestBit(SHOW_BOX):
+            made += candle(self, _attribute(self, "fLineColor"))
         return made + self._labels()
 
     def _bars(self) -> list[tuple[Any, str]]:
@@ -340,7 +355,9 @@ class TParallelCoordVar(TNamed, TAttLine, TAttFill):
 
     def _body(self) -> list[tuple[Any, str]]:
         """The axis itself: a plain line, or each bin's stretch in the palette's colour for
-        how full the bin is."""
+        how full the bin is - or nothing, where a candle's whiskers are the axis."""
+        if self._line_width == 0 and self.TestBit(SHOW_BOX):
+            return []
         if self._line_width == 0:
             line = TLine(self._x1, self._y1, self._x2, self._y2)
             line.SetLineWidth(_attribute(self, "fLineWidth"))
@@ -359,10 +376,13 @@ class TParallelCoordVar(TNamed, TAttLine, TAttFill):
 
     def _labels(self) -> list[tuple[Any, str]]:
         """``PaintLabels``: the name under the axis, its largest value over it and its
-        smallest under its foot."""
+        smallest under its foot - which in a candle chart the one scale says."""
         foot, head = self._parallel.frame[1], self._parallel.frame[3]
+        name = _label(self._x1, foot - 0.04 - 0.03, 21, 0.03, self.GetName())
+        if self._parallel.candles():
+            return [name]
         return [
-            _label(self._x1, foot - 0.04 - 0.03, 21, 0.03, self.GetName()),
+            name,
             _label(self._x1, head + 0.005, 21, 0.025, f"{self._max:g}"),
             _label(self._x1, foot - 0.005, 23, 0.025, f"{self._min:g}"),
         ]
@@ -397,6 +417,8 @@ class TParallelCoord(TNamed, TAttLine):
         self._current: Any = TParallelCoordSelect()
         self._selections.Add(self._current)
         self._dots = 0
+        #: The scale every axis shares, drawn at the left, while they do.
+        self._scale: Any = None
         #: ``TFrame``'s corners: where the axes stand, in the pad's fractions.
         self.frame = (0.1, 0.1, 0.9, 0.9)
         #: The tree's entries drawn, in order - its own first ``nentries`` unless a draw
@@ -529,11 +551,43 @@ class TParallelCoord(TNamed, TAttLine):
     def SetVertDisplay(self, vert: bool = True) -> None:
         _refuse_unless(vert, "horizontal axes")
 
+    def candles(self) -> bool:
+        """Whether this is a candle chart, with none of the entries' lines."""
+        return bool(self.TestBit(CANDLE_CHART))
+
+    def GetGlobalMin(self) -> float:
+        return min(float(var.GetCurrentMin()) for var in self._vars)
+
+    def GetGlobalMax(self) -> float:
+        return max(float(var.GetCurrentMax()) for var in self._vars)
+
     def SetCandleChart(self, can: bool) -> None:
-        _refuse_unless(not can, "a candle chart")
+        """``SetCandleChart``: a box plot of each variable on one scale, or the entries again
+        - over plain axes, and still on the one scale, as ROOT leaves them."""
+        self.SetBit(CANDLE_CHART, bool(can))
+        self.SetGlobalScale(can)
+        for var in self._vars:
+            var.SetBoxPlot(can)
+            var.SetHistogramLineWidth(0)
 
     def SetGlobalScale(self, gl: bool) -> None:
-        _refuse_unless(not gl, "one scale shared by every axis")
+        """``SetGlobalScale``: every axis over the range of them all, with a scale drawn at
+        the left; without it the axes keep the range they have and the scale goes."""
+        pad = current()
+        if pad is not None:
+            pad.primitives[:] = [held for held in pad.primitives if held[0] is not self._scale]
+        self._scale = None
+        self.SetBit(GLOBAL_SCALE, bool(gl))
+        if gl:
+            low, high = self.GetGlobalMin(), self.GetGlobalMax()
+            for var in self._vars:
+                var.SetCurrentLimits(low, high)
+            self._draw_scale(pad)
+
+    def _draw_scale(self, pad: Any) -> None:
+        self._scale = TGaxis(0.05, 0.1, 0.05, 0.9, self.GetGlobalMin(), self.GetGlobalMax())
+        if pad is not None:
+            pad.add(self._scale, "")
 
     def SetGlobalLogScale(self, lt: bool) -> None:
         _refuse_unless(not lt, "logarithmic axes")
@@ -560,6 +614,8 @@ class TParallelCoord(TNamed, TAttLine):
         title.AddText(self.GetTitle())
         pad.add(title, title.GetOption())
         self._place()
+        if self._scale is not None:
+            self._draw_scale(pad)
 
     def spacing(self) -> float:
         """The gap between neighbouring axes, in the pad's fractions."""
@@ -582,10 +638,11 @@ class TParallelCoord(TNamed, TAttLine):
         """``Paint``: every entry drawn, each selection's entries drawn again over them in
         its colour, and then the axes."""
         self._place()
-        made = self._entries(None)
-        for selection in self._selections:
-            if selection.drawn():
-                made += self._entries(selection)
+        made: list[tuple[Any, str]] = []
+        if not self.candles():
+            for selection in (None, *self._selections):
+                if selection is None or selection.drawn():
+                    made += self._entries(selection)
         for var in self._vars:
             made += var.pieces()
         return made
@@ -616,17 +673,18 @@ class TParallelCoord(TNamed, TAttLine):
 
 
 def drawn_from(
-    tree: Any, parts: list[str], values: list[Any], selection: str, entries: Any = None
+    tree: Any, parts: list[str], values: list[Any], selection: str, entries: Any = None,
+    option: str = "",
 ) -> Any:  # fmt: skip
     """``TParallelCoord::BuildParallelCoord``: an axis for each expression a tree's draw
     evaluated, titled by them and the selection, and drawn - ``entries`` the numbers of the
-    tree's entries the selection kept."""
+    tree's entries the selection kept - with option ``candle`` as a candle chart."""
     made = TParallelCoord(tree, len(values[0]) if values else 0)
     made.drawn_entries = entries
     for part, column in zip(parts, values, strict=True):
         made.AddVariable(np.asarray(column, dtype=np.float64), part)
     made.SetTitle(":".join(parts) + (f"{{{selection}}}" if selection else ""))
-    made.Draw()
+    made.Draw(option)
     return made
 
 
@@ -644,6 +702,6 @@ def _polyline(
 def _refuse_unless(fine: bool, what: str) -> None:
     if not fine:
         raise UnsupportedFeatureError(
-            f"parallel coordinates are drawn here with vertical axes, each on its own linear "
-            f"scale, and {what} is not drawn; draw the variables with option para as they are"
+            f"parallel coordinates are drawn here with vertical axes on linear scales, "
+            f"and {what} is not drawn; draw the variables with option para as they are"
         )

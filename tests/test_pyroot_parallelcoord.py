@@ -15,7 +15,7 @@ import pytest
 import xrdroot.pyroot as ROOT
 from pyrootsupport import expect, fresh
 from xrdroot.errors import UnsupportedFeatureError
-from xrdroot.pyroot.graphics import parallel, spider
+from xrdroot.pyroot.graphics import parallel, parallelcandle, spider
 
 
 @pytest.fixture(autouse=True)
@@ -232,9 +232,8 @@ def test_the_entries_drawn_are_chosen_and_dotted_and_the_axes_rescaled():
 
 @pytest.mark.parametrize(
     "call",
-    [lambda m: m.SetVertDisplay(False), lambda m: m.SetCandleChart(True),
-     lambda m: m.SetGlobalScale(True), lambda m: m.SetGlobalLogScale(True),
-     lambda m: m.GetVarList().At(0).SetLogScale(True), lambda m: m.Draw("candle")],
+    [lambda m: m.SetVertDisplay(False), lambda m: m.SetGlobalLogScale(True),
+     lambda m: m.GetVarList().At(0).SetLogScale(True)],
 )  # fmt: skip
 def test_what_parallel_coordinates_are_not_drawn_with_is_refused(call):
     _, made = para()
@@ -253,11 +252,64 @@ def test_a_para_draw_of_two_variables_with_a_selection_titles_itself_by_both(tmp
     assert "TPolyLine" not in kinds(one.pieces())  # an axis alone: no lines between axes
 
 
+def test_a_candle_draw_is_a_box_plot_of_each_variable_on_one_scale():
+    """``TParallelCoordVar::PaintBoxPlot``: on 2000 entries the picture is ROOT's to the pixel,
+    its text and its bars' hatching apart."""
+    _, made = para("candle", rows=21)
+    b = made.GetVarList().At(1)  # 1 to 21, on an axis from 0 to 21: 0.1 + 0.8 * b / 21
+    pieces = b.pieces()[-8:-1]
+    least, most, low, high, box, middle, mean = [piece for piece, _ in pieces]
+    at = {value: pytest.approx(0.1 + 0.8 * value / 21) for value in (1, 6, 11, 16, 21)}
+    expect(
+        ([obj.ClassName() for obj in ROOT.gPad.GetListOfPrimitives()],
+         ["TFrame", "TParallelCoord", "TPaveText", "TGaxis"]),
+        ((made.GetGlobalMin(), made.GetGlobalMax()), (0.0, 21.0)),
+        ("TPolyLine" in kinds(made.pieces()), False),
+        ([least.GetY1(), most.GetY1()], [at[1], at[21]]),
+        ([low.GetY2(), high.GetY1(), middle.GetY1(), mean.GetY()],
+         [at[6], at[16], at[11], at[11]]),
+        ((box.GetX2() - box.GetX1(), mean.GetMarkerStyle()), (pytest.approx(0.06), 24)),
+        (kinds(b.pieces()[-1:]), ["TLatex"]),  # its name; the one scale says the rest
+    )  # fmt: skip
+
+
+def test_a_candle_chart_goes_back_to_lines_on_the_scale_it_had():
+    _, made = para()
+    made.SetGlobalScale(True)
+    assert ROOT.gPad.GetListOfPrimitives().GetSize() == 4
+    made.SetCandleChart(True)
+    assert ROOT.gPad.GetListOfPrimitives().GetSize() == 4
+    made.SetCandleChart(False)
+    expect(
+        (ROOT.gPad.GetListOfPrimitives().GetSize(), 3),
+        (kinds(made.pieces()).count("TPolyLine"), 20),
+        (made.GetVarList().At(0).GetCurrentMax(), 20.0),
+    )
+
+
+def test_a_candle_of_some_entries_leaves_out_what_is_under_the_axis():
+    _, made = para("candle")
+    a = made.GetVarList().At(0)
+    made.SetCurrentN(10)
+    assert parallelcandle.quartiles(a).tolist() == [2.25, 4.5, 6.75]
+    a.SetCurrentMin(5)
+    assert parallelcandle.quartiles(a).tolist() == [6.0, 7.0, 8.0]
+    a.SetCurrentMin(50)
+    assert parallelcandle.quartiles(a).tolist() == [0.0, 0.0, 0.0]
+
+
+def test_coordinates_no_pad_holds_yet_take_one_scale_without_drawing_it():
+    ROOT.gROOT.CloseFiles()
+    made = parallel.TParallelCoord(ntuple(), 20)
+    made.AddVariable("a")
+    made.AddVariable("d")
+    made.SetGlobalScale(True)
+    assert [var.GetCurrentMax() for var in made.GetVarList()] == [19.0, 19.0]
+
+
 def test_a_draw_of_many_variables_is_refused_without_a_picture_to_draw_them_as():
     tree = ntuple()
     assert tree.Draw("a:b:c:d", "a<3", "goff") == 3
-    with pytest.raises(UnsupportedFeatureError, match="candles of each variable"):
-        tree.Draw("a:b:c:d:a", "", "candle")
     with pytest.raises(UnsupportedFeatureError, match="a picture of them"):
         tree.Draw("a:b:c:d:a", "", "")
     with pytest.raises(UnsupportedFeatureError, match="a picture of them"):

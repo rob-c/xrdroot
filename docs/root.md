@@ -1908,8 +1908,10 @@ stands among the pad's primitives - and `TPavesText` is the stacked pave.
 along its length by how many entries cross it with its bar histogram beside it,
 and a line an entry across them - drawn as `TParallelCoord::Paint` paints it.
 `TParallelCoordRange`s on the axes make a `TParallelCoordSelect`, whose
-entries are drawn again in its colour; the horizontal layout, candle charts and
-logarithmic axes are refused. `TSpider(tree, "a:b:c", selection, "average")`
+entries are drawn again in its colour. Option `candle` puts every variable on one
+scale with its box plot - quartiles, median, whiskers to the extremes, a circle at
+the mean - in place of the lines. The horizontal layout and logarithmic axes are
+refused. `TSpider(tree, "a:b:c", selection, "average")`
 divides its canvas a pad an entry, a polygon across a spoke a variable over the
 average's, or arcs with `segment`. `Draw("a:b:c:d:e", "", "gl5d")` keeps the
 five variables in a `TGL5DDataSet`, which only OpenGL draws: its pad is empty,
