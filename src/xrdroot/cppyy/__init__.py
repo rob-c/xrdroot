@@ -6,10 +6,10 @@ namespace declared, with ROOT's - and ``cppyy.include`` and
 ``cppyy.load_library`` bring in headers and libraries. Here the C++ is
 translated into Python by :mod:`xrdroot.pycint`, in ROOT's dialect, as
 ``gInterpreter.Declare`` translates it, so ``cppyy.gbl.X`` and ``ROOT.X``
-are the one object, as they are in PyROOT; a library is the ``.xrdlib``
-``xrdroot build`` makes. Pointers are Python references: an address is a
-number standing for its object while it lives, ``bind_object`` finds the
-object again, and a null pointer bound to a class is a falsy object of it.
+are the same object. By default, libraries are translated ``.xrdlib`` files.
+``bind_object`` resolves a translated handle while its object lives. A typed
+null pointer is falsy. An explicit header or native dictionary opts into
+``pycxx.native`` and the linked library's pointer lifetime rules.
 
 ``xrdroot run`` and the suite's shim make ``import cppyy`` this module when
 no real cppyy is installed (see :mod:`xrdroot.cli.shims`).
@@ -18,9 +18,10 @@ no real cppyy is installed (see :mod:`xrdroot.cli.shims`).
 from __future__ import annotations
 
 import importlib.machinery
+import re
 import sys
-import types
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 from . import ll, py
@@ -53,6 +54,7 @@ __all__ = [
     "include",
     "c_include",
     "load_library",
+    "load_native_dictionary",
     "load_reflection_info",
     "add_include_path",
     "add_library_path",
@@ -83,7 +85,7 @@ def _root() -> Any:
     return pyroot
 
 
-class _Global(types.ModuleType):
+class _Global(ModuleType):
     """``cppyy.gbl``: C++'s global namespace - ``gbl.std.vector``, ``gbl.TH1F``, ``gbl.MyClass``.
 
     It is a module, so that ``from cppyy.gbl import std`` imports from it.
@@ -157,8 +159,20 @@ def include(header: str) -> bool:
 c_include = include
 
 
-def load_library(name: str) -> bool:
-    """``cppyy.load_library``: a library ``xrdroot build`` made, loaded as ``gSystem->Load``."""
+def load_native_dictionary(source: Any) -> Any:
+    """Expose an explicitly trusted pycxx dictionary to both C++ and Python callers."""
+    from ..pycint.library.native import publish
+
+    return publish(source)
+
+
+def load_library(name: str, *, header: str | Path | None = None) -> bool:
+    """Supply a trusted header to opt into native code for this particular library."""
+    if header is not None:
+        from ..pycint.library.native import index
+
+        load_native_dictionary(index(header, name))
+        return True
     if _root().gSystem.Load(str(name)) < 0:
         raise RuntimeError(
             f"Could not load library \"{name}\": not found, or not one xrdroot built"
@@ -182,11 +196,25 @@ def add_library_path(path: str) -> None:
 
 
 def sizeof(kind: Any) -> int:
-    """``cppyy.sizeof``: the bytes a value of a fundamental type takes, as C++'s ``sizeof``."""
-    from ..cppstd.containers import element_type
+    """Read the layout that the translator used for C++ ``sizeof``, including padding.
 
+    A string may include top-level cv qualifiers and C array dimensions. A class outside
+    the translator with no size metadata keeps the opaque handle size of eight bytes.
+    """
+    from ..cppstd.containers import element_type
+    from ..pyroot.core.declared import find_class
+
+    if isinstance(kind, str):
+        name = re.sub(r"\b(?:const|volatile)\b", "", kind).strip().rstrip("& ")
+        dimension = re.fullmatch(r"(.+)\[\s*([0-9]+)\s*\]", name)
+        if dimension:
+            return int(dimension[2]) * sizeof(dimension[1])
+        kind = find_class(name) or name
+    size = getattr(kind, "_cxx_size_", None)
+    if size is not None:
+        return int(size)
     try:
-        return int(element_type(kind).itemsize if isinstance(kind, str) else 8)
+        return int(element_type(kind).itemsize)
     except (TypeError, AttributeError):
         return 8
 

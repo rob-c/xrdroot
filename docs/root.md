@@ -5106,6 +5106,85 @@ Every subcommand is a module `xrdroot.cli.<name>` with an `add_parser(subparsers
 and a `run(args)`, named in the list `xrdroot.cli.COMMANDS`; adding one is
 writing the module and adding its name to that list.
 
+## C++ dictionaries and native libraries
+
+Use `gInterpreter.GenerateDictionary` to translate declarations in local headers. The
+interpreter looks in the working directory and directories added with `AddIncludePath`.
+It resolves template specialisations and records the class declaration for `TClass`.
+
+```python
+from xrdroot import pyroot as ROOT
+
+ROOT.gInterpreter.AddIncludePath("include")
+if ROOT.gInterpreter.GenerateDictionary("detector::Hit;detector::Box<double>", "hits.hpp"):
+    raise RuntimeError("The detector dictionary could not be generated.")
+hit = ROOT.TClass.GetClass("detector::Hit")
+print(hit.GetDeclFileName(), hit.GetDeclFileLine(), hit.Size())
+```
+
+For an existing C++ shared library, install `pip install 'xrdroot[native]'` and a
+C++20-capable Clang toolchain. Only use trusted headers, dictionaries and libraries.
+Loading one authorises native execution in the Python process. The library and
+compiler must agree on the C++ ABI.
+
+```python
+from pycxx.native import Dictionary
+from xrdroot import cppyy
+
+api = Dictionary.generate("analysis.hpp", "libanalysis.so")
+api.write("analysis.json")
+session = cppyy.load_native_dictionary("analysis.json")
+print(session.describe("analysis::fit"))
+result = cppyy.gbl.analysis.fit(3.5)
+```
+
+For a single use, `cppyy.load_library("libanalysis.so", header="analysis.hpp")`
+combines these steps. On macOS use the library's actual name, such as
+`libanalysis.dylib`. The header and dictionary can be inspected before loading the
+binary. The compiler builds a small adapter on the first call for each combination
+of argument types. Native pointers and translated object handles have different
+representations. Pass a native object by reference, or use `pycxx.native.pointer(obj)`
+for its address. Use `ctypes` scalars for mutable numeric references. Pass
+`None` for a null pointer. Keep any storage retained by a native function alive
+until the library releases it.
+
+Ordinary macros and translated `.xrdlib` libraries continue to run without a compiler.
+For translated classes, `cppyy.sizeof` and `TClass.Size()` use the translator's
+layout when available. Opaque types still use fallback sizes. Use the native
+dictionary for ABI layout, including field offsets in bits. Neither dictionary
+format supplies a compiled CERN ROOT streamer.
+
+### Using PyCXX independently
+
+[PyCXX](https://github.com/rob-c/pycxx/tree/v2.4.0) can translate programs and
+inspect class declarations without importing xrdroot. For native calls, install
+the `native` extra and use an independent session. The compiler selects the
+overload and checks constraints on the supplied template arguments.
+
+```python
+from pycxx.native import Session
+
+session = Session()
+session.declare("""
+namespace lab {
+    template<class T, int N> struct Sample {
+        T x;
+        T scaled() const { return x * N; }
+    };
+    int pick(int) { return 1; }
+    int pick(double) { return 2; }
+}
+""")
+lab = session.gbl.lab
+assert lab.Sample[int, 3](7).scaled() == 21
+assert (lab.pick(5), lab.pick(5.0)) == (1, 2)
+print(session.describe("lab::pick"))
+```
+
+Each adapter is a separate translation unit. Keep shared mutable state in
+the linked library. Regenerate the index if the header, included files,
+build options or library change.
+
 ## Running ROOT macros
 
 A ROOT macro is C++ as Cling reads it. `xrdroot.pycint` translates it into

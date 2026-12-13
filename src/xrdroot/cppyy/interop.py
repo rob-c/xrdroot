@@ -263,36 +263,62 @@ def enable_cross_inheritance(cls: type) -> type:
     return cls
 
 
+#: A Python signature and the callable installed for it.
+_Overload = tuple[tuple[type, ...], Callable[..., Any]]
+
+
 def _arg_rank(arg: Any, expected: type) -> int:
-    """Match specificity rank: 0 exact, 1 numeric widening/subclass, -1 incompatible."""
+    """Exact matches precede promotions, conversions and the generic object fallback."""
     if type(arg) is expected:
         return 0
-    if isinstance(arg, bool) and expected is int:
-        return 1
-    if isinstance(arg, int) and not isinstance(arg, bool) and expected is float:
-        return 1
-    if isinstance(arg, expected):
-        return 1
-    return -1
+    if expected is object:
+        return 3
+    if expected is float and isinstance(arg, int):
+        return 2
+    return 1 if isinstance(arg, expected) else -1
 
 
-def dispatch_overload(
-    overloads: list[tuple[tuple[type, ...], Callable[..., Any]]], *args: Any
-) -> Any:
-    """Resolve and invoke the best-matching C++ overload for ``args``."""
-    best: tuple[tuple[int, ...], Callable[..., Any]] | None = None
+def _better(
+    first: tuple[int, ...], second: tuple[int, ...],
+    left: tuple[type, ...], right: tuple[type, ...],
+) -> bool:
+    """The better conversion must be no worse on *every* argument.
+
+    For two derived-to-base conversions it is the more derived parameter that wins.
+    Unrelated bases are incomparable even when Python lists one first in the MRO.
+    """
+    if left == right:
+        return False
+    return all(
+        one < two or (one == two and issubclass(a, b))
+        for one, two, a, b in zip(first, second, left, right, strict=True)
+    )
+
+
+#: Per-argument conversion ranks and the signature they describe.
+_Viable = tuple[tuple[int, ...], tuple[type, ...], Callable[..., Any]]
+
+
+def _viable(overloads: list[_Overload], args: tuple[Any, ...]) -> list[_Viable]:
+    viable: list[_Viable] = []
     for sig, fn in overloads:
-        if len(sig) != len(args):
-            continue
-        ranks = tuple(_arg_rank(arg, exp) for arg, exp in zip(args, sig, strict=True))
-        if -1 in ranks:
-            continue
-        if best is None or ranks < best[0]:
-            best = (ranks, fn)
-    if best is None:
-        names = [type(a).__name__ for a in args]
+        if len(sig) == len(args):
+            ranks = tuple(_arg_rank(arg, exp) for arg, exp in zip(args, sig, strict=True))
+            if -1 not in ranks:
+                viable.append((ranks, sig, fn))
+    return viable
+
+
+def dispatch_overload(overloads: list[_Overload], *args: Any) -> Any:
+    """Resolve the whole set before invoking any candidate, so ambiguity has no side effects."""
+    viable = _viable(overloads, args)
+    names = [type(a).__name__ for a in args]
+    if not viable:
         raise TypeError(f"no C++ overload matches argument types {names}")
-    return best[1](*args)
+    for one in viable:
+        if all(one is two or _better(one[0], two[0], one[1], two[1]) for two in viable):
+            return one[2](*args)
+    raise TypeError(f"ambiguous C++ overload for argument types {names}")
 
 
 class Backend:
@@ -300,22 +326,17 @@ class Backend:
 
     def __init__(self, root_getter: Callable[[], Any]) -> None:
         self._root_getter = root_getter
-        self._owned: dict[int, bool] = {}
 
     def SetOwnership(self, obj: Any, python_owns: bool) -> None:
         """Record whether Python owns ``obj``'s lifetime."""
         from ..pyroot.core.objects import SetOwnership
 
-        flag = bool(python_owns)
-        self._owned[id(obj)] = flag
-        SetOwnership(obj, flag)
+        SetOwnership(obj, python_owns)
 
     def GetOwnership(self, obj: Any) -> bool:
         """Return the recorded Python ownership flag for ``obj`` (default ``True``)."""
         from ..pyroot.core.objects import get_ownership
 
-        if id(obj) in self._owned:
-            return self._owned[id(obj)]
         return get_ownership(obj)
 
     @property
