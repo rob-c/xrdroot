@@ -90,11 +90,28 @@ globals().update({name: _constant(value) for name, value in CONSTANTS.items()})
 # -- one number at a time ---------------------------------------------------------------------
 
 
+def _held(values: Any) -> tuple[Any, int]:
+    """What an array, or an iterator into a container, reads from, and from which element."""
+    for owner, position in (("_owner", "_position"), ("owner", "position")):
+        if owner in getattr(values, "__dict__", {}):
+            return getattr(values, owner), int(getattr(values, position))
+    return values, 0
+
+
 def _elements(n: Any, a: Any = None) -> np.ndarray[Any, Any]:
-    """``(n, a)`` as ROOT takes an array, or one array alone: the first ``n`` of it."""
+    """``(n, a)`` as ROOT takes an array, or one array alone: the first ``n`` of it.
+
+    ROOT takes two iterators as well, and what is between them is read.
+    """
     if a is None:
         return np.asarray(n, dtype=np.float64).reshape(-1)
-    return np.asarray(a, dtype=np.float64).reshape(-1)[: int(n)]
+    read, start = _held(n)
+    if read is not n:
+        stop = _held(a)[1]
+    else:
+        read, start = _held(a)
+        stop = start + int(n)
+    return np.asarray(read, dtype=np.float64).reshape(-1)[start:stop]
 
 
 def Abs(x: Any) -> Any:
@@ -536,7 +553,8 @@ def Mean(n: Any, a: Any = None, w: Any = None) -> float:
     """``Mean(n, a)`` or ``Mean(n, a, w)``: the mean, weighted if weights are given."""
     values = _elements(n, a)
     if w is None:
-        return float(np.mean(values)) if len(values) else 0.0
+        # One after another, as ROOT adds them: NumPy's own sum is of sums of parts.
+        return float(np.cumsum(values)[-1] / len(values)) if len(values) else 0.0
     weights = _elements(len(values), w)
     return float(np.sum(values * weights) / np.sum(weights))
 

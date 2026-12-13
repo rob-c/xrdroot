@@ -330,3 +330,24 @@ def test_a_poissons_chance_is_summed_in_roots_order():
 def test_a_poisson_off_its_domain_is_roots():
     assert math.isnan(T.Poisson(1.0, -1.0))
     assert (T.Poisson(-1.0, 2.0), T.Poisson(0.0, 0.0), T.Poisson(3.0, 0.0)) == (0.0, 1.0, 0.0)
+
+
+def test_the_statistics_take_two_iterators_as_they_take_a_count_and_an_array():
+    """``Mean(v.begin(), v.end())`` as ROOT prints it: 2.33333 1.52753 2.75 2."""
+    values = ROOT.std.vector["float"]([1, 2, 4])
+    weights = ROOT.std.vector["double"]([1, 1, 2])
+    both = values.begin(), values.end()
+    assert ROOT.TMath.Mean(*both) == 7 / 3 == ROOT.TMath.Mean(3, values.data())
+    assert ROOT.TMath.RMS(*both) == pytest.approx(1.52753, rel=1e-5)
+    assert ROOT.TMath.Mean(*both, weights.begin()) == 2.75
+    assert ROOT.TMath.GeomMean(*both) == pytest.approx(2.0)
+    assert ROOT.TMath.Mean(values.begin() + 1, values.end()) == 3.0
+
+
+def test_a_mean_is_of_the_sum_made_one_number_after_another():
+    """ROOT adds in turn, where NumPy adds sums of parts, which rounds otherwise."""
+    values = [0.1] * 1000
+    total = 0.0
+    for value in values:
+        total += value
+    assert ROOT.TMath.Mean(1000, np.array(values)) == total / 1000

@@ -92,6 +92,17 @@ def _column(results: list[Any]) -> Any:
     return found if found is not None else results
 
 
+def _in_columns(batched: Callable[..., Any]) -> Callable[..., Any]:
+    """A function of whole batches, a vector an entry that it answers made the column's."""
+
+    @functools.wraps(batched)
+    def batch(*given: Any) -> Any:
+        found = batched(*given)
+        return _column(found) if isinstance(found, list) else found
+
+    return batch
+
+
 def _numbers(results: list[Any]) -> Any:
     """The answers as an array of numbers, or ``None`` - collections of collections, ragged,
     or strings, which stay a column of objects."""
@@ -131,7 +142,7 @@ def _each_entry(name: str, arguments: list[Any]) -> list[Any]:
     given = list(arguments)
     batched = getattr(given[at], "batched", None)  # a VecOps function: the batches' own
     if batched is not None:
-        given[at] = batched
+        given[at] = _in_columns(batched)
         return given
     if is_macros(given[at]):
         return _made_entrywise(name, given, at, slot)

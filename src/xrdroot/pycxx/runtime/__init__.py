@@ -221,6 +221,8 @@ fast_sin = _engine.fast_sin
 fast_tan = _engine.fast_tan
 fdiv = _engine.fdiv
 fill_n_at = _engine.fill_n_at
+fill_range = _engine.fill_range
+moved_at_once = _engine.moved_at_once
 find = _engine.find
 find_first_not_of = _engine.find_first_not_of
 find_first_of = _engine.find_first_of
@@ -298,6 +300,7 @@ rand = _engine.rand
 recursive_mutex = _engine.recursive_mutex
 ref = _engine.ref
 release = _engine.release
+reinterpreted = _engine.reinterpreted
 replace_range = _engine.replace_range
 resize = _engine.resize
 reverse_range = _engine.reverse_range
@@ -521,6 +524,8 @@ __all__ = [
     "fgetc",
     "fgets",
     "fill_n_at",
+    "fill_range",
+    "moved_at_once",
     "find",
     "find_first_not_of",
     "find_first_of",
@@ -613,6 +618,7 @@ __all__ = [
     "ref",
     "references",
     "release",
+    "reinterpreted",
     "replace_range",
     "resize",
     "reverse_range",

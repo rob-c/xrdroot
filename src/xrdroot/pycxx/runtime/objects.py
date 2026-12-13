@@ -120,6 +120,9 @@ from pycxx.runtime.objects import (
     fill_n_at as fill_n_at,
 )
 from pycxx.runtime.objects import (
+    fill_range as fill_range,
+)
+from pycxx.runtime.objects import (
     find_range as find_range,
 )
 from pycxx.runtime.objects import (
@@ -142,6 +145,9 @@ from pycxx.runtime.objects import (
 )
 from pycxx.runtime.objects import (
     iterate as iterate,
+)
+from pycxx.runtime.objects import (
+    moved_at_once as moved_at_once,
 )
 from pycxx.runtime.objects import (
     pointee as pointee,
@@ -229,6 +235,8 @@ __all__ = [
     "dynamic_cast",
     "equal_ranges",
     "fill_n_at",
+    "fill_range",
+    "moved_at_once",
     "find_range",
     "for_each_range",
     "function_template",

@@ -2585,10 +2585,10 @@ trains iteratively, a library does, with TMVA's options mapped onto it.
 | `PDERS` (every kernel; `Unscaled`, `MinMax`, `RMS`, `Adaptive`) | TMVA's adaptive box, in single precision | outputs exact, search tree written node for node |
 | `PDEFoam` (one foam, two, multiclass, regression) | TMVA's foam, draw for draw | outputs exact |
 | `KNN` | brute-force neighbours, TMVA's scaling and kernels | outputs exact |
-| `SVM` | scikit-learn `SVC`/`SVR`, TMVA's per-event costs | ROC integral exact to three places |
-| `BDT` (`AdaBoost`, `RealAdaBoost`, `Grad`, `Bagging`, `AdaBoostR2`; regression, multiclass) | scikit-learn trees, TMVA's boosting and bagging | ROC 0.888 vs 0.889 |
+| `SVM` | TMVA's own optimisation of its working set (a regression: scikit-learn's `SVR`) | support vectors exact |
+| `BDT` (`AdaBoost`, `RealAdaBoost`, `Grad`, `Bagging`, `AdaBoostR2`; regression, multiclass) | TMVA's own trees, boosting and bagging | trees exact |
 | `MLP` (`BFGS`, `BP`; Bayesian regulator) | NumPy back-propagation, SciPy's L-BFGS | ROC 0.921 vs 0.919 |
-| `DL`/`DNN` (dense layers) | PyTorch, or NumPy's own Adam/SGD without it | ROC 0.921 vs 0.919 |
+| `DL`/`DNN` (dense, convolutional, pooling, batch normalisation, RNN, LSTM, GRU) | NumPy, by TMVA's layers, loaders and optimisers | weights to about 1e-7 for a given seed |
 | `RuleFit` (`RFTMVA`) | a boosted scikit-learn forest, a gradient-directed path | ROC 0.893 vs 0.875 |
 | `Category` | its sub-methods, each over its own data set | as its sub-methods |
 | `CrossValidation` | its folds' methods | as they |
@@ -2596,23 +2596,42 @@ trains iteratively, a library does, with TMVA's options mapped onto it.
 | `PyTorch` | the user's own `TorchScript` model, trained by the user's own loop | - |
 | `PyKeras` | the user's own Keras model, trained by Keras on the events | - |
 
-The mapping onto scikit-learn: a BDT's `MaxDepth`, `MinNodeSize` (as
-`min_weight_fraction_leaf`), `SeparationType` (`GiniIndex` and `CrossEntropy`; the other
-separations are grown as `GiniIndex`), `UseNvars` and
-`UseRandomisedTrees` (`max_features`) grow each tree; TMVA's own code does the boosting -
-the event weights, the tree weights, `Shrinkage`, `UseBaggedBoost` with TMVA's
-`TRandom3` draws - and the trees are written in TMVA's `<BinaryTree>` XML and read back by
-xrdroot's own evaluator, which reads TMVA's BDT weight files too.
+**Why some are not TMVA's to the digit.** A deep network's products are rounded by
+whichever BLAS library works them out, its dropout is seeded from the clock, and TMVA's
+`FDA_GA` and `TMVAGAexample` draw from a generator seeded from the clock too
+(`GeneticAlgorithm`'s store is `TRandom3(0)`), so ROOT does not repeat itself either. After
+reading a weight file TMVA does not process a method's options again, so a PDERS read back
+evaluates with the box kernel, whatever was booked - xrdroot does the same, since that is what
+TMVA's test outputs are.
 
-**Why some are not TMVA's to the digit.** A decision tree grown by scikit-learn splits
-where TMVA's `nCuts` grid does not; a network's weights start from another generator; and
-TMVA's `FDA_GA` and `TMVAGAexample` draw from a generator seeded from the clock
-(`GeneticAlgorithm`'s store is `TRandom3(0)`), so ROOT does not repeat itself either.
-TMVA's ROC integral of an output with many equal values depends on how its C++ library's
-`std::sort` orders them; xrdroot keeps the order stable, which can move the third decimal
-(PDEFoam's 0.830 against 0.829). After reading a weight file TMVA does not process a
-method's options again, so a PDERS read back evaluates with the box kernel, whatever was
-booked - xrdroot does the same, since that is what TMVA's test outputs are.
+**A ROC curve of one's own.** `TMVA::ROCCurve` takes outputs for signal and background, or
+outputs with a `std::vector<bool>` that says which is which, each with or without weights, or a
+vector of tuples; `GetROCIntegral`, `GetEffSForEffB`, `GetROCCurve` and `GetMvas` are ROOT's.
+
+**SOFIE** - `TMVA::Experimental::SOFIE` - turns a trained network into C++. `RModelParser_ONNX`
+(no `onnx` package is needed), `PyKeras::Parse` and `PyTorch::Parse` read a file, or an `RModel`
+is put together from `ROperator_Gemm`, `ROperator_Relu`, `ROperator_Sigmoid`, `ROperator_Tanh`
+and `ROperator_Softmax`; `Generate` and `OutputGenerated` write the header and the weights, which
+are ROOT's letter for letter. The header is then included like any other and its `Session` run:
+
+```python
+SOFIE = ROOT.TMVA.Experimental.SOFIE
+model = SOFIE.RModelParser_ONNX().Parse("Higgs.onnx")
+model.Generate(SOFIE.Options.kDefault, 1)
+model.OutputGenerated("Higgs.hxx")
+ROOT.gInterpreter.Declare('#include "Higgs.hxx"')
+answer = ROOT.TMVA_SOFIE_Higgs.Session("Higgs.dat").infer(values)
+```
+
+`RSofieReader` does all of that for a file at once, and `SofieFunctor<N, Session>` makes of a
+session what `RDataFrame::Define` calls. Any other ONNX operator or Keras layer is refused by its
+name.
+
+`RModel_GNN` and `RModel_GraphIndependent` read the networks of DeepMind's `graph_nets` -
+perceptrons, single layers and perceptrons with a `LayerNorm`, which pass on sums - with
+`ParseFromMemory(module, graph, filename)`. Their sessions change a `GNN_Data` in place, which
+`Copy` copies and `Concatenate` joins to another. A network that passes on the mean is refused,
+because the code ROOT 6.40 writes for it does not compile.
 
 **PyMVA's `PyTorch`** trains nothing itself, as ROOT's does not: `UserCode=<file>` names a
 Python script that builds a `TorchScript` model, saves it, and leaves `load_model_custom_objects`

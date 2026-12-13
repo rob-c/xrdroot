@@ -51,7 +51,8 @@ TEMPLATES = frozenset(
     TIterCategory
     TCpu TCuda TReference TCpuMatrix TCpuTensor TCpuBuffer TDeepNet TNet ATensor
     TGeneralLayer VGeneralLayer TDenseLayer TBatchNormLayer TConvLayer TMaxPoolLayer
-    TReshapeLayer TTensorDataLoader TDataLoader TSGD TAdam TAdagrad TRMSProp TAdadelta"""
+    TReshapeLayer TTensorDataLoader TDataLoader TSGD TAdam TAdagrad TRMSProp TAdadelta
+    SofieFunctor"""
     .split()
 )
 
@@ -315,6 +316,21 @@ RETURNED = {
                     "GetEYhigh", "GetEXlowd", "GetEXhighd", "GetEYlowd", "GetEYhighd")},
 }
 
+#: What a tensor's ``GetData`` points to, by every name a program may use for its class.
+for _tensor in ("RTensor", "Experimental::RTensor", "TMVA::Experimental::RTensor"):
+    RETURNED[_tensor, "GetData"] = "T*"
+
+#: The tables of the graph SOFIE's code is handed, so that one's ``GetData() + n`` is a place in
+#: it, by every name a program may use for its class.
+DATA_MEMBERS = {
+    (f"{_scope}GNN_Data", _member): f"RTensor<{_kind}>"
+    for _scope in ("", "SOFIE::", "Experimental::SOFIE::", "TMVA::Experimental::SOFIE::")
+    for _member, _kind in (
+        ("node_data", "float"), ("edge_data", "float"), ("global_data", "float"),
+        ("edge_index", "int"),
+    )
+}
+
 #: ROOT's getters, whose call leaves the object as it was: a loop bound using them is fixed.
 READ_ONLY = frozenset(
     """GetN GetNbinsX GetNbinsY GetNbinsZ GetEntries GetEntriesFast GetSize GetLast GetNpar
@@ -444,6 +460,8 @@ ROOT = Dialect(
     host_object=HOST,
     constants={"kTRUE": "True", "kFALSE": "False", "kNPOS": "npos"},
     functions={"R__ASSERT": "cassert"},
+    # SOFIE's code calls it on a vector of the namespace's own structures.
+    associated={"OrganizeMemory": "TMVA::Experimental::SOFIE::OrganizeMemory"},
     member_pattern=re.compile(r"^f[A-Z]\w*$"),
     member_types=_dnn_members,
     calls={"Format": emit.formatted, emit.CLASS_VERSION: emit.class_version},
@@ -453,6 +471,7 @@ ROOT = Dialect(
     returns={"Form": CType("char", pointer=1)},
     numeric_namespaces={"TMath": (TMATH_INTEGERS, TMATH_OVERLOADED)},
     method_returns=RETURNED,
+    data_members=DATA_MEMBERS,
     field_makers=frozenset({"MakeField"}),
     read_only=READ_ONLY,
     layouts=LAYOUTS,

@@ -428,6 +428,26 @@ def test_writeobjectany_writes_a_complex_under_the_class_name_it_is_handed():
             expect((data[at : at + key.nbytes - key.keylen].hex(), payload))
 
 
+def test_writeobjectany_writes_a_standard_container_as_writeobject_does():
+    """Whatever it is called - ``std::vector<float>`` - the key's class is ``vector<float>``,
+    and the payload is the one of ROOT 6.40.04's file: no byte count, a version of 0, how many
+    numbers there are and the numbers."""
+    from xrdroot.file import open_root
+
+    out = ROOT.TFile("vector.root", "RECREATE")
+    values = ROOT.std.vector["float"]([1.5, 2.5, 3.5])
+    expect((out.mkdir("w").WriteObjectAny(values, "std::vector<float>", "v"), 1))
+    expect((out.WriteObjectAny(values, "std::vector<float>", "v"), 1))
+    expect((out.GetKey("v").GetClassName(), "vector<float>"))
+    out.Close()
+    data = pathlib.Path("vector.root").read_bytes()
+    with open_root("vector.root") as held:
+        key = held.key("v")
+        payload = data[key.seek_key + key.keylen : key.seek_key + key.nbytes]
+    expect((list(ROOT.TFile("vector.root").Get("w/v")), [1.5, 2.5, 3.5]))
+    expect((payload.hex(), "000000033fc000004020000040600000"))
+
+
 def test_a_complex_written_by_its_class_name_reads_back_as_that_complex():
     """``Get`` hands back the value a key holds: a ``complex<float>`` key read is the kit's
     complex of that width, its two parts what the file holds - not an object of a class

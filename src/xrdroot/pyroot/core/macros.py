@@ -81,6 +81,22 @@ class TMacro(TNamed):
         self._lines.extend(read)
         return len(read)
 
+    def SaveSource(self, target: Any) -> None:
+        """``SaveSource``: the lines written into a file, named or open - which is then closed.
+
+        A line added with newlines in it is written with them, so a whole script can be one.
+        """
+        text = "".join(f"{line}\n" for line in self._lines)
+        if hasattr(target, "write"):
+            target.write(text)
+            getattr(target, "stream", target).close()  # a C ``FILE`` holds the file it is of
+            return
+        try:
+            with open(str(target), "w", encoding="utf-8") as out:
+                out.write(text)
+        except OSError:
+            self.Error("SaveSource", f"cannot open file: {target}")
+
     def Print(self, option: Any = "") -> None:
         """``Print``: the lines, one to a line, as ROOT prints a macro's source."""
         for line in self._lines:

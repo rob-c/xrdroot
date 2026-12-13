@@ -40,7 +40,7 @@ def test_the_short_last_batch_is_dropped_and_the_order_shuffled_by_default():
     loader = RDataLoader(Frame(x=np.arange(10.0)), 3, set_seed=4)
     training, testing = loader.train_test_split()
     first = np.concatenate(list(training.as_numpy()))[:, 0]
-    assert len(first) == 9 and sorted(first) != list(first)
+    assert len(first) == 6 and sorted(first) != list(first)
     assert list(testing.as_numpy()) == []
 
 

@@ -39,6 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ...pycxx.apart import as_written
 from ...pycxx.execute import MODULE, label, placed
 from ...pycxx.runtime.namespace import DECLARED
 from ...pycxx.runtime.overloads import declare_functions
@@ -357,7 +358,7 @@ def _dictionaried(loaded: Loaded) -> None:
     plain one the class is declared by here.
     """
     declared = [
-        name
+        as_written(name)
         for name, value in loaded.module.items()
         if isinstance(value, type) and getattr(value, "__module__", None) == MODULE
     ]
@@ -387,8 +388,8 @@ def _fill(space: Any, members: dict[str, Any], module: dict[str, Any], qualified
         if isinstance(inner, dict):
             within = vars(space).get(member)
             setattr(space, member, _namespace(within, member, inner, module, qualified))
-        elif member in module:
-            setattr(space, member, module[member])
+        elif (inner or member) in module:  # two namespaces' names are kept apart in it
+            setattr(space, member, module[inner or member])
 
 
 #: Names a program's ``namespace`` block may add to but never makes an object of its own.
@@ -434,7 +435,7 @@ def _members(namespaces: dict[str, Any]) -> set[str]:
     names: set[str] = set()
     for members in namespaces.values():
         for member, inner in members.items():
-            names |= _members({member: inner}) if isinstance(inner, dict) else {member}
+            names |= _members({member: inner}) if isinstance(inner, dict) else {inner or member}
     return names
 
 

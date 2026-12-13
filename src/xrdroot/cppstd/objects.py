@@ -173,6 +173,9 @@ from pycxx.std.objects import (
     fill_n_at as fill_n_at,
 )
 from pycxx.std.objects import (
+    fill_range as fill_range,
+)
+from pycxx.std.objects import (
     find_range as find_range,
 )
 from pycxx.std.objects import (
@@ -189,6 +192,9 @@ from pycxx.std.objects import (
 )
 from pycxx.std.objects import (
     iterate as iterate,
+)
+from pycxx.std.objects import (
+    moved_at_once as moved_at_once,
 )
 from pycxx.std.objects import (
     next_permutation_range as next_permutation_range,
@@ -259,6 +265,8 @@ __all__ = [
     "dynamic_cast",
     "equal_ranges",
     "fill_n_at",
+    "fill_range",
+    "moved_at_once",
     "find_range",
     "for_each_range",
     "function_template",
