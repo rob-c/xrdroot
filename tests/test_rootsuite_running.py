@@ -159,7 +159,7 @@ def test_root_config_is_unsupported_and_make_is_a_skip(tmp_path):
     assert plan.command_line((), ctx).status == "SKIP"
 
 
-def test_dictionary_generators_run_as_xrdroot_build_dictionary(tmp_path):
+def test_dictionary_generators_run_as_xrdroot_build_dictionary(tmp_path, monkeypatch):
     ctx = context(tmp_path)
     argv, commands = plan.command_line(
         ("cmake", "-E", "env", "LD_LIBRARY_PATH=<build>/lib", "<build>/bin/rootcling", "-v2",
@@ -172,6 +172,7 @@ def test_dictionary_generators_run_as_xrdroot_build_dictionary(tmp_path):
                                  "-I", "x", "--verbose"), ctx)
     assert argv[3:] == ("build", "dictionary", "--name", "a_rflx", "--selection", "s.xml", "-I",
                         "x", "--out", f"{ctx.work}/d", "--no-rootmap", "a.h")
+    monkeypatch.setattr(plan.shutil, "which", lambda name: f"/bin/{name}")  # with CMake or not
     kept = ("cmake", "-E", "env", "A=1", "sh", "x")
     assert plan.command_line(kept, ctx)[0] == kept
 

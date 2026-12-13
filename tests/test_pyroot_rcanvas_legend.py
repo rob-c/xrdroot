@@ -147,7 +147,7 @@ def test_each_line_style_is_dashed_in_the_pixels_roots_page_dashes_it_in(tmp_pat
     image = tmp_path / "dashes.png"
     assert canvas.SaveAs(str(image)) is True
     dark = _pixels(image)[..., 0] < 0.5
-    drawn = {style: "".join(".#"[on] for on in dark[120 - 10 * style, :24]) for style in DRAWN}
+    drawn = {style: "".join(".#"[int(on)] for on in dark[120 - 10 * style, :24]) for style in DRAWN}
     assert drawn == DRAWN
 
 
@@ -224,7 +224,7 @@ def test_a_text_size_below_one_is_a_fraction_of_the_pad_and_above_it_is_pixels(t
     canvas = ROOT.RCanvas.Create("sizes")
     canvas.SetSize(200, 200)
     small = canvas.Draw[ROOT.RText]([0.1, 0.7], "small")
-    small.text.size = 0.02
+    small.text.size = 0.05  # ten pixels: smaller, and some FreeTypes leave no pixel dark
     large = canvas.Draw[ROOT.RText]([0.1, 0.2], "large")
     large.text.size = 0.2
     image = tmp_path / "sizes.png"
