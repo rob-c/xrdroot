@@ -319,6 +319,10 @@ class TGeoSphere(TGeoShape):
     PARAMETERS = ("Rmin", "Rmax", "Theta1", "Theta2", "Phi1", "Phi2")
     DEFAULTS = (0.0, 180.0, 0.0, 360.0)
 
+    def __init__(self, *args: Any) -> None:
+        super().__init__(*args)
+        _turned(self._values, 4)
+
     def _mesh(self, steps: int) -> Mesh:
         return _built(build.sphere, self._values, steps=steps)
 

@@ -456,8 +456,6 @@ def _caught(chunk: Chunk, pieces: list[Piece]) -> list[Piece]:
     """``pieces``, a last expression statement among them without its ``;``, so its value
     is caught: unprinted, for the chunk is then ``quiet``. A last ``return new T();`` hands
     back what it returns, the line being a function's body to cling."""
-    if not pieces:
-        return pieces
     last = _returned(pieces[-1])
     if not _expression(last):
         return pieces

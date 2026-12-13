@@ -140,6 +140,13 @@ def test_shapes_have_the_boxes_root_finds_for_them() -> None:
     assert box_of(trap)[:3] == pytest.approx([180.0, 120.0, 190.0])
 
 
+def test_a_sphere_s_second_angle_is_past_its_first() -> None:
+    """``TGeoSphere::SetSphDimensions``: from 300 degrees round to 60 is to 420."""
+    sphere = ROOT.TGeoSphere("wrapped", 1, 2, 0, 180, 300, 60)
+    expect((sphere.GetPhi1(), 300.0), (sphere.GetPhi2(), 420.0))
+    assert box_of(sphere) == pytest.approx([1, 1.732050808, 2, 1, 0, 0], abs=1e-9)
+
+
 def test_each_shape_answers_its_own_getters_and_defaults_what_it_was_not_given() -> None:
     expect((ROOT.TGeoTube(1, 2, 3).GetRmax(), 2.0), (ROOT.TGeoCone(1, 2, 3, 4, 5).GetRmin2(), 4.0),
            (ROOT.TGeoSphere(1, 2).GetTheta2(), 180.0), (ROOT.TGeoTorus(10, 1, 2).GetDphi(), 360.0),

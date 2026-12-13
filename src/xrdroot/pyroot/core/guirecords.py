@@ -364,10 +364,8 @@ EVE = {"TEveManager": _EveManager, "TEveGeoNode": _EveGeoNode, "TEveVSD": _EveVS
 
 
 def _widget(name: str) -> type[_Widget]:
-    """The recorded class for one ROOT GUI or Eve name; an Eve element keeps a position too."""
-    base = _Widget
-    if name.startswith("TEve"):
-        base = EVE.get(name, _EveDigitSet if "DigitSet" in name or "PointSet" in name else _Eve)
+    """The recorded class for one of Eve's names, which keeps a position too."""
+    base = EVE.get(name, _EveDigitSet if "DigitSet" in name or "PointSet" in name else _Eve)
     return type(name, (base,), {"ClassName": name})
 
 

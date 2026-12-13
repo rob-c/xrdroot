@@ -175,3 +175,9 @@ def test_a_real_number_is_text_as_sqlite_writes_it():
     row = TSQLRow([1.5, 2.0, 1e20, 1 / 3])
     assert row.GetFields()[:3] == ["1.5", "2.0", "1.0e+20"]
     assert row.GetField(3).startswith("0.333333333333333")
+
+
+def test_a_plain_server_runs_no_statement():
+    """``TSQLServer`` is the interface the others answer; on its own it has nothing to ask."""
+    with pytest.raises(UnsupportedFeatureError, match="only an interface"):
+        TSQLServer().Exec("CREATE TABLE a (i INTEGER)")
