@@ -57,6 +57,10 @@ class TFrame(TWbox):
 
     classname = "TFrame"
 
+    def GetName(self) -> str:
+        """Its class's name, as ROOT's answers: a pad finds its frame by ``"TFrame"``."""
+        return self.classname
+
 
 #: A frame's own members, and the pad's they are kept as.
 FRAME_MEMBERS = {
@@ -180,6 +184,8 @@ def _title(pad: Any, obj: Any) -> list[TPaveText]:
         fTextAlign=22,
     )  # fmt: skip
     pave.AddText(title)
+    if "title" not in pad.made:
+        pad.titled = len(pad.primitives)
     pad.made["title"] = pave
     return [pave]
 

@@ -13,8 +13,9 @@ selections and entry list ROOT keeps - each written once and pointed back to aft
 ``TParallelCoordVar`` points at the ``TParallelCoord`` it belongs to. Something with no
 description here to write it by is refused by name.
 
-What painting would add - the frame, the title, the stats box - is not written, as ROOT does
-not write it into a pad it has not painted; the colours ROOT saves beside a canvas whose
+A pad that has been painted - updated, or saved as a picture - is written with the frame and
+the title painting gave it, and one that has not is written without, as ROOT writes each; the
+colours ROOT saves beside a canvas whose
 session made more than fifty of them are not written either.
 """
 
@@ -27,14 +28,16 @@ import numpy as np
 
 from ...buffer import Listed
 from ...errors import UnsupportedFeatureError
+from ...hist import Histogram
 from ...winfo import INFOS
 from ...writer import BookedList, Record
 from ..core.objects import attribute_home
 from ..core.records import MEMBERS, recorded
+from .decorations import TFrame
 from .drawn import HEAP, Drawn
 from .pads import TPad
 from .parallel import TParallelCoord, TParallelCoordRange, TParallelCoordSelect
-from .paves import TPave
+from .paves import TPave, TPaveStats
 
 __all__ = ["canvas_members", "drawn_entry", "pad_members"]
 
@@ -84,29 +87,57 @@ def canvas_members(canvas: Any, writer: Any = None) -> dict[str, Any]:
     }  # fmt: skip
 
 
-def pad_members(pad: TPad, writer: Any, memo: dict[int, Record]) -> dict[str, Any]:
+def pad_members(pad: TPad, writer: Any, memo: dict[int, Any]) -> dict[str, Any]:
     """A pad's record: its members, where it is and how it maps onto pixels, and the list of
     what it draws - each with its option, each written once whatever points at it."""
-    row = {**ATT_PAD, **PAD_FIXED, **pad.members}
-    row.update(_placed(pad))
+    listed = pad.listed()
+    ends = {f"fU{end}": pad.members[f"f{end[0].upper()}{1 if end.endswith('min') else 2}"]
+            for end in ("xmin", "ymin", "xmax", "ymax")}  # as TPad::Range leaves them
+    row = {**ATT_PAD, **PAD_FIXED, **ends, **pad.members}
+    if listed and isinstance(listed[0][0], TFrame):
+        row.update(_painted(pad, listed[0][0]))
+    _titled(pad, row)
+    row.update(_placed(pad, row))
     row.update(
         fNumber=int(pad.number), fGridx=bool(row["fGridx"]), fGridy=bool(row["fGridy"]),
-        fUxmin=pad.GetUxmin(), fUymin=pad.GetUymin(), fUxmax=pad.GetUxmax(),
-        fUymax=pad.GetUymax(), fExecs=None if pad.mother is None else BookedList(),
+        fExecs=None if pad.mother is None else BookedList(),
     )  # fmt: skip
-    drawn = [_entry(obj, writer, memo) for obj, _ in pad.primitives]
-    row["fPrimitives"] = Listed(drawn, [option for _, option in pad.primitives])
+    drawn = [_entry(obj, writer, memo) for obj, _ in listed]
+    row["fPrimitives"] = Listed(drawn, [option for _, option in listed])
     row["TVirtualPad"] = dict(row)  # its bases are bases of a base, which a flat row is not
     return row
 
 
-def _placed(pad: TPad) -> dict[str, float]:
+def _painted(pad: TPad, frame: TFrame) -> dict[str, float]:
+    """What painting a frame leaves in a pad: the frame's ends as its axes' range, and as the
+    pad's own the range that leaves the margins outside them - ``THistPainter::PadRange``.
+    The frame is told its corners, which are those ends."""
+    xmin, ymin, xmax, ymax = pad.GetUxmin(), pad.GetUymin(), pad.GetUxmax(), pad.GetUymax()
+    margins = {name: float(pad.members[f"f{name}Margin"])
+               for name in ("Left", "Right", "Bottom", "Top")}  # fmt: skip
+    wide = (xmax - xmin) / (1 - margins["Left"] - margins["Right"])
+    high = (ymax - ymin) / (1 - margins["Bottom"] - margins["Top"])
+    frame.members.update(fX1=xmin, fY1=ymin, fX2=xmax, fY2=ymax)
+    return {
+        "fUxmin": xmin, "fUymin": ymin, "fUxmax": xmax, "fUymax": ymax,
+        "fX1": xmin - margins["Left"] * wide, "fY1": ymin - margins["Bottom"] * high,
+        "fX2": xmax + margins["Right"] * wide, "fY2": ymax + margins["Top"] * high,
+    }  # fmt: skip
+
+
+def _titled(pad: TPad, row: dict[str, Any]) -> None:
+    """The title painting gave a pad told the pad's range, in which its corners are kept."""
+    title = pad.made.get("title")
+    if title is not None:
+        title.note_painted(tuple(float(row[name]) for name in ("fX1", "fY1", "fX2", "fY2")))
+
+
+def _placed(pad: TPad, m: dict[str, Any]) -> dict[str, float]:
     """Where a pad is in its canvas, and how its units map onto the canvas's pixels -
     ``TPad::ResizePad``'s coefficients."""
     xlow, ylow, wide, high = pad._absolute()
     canvas = pad.GetCanvas()
     pixels_x, pixels_y = float(canvas.GetWw()), float(canvas.GetWh())
-    m = pad.members
     found = {
         "fXUpNDC": m["fXlowNDC"] + m["fWNDC"], "fYUpNDC": m["fYlowNDC"] + m["fHNDC"],
         "fAbsXlowNDC": xlow, "fAbsYlowNDC": ylow, "fAbsWNDC": wide, "fAbsHNDC": high,
@@ -135,7 +166,7 @@ def _mapping(axis: str, ndc: str, low: float, high: float, start: float, span: f
     }
 
 
-def _entry(obj: Any, writer: Any, memo: dict[int, Record]) -> Any:
+def _entry(obj: Any, writer: Any, memo: dict[int, Any]) -> Any:
     """One thing a pad draws, as the writer is handed it."""
     if isinstance(obj, TPad):
         return Record("TPad", pad_members(obj, writer, memo), obj.GetTitle())
@@ -143,7 +174,22 @@ def _entry(obj: Any, writer: Any, memo: dict[int, Record]) -> Any:
         return _parallel(obj, memo)
     if isinstance(obj, Drawn):
         return _drawn(obj)
-    return recorded(obj, writer)
+    return _boxed(obj, recorded(obj, writer), memo)
+
+
+def _boxed(obj: Any, made: Any, memo: dict[int, Any]) -> Any:
+    """A histogram with the stats box painting gave it among its functions, where ROOT keeps
+    it: a copy for the file, as the histogram's own list here is of its fits alone. The box
+    points back at its histogram, which is the same copy in every pad that draws it."""
+    boxes = [one for one in getattr(obj, "__dict__", {}).get("_extras", ())
+             if isinstance(one, TPaveStats)]  # fmt: skip
+    if not boxes or not isinstance(made, Histogram):
+        return made
+    held = memo.get(id(made))
+    if held is None:
+        held = memo[id(made)] = made.copy()
+        held.functions.extend(_drawn(box, fParent=held) for box in boxes)
+    return held
 
 
 def drawn_entry(obj: Any) -> Any:
@@ -155,16 +201,16 @@ def drawn_entry(obj: Any) -> Any:
 def listed_record(held: Any, writer: Any) -> Record:
     """A list of drawn objects written apart from a pad - a step of a ``TGraphTime`` - as a
     ``TList`` of what each is, with the option it is drawn with."""
-    memo: dict[int, Record] = {}
+    memo: dict[int, Any] = {}
     items = list(held)
     entries = [_entry(obj, writer, memo) for obj in items]
     return Record("TList", Listed(entries, [held.option_of(obj) for obj in items]))
 
 
-def _drawn(obj: Drawn) -> Record:
+def _drawn(obj: Drawn, **pointed: Any) -> Record:
     """A drawing class's record, from its members - its lines of text too, for a pave - and
-    what its constructor would have set that is no member here."""
-    members = {**DRAWN_DEFAULTS, **obj.members}
+    what its constructor would have set that is no member here - and what it points at."""
+    members = {**DRAWN_DEFAULTS, **obj.members, **pointed}
     if isinstance(obj, TPave):
         members.update(obj.written_members())
     lines = members.get("fLines")
@@ -196,12 +242,13 @@ def _complete(classname: str, members: dict[str, Any]) -> None:
 # -- parallel coordinates ----------------------------------------------------------------
 
 
-def _parallel(obj: TParallelCoord, memo: dict[int, Record]) -> Record:
+def _parallel(obj: TParallelCoord, memo: dict[int, Any]) -> Record:
     """A ``TParallelCoord``: its entries, the axes of its variables - each pointing back at
     it - and its selections, with the list of the tree entries it draws."""
-    found = memo.get(id(obj))
+    found: Record | None = memo.get(id(obj))
     if found is not None:
         return found
+    made: Record
     made = memo[id(obj)] = Record("TParallelCoord", {}, obj.GetTitle())
     tree = obj.GetTree()
     held = tree.GetCurrentFile() if tree is not None else None
@@ -237,9 +284,10 @@ LINE = ("fLineColor", "fLineStyle", "fLineWidth")
 FILL = ("fFillColor", "fFillStyle")
 
 
-def _variable(var: Any, owner: Record, memo: dict[int, Record]) -> Record:
+def _variable(var: Any, owner: Record, memo: dict[int, Any]) -> Record:
     """A ``TParallelCoordVar``: its axis, its values' extremes, mean and quartiles, its
     ranges, and a pointer back to the parallel coordinates it is one axis of."""
+    made: Record
     made = memo[id(var)] = Record("TParallelCoordVar", {}, var.GetTitle())
     shown = var._shown_values()
     quartiles = np.quantile(shown, [0.25, 0.5, 0.75]) if len(shown) else np.zeros(3)
@@ -258,11 +306,12 @@ def _variable(var: Any, owner: Record, memo: dict[int, Record]) -> Record:
     return made
 
 
-def _selection(selection: TParallelCoordSelect, memo: dict[int, Record]) -> Record:
+def _selection(selection: TParallelCoordSelect, memo: dict[int, Any]) -> Record:
     """A ``TParallelCoordSelect``: the list of its ranges, its colour and its title."""
-    found = memo.get(id(selection))
+    found: Record | None = memo.get(id(selection))
     if found is not None:
         return found
+    made: Record
     made = memo[id(selection)] = Record("TParallelCoordSelect", {}, selection.GetTitle())
     made.members.update(
         TList=Listed([]), TAttLine=_attributes(selection, "TAttLine", LINE),
@@ -272,11 +321,12 @@ def _selection(selection: TParallelCoordSelect, memo: dict[int, Record]) -> Reco
     return made
 
 
-def _range(range: TParallelCoordRange, memo: dict[int, Record]) -> Record:
+def _range(range: TParallelCoordRange, memo: dict[int, Any]) -> Record:
     """A ``TParallelCoordRange``: its two ends, and the axis and selection it belongs to."""
-    found = memo.get(id(range))
+    found: Record | None = memo.get(id(range))
     if found is not None:
         return found
+    made: Record
     made = memo[id(range)] = Record("TParallelCoordRange", {}, range.GetTitle())
     made.members.update(
         TNamed={"fName": range.GetName(), "fTitle": range.GetTitle(),

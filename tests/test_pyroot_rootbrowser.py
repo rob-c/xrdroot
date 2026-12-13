@@ -195,6 +195,11 @@ def test_the_working_directory_is_reached_by_opening_and_listing_each_directory_
     files.GotoDir(str(tests))
 
 
+def _first_two(pad: Any) -> list[str]:
+    """What a painted pad lists first, as ROOT does: its frame, and then what was drawn."""
+    return [obj.GetName() for obj in list(pad.GetListOfPrimitives())[:2]]
+
+
 def test_a_file_opened_shows_its_keys_and_a_histogram_double_clicked_is_drawn_on_canvas_1(
     live: Any,
 ) -> None:
@@ -206,7 +211,7 @@ def test_a_file_opened_shows_its_keys_and_a_histogram_double_clicked_is_drawn_on
     window.frame.SetTab(kRight, 1)
     files.DoubleClicked(files.fListTree.FindChildByName(item, "hpx;1"), 1)
     assert ROOT.gPad.GetName() == "Canvas_1"
-    assert ROOT.gPad.GetListOfPrimitives()[0].GetName() == "hpx"
+    assert _first_two(ROOT.gPad) == ["TFrame", "hpx"]
     assert window.frame.GetCurrent(kRight) == 0  # the canvas drawn on is brought forward
     files.panel.SetDrawOption("colz")
     files.DoubleClicked(files.fListTree.FindChildByName(item, "hpxpy;1"), 1)
@@ -223,7 +228,7 @@ def test_an_ntuple_opens_to_its_leaves_and_a_leaf_double_clicked_is_drawn_from_i
     assert [(c.GetText(), c.GetUserData().ClassName()) for c in ntuple._children] == [
         ("px", "TLeafF"), ("py", "TLeafF"), ("pz", "TLeafF")]  # fmt: skip
     files.DoubleClicked(ntuple._children[0], 1)
-    assert ROOT.gPad.GetListOfPrimitives()[0].GetName() == "htemp"
+    assert _first_two(ROOT.gPad) == ["TFrame", "htemp"]
 
 
 def test_a_click_reads_the_keys_object_and_a_right_click_shows_its_menu(live: Any) -> None:
@@ -787,7 +792,7 @@ def test_the_command_tab_drives_the_canvas(live: Any) -> None:
     command = window._frames[kBottom][0].command
     command.combo.setEditText('TH1F *h = new TH1F("typed", "", 4, 0, 1); h->Draw();')
     command.HandleCommand()
-    assert ROOT.gPad.GetListOfPrimitives()[0].GetName() == "typed"
+    assert _first_two(ROOT.gPad) == ["TFrame", "typed"]
 
 
 # -- TBrowser and the window together -----------------------------------------------------
