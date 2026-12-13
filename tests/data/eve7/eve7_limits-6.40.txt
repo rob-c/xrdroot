@@ -1,0 +1,21 @@
+new: pt 0 0 0 p 0 0 0
+empty made: pt 0 0.001 0.001 p 0 0.001 0.001
+empty found: pt 0 0 0 p 0 0 0
+found: pt 0 8.1 8.1 p 0 9.9 9.9
+made: pt 0 8.1 8.1 p 0 9.9 9.9
+by pt: pt 1 2 8.1 p 0 9.9 9.9
+made: pt 1 2 8.1 p 0 9.9 9.9
+by p: pt 1 2 8.1 p 100 200 9.9
+found: pt 1 2 8.1 p 9.9 9.9 9.9
+1 0 0
+flat made: pt 0 1.8 1.8 p 0 2.2 2.2
+flat found: pt 0 1.8 1.8 p 0 2.2 2.2
+23 0
+1 1
+tiny: pt 0 0.001 0.001 p 0 0.001 0.001
+4 3 22 2.5 416 line 0 points 1 main 7
+1 1 20 1 416 line 1 points 0 main 1
+4 3 22 2.5 416 line 0 points 1 main 7
+1 1 20 1 1 line 1 points 0 main 7
+6 5 23 3 6 line 1 points 0 smooth 1 main 8
+6 5 23 3 6 line 1 points 0 smooth 1 main 8

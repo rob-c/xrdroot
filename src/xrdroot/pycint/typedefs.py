@@ -58,4 +58,6 @@ TYPEDEFS = {
     "Atom_t": "unsigned long",
     "Longptr_t": "long",
     "ULongptr_t": "unsigned long",
+    "float_t": "float",  # <cmath>'s, and no wider than the name on a machine ROOT runs on
+    "double_t": "double",
 }

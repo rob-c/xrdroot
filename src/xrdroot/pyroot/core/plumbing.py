@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from .strings import TString
+
 #: Every ROOT name this module answers for - every one but ``TApplication``, which is a
 #: real class the interpreter's runtime owns and this list's stub would shadow.
 NAMES = (
@@ -111,18 +113,18 @@ class TBase64:
     ClassName = "TBase64"
 
     @staticmethod
-    def Encode(text: str) -> str:
+    def Encode(text: Any) -> TString:
         """The base64 of ``text``, as ``TBase64::Encode`` gives it."""
         import base64
 
-        return base64.b64encode(text.encode()).decode()
+        return TString(base64.b64encode(str(text).encode()).decode())
 
     @staticmethod
-    def Decode(text: str) -> str:
+    def Decode(text: Any) -> TString:
         """The text a base64 string carries."""
         import base64
 
-        return base64.b64decode(text.encode()).decode()
+        return TString(base64.b64decode(str(text).encode()).decode())
 
 class TMD5:
     """ROOT's MD5 digest, over the bytes a file or a string was given as."""

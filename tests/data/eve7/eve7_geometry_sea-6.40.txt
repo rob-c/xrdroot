@@ -1,0 +1,27 @@
+P -> 5
+_1 -> 8
+*_1 -> 8
+P_? -> 5
+P_1 -> 2
+c:#ff -> 2
+c:#ff0000 -> 2
+c:ff -> 3
+m:A*u -> 3
+m:Al -> 3
+m:lu -> 3
+n:B -> 0
+[BP] -> 7
+[BP]* -> 12
+p -> 0
+^P -> 5
+P$ -> 0
+P*3 -> 2
+T -> 1
+x -> 0
+c: -> 0
+m: -> 0
+. -> 12
+FESCR:[{"_typename":"ROOT::RGeomNodeBase","id":0,"name":"T_1","chlds":[1,2],"vis":1,"nochlds":false,"color":"#f2f2f2","material":""},{"_typename":"ROOT::RGeomNodeBase","id":1,"name":"B_1","chlds":[],"vis":1,"nochlds":false,"color":"#ff0000","material":"Alu"},{"_typename":"ROOT::RGeomNodeBase","id":2,"name":"B_2","chlds":[],"vis":1,"nochlds":false,"color":"#ff0000","material":"Alu"}]
+FDRAW:{"_typename":"ROOT::RGeomDrawing","cfg":{"_typename":"ROOT::RGeomConfig","vislevel":4,"maxnumnodes":1,"maxnumfaces":100000,"showtop":false,"build_shapes":1,"nsegm":20,"drawopt":""},"numnodes":9,"nodes":[],"visibles":[]}
+FDRAW:{"_typename":"ROOT::RGeomDrawing","cfg":{"_typename":"ROOT::RGeomConfig","vislevel":4,"maxnumnodes":100,"maxnumfaces":1,"showtop":false,"build_shapes":1,"nsegm":20,"drawopt":""},"numnodes":9,"nodes":[{"_typename":"ROOT::RGeomNode","id":0,"name":"T_1","chlds":[1,5,6,7],"vis":1,"nochlds":false,"color":"#f2f2f2","material":"vac","matr":[]},{"_typename":"ROOT::RGeomNode","id":1,"name":"B_1","chlds":[2,4],"vis":1,"nochlds":false,"color":"#ff0000","material":"Alu","matr":[1,2,3]},{"_typename":"ROOT::RGeomNode","id":2,"name":"C_1","chlds":[3],"vis":1,"nochlds":false,"color":"#f2f2f2","material":"vac","matr":[]},{"_typename":"ROOT::RGeomNode","id":3,"name":"P_1","chlds":[],"vis":99,"nochlds":false,"color":"#f2f2f2","material":"vac","matr":[]},{"_typename":"ROOT::RGeomNode","id":4,"name":"P_3","chlds":[],"vis":99,"nochlds":false,"color":"#f2f2f2","material":"vac","matr":[5,5,5]},{"_typename":"ROOT::RGeomNode","id":5,"name":"B_2","chlds":[2,4],"vis":1,"nochlds":false,"color":"#ff0000","material":"Alu","matr":[0.2632584,0.8295984,0.4924039,0,-0.9096159,0.04341204,0.4131759,0,0.3213938,-0.5566704,0.7660444,0,50,0,0,1]},{"_typename":"ROOT::RGeomNode","id":7,"name":"I_1","chlds":[8],"vis":0,"nochlds":false,"color":"#f2f2f2","material":"vac","matr":[-40,0,0]},{"_typename":"ROOT::RGeomNode","id":8,"name":"P_7","chlds":[],"vis":99,"nochlds":false,"color":"#f2f2f2","material":"vac","matr":[]}],"visibles":[{"_typename":"ROOT::RGeomVisible","nodeid":3,"seqid":3,"stack":[0,0,0],"color":"","opacity":1,"ri":null},{"_typename":"ROOT::RGeomVisible","nodeid":4,"seqid":4,"stack":[0,1],"color":"","opacity":1,"ri":null},{"_typename":"ROOT::RGeomVisible","nodeid":3,"seqid":7,"stack":[1,0,0],"color":"","opacity":1,"ri":null},{"_typename":"ROOT::RGeomVisible","nodeid":4,"seqid":8,"stack":[1,1],"color":"","opacity":1,"ri":null},{"_typename":"ROOT::RGeomVisible","nodeid":8,"seqid":11,"stack":[3,0],"color":"","opacity":1,"ri":null}]}
+FDRAW:{"_typename":"ROOT::RGeomDrawing","cfg":{"_typename":"ROOT::RGeomConfig","vislevel":4,"maxnumnodes":100,"maxnumfaces":1,"showtop":false,"build_shapes":1,"nsegm":20,"drawopt":""},"numnodes":9,"nodes":[{"_typename":"ROOT::RGeomNode","id":0,"name":"T_1","chlds":[1,5,6,7],"vis":1,"nochlds":false,"color":"#f2f2f2","material":"vac","matr":[]},{"_typename":"ROOT::RGeomNode","id":6,"name":"U_1","chlds":[],"vis":99,"nochlds":false,"color":"#0000ff","material":"Alu","matr":[6.123234e-17,-1,0,1,6.123234e-17,-0,0,0,1]}],"visibles":[{"_typename":"ROOT::RGeomVisible","nodeid":6,"seqid":9,"stack":[2],"color":"","opacity":1,"ri":null}]}

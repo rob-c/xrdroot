@@ -245,10 +245,19 @@ def _geometry_from(members: Any) -> Any:
     return geometry_from_record(members)
 
 
+def _extract_from(members: Any) -> Any:
+    """A solid of the event display, with those below it, by the display's own part of the
+    kit, loaded only when a file holds one."""
+    from ..eve7.extracts import read_extract
+
+    return read_extract(members)
+
+
 def _register() -> None:
     from .collections import THashList, TList
 
     register_members("TGeoManager", _geometry_from)
+    register_members("ROOT::Experimental::REveGeoShapeExtract", _extract_from)
     register_members("TH2Poly", _poly_from)
     register_members("TProfile2Poly", _profile_poly_from)
     register_members("TNamed", _named_from)

@@ -269,8 +269,8 @@ def test_a_run_longer_than_the_array_says_nothing_about_the_array_s_rest():
 
 def test_an_object_root_does_not_write_as_an_array_is_refused_by_its_name():
     with pytest.raises(UnsupportedFeatureError) as refused:
-        _json(ROOT.TH1D("h", "a histogram", 10, 0, 1))
-    assert "does not yet write the JSON of a TH1D" in str(refused.value)
+        _json(ROOT.TLatex(0.1, 0.2, "a text"))
+    assert "does not yet write the JSON of a TLatex" in str(refused.value)
     assert "TArrayI" in str(refused.value)
 
 

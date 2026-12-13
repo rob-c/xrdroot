@@ -1,0 +1,38 @@
+function: 6 3 1 16, 104 bytes
+nieces 0
+nieces 1 1, aunts 1 1, first 1
+over 0 0 255 128
+nieces 0
+kept child, held 0
+bits 1 0
+implied 1
+made one 1 1
+plain 0 0
+line 0 0 0 0 length 0
+line 1 2 4 3 length 5
+cone -1 0
+box 5 3
+box 6 6
+shape 1 segments 0
+trans 5 3 0
+REveTrans::Invert matrix is singular.
+(0.000000, 0.000000, 1.000000)
+(1.000000, 1.000000, 0.000000)
+deviator 1
+asked of points: 0 1 1
+chosen 1
+asked of other: 1 0 0
+chosen 1 1
+implied 0
+chosen 0 0
+through a shift 11 2 7
+without 1 2 7
+RhoPhi (0.0)
+    ErrFunc |    ErrFunc |    ErrFunc |
+    ErrFunc |    ErrFunc |    ErrFunc |
+2 1
+2 shown 0
+told
+2 shown 1, changed 0
+cleared 0
+done

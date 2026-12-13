@@ -1,0 +1,166 @@
+build 0 nodes 0
+build 1 nodes 5
+ids: 0 1 3
+path: 0 1
+no path:
+wrong
+Wrong id 3 not a child of 0 - fail to find stack num 2
+wrong:
+Fail to convert stack into list of nodes
+wrong way:
+right: 0 0
+hide 1 0 0
+GDRAW:{
+  "_typename" : "ROOT::RGeomDrawing",
+  "cfg" : {
+    "_typename" : "ROOT::RGeomConfig",
+    "vislevel" : 3,
+    "maxnumnodes" : 10000,
+    "maxnumfaces" : 500000,
+    "showtop" : false,
+    "build_shapes" : 2,
+    "nsegm" : 20,
+    "drawopt" : ""
+  },
+  "numnodes" : 5,
+  "nodes" : [{
+    "_typename" : "ROOT::RGeomNode",
+    "id" : 0,
+    "name" : "top_1",
+    "chlds" : [1, 4],
+    "vis" : 1,
+    "nochlds" : false,
+    "color" : "#f2f2f2",
+    "material" : "v",
+    "matr" : []
+  }, {
+    "_typename" : "ROOT::RGeomNode",
+    "id" : 1,
+    "name" : "group_1",
+    "chlds" : [2, 3],
+    "vis" : 0,
+    "nochlds" : false,
+    "color" : "#f2f2f2",
+    "material" : "",
+    "matr" : [10, 0, 0]
+  }, {
+    "_typename" : "ROOT::RGeomNode",
+    "id" : 3,
+    "name" : "round_1",
+    "chlds" : [],
+    "vis" : 99,
+    "nochlds" : false,
+    "color" : "#f2f2f2",
+    "material" : "v",
+    "matr" : [1, 2, 3, 1]
+  }, {
+    "_typename" : "ROOT::RGeomNode",
+    "id" : 4,
+    "name" : "cut_1",
+    "chlds" : [],
+    "vis" : 99,
+    "nochlds" : false,
+    "color" : "#f2f2f2",
+    "material" : "v",
+    "matr" : []
+  }],
+  "visibles" : [{
+    "_typename" : "ROOT::RGeomVisible",
+    "nodeid" : 3,
+    "seqid" : 3,
+    "stack" : [0, 1],
+    "color" : "#f2f2f2",
+    "opacity" : 1,
+    "ri" : {
+      "_typename" : "ROOT::RGeomShapeRenderInfo",
+      "shape" : {
+        "_typename" : "TGeoTube",
+        "fUniqueID" : 0,
+        "fBits" : 0,
+        "fName" : "round",
+        "fTitle" : "",
+        "fShapeId" : 256,
+        "fShapeBits" : 9216,
+        "fDX" : 2,
+        "fDY" : 2,
+        "fDZ" : 3,
+        "fOrigin" : [0, 0, 0],
+        "fRmin" : 1,
+        "fRmax" : 2,
+        "fDz" : 3
+      }
+    }
+  }, {
+    "_typename" : "ROOT::RGeomVisible",
+    "nodeid" : 4,
+    "seqid" : 4,
+    "stack" : [1],
+    "color" : "#f2f2f2",
+    "opacity" : 1,
+    "ri" : {
+      "_typename" : "ROOT::RGeomRawRenderInfo",
+      "raw" : {"$arr":"Uint8", "len":384, "b":"AACAvwAAgD8AAIC/AACAvwAAgD8AAIA/AACAPwAAgD8AAIA/AACAPwAAgD8AAIC/AACAPwAAgL8AAIC/AACAPwAAgL8AAIA/AACAvwAAgL8AAIA/AACAvwAAgL8AAIC/AACAvwAAgL8AAAA/AACAvwAAgD8AAAA/AACAvwAAgL8AAAC/AACAvwAAgD8AAAC/AACAPwAAgD8AAAA/AACAPwAAgL8AAAA/AACAPwAAgD8AAAC/AACAPwAAgL8AAAC/AAAAwAAAgL8AAAC/AAAAwAAAgL8AAAA/AAAAwAAAgD8AAAA/AAAAwAAAgD8AAAC/AAAAQAAAgD8AAAA/AAAAQAAAgD8AAAC/AAAAQAAAgL8AAAA/AAAAQAAAgL8AAAC/AACAPwAAgD8AAAC/AACAPwAAgL8AAAC/AACAvwAAgD8AAAC/AACAvwAAgL8AAAC/AACAPwAAgL8AAAA/AACAPwAAgD8AAAA/AACAvwAAgL8AAAA/AACAvwAAgD8AAAA/"},
+      "idx" : [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 0, 3, 4, 0, 4, 7, 6, 5, 2, 6, 2, 1, 8, 6, 1, 8, 1, 9, 7, 10, 11, 7, 11, 0, 12, 2, 5, 12, 5, 13, 3, 14, 15, 3, 15, 4, 16, 17, 18, 16, 18, 19, 19, 18, 20, 19, 20, 21, 21, 20, 22, 21, 22, 23, 23, 22, 17, 23, 17, 16, 24, 21, 23, 24, 23, 25, 19, 26, 27, 19, 27, 16, 28, 22, 20, 28, 20, 29, 17, 30, 31, 17, 31, 18]
+    }
+  }]
+}
+draw 0
+search 1
+FDRAW:{
+  "_typename" : "ROOT::RGeomDrawing",
+  "cfg" : {
+    "_typename" : "ROOT::RGeomConfig",
+    "vislevel" : 3,
+    "maxnumnodes" : 10000,
+    "maxnumfaces" : 500000,
+    "showtop" : false,
+    "build_shapes" : 2,
+    "nsegm" : 20,
+    "drawopt" : ""
+  },
+  "numnodes" : 5,
+  "nodes" : [{
+    "_typename" : "ROOT::RGeomNode",
+    "id" : 0,
+    "name" : "top_1",
+    "chlds" : [1, 4],
+    "vis" : 1,
+    "nochlds" : false,
+    "color" : "#f2f2f2",
+    "material" : "v",
+    "matr" : []
+  }, {
+    "_typename" : "ROOT::RGeomNode",
+    "id" : 1,
+    "name" : "group_1",
+    "chlds" : [2, 3],
+    "vis" : 0,
+    "nochlds" : false,
+    "color" : "#f2f2f2",
+    "material" : "",
+    "matr" : [10, 0, 0]
+  }, {
+    "_typename" : "ROOT::RGeomNode",
+    "id" : 3,
+    "name" : "round_1",
+    "chlds" : [],
+    "vis" : 99,
+    "nochlds" : false,
+    "color" : "#f2f2f2",
+    "material" : "v",
+    "matr" : [1, 2, 3, 1]
+  }],
+  "visibles" : [{
+    "_typename" : "ROOT::RGeomVisible",
+    "nodeid" : 3,
+    "seqid" : 3,
+    "stack" : [0, 1],
+    "color" : "",
+    "opacity" : 1,
+    "ri" : null
+  }]
+}
+node 3
+none -1
+search 1
+bad 0 [FOUND:NO] []

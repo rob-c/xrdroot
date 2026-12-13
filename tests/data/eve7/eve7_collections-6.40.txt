@@ -1,0 +1,68 @@
+R 120 Z 300
+4 items, i.E() > 1.5, layer 0
+the same product 1 1
+columns 4, shown 1
+TableEntry
+name: x expression: i.X()
+TableEntry
+name: energy expression: i.E()
+TableEntry
+name: i.E() expression: i.E()
+TableEntry
+name: big expression: i.E() > 3
+       10.0 |      0.000 |          0 |        0.0 |
+       15.0 |      2.000 |          2 |        0.0 |
+       20.0 |      4.000 |          4 |        1.0 |
+       25.0 |      6.000 |          6 |        1.0 |
+[Hit 1
+  energy = 2.00
+][HitsItems]
+[Hit 1
+  energy = 2.00
+Hit 3
+  energy = 6.00
+]
+changed 1: 1 children
+boxes: 1 changed
+changed 2: 1 children
+boxes: 1 changed
+changed 3: 2 children
+boxes: 1 changed
+two items [{"implied":[25,18,20,26,27,28,41,40,44,46,50],"primary":15,"sec_idcs":[1,2]}]
+and one [{"implied":[25,18,20,22,23,26,27,28,31,42,41,40,44,46,48,50,29,30],"primary":15,"sec_idcs":[1,2,3]}]
+scale 3D
+scale RPhi
+changed 1: 1 children
+changed 2: 1 children
+changed 3: 2 children
+boxes: 6 changed
+changed 1: 1 children
+changed 2: 1 children
+boxes: 3 changed
+changed 0: 1 children
+changed 1: 1 children
+changed 2: 2 children
+boxes: 3 changed
+changed 0: 1 children
+changed 1: 1 children
+changed 2: 2 children
+boxes: 3 changed
+changed 0: 1 children
+changed 1: 1 children
+changed 2: 2 children
+boxes: 3 changed
+changed 0: 1 children
+changed 1: 1 children
+changed 2: 2 children
+boxes: 3 changed
+changed 0: 1 children
+changed 1: 1 children
+changed 2: 2 children
+boxes: 3 changed
+1 0 1
+after three [{"implied":[25,127,126,129,27,123,115,124,119,120,116],"primary":15,"sec_idcs":[0,1]}]
+0
+ErrFunc
+ErrFunc|
+ErrFunc|
+ErrFunc

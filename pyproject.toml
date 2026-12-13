@@ -362,6 +362,8 @@ extensions = [
     { caller = "xrdroot.session", point = "interpreter.run", provider = "pycint", target = "xrdroot.pycint.execute:run" },
     { caller = "xrdroot.session", point = "interpreter.process_line", provider = "pycint", target = "xrdroot.pycint.execute:process_line" },
     { caller = "xrdroot.pyroot.rdf.jitted", point = "interpreter.run_source", provider = "pycint", target = "xrdroot.pycint.execute:run_source" },
+    # A collection's filter and a table's column are lines of C++ over the items it holds.
+    { caller = "xrdroot.pyroot.eve7.collections", point = "interpreter.run_source", provider = "pycint", target = "xrdroot.pycint.execute:run_source" },
     { caller = "xrdroot.pyroot.trees.selector", point = "interpreter.run_source", provider = "pycint", target = "xrdroot.pycint.execute:run_source" },
     { caller = "xrdroot.pyroot.rdf.batched", point = "interpreter.dialect", provider = "pycint", target = "xrdroot.pycint.dialect:dialect" },
     { caller = "xrdroot.rdf.values", point = "rdf.objects", provider = "pyroot", target = "xrdroot.pyroot.rdf.objects:kinds" },
@@ -427,8 +429,9 @@ depends = ["core", "hist", "io"]
 hard = ["numpy", "pyrdf"]
 
 [tool.xrdroot.components.ownership.geom]
-modules = ["xrdroot.geom"]
-depends = ["core"]
+# The event display's elements are solids, outlines and tracks in space: the same arithmetic.
+modules = ["xrdroot.geom", "xrdroot.eve"]
+depends = ["core", "cppstd"]
 hard = ["numpy", "pygeom"]
 optional = ["pyvista", "plotly"]
 

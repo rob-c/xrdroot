@@ -76,8 +76,6 @@ def test_a_file_dialogue_is_told_its_filters_and_nobody_chooses():
 
 @pytest.mark.parametrize(("name", "said"), [
     ("RBrowser", "cannot run in web batch mode"),
-    ("RGeomDescription", "JSROOT draws it from"),
-    ("RGeomViewer", "TGeoVolume::Draw draws it in a canvas"),
 ])  # fmt: skip
 def test_what_only_a_browser_does_is_refused_in_a_sentence(name, said):
     """Made, or asked for a static function; a class made from it may be declared."""

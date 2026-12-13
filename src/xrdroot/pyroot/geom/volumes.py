@@ -103,6 +103,9 @@ class TGeoNode(TNamed):
         """``IsFolder``: a node opens to its daughters, when it has any."""
         return self.GetNdaughters() > 0
 
+    def ls(self, option: str = "") -> None:
+        """``ls``: nothing: ``TGeoNode``'s own prints not a word."""
+
     def Browse(self, b: Any = None) -> None:
         """``TGeoNode::Browse``: each daughter node, with a checkbox saying whether it is shown."""
         if b is None:
@@ -273,6 +276,10 @@ class TGeoVolume(TNamed, TAttLine, TAttFill):
         index = int(which)
         return self._nodes[index] if 0 <= index < len(self._nodes) else None
 
+    def FindNode(self, name: Any) -> Any:
+        """``FindNode``: the daughter of that name; ``None`` if there is none."""
+        return self.GetNode(str(name))
+
     def GetIconName(self) -> str:
         """``GetIconName``: the shape's name, which picks the shape's icon."""
         shape = self._shape
@@ -327,10 +334,10 @@ class TGeoVolume(TNamed, TAttLine, TAttFill):
         return self._daughters_visible
 
     def InvisibleAll(self, flag: bool = True) -> None:
-        """``InvisibleAll``: hide this volume and every one below it (or show them)."""
-        self.SetVisibility(not flag)
-        for node in self._nodes:
-            node.GetVolume().InvisibleAll(flag)
+        """``InvisibleAll``: hide this volume and those placed in it, or show them; what is in
+        those is left as it was."""
+        for volume in (self, *(node.GetVolume() for node in self._nodes)):
+            volume.SetVisibility(not flag)
 
     def SetTransparency(self, transparency: int = 0) -> None:
         """``SetTransparency(percent)``: the material's, so every volume made of it changes;
@@ -422,6 +429,10 @@ class TGeoVolumeAssembly(TGeoVolume):
 
     def IsAssembly(self) -> bool:
         return True
+
+    def IsVisible(self) -> bool:
+        """``IsVisible``: never: there is nothing of its own to be seen."""
+        return False
 
 
 class TGeoNodeOffset(TGeoNode):

@@ -1,0 +1,246 @@
+BARREL_1
+BARREL_1 1 in, 1 to go
+BARREL_1
+LAYER_2
+located LAYER_2
+BARREL_1
+nothing
+Apex::LocateNodeWithPath(), can't locate node with path nothing
+collect shapes 
+Shape size 3
+Real time: 0.000 s
+CPU  time: 0.000 s
+collect nodes 
+Node size 20
+NODES Real time: 0.000 s
+NODES CPU  time: 0.000 s
+GetIndicesFromBrowserStack stack size 0 res size 20
+ 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19
+GetIndicesFromBrowserStack stack size 1 res size 10
+ 0 1 2 3 4 5 6 7 8 9
+GetIndicesFromBrowserStack stack size 2 res size 3
+ 4 5 6
+GetIndicesFromBrowserStack stack size 3 res size 1
+ 18
+GetIndicesFromBrowserStack stack size 1 res size 0
+
+highlight node with ID 1
+[BARREL/LAYER_1/MODULE_0] []
+collect shapes 
+Shape size 2
+Real time: 0.000 s
+CPU  time: 0.000 s
+collect nodes 
+Node size 8
+NODES Real time: 0.000 s
+NODES CPU  time: 0.000 s
+GetIndicesFromBrowserStack stack size 0 res size 9
+ 0 1 2 3 4 5 6 7 8
+GetIndicesFromBrowserStack stack size 1 res size 5
+ 0 1 2 3 4
+GetIndicesFromBrowserStack stack size 2 res size 2
+ 2 3
+GetIndicesFromBrowserStack stack size 3 res size 0
+
+GetIndicesFromBrowserStack stack size 1 res size 0
+
+highlight node with ID 1
+[BARREL/LAYER_1/MODULE_0] []
+collect shapes 
+Shape size 1
+Real time: 0.000 s
+CPU  time: 0.000 s
+collect nodes 
+Node size 12
+NODES Real time: 0.000 s
+NODES CPU  time: 0.000 s
+GetIndicesFromBrowserStack stack size 0 res size 12
+ 0 1 2 3 4 5 6 7 8 9 10 11
+GetIndicesFromBrowserStack stack size 1 res size 6
+ 0 1 2 3 4 5
+GetIndicesFromBrowserStack stack size 2 res size 2
+ 2 3
+GetIndicesFromBrowserStack stack size 3 res size 1
+ 10
+GetIndicesFromBrowserStack stack size 1 res size 0
+
+highlight node with ID 1
+[BARREL/LAYER_1/MODULE_0/CHIP_2] []
+collect shapes 
+Shape size 0
+Real time: 0.000 s
+CPU  time: 0.000 s
+collect nodes 
+Node size 0
+NODES Real time: 0.000 s
+NODES CPU  time: 0.000 s
+GetIndicesFromBrowserStack stack size 0 res size 1
+ 0
+GetIndicesFromBrowserStack stack size 1 res size 1
+ 0
+GetIndicesFromBrowserStack stack size 2 res size 1
+ 0
+GetIndicesFromBrowserStack stack size 3 res size 1
+ 0
+GetIndicesFromBrowserStack stack size 1 res size 0
+
+highlight node with ID 1
+[GeoNode name] []
+seen 1
+seen 1
+seen 0
+seen 1
+seen 0
+seen 0
+BARREL_1
+LAYER_1
+collect shapes 
+Shape size 2
+Real time: 0.000 s
+CPU  time: 0.000 s
+collect nodes 
+Node size 9
+NODES Real time: 0.000 s
+NODES CPU  time: 0.000 s
+collect shapes 
+Shape size 2
+Real time: 0.000 s
+CPU  time: 0.000 s
+collect nodes 
+Node size 9
+NODES Real time: 0.000 s
+NODES CPU  time: 0.000 s
+collect shapes 
+Shape size 1
+Real time: 0.000 s
+CPU  time: 0.000 s
+collect nodes 
+Node size 6
+NODES Real time: 0.000 s
+NODES CPU  time: 0.000 s
+collect shapes 
+Shape size 1
+Real time: 0.000 s
+CPU  time: 0.000 s
+collect nodes 
+Node size 6
+NODES Real time: 0.000 s
+NODES CPU  time: 0.000 s
+LAYER_1: 2 to go
+BREPL:{
+  "_typename" : "ROOT::RBrowserReply",
+  "path" : [],
+  "nchilds" : 1,
+  "first" : 0,
+  "nodes" : [{
+    "_typename" : "ROOT::RGeoItem",
+    "name" : "LAYER",
+    "nchilds" : 3,
+    "icon" : "",
+    "title" : "",
+    "fsize" : "",
+    "mtime" : "",
+    "checked" : false,
+    "expanded" : true,
+    "id" : 0,
+    "color" : "#0000ff",
+    "material" : "air",
+    "vis" : 1,
+    "pvis" : 1,
+    "top" : true
+  }]
+}
+BREPL:{
+  "_typename" : "ROOT::RBrowserReply",
+  "path" : ["LAYER"],
+  "nchilds" : 3,
+  "first" : 0,
+  "nodes" : [{
+    "_typename" : "ROOT::RGeoItem",
+    "name" : "MODULE_0",
+    "nchilds" : 2,
+    "icon" : "",
+    "title" : "",
+    "fsize" : "",
+    "mtime" : "",
+    "checked" : false,
+    "expanded" : false,
+    "id" : 1,
+    "color" : "#00cc00",
+    "material" : "air",
+    "vis" : 1,
+    "pvis" : 1,
+    "top" : false
+  }, {
+    "_typename" : "ROOT::RGeoItem",
+    "name" : "MODULE_1",
+    "nchilds" : 2,
+    "icon" : "",
+    "title" : "",
+    "fsize" : "",
+    "mtime" : "",
+    "checked" : false,
+    "expanded" : false,
+    "id" : 4,
+    "color" : "#00cc00",
+    "material" : "air",
+    "vis" : 1,
+    "pvis" : 0,
+    "top" : false
+  }, {
+    "_typename" : "ROOT::RGeoItem",
+    "name" : "MODULE_2",
+    "nchilds" : 2,
+    "icon" : "",
+    "title" : "",
+    "fsize" : "",
+    "mtime" : "",
+    "checked" : false,
+    "expanded" : false,
+    "id" : 5,
+    "color" : "#00cc00",
+    "material" : "air",
+    "vis" : 0,
+    "pvis" : 1,
+    "top" : false
+  }]
+}
+BREPL:{
+  "_typename" : "ROOT::RBrowserReply",
+  "path" : ["LAYER", "MODULE_1"],
+  "nchilds" : 2,
+  "first" : 0,
+  "nodes" : [{
+    "_typename" : "ROOT::RGeoItem",
+    "name" : "CHIP_1",
+    "nchilds" : 0,
+    "icon" : "",
+    "title" : "",
+    "fsize" : "",
+    "mtime" : "",
+    "checked" : false,
+    "expanded" : false,
+    "id" : 2,
+    "color" : "#d3ce87",
+    "material" : "air",
+    "vis" : 1,
+    "pvis" : 1,
+    "top" : false
+  }, {
+    "_typename" : "ROOT::RGeoItem",
+    "name" : "CHIP_2",
+    "nchilds" : 0,
+    "icon" : "",
+    "title" : "",
+    "fsize" : "",
+    "mtime" : "",
+    "checked" : false,
+    "expanded" : false,
+    "id" : 3,
+    "color" : "#d3ce87",
+    "material" : "air",
+    "vis" : 1,
+    "pvis" : 1,
+    "top" : false
+  }]
+}

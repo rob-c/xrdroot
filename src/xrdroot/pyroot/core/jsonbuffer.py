@@ -19,7 +19,10 @@ needs no table: the translator read its declaration, and
 :func:`_declared` writes the members - its bases' first - in the order that
 declaration gives them. A class of the table that the namespace has is read
 back too, into that class's object, which is what ``ConvertFromJSONAny``
-means by naming its ``_typename``.
+means by naming its ``_typename``. A histogram, a graph, a stack or a canvas with what is
+drawn on it is told by :mod:`.told` from what the writer of ROOT files would be handed. A
+canvas is told without the two lists of colours ROOT puts after what it draws when the session
+has made many, as it is written to a file without them.
 
 The numbers are :func:`_float_text`'s: whole values below ``1e15`` (a float)
 or ``1e25`` (a double) written out digit by digit, and everything else from
@@ -39,7 +42,7 @@ import base64
 import json
 import math
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Container
 from dataclasses import dataclass
 from typing import Any
 
@@ -60,7 +63,9 @@ from ...cppstd.containers import (
 from ...errors import UnsupportedFeatureError
 from ..vectors import TArrayC, TArrayD, TArrayF, TArrayI, TArrayL, TArrayS
 from .collections import TList, TMap, TSeqCollection
+from .records import recorded
 from .strings import TString
+from .told import Packed, Told, told
 
 __all__ = ["TBufferJSON"]
 
@@ -86,9 +91,9 @@ WHOLE = {7: 1e15, 15: 1e25}
 
 #: The significant digits each ``$arr`` type keeps.
 PRECISION = {name: (7 if np.dtype(kind).itemsize == 4 and np.dtype(kind).kind == "f" else 15)
-             for name, kind in {"Int8": np.int8, "UInt8": np.uint8, "Int16": np.int16,
-                                "UInt16": np.uint16, "Int32": np.int32, "UInt32": np.uint32,
-                                "Int64": np.int64, "Float32": np.float32,
+             for name, kind in {"Int8": np.int8, "Uint8": np.uint8, "Int16": np.int16,
+                                "Uint16": np.uint16, "Int32": np.int32, "Uint32": np.uint32,
+                                "Int64": np.int64, "Uint64": np.uint64, "Float32": np.float32,
                                 "Float64": np.float64, "Bool": np.bool_}.items()}  # fmt: skip
 
 #: What JSON has no number for: infinity as a number too large to read back - JSROOT's own
@@ -100,11 +105,12 @@ SPECIAL = {
 }
 
 #: The NumPy type each ``$arr`` type name stands for, and back.
-DTYPES = {"Int8": np.dtype(np.int8), "UInt8": np.dtype(np.uint8),
-          "Int16": np.dtype(np.int16), "UInt16": np.dtype(np.uint16),
-          "Int32": np.dtype(np.int32), "UInt32": np.dtype(np.uint32),
-          "Int64": np.dtype(np.int64), "Float32": np.dtype(np.float32),
-          "Float64": np.dtype(np.float64), "Bool": np.dtype(np.bool_)}  # fmt: skip
+DTYPES = {"Int8": np.dtype(np.int8), "Uint8": np.dtype(np.uint8),
+          "Int16": np.dtype(np.int16), "Uint16": np.dtype(np.uint16),
+          "Int32": np.dtype(np.int32), "Uint32": np.dtype(np.uint32),
+          "Int64": np.dtype(np.int64), "Uint64": np.dtype(np.uint64),
+          "Float32": np.dtype(np.float32), "Float64": np.dtype(np.float64),
+          "Bool": np.dtype(np.bool_)}  # fmt: skip
 
 #: The ``$arr`` type name of each array class ROOT writes as numbers. ``TArrayC`` is
 #: missing because ROOT writes a ``char`` array as one JSON string.
@@ -718,7 +724,7 @@ class _Writer:
     """One export: the JSON for an object, its members and their arrays, laid out as the
     compact level asks and compressed the way JSROOT reads."""
 
-    def __init__(self, compact: int) -> None:
+    def __init__(self, compact: int, bare: Container[str] = ()) -> None:
         #: The units digit: the four layouts, and the three flag levels counted above them,
         #: which leave it their remainder - ``kMapAsObject`` is 5, so it is 0 again, and 8
         #: and 9 are ``kNoSpaces``.
@@ -729,6 +735,10 @@ class _Writer:
         self._map_as_object = level >= 5
         self._skip_typename = _digit(compact, 100) == 1
         self._store_inf = _digit(compact, 1000) == 1
+        #: The classes whose names are left out at every level.
+        self._bare = bare
+        #: What tells the members of an object the writer of files describes.
+        self._teller = told()
         #: How many objects have been written whole, which is what a ``$ref`` counts: ROOT
         #: writes an object that another member or element already holds as ``{"$ref":N}``,
         #: the N-th object of the export, so a graph of pointers is one tree in the JSON.
@@ -777,6 +787,13 @@ class _Writer:
             return self._object(obj, depth, by_value)
         if isinstance(obj, _Container):
             return self._nested_container(obj, depth)
+        return self._described(obj, depth)
+
+    def _described(self, obj: Any, depth: int) -> str:
+        """What no table here has, by the description the writer of files has of its class."""
+        kept = recorded(obj)
+        if kept is not obj:
+            return self._value(self._teller(kept), depth)
         raise UnsupportedFeatureError(
             "TBufferJSON::ConvertToJSON does not yet write the JSON of a "
             f"{_classname(obj) or type(obj).__name__}: it writes numbers and strings, the "
@@ -823,6 +840,29 @@ class _Writer:
             self._written[id(obj)] = len(self._written) + 1
         members = [self._pair(member, obj, depth) for member in _writable(obj)]
         return self._braced(self._typed(members, _classname(obj), self._layout.colon), depth)
+
+    def _told(self, obj: Told, depth: int) -> str:
+        """An object whose members came with it, numbered as any other object is."""
+        if id(obj) in self._written:
+            return '{"$ref":' + str(self._written[id(obj)]) + "}"
+        if depth:
+            self._written[id(obj)] = len(self._written) + 1
+        members = [_quoted(name) + self._layout.colon + self._told_member(value, depth + 1)
+                   for name, value in obj.members.items()]  # fmt: skip
+        return self._braced(self._typed(members, obj.classname, self._layout.colon), depth)
+
+    def _told_member(self, value: Any, depth: int) -> str:
+        """What one of those members holds: a number of its own type, a list, or any value."""
+        if isinstance(value, np.generic):
+            return _scalar(value, NUMPY_NAMES[value.dtype], self._store_inf)
+        if isinstance(value, list):
+            held = [self._told_member(one, depth) for one in value]
+            return "[" + self._layout.item_comma.join(held) + "]"
+        return self._value(value, depth)
+
+    def _packed(self, obj: Packed, depth: int) -> str:
+        """Bytes a page is sent as base64 at every level."""
+        return self._base64(obj.values, "Uint8")
 
     def _collection(self, obj: TSeqCollection, depth: int) -> str:
         """A collection - a ``TList``, a ``TClonesArray`` - as ROOT writes one: the objects
@@ -877,7 +917,7 @@ class _Writer:
     def _typed(self, written: list[str], classname: str, colon: str) -> list[str]:
         """``written`` with the ``_typename`` ROOT puts in front of it, unless the level
         says to skip the type information."""
-        if self._skip_typename:
+        if self._skip_typename or classname in self._bare:
             return written
         return [_quoted("_typename") + colon + _quoted(classname), *written]
 
@@ -1145,6 +1185,8 @@ WRITERS: tuple[tuple[Any, Callable[[_Writer, Any, int], str]], ...] = (
     (string, _Writer._string),
     (np.integer, _Writer._integer),
     (np.floating, _Writer._float),
+    (Told, _Writer._told),
+    (Packed, _Writer._packed),
     (TArrayC, _Writer._text_array),
     ((TArrayD, TArrayF, TArrayI, TArrayL, TArrayS), _number_array),
     (np.ndarray, _numpy_array),
@@ -1750,6 +1792,12 @@ class TBufferJSON:
         """``ToJSON(obj[, compact[, member]])``: ``obj`` as JSON, or just the member named."""
         writer = _Writer(int(compact))
         return TString(writer.text(obj) if member is None else writer.member(obj, member))
+
+    @staticmethod
+    def told(value: Any, compact: int = 0, bare: Container[str] = ()) -> str:
+        """What has been told member by member, or a list of it, as JSON; ``bare`` names the
+        classes that are not to be named in it."""
+        return _Writer(compact, bare)._told_member(value, 0)
 
     @staticmethod
     def ConvertToJSON(obj: Any, cl: Any = None, compact: int = 0,

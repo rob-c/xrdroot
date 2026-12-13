@@ -2,7 +2,7 @@
 
 In batch mode - which is how a macro is run here - ROOT ignores ``Show()`` of a dialogue without
 a word, and so it is here: it keeps what it is given, and nobody chooses a file. Waiting for
-somebody to is refused, and so are the browser and the viewer, which are nothing but pages.
+somebody to is refused, and so is the browser, which is nothing but a page.
 A window of the program's own is :mod:`.rwebwindow`'s.
 """
 
@@ -13,7 +13,7 @@ from typing import Any, NoReturn
 from ...errors import UnsupportedFeatureError
 from .rwebwindow import _shown
 
-__all__ = ["RBrowser", "RFileDialog", "RGeomDescription", "RGeomViewer"]
+__all__ = ["RBrowser", "RFileDialog"]
 
 
 def _unanswered(what: str, instead: str) -> NoReturn:
@@ -104,23 +104,4 @@ class RBrowser(metaclass=_Refused):
     why = (
         "RBrowser is a page in a web browser, and xrdroot opens none, as ROOT's own 'cannot run "
         "in web batch mode'; TBrowser lists a file's objects here, and TFile::ls prints them"
-    )
-
-
-class RGeomDescription(metaclass=_Refused):
-    """``RGeomDescription``: a geometry written out for JSROOT to draw in a web browser."""
-
-    why = (
-        "RGeomDescription writes a geometry in the form JSROOT draws it from in a web browser, "
-        "which xrdroot does not write; TGeoVolume::Draw draws it in a canvas, and "
-        "TGeoManager::Export writes it to a ROOT or a GDML file"
-    )
-
-
-class RGeomViewer(metaclass=_Refused):
-    """``RGeomViewer``: the web browser's page that draws a geometry."""
-
-    why = (
-        "RGeomViewer draws a geometry in a web browser, and xrdroot opens none; "
-        "TGeoVolume::Draw draws it in a canvas, which SaveAs writes to a picture"
     )
