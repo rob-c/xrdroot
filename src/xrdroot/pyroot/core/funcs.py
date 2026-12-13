@@ -24,6 +24,7 @@ from ...function import Function
 from ...function.members import UNSET
 from ...stdio import unflushed_call
 from .boxes import Cells, box_integral, cells, drawn
+from .effects import has_effects
 from .messages import message
 from .objects import TAttFill, TAttLine, TAttMarker, TNamed, renamed
 from .refs import store, store_many
@@ -54,9 +55,12 @@ def adapted(fn: Callable[..., Any], dimensions: int) -> Callable[[Any, Any], Any
     same operations in the same order, so the same to the last bit - and an
     integral's thousands of points cost one call rather than thousands. Code
     that takes one point at a time - a test on ``x[0]``, ``math.exp`` -
-    raises or answers wrongly shaped, and is then called a point at a time.
+    raises or answers wrongly shaped, and is then called a point at a time;
+    and so is code that does something each time it is called, as a count of
+    its calls does (:mod:`~xrdroot.pyroot.core.effects`).
     """
     takes = _arguments(fn)
+    single: list[bool] = []
 
     def call(x: Any, values: Any) -> Any:
         return fn(x) if takes == 1 else fn(x, values)
@@ -64,7 +68,9 @@ def adapted(fn: Callable[..., Any], dimensions: int) -> Callable[[Any, Any], Any
     def model(points: Any, params: Any) -> Any:
         rows = np.asarray(points, dtype=np.float64).reshape(-1, dimensions)
         values = np.asarray(params, dtype=np.float64)
-        found = _at_once(call, rows, values) if len(rows) > 1 else None
+        if not single:  # asked when first called: a macro's functions may be made in any order
+            single.append(has_effects(fn))
+        found = None if single[0] or len(rows) < 2 else _at_once(call, rows, values)
         model.rejected = None  # type: ignore[attr-defined]
         if found is not None:
             return found
