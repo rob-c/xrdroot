@@ -423,6 +423,8 @@ def printing() -> dict[str, Any]:
 
     two = np.array([1.0, 2.0])
     h, h2 = (ROOT.TH1F(name, "", 3, 0, 3) for name in ("h", "h2"))
+    # gROOT.ls() needs an entry even if an earlier test left another directory current.
+    h.SetDirectory(ROOT.gROOT)
     for x in (0.5, 0.5, 1.5, 2.5):
         h.Fill(x)
         h2.Fill(x / 1.1)
