@@ -58,7 +58,7 @@ assert printf.cformat('%hhd %hhu %lld %zu', 255, -1, 2**40, -1) == (
 )
 assert printf.cformat('%s %c %p', None, 65, None) == '(null) A (nil)'
 assert printf.sprintf('%*.*f', -7, 2, 1.25) == '1.25   '
-assert printf.cformat('%a %A', 1.25, 1.25) == '0x1.4000000000000p+0 0X1.4000000000000P+0'
+assert printf.cformat('%a %A', 1.25, 1.25) == '0x1.4p+0 0X1.4P+0'
 target = io.StringIO()
 assert printf.fprintf(target, '%04d', 7) == 4
 assert target.getvalue() == '0007'

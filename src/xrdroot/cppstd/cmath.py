@@ -11,7 +11,13 @@ from __future__ import annotations
 
 from pycxx.std import cmath as _engine
 from pycxx.std.cmath import (
+    HUGE_VAL as HUGE_VAL,
+)
+from pycxx.std.cmath import (
     INF as INF,
+)
+from pycxx.std.cmath import (
+    INFINITY as INFINITY,
 )
 from pycxx.std.cmath import (
     M_1_PI as M_1_PI,
@@ -248,6 +254,8 @@ __all__ = [
     "M_LN10",
     "M_LN2",
     "M_LOG10E",
+    "HUGE_VAL",
+    "INFINITY",
     "M_LOG2E",
     "M_PI",
     "M_PI_2",

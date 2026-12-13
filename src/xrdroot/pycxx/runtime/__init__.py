@@ -130,6 +130,9 @@ M_E = _engine.M_E
 M_LN10 = _engine.M_LN10
 M_LN2 = _engine.M_LN2
 M_LOG10E = _engine.M_LOG10E
+HUGE_VAL = _engine.HUGE_VAL
+INFINITY = _engine.INFINITY
+NAN = _engine.NAN
 M_LOG2E = _engine.M_LOG2E
 M_PI = _engine.M_PI
 M_PI_2 = _engine.M_PI_2
@@ -432,6 +435,9 @@ __all__ = [
     "M_LN10",
     "M_LN2",
     "M_LOG10E",
+    "HUGE_VAL",
+    "INFINITY",
+    "NAN",
     "M_LOG2E",
     "M_PI",
     "M_PI_2",
