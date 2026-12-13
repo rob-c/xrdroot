@@ -29,6 +29,7 @@ from .entrylist import TEntryList, TEntryListArray, TEventList
 from .formula import TTreeFormula
 from .friends import TChainIndex, TTreeIndex
 from .ntuple import TNtuple, TNtupleD
+from .player import TTreePlayer
 from .processors import TTreeProcessorMP, TTreeProcessorMT
 from .proxies import *  # noqa: F403  # ROOT's branch proxies, each by its own name
 from .proxies import __all__ as _proxies
@@ -60,6 +61,7 @@ __all__ = [
     "TSelectorList",
     "TBasket",
     "TTreeViewer",
+    "TTreePlayer",
     "TTreeProcessorMT",
     "TTreeProcessorMP",
     "TTreeCache",

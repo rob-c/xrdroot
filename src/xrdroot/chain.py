@@ -212,11 +212,19 @@ class Chain(Drawable):
     def __iter__(self) -> Iterator[str]:
         return iter(self.keys())
 
+    @property
+    def friends(self) -> dict[str, Any]:
+        """Friends recorded on the first file's tree (e.g. persisted ``fFriends``)."""
+        return self.tree(0).friends
+
     def __contains__(self, name: object) -> bool:
-        return name in self.tree(0).branches
+        first = self.tree(0)
+        return name in first.branches or (
+            isinstance(name, str) and first._befriended(name) is not None
+        )
 
     def __getitem__(self, name: str) -> ChainedBranch:
-        if name not in self.tree(0).branches:
+        if name not in self:
             raise KeyError(
                 f"{name!r} is not a branch of {self.tree_name!r} in {self._links[0].name}; "
                 f"there is " + ", ".join(self.tree(0).branches)
@@ -362,12 +370,15 @@ class ChainedBranch:
 
     def _branch(self, index: int) -> Any:
         tree = self.chain.tree(index)
-        if self.name not in tree.branches:
+        found = tree.branches.get(self.name)
+        if found is None:  # and not merely empty, as a branch of no entries is
+            found = tree._befriended(self.name)
+        if found is None:
             raise KeyError(
                 f"{self.name!r} is a branch of {self.chain.tree_name!r} in "
                 f"{self.chain.files[0]} but not in {self.chain.files[index]}"
             )
-        return tree.branches[self.name]
+        return found
 
     @property
     def typename(self) -> str | None:

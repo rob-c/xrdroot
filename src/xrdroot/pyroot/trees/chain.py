@@ -8,7 +8,9 @@ order they were added. The reading is :class:`xrdroot.Chain`'s.
 
 from __future__ import annotations
 
+import glob
 import os
+import re
 from typing import Any
 
 import numpy as np
@@ -21,6 +23,51 @@ from .tree import TTree
 
 __all__ = ["TChain"]
 
+_URL_RE = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*://[^/]+)(/?)(.*)$")
+_MULTI_SLASH = re.compile(r"/{2,}")
+
+
+def _normalise_remote(path: str) -> str:
+    """Collapse repeated ``//`` in a remote URL path while preserving ``scheme://host//``."""
+    match = _URL_RE.match(path)
+    if not match:
+        return path
+    prefix, slash, rest = match.groups()
+    if rest.startswith("/"):
+        return f"{prefix}//{_MULTI_SLASH.sub('/', rest.lstrip('/'))}"
+    return f"{prefix}{slash}{_MULTI_SLASH.sub('/', rest)}"
+
+
+def _split(name: str, tree: str) -> tuple[str, str]:
+    """A file and the tree in it, from ``file?#tree``, ``file?q&#tree``, ``file.root/tree``."""
+    text = str(name)
+    before, sharp, frag = text.partition("#")
+    if sharp and "?" in before and "=" not in frag:
+        path = before[:-1] if before.endswith("?") else before
+        return (_normalise_remote(path) if "://" in path else path), frag
+    head, dot_root, rest = text.rpartition(".root/")
+    if dot_root and rest:
+        path = head + ".root"
+        if "://" in path:
+            return _normalise_remote(path), rest.lstrip("/")
+        return path, rest
+    return (_normalise_remote(text) if "://" in text else text), tree
+
+
+def _has_glob(text: str) -> bool:
+    return any(mark in text for mark in "*?[")
+
+
+def _glob_local(pattern: str) -> list[str]:
+    """Expand a local glob pattern to sorted regular files, returning ``[]`` if none match."""
+    matches = sorted(p for p in glob.glob(pattern) if os.path.isfile(p))
+    if not matches:
+        return []
+    first_seg = pattern.split("/")[0]
+    if "/" not in pattern or _has_glob(first_seg):
+        return [os.path.join(os.getcwd(), p) if not os.path.isabs(p) else p for p in matches]
+    return matches
+
 
 class _Element(_TObjectLike):
     """``TChainElement``: one file of a chain; the tree's name, and the file's as its title."""
@@ -28,15 +75,11 @@ class _Element(_TObjectLike):
     _classname = "TChainElement"
 
 
-def _split(name: str, tree: str) -> tuple[str, str]:
-    """A file and the tree in it, from ``file.root?#tree``, ``file.root/tree`` or a file alone."""
-    path, query, named = str(name).partition("?#")
-    if query and named:
-        return path, named
-    head, dot_root, rest = str(name).partition(".root/")
-    if dot_root and rest:
-        return head + ".root", rest
-    return str(name), tree
+class _FilesList(ListOf):
+    """Non-null ``TObjArray``-like file list returned by ``TChain::GetListOfFiles``."""
+
+    def __bool__(self) -> bool:
+        return True
 
 
 def _located(path: str) -> str:
@@ -47,14 +90,12 @@ def _located(path: str) -> str:
 def _matching(path: str) -> list[str]:
     """The files ``path`` names: itself, or those its wildcard matches - each in the folder as
     it was written, a variable in it left for the opening."""
-    from ...chain import _expanded
-
     located = _located(path)
-    found = [str(each) for each in _expanded(located)]
+    if "://" in located or not _has_glob(located):
+        return [path]
+    found = _glob_local(located)
     if located == path:
         return found
-    if found == [located]:
-        return [path]
     return [os.path.join(os.path.dirname(path), os.path.basename(each)) for each in found]
 
 
@@ -102,12 +143,17 @@ class TChain(TTree):
     _offset = 0
 
     def __init__(self, name: str = "", title: str = "", *rest: Any) -> None:
+        self._loaded_trees: dict[int, Any] = {}
         super().__init__(name, title, dir=False)
         self._directory = None
         self._store = None
         self._files: list[tuple[str, str]] = []
         #: The entries of the entry list by their numbers here, and how many it had then.
         self._chosen: tuple[int, Any] | None = None
+
+    def _changed(self) -> None:
+        super()._changed()
+        self._loaded_trees.clear()
 
     def _backing(self) -> Any:
         if self._source is None:
@@ -191,7 +237,7 @@ class TChain(TTree):
         return len(self._files)
 
     def GetListOfFiles(self) -> ListOf:
-        return ListOf(_Element(tree, path) for path, tree in self._files)
+        return _FilesList(_Element(tree, path) for path, tree in self._files)
 
     def GetTreeNumber(self) -> int:
         """Which file the entry last read is in, counting from zero."""
@@ -294,11 +340,15 @@ class TChain(TTree):
         self._let_go()
 
     def GetTree(self) -> Any:
-        """The tree of the file the entry last read is in, as a ``TTree`` of its own."""
+        """The tree of the file the entry last read is in, as a cached ``TTree`` wrapper."""
         from . import wrap
 
         number = max(self.GetTreeNumber(), 0)
-        return wrap(self._backing().tree(number))
+        cached = self._loaded_trees.get(number)
+        if cached is None:
+            cached = wrap(self._backing().tree(number))
+            self._loaded_trees[number] = cached
+        return cached
 
     def GetTreeOffset(self) -> list[int]:
         return list(self._backing().starts())

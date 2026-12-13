@@ -17,6 +17,7 @@ import pytest
 import xrdroot.pyroot as ROOT
 from geomsupport import DATA, differing, geometry_session  # noqa: F401
 from pyrootsupport import expect
+from refmachine import ORACLES_MACHINE
 from xrdroot import open_root
 from xrdroot.errors import UnsupportedFeatureError
 from xrdroot.pycint.execute import run
@@ -39,6 +40,14 @@ def leaves(record: Any, at: str = "", seen: dict[int, str] | None = None) -> dic
     return found
 
 
+def alike(ours: Any, roots: Any) -> bool:
+    """The same leaf, to the bit where ROOT wrote it: a rotation's elements are products of the
+    C library's sines and cosines, whose last place is another's elsewhere."""
+    if ORACLES_MACHINE or not (isinstance(roots, tuple) and roots[0] == "<f8"):
+        return bool(ours == roots)
+    return bool(ours[0] == roots[0] and ours[1:] == pytest.approx(roots[1:], abs=1e-15))
+
+
 def test_the_small_geometry_is_drawn_as_root_drew_it_and_written(tmp_path: Any) -> None:
     run(DATA / "mkgeom.C", use_cache=False)
     assert differing(tmp_path / "tgeometry-small-6.40.png", "tgeometry-small-6.40.png") == 0.0
@@ -50,7 +59,9 @@ def test_every_class_of_the_old_package_is_written_as_root_writes_it() -> None:
     run(DATA / "oldgeom.C", use_cache=False)
     with open_root("oldgeom.root") as ours, open_root(str(DATA / "oldgeom-6.40.root")) as roots:
         written = ours["geom"]
-        assert leaves(written) == leaves(roots["geom"])
+        found, expected = leaves(written), leaves(roots["geom"])
+        assert found.keys() == expected.keys()
+        assert [at for at in found if not alike(found[at], expected[at])] == []
         # a node's shape is the one listed, not another like it
         assert written["fNodes"][0]["fShape"] is written["fShapes"][0]
 

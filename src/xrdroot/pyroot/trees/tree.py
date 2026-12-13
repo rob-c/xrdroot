@@ -426,7 +426,7 @@ class TTree(_Player):
     def _write_to(self, directory: Any, name: str) -> int:
         """The tree written into ``directory`` under ``name``, as ``Write`` writes it."""
         store = self._writable("Write")
-        if not store.slots:
+        if not store.slots and not self._friends:
             return 0
         directory = getattr(directory, "_xrd", directory)
         if directory is None or not hasattr(directory, "tree"):
@@ -435,15 +435,33 @@ class TTree(_Player):
                 f"making the tree, or give it one with SetDirectory, then Write"
             )
         self._check_ref(directory)
-        self._wrote = store.write(directory, name, self._title, self._classname)
-        if self._index is not None:
-            self._wrote.set_index(self._index.record())
-        if self._ref_branch is not None:
-            self._wrote._ref_table = self._ref_branch._described()
+        self._wrote = store.write(
+            directory, name, self._title, self._classname, empty=not store.slots
+        )
+        self._attach_write_meta(directory)
         self._wrote._finish()  # its record, as ROOT writes one here rather than at the close
         self._written = True
         self._layout_cache = None
         return max(sum(branch.tot_bytes for branch in self._layout()), 1)
+
+    def _attach_write_meta(self, directory: Any) -> None:
+        """Attach index, friend records, and ``TBranchRef`` metadata to ``self._wrote``."""
+        if self._index is not None:
+            self._wrote.set_index(self._index.record())
+        if self._friends:
+            self._wrote.set_friends(self._friend_records(directory))
+        if self._ref_branch is not None:
+            self._wrote._ref_table = self._ref_branch._described()
+
+    def _friend_records(self, directory: Any) -> list[tuple[str, str, str]]:
+        """``(alias, tree_name, file_name)`` entries to persist in ``fFriends``."""
+        records: list[tuple[str, str, str]] = []
+        for alias, friend in self._friends:
+            fdir = getattr(friend, "_directory", None)
+            same = fdir is not None and getattr(fdir, "_xrd", fdir) is directory
+            fname = "" if same else str(getattr(friend, "_friend_file", ""))
+            records.append((alias, str(friend.GetName()), fname))
+        return records
 
     def _check_ref(self, directory: Any) -> None:
         """A tree whose references were recorded can be written only where the writer puts
