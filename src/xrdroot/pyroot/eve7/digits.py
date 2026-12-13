@@ -167,9 +167,9 @@ class REveDigitSet(REveSecondarySelectable, REveElement):
         self.fSingleColor = True
 
     def SetMainColorPtr(self, color: Any) -> None:
-        """``SetMainColorPtr``: have a main colour of its own, which a set otherwise has not."""
-        del color
-        self.SetupDefaultColorAndTransparency(0, self.fCanEditMainColor, True)
+        """``SetMainColorPtr``: have a main colour of its own, which a set otherwise has not, to
+        begin with the one pointed to."""
+        self.SetupDefaultColorAndTransparency(color.value, self.fCanEditMainColor, True)
 
     def SetMainColor(self, color: Any) -> None:
         if self.fSingleColor:

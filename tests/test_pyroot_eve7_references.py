@@ -12,7 +12,10 @@ from geomsupport import geometry_session as _geometry_session  # noqa: F401
 from xrdroot.pyroot.eve7.element import MANAGER
 
 #: The macros that build a scene, whose elements are compared one by one.
-SCENES = ("collections", "cuts", "digits", "elements", "geotop", "textures", "towers", "tracks")
+SCENES = (
+    "collections", "cuts", "digits", "elements", "geotop", "oddments", "textures", "towers",
+    "tracks",
+)  # fmt: skip
 #: Those that print what they ask.
 PRINTED = (
     "bars", "box_corners", "compound_colours", "compounds", "cut_offs", "display", "extracts",
@@ -23,7 +26,7 @@ PRINTED = (
     "vectors",
 )  # fmt: skip
 #: Those whose triangles on a plane GLU finds in another order.
-UNORDERED = {"elements": ("ball [P]", "rings [P]")}
+UNORDERED = {"elements": ("ball [P]", "rings [P]"), "oddments": ("part polycone [P]",)}
 
 
 @pytest.fixture(autouse=True)

@@ -12,6 +12,7 @@ from collections.abc import Callable
 from typing import Any
 
 from ...eve import meshes as engine
+from ...eve.algebra import single
 from ...eve.meshes import Mesh
 
 __all__ = ["SEGMENTS", "mesh_of"]
@@ -22,10 +23,15 @@ SEGMENTS = 20
 
 def _between(first: float, last: float, parts: int) -> list[float]:
     """``parts`` + 1 angles from one to the other, both given in degrees."""
-    if last < first:
-        last += 360.0
     step = (last - first) / parts
     return [math.radians(first + step * i) for i in range(parts + 1)]
+
+
+def _singly_between(first: float, last: float, parts: int) -> list[float]:
+    """The same angles as ROOT has them for a part of a cone, which alone it works out in single
+    precision: enough to tell a point at the whole turn from one just short of it."""
+    step = single(single(last - first) / parts)
+    return [single(math.radians(single(first + step * i))) for i in range(parts + 1)]
 
 
 def _corners(shape: Any, parts: int) -> Mesh:
@@ -65,7 +71,8 @@ def _cone(shape: Any, parts: int) -> Mesh:
     ends = (inner, outer, -half), (above_inner, above_outer, half)
     if len(shape._values) == 5:
         return engine.tube(*ends, parts, conical=True)
-    return engine.tube_part(*ends, _between(shape._values[5], shape._values[6], parts))
+    angles = _singly_between(shape._values[5], shape._values[6], parts)
+    return engine.tube_part(*ends, angles)
 
 
 def _ball(shape: Any, parts: int) -> Mesh | None:

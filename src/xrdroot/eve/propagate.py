@@ -147,11 +147,6 @@ def _along(start: Vector, way: Vector, v: Vector) -> float:
     return dot(way, minus(v, start)) / dot(way, way)
 
 
-def _nearest(start: Vector, way: Vector, v: Vector) -> Vector:
-    """The point nearest ``v`` of such a piece."""
-    return added(start, times(way, _share_of(_along(start, way, v))))
-
-
 def _between(start: Vector, way: Vector, v: Vector, p: Vector) -> Vector:
     """The point of a piece of a line nearest the straight line from ``v`` along ``p``."""
     apart, a, b, c = minus(start, v), dot(way, way), dot(way, p), dot(p, p)
@@ -381,7 +376,3 @@ class Propagator:
                 return added(v, times(minus(ahead, v), distance / (distance - there)))
             v, distance = ahead, there
         return None
-
-    def rounded(self) -> list[Vector]:
-        """The points as the single-precision numbers they are drawn from."""
-        return [(single(x), single(y), single(z)) for x, y, z in self.points]

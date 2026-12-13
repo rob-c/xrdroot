@@ -108,6 +108,8 @@ class REvePointSet(REveSecondarySelectable, REveProjectable, Marked):
             return
         self._textured()
         buffers = self._drawn_by("makeHit")
+        if self.fMainTrans is not None:
+            buffers.place(self.fMainTrans.Array())
         for point in self.fPoints:
             buffers.add_vertices((*point, 0.0))
         buffers.fit(4 * self.fTexX * self.fTexY)
