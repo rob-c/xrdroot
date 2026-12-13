@@ -540,8 +540,10 @@ def test_a_two_dimensional_histogram_drawn_box_cont_and_text():
     h = Histogram.book("h2", (2, 0.0, 2.0), (2, 0.0, 2.0))
     h.fill(np.array([0.5, 0.5, 1.5]), np.array([0.5, 0.5, 1.5]))
     _fig, ax = _drawn(h, "box")
-    boxes = [line for line in polylines(ax, clipped=True) if len(line) == 5]
-    assert boxes == [  # the fullest bin fills its cell, the other a box of half its area
+    # No frame clips a box's outline in ROOT: one three pixels wide runs a pixel past it. These
+    # are under the statistics and the frame: a full cell, and a box of half a cell's area.
+    boxes = [line for line in polylines(ax, clipped=False) if len(line) == 5]
+    assert boxes[:2] == [
         [[70, 450], [350, 450], [350, 250], [70, 250], [70, 450]],
         [[391, 221], [589, 221], [589, 79], [391, 79], [391, 221]],
     ]
