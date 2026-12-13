@@ -126,12 +126,13 @@ class TBenchmark(TNamed):
 
     def Show(self, name: Any) -> None:
         """``Show``: one stopwatch's times, stopping it."""
-        called = str(name)
-        self.Stop(called)
-        print(c_format(self.LINE, called, self.GetRealTime(called), self.GetCpuTime(called)))
+        self.Stop(name)
+        self.Print(name)
 
     def Print(self, name: Any = "") -> None:
-        print(c_format(self.LINE, str(name), self.GetRealTime(name), self.GetCpuTime(name)))
+        """``Print``: one stopwatch's times; nothing of one never started, as in ROOT."""
+        if self.GetBench(name) >= 0:
+            print(c_format(self.LINE, str(name), self.GetRealTime(name), self.GetCpuTime(name)))
 
     def Summary(self, *totals: Any) -> tuple[float, float]:
         """``Summary``: every stopwatch's times, then their total."""

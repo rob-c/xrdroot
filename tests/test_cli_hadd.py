@@ -132,8 +132,8 @@ def test_hadd_leaves_out_trees_and_appends_when_told(capsys, made):
         assert f.keys() == ["h"]
     assert run(capsys, "-a", "o.root", "in.root")[0] == 0
     with open_root("o.root") as f:
-        # the newest cycle first, as ROOT lists a key written over an older one
-        assert [key.cycle for key in f.all_keys() if key.name == "h"] == [2, 1]
+        # merged in the place of the one that was there: ROOT's ``hadd -a`` leaves ``h;1`` alone
+        assert [key.cycle for key in f.all_keys() if key.name == "h"] == [1]
 
 
 def test_hadd_validates_its_inputs_and_passes_bad_ones_over_with_k(capsys, made):

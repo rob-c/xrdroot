@@ -317,6 +317,15 @@ WRITABLE_OPTIONS = {
 }
 
 
+class _Characters(bytes):
+    """The ``char *`` a message's buffer is: ``mess->Buffer() + n`` is what begins ``n`` on."""
+
+    def __add__(self, other: Any) -> bytes:
+        if isinstance(other, int):
+            return _Characters(self[other:])
+        return super().__add__(other)
+
+
 class TMessage:
     """``TMessage``: one message, put together and taken apart the way ROOT does it.
 
@@ -398,7 +407,7 @@ class TMessage:
     def Buffer(self) -> bytes:
         """``Buffer``: the whole message as it goes uncompressed - its length, its kind, and
         the payload - which is what :meth:`Length` counts from the beginning of."""
-        return struct.pack(">II", self._size() - 4, self._what) + bytes(self._data)
+        return _Characters(struct.pack(">II", self._size() - 4, self._what) + bytes(self._data))
 
     def BufferSize(self) -> int:
         """``BufferSize``: how many bytes the buffer holds, and none beyond them that are not

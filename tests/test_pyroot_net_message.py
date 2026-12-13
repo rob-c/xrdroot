@@ -339,5 +339,6 @@ def test_bytes_are_put_in_a_message_as_they_are_and_read_from_wherever_one_is_to
     back = TMessage._received(message.Buffer()[4:])
     back.SetBufferOffset(8)  # past the length and the kind: where the number begins
     expect((back.ReadInt(), 7), (back.Buffer()[back.Length() :], b"abcgh"))
+    expect((back.Buffer() + back.Length(), b"abcgh"), (len(back.Buffer() + b"!"), 18))
     back.SetBufferOffset()
     expect((back.ReadInt(), 7))

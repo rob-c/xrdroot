@@ -2230,6 +2230,13 @@ line about it for the port; a service's name stands for its port, as in ROOT.
 ROOT's rule and with ROOT's handshake: `pserv.C` and `pclient.C` run between two xrdroot
 processes, and between xrdroot and ROOT with either as the server.
 
+**Files merged as they arrive.** `TMemFile::CopyTo(mess)` puts a file in memory into a
+message, and `TMemFile(name, mess.Buffer() + mess.Length(), length)` opens it at the
+other end; `ResetAfterMerge` begins the sender's file again with its trees emptied, and
+`TFileMerger::PartialMerge(kAllIncremental)` merges each arrival into the output, every
+name keeping its one cycle. `fastMergeServer.C` and `treeClient.C` run so, with ROOT at
+either end too.
+
 **What a message holds.** A `TMessage` is a length word, a word of its kind
 (`kMESS_STRING`, `kMESS_OBJECT`, `kMESS_ANY`, plus `kMESS_ACK` and `kMESS_ZIP`),
 and a payload: a string as `TBufferFile::WriteString` writes one, or an object as
@@ -4799,8 +4806,8 @@ keeps the first input's setting and copies baskets as they are — `-f101` asks
 for `hadd`'s. `-j` is taken and ignored because the inputs are merged in one
 process, one at a time; `-n` because only one input is ever open. With `-a`
 what the output already holds is the first input: its trees' baskets are
-left where they are and pointed at, and each merged object is a new cycle of
-its name. `skip_keys` and `only_keys` take names, paths from the top of the
+left where they are and pointed at, and each merged object takes the place, and
+the cycle, of the one there. `skip_keys` and `only_keys` take names, paths from the top of the
 file, or shell patterns of either; a directory named in `only_keys` is taken
 whole.
 

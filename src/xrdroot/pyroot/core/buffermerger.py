@@ -21,25 +21,10 @@ import threading
 from typing import Any
 
 from ...merging.files import merge as _merge
-from .files import DEFAULT_COMPRESSION, MODES, TDirectoryFile, TMemFile, _compression
+from .files import DEFAULT_COMPRESSION, MODES, TMemFile, _compression
 from .messages import message
 
 __all__ = ["TBufferMerger", "TBufferMergerFile"]
-
-
-def _emptied(directory: TDirectoryFile) -> None:
-    """``ResetAfterMerge``: the trees here and below emptied, and the keys forgotten.
-
-    The trees keep their branches, so a thread fills them again; a directory
-    below is made again in the next file, as its first object is written.
-    """
-    for obj in list(directory._list):
-        if hasattr(obj, "InheritsFrom") and obj.InheritsFrom("TTree"):
-            obj.Reset()
-    directory._keys.clear()
-    for below in directory._subdirs.values():
-        below._writer = None
-        _emptied(below)
 
 
 class TBufferMergerFile(TMemFile):
@@ -55,9 +40,7 @@ class TBufferMergerFile(TMemFile):
         """``Write``: everything here merged into the output, then the trees emptied; ``0``."""
         super().Write(name, option, bufsize)
         self._merger._push(self._memory.getvalue())
-        self._memory = io.BytesIO()
-        self._open(self.GetName())
-        _emptied(self)
+        self.ResetAfterMerge()
         return 0
 
 

@@ -35,7 +35,7 @@ from ..file import Directory, Key, ROOTFile, open_root
 from ..objects import TREE_CLASSES
 from ..transport import parse
 from ..winfo import INFOS
-from ..writer import WritableFile, create
+from ..writer import WritableDirectory, WritableFile, create
 from ..wupdate import AS_FILED, _setting, update
 from .baskets import Moved
 from .infos import carry
@@ -172,6 +172,8 @@ class _Merger:
         self.entries = 0
         #: The compression the input being taken in was written with.
         self.input_codes = 0
+        #: The keys of a file being added to that what they are merged into takes the place of.
+        self.replaced: list[tuple[WritableDirectory, str, int]] = []
 
     # -- taking in one input ---------------------------------------------
 
@@ -238,9 +240,11 @@ class _Merger:
         self._require_class(path, newest.classname, label, "")
         if newest.classname in TREE_CLASSES:
             if self.trees:
+                self._replace(path, newest, in_place)
                 self._take_tree(directory, path, newest, label, in_place)
             return
         if newest.classname == NTUPLE:
+            self._replace(path, newest, in_place)
             self._take_ntuple(directory, path, newest, label)
             return
         value = directory._read(newest) if newest.classname in INFOS else None
@@ -248,9 +252,22 @@ class _Merger:
         if merger is None:
             self._carry(directory, path, keys, in_place)
             return
+        self._replace(path, newest, in_place)
         self.kinds[path] = "merged"
         before = self.values.get(path)
         self.values[path] = value if before is None else _merged(merger, before, value, path, label)
+
+    def _replace(self, path: str, key: Key, in_place: bool) -> None:
+        """Have what is merged take the place, and the cycle, of what it was merged from.
+
+        ROOT writes it over the key the file being added to held - ``kOverwrite`` - so a
+        file merged into a hundred times holds one cycle. The old record is given up only
+        once every input has been taken in, and a merge that failed leaves it.
+        """
+        if in_place:
+            here, leaf = self.out._place(path)
+            here._cycles[leaf] = key.cycle - 1
+            self.replaced.append((here, leaf, key.cycle))
 
     def _take_tree(
         self, directory: Directory, path: str, key: Key, label: str, in_place: bool
@@ -298,6 +315,8 @@ class _Merger:
 
     def finish(self) -> None:
         """Write every object added up; the trees and RNTuples go in as the file closes."""
+        for here, leaf, cycle in self.replaced:
+            here.delete(leaf, cycle)
         for path, kind in self.kinds.items():
             if kind == "merged":
                 self.out[path] = self.values[path]
@@ -384,7 +403,7 @@ def merge(
     An output already there is refused unless ``force`` writes over it
     (``hadd -f``) or ``append`` merges into it, what it holds taken as the
     first input (``hadd -a``) - its trees' baskets left where they are, and
-    each merged object a new cycle of its name.
+    each merged object in the place of the cycle it was merged from.
 
     ``compression`` is the output's: the first input's unless said, or
     ROOT's number for a setting (``hadd -f505``), or an algorithm's name, or

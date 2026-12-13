@@ -1614,6 +1614,21 @@ def _engine_own(obj: Any) -> bool:
     return type(obj).__module__.startswith(("xrdroot.roofit", "xrdroot.roostats", "pyroofit."))
 
 
+def _emptied(directory: TDirectoryFile) -> None:
+    """``ResetAfterMerge``: the trees here and below emptied, and the keys forgotten.
+
+    The trees keep their branches, so they can be filled again; a directory
+    below is made again in the next file, as its first object is written.
+    """
+    for obj in list(directory._list):
+        if hasattr(obj, "InheritsFrom") and obj.InheritsFrom("TTree"):
+            obj.Reset()
+    directory._keys.clear()
+    for below in directory._subdirs.values():
+        below._writer = None
+        _emptied(below)
+
+
 class TMemFile(TFile):
     """``TMemFile(name, option)``: a ROOT file kept in memory, never on disk.
 
@@ -1662,14 +1677,24 @@ class TMemFile(TFile):
         return self.GetSize()
 
     def ResetAfterMerge(self, info: Any = None) -> None:
-        """``ResetAfterMerge``: reset buffered file contents after an incremental merge."""
+        """``ResetAfterMerge``: begin the file again once what it held has been merged.
+
+        Its trees are emptied, so that the next ``Write`` carries only the entries filled
+        since. A histogram is left as it is, as ROOT leaves it: whoever fills it says whether
+        it is to be added again whole.
+        """
         del info
-        self._memory.seek(0)
-        self._memory.truncate(0)
+        self._memory = io.BytesIO()
+        self._open(self.GetName())
+        _emptied(self)
 
     def CopyTo(self, target: Any, maxsize: Any = None) -> int:
-        """``CopyTo(buffer[, maxsize])``: the file's bytes, as many as fit, into a buffer."""
+        """``CopyTo(buffer[, maxsize])``: the file's bytes, as many as fit, into a buffer;
+        or all of them, put in a ``TBuffer`` - a message, say - after what it holds."""
         data = self._memory.getvalue()
+        if hasattr(target, "WriteBuf"):
+            target.WriteBuf(data)
+            return len(data)
         view = memoryview(target).cast("B")
         limit = len(view) if maxsize is None else min(len(view), int(maxsize))
         count = min(limit, len(data))

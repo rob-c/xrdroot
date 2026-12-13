@@ -56,6 +56,7 @@ def test_a_benchmark_shows_each_stopwatch_by_name(capsys):
     ROOT.gBenchmark.Show("fill")
     ROOT.gBenchmark.Print("fill")
     ROOT.gBenchmark.Stop("none")
+    ROOT.gBenchmark.Show("none")  # never started: nothing to show, and nothing shown
     real, cpu = ROOT.gBenchmark.Summary()
     out = capsys.readouterr().out.splitlines()
     expect(

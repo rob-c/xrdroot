@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Any
 
@@ -81,7 +80,7 @@ def test_tfile_streamer_info_list_handles_unreadable_source(tmp_path: Path) -> N
             inp._reading._source = saved
 
 
-def test_tmemfile_copy_to_and_file_merger_staging(tmp_path: Path) -> None:
+def test_a_file_in_memory_is_copied_out_and_merged_as_it_is_when_added(tmp_path: Path) -> None:
     mem = ROOT.TMemFile("mem.root", "RECREATE")
     h = ROOT.TH1D("h", "h", 4, 0, 4)
     h.Fill(1.5)
@@ -97,15 +96,10 @@ def test_tmemfile_copy_to_and_file_merger_staging(tmp_path: Path) -> None:
     merger = ROOT.TFileMerger(False, False)
     assert merger.OutputFile(out_path, True, 0)
     assert merger.AddFile(mem)
-    staged = list(merger._staged)
-    assert len(staged) == 1 and os.path.exists(staged[0])
-    assert merger.Merge()
-    merger.Reset()
-    assert not os.path.exists(staged[0])
     mem.Close()
-    # Exercise _cleanup_staged when a staged path was already removed before __del__.
-    merger._staged.append(staged[0])
-    del merger
+    assert merger.Merge()
+    with ROOT.TFile(out_path) as merged:
+        assert merged.Get("h").GetEntries() == 1
 
 
 # -- TTree / TBranch / TLeaf / TChain / TTreeIndex / std::complex ------------------------------

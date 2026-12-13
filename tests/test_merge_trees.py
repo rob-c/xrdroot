@@ -424,3 +424,5 @@ def test_a_tree_merged_into_a_file_being_added_to_leaves_its_baskets_where_they_
     assert merged.baskets.in_place == 35 and merged.baskets.verbatim == 35
     require_concatenated(out, HALVES)
     assert out.stat().st_size < before + HALVES[1].stat().st_size + 20_000
+    with open_root(str(out)) as f:  # the tree it was is replaced, as ROOT's hadd -a replaces it
+        assert [key.cycle for key in f._keys] == [1]

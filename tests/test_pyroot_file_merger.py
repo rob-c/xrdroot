@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 import xrdroot
@@ -148,3 +149,31 @@ def test_a_merge_skips_the_listed_names_and_a_listed_directory_whole(tmp_path, m
     mode = ROOT.TFileMerger.kAll | ROOT.TFileMerger.kIncremental | ROOT.TFileMerger.kSkipListed
     assert merger.PartialMerge(mode) is True
     assert sorted(xrdroot.open_root("skipped.root").keys()) == ["hpx"]
+
+
+def test_a_partial_merge_forgets_what_it_merged_and_keeps_one_cycle_of_each_name(two_files):
+    """``fastMergeServer.C``'s loop: the same output, one more file in memory at a time."""
+    merger = ROOT.TFileMerger(False, False)
+    memory = ROOT.TMemFile("part.root", "RECREATE")
+    histogram = ROOT.TH1F("h", "h", 10, 0.0, 1.0)
+    histogram.Fill(0.5)
+    value = np.zeros(1, dtype=np.float32)
+    tree = ROOT.TTree("t", "t")
+    tree.Branch("x", value, "x/F")
+    for round_ in range(3):
+        value[0] = round_
+        tree.Fill()
+        memory.Write()
+        merger.OutputFile("merged.root", "UPDATE")
+        assert merger.AddAdoptFile(memory) is True
+        assert merger.PartialMerge(ROOT.TFileMerger.kAllIncremental) is True
+        assert merger.PartialMerge(ROOT.TFileMerger.kAllIncremental) is False  # nothing is left
+        memory.ResetAfterMerge(None)
+        histogram.Reset()
+        histogram.Fill(0.5)
+        assert (tree.GetEntries(), memory.GetListOfKeys().GetSize()) == (0, 0)
+    memory.Close()
+    with xrdroot.open_root("merged.root") as merged:
+        assert [(key.name, key.cycle) for key in merged._keys] == [("h", 1), ("t", 1)]
+        assert merged["h"].values().sum() == 3.0
+        assert merged["t"]["x"].array().tolist() == [0.0, 1.0, 2.0]

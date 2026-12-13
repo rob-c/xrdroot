@@ -13,8 +13,10 @@ compression.
 
 from __future__ import annotations
 
+import io
 from typing import Any
 
+from ...file import open_root
 from ...merging.files import merge as _merge
 
 __all__ = ["TFileMerger", "TFileMergerOutput"]
@@ -70,8 +72,7 @@ class TFileMerger:
         """
         self._is_local = bool(is_local)
         self._histo_one_go = bool(histo_one_go)
-        self._inputs: list[str] = []
-        self._staged: list[str] = []
+        self._inputs: list[Any] = []
         self._names: list[str] = []
         self._output: str | None = None
         self._fast = True
@@ -96,12 +97,7 @@ class TFileMerger:
         """``AddFile``: one more input, named, open ``TFile``, or in-memory ``TMemFile``."""
         memory = getattr(source, "_memory", None)
         if memory is not None:
-            import tempfile
-
-            with tempfile.NamedTemporaryFile(suffix=".root", delete=False) as tmp:
-                tmp.write(memory.getvalue())
-                self._staged.append(tmp.name)
-                self._inputs.append(tmp.name)
+            self._inputs.append(open_root(io.BytesIO(memory.getvalue())))
             return True
         opened = getattr(source, "GetName", None)
         self._inputs.append(str(opened() if callable(opened) else source))
@@ -180,8 +176,9 @@ class TFileMerger:
         """``PartialMerge``: merge what has been added so far, leaving the merger usable.
 
         A ``mode`` of ``kAll`` or with ``kIncremental`` set merges into an output
-        that is already there - a second cycle of each name, as ``hadd -a``
-        writes it - and ``kNoTrees`` leaves the trees out.
+        that is already there - each name in the place of what it was merged from,
+        as ``hadd -a`` writes it - and ``kNoTrees`` leaves the trees out. What has
+        been merged is forgotten, so that the next call merges only what is added after it.
         """
         if self._output is None or not self._inputs:
             return False
@@ -191,6 +188,7 @@ class TFileMerger:
         skip = self._names if flags & TFileMerger.kSkipListed else None
         _merge(self._output, list(self._inputs), append=True, trees=trees,
                only_keys=only, skip_keys=skip)
+        self._inputs.clear()
         return True
 
     def Merge(self) -> bool:
@@ -201,18 +199,6 @@ class TFileMerger:
     def Reset(self) -> None:
         """``Reset``: forget the inputs, keeping the output, as the tutorial's loop does."""
         self._inputs.clear()
-        self._cleanup_staged()
-
-    def _cleanup_staged(self) -> None:
-        import os
-
-        for path in self._staged:
-            if os.path.exists(path):
-                os.unlink(path)
-        self._staged.clear()
-
-    def __del__(self) -> None:
-        self._cleanup_staged()
 
     def __enter__(self) -> TFileMerger:
         return self
