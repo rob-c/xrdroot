@@ -36,6 +36,7 @@ from typing import Any
 
 import numpy as _np
 
+from ... import stdio
 from ...compression import spelled
 from ...cppstd.containers import std
 from ...errors import ROOTError, UnsupportedFeatureError
@@ -1022,6 +1023,7 @@ class TFile(TDirectoryFile):
         text = str(name)
         if "#" in text:
             return _open_archive_member(text)
+        stdio.executed("the plugin handlers of TFile")  # its macros, which are run
         made = _opener(text)(name, option, ftitle, compress)
         return None if made.IsZombie() else made
 
