@@ -12,6 +12,7 @@ from tmvasupport import classify, loader, session, weights
 from xrdroot.tmva import efficiency, evaluation, hists, weightfile
 from xrdroot.tmva.log import Logger
 from xrdroot.tmva.optiondump import DL_OPTIONS, print_parsed
+from xrdroot.tmva.options import Options
 
 __all__ = ["session"]
 
@@ -71,7 +72,9 @@ def test_a_test_without_output_densities_has_no_separation():
 
 def test_the_option_dump_lists_the_given_options_and_the_defaults(capsys):
     print_parsed(
-        Logger("DL"), "!H:V:Layout=DENSE|8|RELU:Architecture:!BatchLayout:RandomSeed=", DL_OPTIONS
+        Logger("DL"),
+        Options("!H:V:Layout=DENSE|8|RELU:Architecture:!BatchLayout:RandomSeed="),
+        DL_OPTIONS,
     )
     printed = capsys.readouterr().out
     assert printed.count("Parsing option string: ") == 2

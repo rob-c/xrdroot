@@ -20,8 +20,8 @@ from xrdroot.tmva.methods.pdefoamio import _columns, pdefoam_columns, read_foams
 __all__ = ["session"]
 
 FOAM = ROOT.TMVA.Types.kPDEFoam
-#: A foam small enough to be quick.
-SMALL = "!H:!V:nActiveCells=12:nSampl=60:nBin=5:Nmin=5"
+#: A foam small enough to be quick, whose boxes are large enough for its few samples to meet events.
+SMALL = "!H:!V:nActiveCells=12:nSampl=60:nBin=5:VolFrac=0.5:Nmin=5"
 
 
 def _signal_and_background(made, title: str) -> tuple[float, float]:
@@ -66,7 +66,7 @@ def test_every_class_has_its_foam_and_their_outputs_are_a_softmax(session):
 
 
 def test_a_foam_of_one_cell_ranks_every_variable_at_zero(session):
-    factory = classify([(FOAM, "PDEFoam", "!H:!V:nActiveCells=1:nSampl=20")])
+    factory = classify([(FOAM, "PDEFoam", "!H:!V:nActiveCells=1:nSampl=60:VolFrac=0.5")])
     title, ranked = factory.GetMethod("dataset", "PDEFoam").ranking()
     assert title == "Variable Importance" and [value for _, value in ranked] == [0.0] * 4
 

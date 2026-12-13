@@ -22,6 +22,7 @@ from ..tmva import batches as _batches
 from ..tmva import dnn as _dnn
 from ..tmva.log import CONFIG
 from . import sofie as _sofie
+from . import tmvafoams as _tmvafoams  # noqa: F401 - which has the engine write ROOT's foams
 from .tmvaplot import ROCCurve
 
 __all__ = ["DNN", "Experimental", "TMVA"]
