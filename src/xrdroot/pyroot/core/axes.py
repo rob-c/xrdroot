@@ -286,8 +286,7 @@ class TAxis(TNamed, TAttAxis, LabelChanges):
 
     def FindFixBin(self, x: Any) -> int:
         if isinstance(x, str):
-            found = [int(bin) for bin, label in self._labels().items() if label == x]
-            return found[0] if found else -1
+            return next((int(bin) for bin, label in self._labels().items() if label == x), -1)
         return self.FindBin(x)
 
     # -- the range drawn -----------------------------------------------------------------
