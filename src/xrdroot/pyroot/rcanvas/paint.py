@@ -583,7 +583,7 @@ def paint(canvas: Any) -> Any:
         held = _held(walked, float(width), float(height))
         formulas = _formulas(walked)
         dots = float(styles.DPI) if held or formulas else DPI
-        figure = Figure(figsize=(width / dots, height / dots), dpi=dots)
+        figure = Figure(figsize=(styles.inches(width, dots), styles.inches(height, dots)), dpi=dots)
         figure.set_facecolor("white")
         if held:  # first, as ROOT 6's painters put all a figure has on whole pixels
             paint_objects(figure, (width, height), held)
