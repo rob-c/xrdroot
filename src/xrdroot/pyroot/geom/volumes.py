@@ -18,6 +18,7 @@ from ...errors import UnsupportedFeatureError
 from ...geom.mesh import Mesh, merged
 from ..core.collections import TObjArray
 from ..core.objects import TAttFill, TAttLine, TNamed
+from .changes import changed
 from .materials import filled
 from .matrices import TGeoMatrix, gGeoIdentity
 from .shapes import TGeoShape
@@ -40,6 +41,15 @@ class TGeoNode(TNamed):
         self._volume, self._number, self._mother = volume, int(number), mother
         self._matrix = matrix if matrix is not None else gGeoIdentity
         self._overlapping = False
+        #: Whether an ``Align`` made it, as the copy of another to be moved.
+        self._cloned = False
+
+    def replaced(self, mother: Any, volume: Any) -> Any:
+        """A copy of this node, of ``volume``, put in its place among ``mother``'s."""
+        made = self.copied(mother)
+        made._volume, made._cloned = volume, True
+        mother._nodes[next(at for at, node in enumerate(mother._nodes) if node is self)] = made
+        return made
 
     def copied(self, mother: Any) -> Any:
         """``MakeCopyNode``, in ``mother``: the same volume placed the same way."""
@@ -59,6 +69,7 @@ class TGeoNode(TNamed):
 
     def SetMatrix(self, matrix: TGeoMatrix) -> None:
         self._matrix = matrix
+        changed()
 
     def GetNumber(self) -> int:
         return self._number
@@ -68,6 +79,7 @@ class TGeoNode(TNamed):
 
     def SetOverlapping(self, flag: bool = True) -> None:
         self._overlapping = bool(flag)
+        changed()
 
     def GetNdaughters(self) -> int:
         return int(self._volume.GetNdaughters())
@@ -131,6 +143,12 @@ class TGeoVolume(TNamed, TAttLine, TAttFill):
         self._transparency = -1
         self._number = self._references = 0
         self._finder: Any = None
+        #: What the navigator found the daughters to take up: six numbers of the box of each -
+        #: none when that is to be worked out again, and false when they were never sliced, or
+        #: cannot be - and, of an assembly, the box around them all.
+        self._sliced: Any = False
+        self._around: Any = None
+        self._candidate = False
         _manager().AddVolume(self)
 
     def GetNumber(self) -> int:
@@ -157,12 +175,14 @@ class TGeoVolume(TNamed, TAttLine, TAttFill):
 
     def SetShape(self, shape: Any) -> None:
         self._shape = shape
+        changed()
 
     def GetMedium(self) -> Any:
         return self._medium
 
     def SetMedium(self, medium: Any) -> None:
         self._medium = medium
+        changed()
 
     def GetMaterial(self) -> Any:
         return self._medium.GetMaterial() if self._medium is not None else None
@@ -194,16 +214,46 @@ class TGeoVolume(TNamed, TAttLine, TAttFill):
             matrix.RegisterYourself()
         node = TGeoNodeMatrix(volume, number, self, matrix)
         self._nodes.append(node)
+        self._unsliced()
+        self._around = None
+        changed()
         self.Grab()
         volume.Grab()
         return node
 
     def AddNodeOverlap(self, volume: Any, number: int = 0, matrix: Any = None,
                        option: str = "") -> Any:  # fmt: skip
+        """``AddNodeOverlap``: as ``AddNode``, of a volume that may reach into its neighbours; an
+        assembly is not let, nor is anything in one."""
+        if volume.IsAssembly() or self.IsAssembly():
+            self.Warning("AddNodeOverlap", f"Declaring assembly {volume.GetName()} as possibly "
+                                           f"overlapping inside {self.GetName()} not allowed. "
+                                           f"Using AddNode instead !")  # fmt: skip
+            return self.AddNode(volume, number, matrix)
         node = self.AddNode(volume, number, matrix)
         node.SetOverlapping()
         self.Release()  # only AddNode counts the mother as well as what is put in her
         return node
+
+    def RemoveNode(self, node: Any) -> None:
+        """``RemoveNode``: one daughter taken out again, if it is one."""
+        self._nodes = [one for one in self._nodes if one is not node]
+        self._unsliced()
+        self._around = None
+        changed()
+
+    def _unsliced(self) -> None:
+        """Its daughters are to be sliced again, if they ever were."""
+        if self._sliced is not False:
+            self._sliced = None
+
+    def IsOverlappingCandidate(self) -> bool:
+        """``IsOverlappingCandidate``: whether a parallel world's node may reach into it."""
+        return self._candidate
+
+    def SetOverlappingCandidate(self, flag: bool) -> None:
+        self._candidate = bool(flag)
+        changed()
 
     def GetNdaughters(self) -> int:
         return len(self._nodes)
@@ -324,16 +374,21 @@ class TGeoVolume(TNamed, TAttLine, TAttFill):
     def Raytrace(self, flag: bool = True) -> None:
         """``Raytrace``: ROOT's ray-traced picture is not drawn here; the wireframe stays."""
 
-    def RandomRays(self, *args: Any) -> None:
-        raise UnsupportedFeatureError(
-            "TGeoVolume::RandomRays tracks rays through the geometry with TGeoNavigator, which "
-            "xrdroot.pyroot does not have; the geometry can be built and drawn, not navigated"
-        )
+    def RandomRays(self, nrays: int = 10000, *args: Any) -> None:
+        """``RandomRays``: ``TGeoManager``'s, with this the top volume for as long as it takes."""
+        manager = _manager()
+        top = manager.GetTopVolume()
+        manager.SetTopVolume(self)
+        try:
+            manager.RandomRays(nrays, *args)
+        finally:
+            manager.SetTopVolume(top)
 
     def CheckOverlaps(self, *args: Any) -> None:
         raise UnsupportedFeatureError(
-            "TGeoVolume::CheckOverlaps needs TGeoNavigator's distance and inside tests, which "
-            "xrdroot.pyroot does not have; the geometry can be built and drawn, not navigated"
+            "TGeoVolume::CheckOverlaps needs ROOT's TGeoChecker, which samples the surface "
+            "of every shape and which xrdroot.pyroot does not have; FindNode says which volume a "
+            "point is in, and drawing the volumes shows where they meet."
         )
 
 

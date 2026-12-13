@@ -182,16 +182,15 @@ def test_the_current_geometry_is_there_only_once_one_is_made() -> None:
 
 @pytest.mark.parametrize(
     ("call", "said"),
-    [(lambda g: g.CreateParallelWorld("p"), "CreateParallelWorld needs ROOT's geometry navigator"),
-     (lambda g: g.MakePhysicalNode("/TOP_1"), "MakePhysicalNode"),
-     (lambda g: g.CheckOverlaps(0.1), "CheckOverlaps"), (lambda g: g.FindNode(0, 0, 0), "FindNode"),
+    [(lambda g: g.CheckOverlaps(0.1), "TGeoManager::CheckOverlaps needs ROOT's TGeoChecker"),
+     (lambda g: g.FindNode(0, 0, 0), "The volume LEAF is a TGeoTube.*in boxes"),
      (lambda g: ROOT.TGeoManager.Import(str(DATA / "tgeometry-small-6.40.root")),
       "holds no TGeoManager"),
-     (lambda g: g.GetTopVolume().RandomRays(10), "RandomRays tracks rays"),
-     (lambda g: g.GetTopVolume().CheckOverlaps(), "CheckOverlaps needs"),
+     (lambda g: g.GetTopVolume().RandomRays(10), "The volume LEAF is a TGeoTube.*follows rays"),
+     (lambda g: g.GetTopVolume().CheckOverlaps(), "TGeoVolume::CheckOverlaps needs"),
      (lambda g: g.GetTopVolume().Divide("s", 1, 4), "place the slices with AddNode")],
 )  # fmt: skip
-def test_what_needs_the_navigator_or_other_formats_is_refused_by_name(call: Any, said: str) -> None:
+def test_what_needs_other_shapes_or_a_checker_or_formats_is_refused(call: Any, said: str) -> None:
     made = world()
     with pytest.raises(UnsupportedFeatureError, match=said):
         call(made["geom"])

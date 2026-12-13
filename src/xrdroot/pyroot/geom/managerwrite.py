@@ -333,6 +333,12 @@ WRITTEN: dict[str, Callable[[Any, Told], Members]] = {
 
 def _settings(manager: Any) -> Members:
     """The numbers a geometry has of itself: how it is drawn, and what nothing has changed."""
+    if manager.GetParallelWorld() is not None or manager.GetListOfPhysicalNodes().GetEntries():
+        raise UnsupportedFeatureError(
+            "A geometry with physical nodes or a parallel world is not written to a ROOT file by "
+            "xrdroot.pyroot, which would leave them out; export it to a .gdml file, which keeps "
+            "the volumes where they were aligned to, or write it before making them."
+        )
     nodes = manager.GetTopVolume().GetNtotal() if manager.IsClosed() else 0
     return {"fNNodes": nodes, "fVisDensity": 0.0, "fExplodedView": 0,
             "fVisOption": manager.GetVisOption(), "fVisLevel": manager.GetVisLevel(),

@@ -20,7 +20,7 @@ from typing import Any
 from ...canvas import Primitive
 from ...geom import IDENTITY, Matrix, Solid
 
-__all__ = ["solids", "placements", "primitive", "draw_object", "draw_volume", "walk"]
+__all__ = ["solids", "placements", "primitive", "draw_object", "draw_volume", "on_screen", "walk"]
 
 #: The visualisation options, as ``TVirtualGeoPainter``'s enumeration numbers them.
 VIS_DEFAULT, VIS_LEAVES, VIS_ONLY = 0, 1, 2
@@ -163,6 +163,17 @@ def placements(top: Any, depth: int | None = None) -> list[Placed]:
     plugin, meshes = manager.GetGeomPainter().plugin, dict[int, Any]()
     return placed + [(_through(plugin, node.GetVolume(), matrix, path, level, meshes), path, level)
                      for node, matrix, level, path in _below(top, deepest, option)]  # fmt: skip
+
+
+def on_screen(top: Any) -> set[int]:
+    """Which volumes painting ``top`` paints anywhere - ROOT's ``kVisOnScreen`` - by ``id``."""
+    manager = _manager()
+    option, deepest = manager.GetVisOption(), visible_depth(top)
+    if deepest <= 0:
+        return set()
+    itself, alone = _top(top, manager, option)
+    below = [] if alone else _below(top, deepest, option)
+    return {id(top) for _solid in itself} | {id(node.GetVolume()) for node, *_ in below}
 
 
 def solids(top: Any) -> list[Solid]:

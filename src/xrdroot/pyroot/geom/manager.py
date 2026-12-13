@@ -7,8 +7,8 @@ volume and matrix made while it is current, makes volumes of each shape
 (``MakeBox``, ``MakeTube``...), and holds the settings drawing reads - the
 visible depth, the visualisation option, the segments a circle is drawn
 in. Closing it counts its nodes and levels and says so on standard error,
-in ROOT's words; its navigation - where a point is, where a ray goes - is
-not here, and is refused by name.
+in ROOT's words, and lays its volumes out for its navigator, which says
+where a point is and where a ray goes (:mod:`.aligning`).
 """
 
 from __future__ import annotations
@@ -20,6 +20,8 @@ from ...errors import UnsupportedFeatureError
 from ..core.collections import THashList, TObjArray
 from ..core.messages import Info
 from ..core.objects import TNamed
+from .aligning import Aligning
+from .changes import changed
 from .makers import Makers
 from .matrices import LISTED, TGeoHMatrix, gGeoIdentity
 from .optical import OpticalTables
@@ -70,7 +72,7 @@ class TVirtualGeoPainter(TNamed):
         """``SetRaytracing``: ROOT's ray-traced picture is not drawn here; the wireframe stays."""
 
 
-class TGeoManager(Makers, OpticalTables):
+class TGeoManager(Makers, OpticalTables, Aligning):
     """``TGeoManager(name, title)``: a geometry, made current as it is made."""
 
     def __init__(self, name: Any = "Geometry", title: Any = "default geometry",
@@ -274,7 +276,7 @@ class TGeoManager(Makers, OpticalTables):
             return
         if self._loaded is not None:
             self._report_loaded()
-            self._closed = True
+            self._slice()
             return
         if self._master.GetRefCount() > 1:
             self._master.Release()  # what SetTopVolume counted, now its daughters are counted
@@ -291,6 +293,15 @@ class TGeoManager(Makers, OpticalTables):
             ("CloseGeometry", "----------------modeler ready----------------"),
         ):  # fmt: skip
             _said(f"TGeoManager::{place}", said)
+        self._slice()
+
+    def _slice(self) -> None:
+        """``Voxelize``: in every volume the daughters that may overlap put behind the rest - a
+        file's are already - and all to be sliced, when the navigator first comes to them."""
+        for volume in self._lists["volumes"]:
+            volume._nodes.sort(key=lambda node: bool(node.IsOverlapping()))
+            volume._sliced = volume._around = None
+        changed()
         self._closed = True
 
     def _check_geometry(self) -> None:
@@ -396,23 +407,12 @@ class TGeoManager(Makers, OpticalTables):
 
     # -- what it does not do ------------------------------------------------------
 
-    def _navigation(self, what: str) -> Any:
-        raise UnsupportedFeatureError(
-            f"TGeoManager::{what} needs ROOT's geometry navigator (TGeoNavigator), which "
-            f"xrdroot.pyroot does not have; the geometry can be built and drawn, not navigated"
-        )
-
-    def CreateParallelWorld(self, name: str) -> Any:
-        return self._navigation("CreateParallelWorld")
-
-    def MakePhysicalNode(self, path: str = "") -> Any:
-        return self._navigation("MakePhysicalNode")
-
     def CheckOverlaps(self, *args: Any) -> Any:
-        return self._navigation("CheckOverlaps")
-
-    def FindNode(self, *args: Any) -> Any:
-        return self._navigation("FindNode")
+        raise UnsupportedFeatureError(
+            "TGeoManager::CheckOverlaps needs ROOT's TGeoChecker, which samples the surface "
+            "of every shape and which xrdroot.pyroot does not have; FindNode says which volume a "
+            "point is in, and drawing the volumes shows where they meet."
+        )
 
     @staticmethod
     def SetVerboseLevel(level: int = 1) -> None:
