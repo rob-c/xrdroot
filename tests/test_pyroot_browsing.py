@@ -177,7 +177,7 @@ def test_a_leaf_alone_on_its_branch_draws_by_its_name_and_a_shared_one_as_branch
     leaf = ntuple.GetListOfLeaves()[0]
     assert not leaf.IsFolder()
     leaf.Browse(Recorder("hist"))
-    assert canvas.GetListOfPrimitives()[0].GetName() == "htemp"
+    assert canvas.GetListOfPrimitives()[1].GetName() == "htemp"
     tree = ROOT.TTree("pairs", "two leaves on one branch")
     values = __import__("array").array("f", [0.0, 0.0])
     branch = tree.Branch("pair", values, "a/F:b/F")
@@ -189,7 +189,7 @@ def test_a_leaf_alone_on_its_branch_draws_by_its_name_and_a_shared_one_as_branch
     branch.Browse(browser)
     assert browser.added == [("a", "TLeafF"), ("b", "TLeafF")]
     tree.GetLeaf("b").Browse(None)
-    assert "pair.b" in str(canvas.GetListOfPrimitives()[0].GetTitle())
+    assert "pair.b" in str(canvas.GetListOfPrimitives()[1].GetTitle())
     canvas.Close()
 
 
@@ -199,7 +199,7 @@ def test_a_branch_of_one_leaf_draws_and_one_of_members_lists_them(opened: Any) -
     assert not branch.IsFolder()
     branch.Browse(None)
     branch.Browse(Recorder())
-    assert canvas.GetListOfPrimitives()[0].GetName() == "htemp"
+    assert canvas.GetListOfPrimitives()[1].GetName() == "htemp"
     canvas.Close()
 
 
@@ -227,7 +227,7 @@ def test_a_histogram_browsed_draws_itself_with_the_browsers_option() -> None:
     canvas = ROOT.TCanvas("histogram", "", 300, 200)
     made = ROOT.TH1F("browsed_h", "", 4, 0, 1)
     made.Browse(Recorder("E1"))
-    assert canvas.GetListOfPrimitives()[0] is made
+    assert canvas.GetListOfPrimitives()[1] is made
     made.Browse(None)
     canvas.Close()
 
@@ -490,7 +490,7 @@ def test_a_class_browses_an_object_of_it_as_the_object_browses_itself() -> None:
     canvas = ROOT.TCanvas("by_class", "", 200, 100)
     made = ROOT.TH1F("by_class_h", "", 4, 0, 1)
     ROOT.TClass.GetClass("TH1F").Browse(made, Recorder())
-    assert canvas.GetListOfPrimitives()[0] is made
+    assert canvas.GetListOfPrimitives()[1] is made
     ROOT.TClass.GetClass("TString").Browse(ROOT.TString("text"), Recorder())  # not a TObject
     ROOT.TClass.GetClass("TH1F").Browse(None, Recorder())
     canvas.Close()

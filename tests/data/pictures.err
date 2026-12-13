@@ -1,0 +1,29 @@
+Warning in <TASImage::Flip>: flip does not work for data images
+Warning in <TASImage::Mirror>: mirror does not work for data images
+Warning in <TASImage::Crop>: input size larger than image
+Warning in <TASImage::Gradient>: Failed to parse color [bad worse #0000ff] - defaulting to black
+Warning in <TASImage::Gradient>: Failed to parse color [worse #0000ff] - defaulting to black
+Warning in <TASImage::Gradient>: Failed to create gradient image
+Warning in <TASImage::HSV>: Failed to create rendered image
+Warning in <TASImage::StartPaletteEditor>: palette can be modified only for data images
+Warning in <TASImage::Scale>: Image not initiated
+Warning in <TASImage::Tile>: Image not initiated
+Warning in <TASImage::Crop>: No image
+Warning in <TASImage::Flip>: Image not valid
+Warning in <TASImage::Mirror>: Image not valid
+Warning in <TASImage::Zoom>: Image not valid
+Warning in <TASImage::UnZoom>: Image not valid
+Warning in <TASImage::GetArgbArray>: no image
+Warning in <TASImage::GetRgbaArray>: no image
+Warning in <TASImage::GetVecArray>: Bad Image
+Warning in <TASImage::GetArray>: Bad Image
+Error in <TASImage::Draw>: no image set
+Error in <TASImage::WriteImage>: no image in memory. Draw something first
+Warning in <TASImage::Gray>: Image not initiated
+Warning in <TASImage::SetPalette>: Image not valid
+Warning in <TASImage::StartPaletteEditor>: Image not valid
+Warning in <TASImage::Clone>: Image not initiated
+Error in <TASImage::FromPad>: pad cannot be 0
+Error in <TASImage::WriteImage>: not a valid file type was specified
+Error in <TASImage::WriteImage>: no file name specified
+Error in <TASImage::WriteImage>: cannot determine a valid file type

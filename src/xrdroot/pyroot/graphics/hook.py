@@ -41,7 +41,7 @@ def _clears(obj: Any, option: str) -> bool:
 def _first(obj: Any, option: str, pad: TPad) -> str:
     """``option`` without ``SAME`` when ``obj`` is a histogram and ``pad`` is as it was made:
     there is nothing to be drawn the same as, and ``TH1::Draw`` gives it its own axes."""
-    whole = (pad.GetX1(), pad.GetY1(), pad.GetX2(), pad.GetY2()) == (0, 0, 1, 1)
+    whole = pad.GetRange() == (0, 0, 1, 1)
     if pad.primitives or not whole or not isinstance(data_of(obj), Histogram):
         return option
     return SAME.sub("", option, count=1)

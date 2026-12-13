@@ -14,6 +14,7 @@ from typing import Any
 import numpy as np
 
 from ..core.messages import message
+from ..core.paths import expanded
 from ._base import ListOf, _TObjectLike
 from .entrylist import file_name
 from .tree import TTree
@@ -40,7 +41,7 @@ def _split(name: str, tree: str) -> tuple[str, str]:
 
 def _located(path: str) -> str:
     """Where a name with ``~`` or ``$VARIABLE`` in it is, which ROOT asks as it opens the file."""
-    return os.path.expandvars(os.path.expanduser(path))
+    return expanded(path)
 
 
 def _matching(path: str) -> list[str]:

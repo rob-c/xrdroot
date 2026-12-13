@@ -80,7 +80,6 @@ def test_a_device_left_open_is_closed_when_the_session_ends(tmp_path, monkeypatc
 def test_a_device_is_a_page_of_the_format_its_class_names(tmp_path):
     """What is written is the format, not a picture of another one: a check of the bytes."""
     csvg = tmp_path / "c.svg"
-    ROOT.gStyle.SetOptStat(0)
     ROOT.TCanvas("c", "c", 200, 150)
     ROOT.TLine(0.1, 0.1, 0.9, 0.9).Draw()
     ROOT.TSVG(str(csvg), 111, True).Close()

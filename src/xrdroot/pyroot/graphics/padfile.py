@@ -38,6 +38,7 @@ from .drawn import HEAP, Drawn
 from .pads import TPad
 from .parallel import TParallelCoord, TParallelCoordRange, TParallelCoordSelect
 from .paves import TPave, TPaveStats
+from .snapshot import around
 
 __all__ = ["canvas_members", "drawn_entry", "pad_members"]
 
@@ -113,16 +114,10 @@ def _painted(pad: TPad, frame: TFrame) -> dict[str, float]:
     pad's own the range that leaves the margins outside them - ``THistPainter::PadRange``.
     The frame is told its corners, which are those ends."""
     xmin, ymin, xmax, ymax = pad.GetUxmin(), pad.GetUymin(), pad.GetUxmax(), pad.GetUymax()
-    margins = {name: float(pad.members[f"f{name}Margin"])
-               for name in ("Left", "Right", "Bottom", "Top")}  # fmt: skip
-    wide = (xmax - xmin) / (1 - margins["Left"] - margins["Right"])
-    high = (ymax - ymin) / (1 - margins["Bottom"] - margins["Top"])
     frame.members.update(fX1=xmin, fY1=ymin, fX2=xmax, fY2=ymax)
-    return {
-        "fUxmin": xmin, "fUymin": ymin, "fUxmax": xmax, "fUymax": ymax,
-        "fX1": xmin - margins["Left"] * wide, "fY1": ymin - margins["Bottom"] * high,
-        "fX2": xmax + margins["Right"] * wide, "fY2": ymax + margins["Top"] * high,
-    }  # fmt: skip
+    ends = dict(zip(("fX1", "fY1", "fX2", "fY2"), around(pad, (xmin, ymin, xmax, ymax)),
+                    strict=True))  # fmt: skip
+    return {"fUxmin": xmin, "fUymin": ymin, "fUxmax": xmax, "fUymax": ymax, **ends}
 
 
 def _titled(pad: TPad, row: dict[str, Any]) -> None:

@@ -16,7 +16,10 @@ object puts it on the current pad.
 from __future__ import annotations
 
 import atexit
+from typing import Any
 
+from ...image import Image
+from ..core.wrapping import register
 from . import hook
 from . import padfile as padfile  # teaches the writer what a pad is written as
 from .canvas import TCanvas
@@ -100,6 +103,15 @@ __all__ = [
 
 globals().update(PALETTE_NUMBERS)
 
+
+def _picture(image: Any) -> Any:
+    """A ``TASImage`` read from a file; the pictures' own module is loaded for the first one."""
+    from .images import read
+
+    return read(image)
+
+
 hook.install()
+register(kind=Image, factory=_picture)
 atexit.register(close_books)
 atexit.register(close_devices)

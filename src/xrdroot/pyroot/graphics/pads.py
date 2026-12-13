@@ -15,6 +15,7 @@ from __future__ import annotations
 from typing import Any, ClassVar
 
 from .drawn import Drawn
+from .padpixels import PadPixels
 from .signals import Signals
 from .style import gStyle
 
@@ -77,7 +78,7 @@ PAD_FIELDS = {
 SWITCHES = ("Logx", "Logy", "Logz", "Gridx", "Gridy", "Tickx", "Ticky")
 
 
-class TPad(Signals, Drawn):
+class TPad(PadPixels, Signals, Drawn):
     """A pad: a rectangle of its canvas, with margins round a frame, and what it draws."""
 
     classname = "TPad"
@@ -107,6 +108,9 @@ class TPad(Signals, Drawn):
         #: How many things the pad drew when its title was made, which is where ROOT's list has
         #: the title from then on: after those, and before whatever is drawn next.
         self.titled = 0
+        #: Whether it was last drawn with axes, and so has their range, whatever ``Range`` said
+        #: before.
+        self.painted = False
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("Set") and name[3:] in SWITCHES:
@@ -201,15 +205,11 @@ class TPad(Signals, Drawn):
 
     def Range(self, x1: float, y1: float, x2: float, y2: float) -> None:
         """The pad's own coordinates, for what is drawn in them with no frame."""
-        self.members.update(fX1=float(x1), fY1=float(y1), fX2=float(x2), fY2=float(y2))
+        ends = float(x1), float(y1), float(x2), float(y2)
+        self.members.update(zip(("fX1", "fY1", "fX2", "fY2"), ends, strict=True))
+        self.members.update(zip(("fUxmin", "fUymin", "fUxmax", "fUymax"), ends, strict=True))
+        self.painted = False
         self.RangeChanged()
-
-    def GetRange(self, *cells: Any) -> tuple[float, float, float, float]:
-        ends = (self.members[name] for name in ("fX1", "fY1", "fX2", "fY2"))
-        values = tuple(float(v) for v in ends)
-        for cell, value in zip(cells, values, strict=False):
-            cell.value = value
-        return values  # type: ignore[return-value]
 
     def SetEditable(self, mode: bool = True) -> None:
         self.members["fEditable"] = bool(mode)
@@ -410,7 +410,11 @@ class TPad(Signals, Drawn):
         return viewer_for_pad(self, type)
 
     def Paint(self, option: str = "") -> None:
+        """The pad worked out, and its picture taken by each ``TImageDump`` that is open."""
+        from .imagedump import taken
+
         self.Update()
+        taken(self)
 
     def RedrawAxis(self, option: str = "") -> None:
         """Nothing: the axes are drawn over everything in the pad anyway."""

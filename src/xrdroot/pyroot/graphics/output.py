@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import io
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -202,15 +203,41 @@ def png_bytes(pad: Any) -> bytes:
     A window repaints its pad every time the pad changes, and ROOT's window says
     nothing when it does; only a file written is reported.
     """
+    return _png(lambda: _figure(pad))
+
+
+def _png(drawn: Callable[[], Any]) -> bytes:
     from matplotlib import rc_context
 
     from ...canvas.styles import DRAWING
 
     with rc_context(DRAWING):
-        figure = _figure(pad)
+        figure = drawn()
         written = io.BytesIO()
         figure.savefig(written, format="png", dpi=figure.dpi)
     return written.getvalue()
+
+
+def pixels(pad: Any) -> Any:
+    """What painting ``pad`` into a picture leaves in it, as RGBA bytes, the top row first.
+
+    ROOT paints at the canvas's pixels, whichever pad is painted. The first box painted makes
+    the picture, as large as it needs to reach that box and filled with its colour; and that
+    box is the pad's own. So a pad of a canvas has the pixels above it and to its left too.
+    """
+    import numpy as np
+
+    from .colors import rgb_of
+    from .snapshot import in_place
+
+    if not pad.GetWw() or pad.mother is None:
+        return np.array(_decoded(png_bytes(pad)).convert("RGBA"))
+    whole = np.array(_decoded(_png(lambda: in_place(pad).plot())).convert("RGBA"))
+    left, top = pad.UtoAbsPixel(0), pad.VtoAbsPixel(1)
+    made = np.full_like(whole[: pad.VtoAbsPixel(0), : pad.UtoAbsPixel(1)], 255)
+    made[..., :3] = np.rint(np.array(rgb_of(int(pad.members["fFillColor"]))) * 255)
+    made[top:, left:] = whole[top : len(made), left : made.shape[1]]
+    return made
 
 
 def _decoded(png: bytes) -> Any:

@@ -220,6 +220,7 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     ("GetHLS", 3): (0, 1, 2),
     ("AbsPixeltoXY", 4): (2, 3),
     ("GetPadPar", 4): (0, 1, 2, 3),
+    ("GetZoomPosition", 4): (0, 1, 2, 3),
     ("GetMinimumAndMaximum", 2): (0, 1),
     ("mnstat", 6): (0, 1, 2, 3, 4, 5),
     ("GetStats", 4): (0, 1, 2, 3),

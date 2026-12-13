@@ -50,6 +50,7 @@ from .directories import TDirectory, current_directory, forget_file, set_current
 from .filecache import CACHE, cached, set_directory, wants_cache
 from .messages import from_script, message
 from .objects import Indent, TNamed, TObject, templated
+from .paths import expanded
 from .records import recorded
 from .references import file_process, settle
 from .wrapping import from_members, wrap
@@ -939,7 +940,7 @@ class TFile(TDirectoryFile):
         ftitle: Any = "",
         compress: int = DEFAULT_COMPRESSION,
     ) -> None:
-        name = os.path.expandvars(os.path.expanduser(str(fname)))  # as ``ExpandPathName``
+        name = expanded(fname)
         if is_remote(name) and _write_mode(str(option)):  # ROOT's own refusal of this call
             raise _refused_write(name, option)
         super().__init__(name, str(ftitle))

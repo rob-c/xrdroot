@@ -28,6 +28,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from .objects import TNamed
+from .paths import expanded
 from .strings import TString
 
 
@@ -447,11 +448,11 @@ class TSystem(TNamed):
 
     def ExpandPathName(self, path: Any) -> Any:
         """``ExpandPathName``: ``~`` and ``$VARIABLE`` filled in; a ``TString`` in place."""
-        expanded = os.path.expandvars(os.path.expanduser(str(path)))
+        found = expanded(path)
         if isinstance(path, TString):
-            path._s = expanded
+            path._s = found
             return False
-        return expanded
+        return found
 
     def UnixPathName(self, path: Any) -> str:
         return str(path)

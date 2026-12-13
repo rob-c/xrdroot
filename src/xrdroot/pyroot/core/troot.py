@@ -31,6 +31,7 @@ from .collections import THashList, TList
 from .directories import TDirectory, current_directory, set_current
 from .messages import message
 from .objects import TNamed, TObject
+from .paths import expanded, tutorials
 from .strings import TString
 
 __all__ = ["TROOT", "gROOT", "gDebug", "gCling", "gInterpreter", "gObjectTable", "TInterpreter",
@@ -758,15 +759,15 @@ class TROOT(TDirectory):
         """``GetConfigFeatures``: the features built in - this kit's own Python ones."""
         return "pyroot"
 
-    def GetTutorialDir(self) -> TString:
-        """``GetTutorialDir``: ``$ROOT_TUTORIAL_DIR``, else ``$ROOTSYS/tutorials``."""
-        found = os.environ.get("ROOT_TUTORIAL_DIR")
-        if found is None:
-            found = os.path.join(os.environ.get("ROOTSYS", "."), "tutorials")
-        return TString(found)
+    @staticmethod
+    def GetTutorialDir() -> TString:
+        """``GetTutorialDir``: ``$ROOT_TUTORIAL_DIR``, else ``$ROOTSYS/tutorials``. A static in
+        ROOT, as every one of its directories is."""
+        return TString(tutorials())
 
-    def GetTutorialsDir(self) -> TString:
-        return self.GetTutorialDir()
+    @staticmethod
+    def GetTutorialsDir() -> TString:
+        return TString(tutorials())
 
     @staticmethod
     def GetDataDir() -> TString:
@@ -846,11 +847,11 @@ class TROOT(TDirectory):
 
     def Macro(self, filename: Any, error: Any = None, padUpdate: bool = True) -> Any:
         """``Macro``: ``.x filename``, run by :mod:`xrdroot.pycint`."""
-        return self.ProcessLine(f".x {filename}")
+        return self.ProcessLine(f".x {expanded(filename)}")
 
     def LoadMacro(self, filename: Any, error: Any = None, check: bool = False) -> int:
         """``LoadMacro``: ``.L filename``, loaded by :mod:`xrdroot.pycint`."""
-        self.ProcessLine(f".L {filename}")
+        self.ProcessLine(f".L {expanded(filename)}")
         return 0
 
 

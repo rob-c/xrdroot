@@ -197,7 +197,9 @@ def test_a_picture_is_drawn_in_a_canvas_of_its_size(fits: str, tmp_path: Any,
     hdu.Draw()
     canvas = ROOT.gPad.GetCanvas()
     expect((canvas.GetName(), "HDU"), (canvas.GetTitle(), "3 x 2"),
-           (canvas.GetListOfPrimitives().At(0).ClassName(), "TASImage"))  # fmt: skip
+           # ROOT draws the pad's frame, unseen, before the picture
+           ([each.ClassName() for each in canvas.GetListOfPrimitives()],
+            ["TFrame", "TASImage"]))  # fmt: skip
     canvas.SaveAs(str(tmp_path / "hdu.png"))
     ROOT.TFITSHDU(fits, 1).Draw()
     assert (tmp_path / "hdu.png").exists()

@@ -491,3 +491,16 @@ def test_a_kit_without_the_binding_still_answers_with_its_interpreter(monkeypatc
     monkeypatch.delitem(namespace.__dict__, "gInterpreter")
     monkeypatch.delitem(sys.modules, "cppyy", raising=False)
     assert type(importlib.import_module("xrdroot.pyroot").gInterpreter).__name__ == "TInterpreter"
+
+
+def test_the_tutorials_are_found_where_a_macro_looks_for_them_under_rootsys(monkeypatch):
+    monkeypatch.setenv("ROOT_TUTORIAL_DIR", "/tut")
+    monkeypatch.delenv("ROOTSYS", raising=False)
+    under = "$ROOTSYS/tutorials/hist/a.C"
+    expect(
+        (str(ROOT.gSystem.ExpandPathName(under)), "/tut/hist/a.C"),
+        (str(ROOT.gSystem.ExpandPathName("$ROOTSYS/tutorialsetc")), "$ROOTSYS/tutorialsetc"),
+        (ROOT.TROOT.GetTutorialDir(), "/tut"),
+    )
+    monkeypatch.setenv("ROOTSYS", "/opt/root")
+    assert str(ROOT.gSystem.ExpandPathName(under)) == "/opt/root/tutorials/hist/a.C"
