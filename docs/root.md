@@ -1553,7 +1553,9 @@ even...) and `ROOT.Math` MathCore's distributions (`normal_cdf`,
 a formula too, as C++ lets ROOT's be: `TF1("f", "ROOT::Math::normal_pdf(x,
 [0], [1])", -5, 5)`. A histogram filled by label is one of categories, as in
 ROOT: a new label takes the next free bin, a full axis doubles, and
-`LabelsDeflate` and `LabelsOption("a")` trim and sort it.
+`LabelsDeflate` and `LabelsOption("a")` trim and sort it. Its axis is drawn with the names
+flat, aslant or on end, as `LabelsOption("h")`, `"v"`, `"u"` or `"d"` says; `TEXT` writes
+numbers in `gStyle.SetPaintTextFormat`'s format, and a y title of offset 0 clears the labels.
 
 | What | ROOT's names here |
 | --- | --- |

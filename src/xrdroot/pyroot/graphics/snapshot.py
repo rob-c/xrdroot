@@ -170,7 +170,11 @@ def prepare(pad: TPad) -> list[tuple[Any, str]]:
 def model(pad: TPad) -> Pad:
     """A live pad, and every pad in it, as :mod:`xrdroot.canvas` draws a saved one."""
     drawn = prepare(pad)
-    members = {**pad.members, "fNumberContours": gStyle.GetNumberContours()}
+    members = {
+        **pad.members,
+        "fNumberContours": gStyle.GetNumberContours(),
+        "fPaintTextFormat": gStyle.GetPaintTextFormat(),
+    }
     tables = _colour_tables() if pad.mother is None else []
     members["fPrimitives"] = Listed(
         [obj for obj, _ in drawn] + tables, [option for _, option in drawn] + [""] * len(tables)
