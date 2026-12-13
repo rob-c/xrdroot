@@ -218,10 +218,24 @@ def _geometry_from(members: Any) -> Any:
     return geometry_from_record(members)
 
 
+def _poly_from(kind: str) -> Any:
+    """What makes a ``TH2Poly``, or a ``TProfile2Poly``, of its record: loaded only when a
+    file holds one, as few files do."""
+
+    def made(members: Any) -> Any:
+        from .. import polyrecords
+
+        return getattr(polyrecords, kind)(members)
+
+    return made
+
+
 def _register() -> None:
     from .collections import THashList, TList
 
     register_members("TGeoManager", _geometry_from)
+    register_members("TH2Poly", _poly_from("poly_from"))
+    register_members("TProfile2Poly", _poly_from("profile_from"))
     register_members("TNamed", _named_from)
     register_members("TObjString", _objstring_from)
     register_members("TObject", _tobject_from)

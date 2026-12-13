@@ -919,6 +919,9 @@ ROOT_CLASSES = frozenset(
         # one, and ROOT - which has the dictionary - opens it saying nothing, so the only line
         # that differs from the .ref is the warning this kit must not print.
         "TVirtualIndex",
+        # A bin of a ``TH2Poly``: read as part of the histogram, and no object of its own here.
+        "TH2PolyBin",
+        "TProfile2PolyBin",
     }
 )
 
