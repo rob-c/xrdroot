@@ -99,13 +99,21 @@ class Signals:
         held: list[_Connection] = self.__dict__.setdefault("_connected", [])
         return held
 
+    def _sends(self, signal: str) -> bool:
+        """Is there such a signal?"""
+        return signal in self.signals
+
+    def _signal_name(self, signal: str) -> str:
+        """What a complaint calls it."""
+        return f"{type(self).__name__}::{signal}"
+
     def Connect(self, signal: str, receiver_class: Any, receiver: Any, slot: str) -> bool:
         """``Connect(signal, class, receiver, slot)``: from now ``signal`` calls ``slot`` - a
         method of ``receiver``, or with none a function of the program."""
         receiver = _somebody(receiver)
         sent, heard = _spelled(signal), _spelled(slot)
-        if sent not in self.signals:
-            return _missing("signal", f"{type(self).__name__}::{sent}")
+        if not self._sends(sent):
+            return _missing("signal", self._signal_name(sent))
         call = _slot(receiver, heard)
         if call is None:
             return _missing("slot", heard if receiver is None else f"{receiver_class}::{heard}")
@@ -143,6 +151,33 @@ class Signals:
 
     def UnZoomed(self) -> None:
         self.Emit("UnZoomed()")
+
+
+class TQObjSender(Signals):
+    """``TQObjSender``: the signals of a class that is no ``TQObject``, as ``RQ_OBJECT`` in it
+    has one hold them. It sends for another, whose member functions its signals are."""
+
+    def __init__(self) -> None:
+        self._sender: Any = None
+        self._of = ""
+
+    def SetSender(self, sender: Any) -> None:
+        self._sender = sender
+
+    def GetSender(self) -> Any:
+        return self._sender
+
+    def SetSenderClassName(self, name: str = "") -> None:
+        self._of = str(name)
+
+    def GetSenderClassName(self) -> str:
+        return self._of
+
+    def _sends(self, signal: str) -> bool:
+        return callable(getattr(self._sender, signal.partition("(")[0], None))
+
+    def _signal_name(self, signal: str) -> str:
+        return f"{self._of}::{signal}"
 
 
 class CanvasSignals(Signals):

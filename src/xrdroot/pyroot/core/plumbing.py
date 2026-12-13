@@ -27,7 +27,7 @@ NAMES = (
 "TMemberStreamer", "TMessageHandler", "TNotifyLinkBase",
 "TObjOptLink", "TObjectRefSpy", "TObjectSpy", "TObjectTable", "TOptionListItem",
 "TOrdCollectionIter", "TPickerStackGuard", "TPoint", "TProcessEventTimer",
-"TQClass", "TQCommand", "TQConnection", "TQObjSender", "TQObject", "TQUndoManager", "TRealData",
+"TQClass", "TQCommand", "TQConnection", "TQObject", "TQUndoManager", "TRealData",
 "TRedirectOutputGuard", "TRefArrayIter", "TRefCnt", "TRefTable", "TRegexp", "TRemoteObject",
 "TRootIOCtor", "TSignalHandler", "TStdExceptionHandler", "TStorage",
 "TStreamerArtificial", "TStringLong", "TStringToken", "TSysEvtHandler", "TTime", "TToggle",

@@ -7,9 +7,10 @@ class is ROOT's - made from the same ones, with the same member functions, which
 and an action is written down in ``calls``. What a macro reads back to go on with - the canvas
 in a frame, the entry in a number's, the tab just added - is made as ROOT makes it.
 
-What depends on drawing is not made up. Nothing is laid out, for that needs the fonts of a
-window system, so a frame's default size is the one it was given; a picture from ROOT's
-``icons`` directory is not found, which is ROOT's null pointer; and the rest is refused.
+A frame is as big and where batch mode puts it, which :mod:`.guiplaces` and :mod:`.guilayouts`
+work out; how big each widget is and what it is made of is in :mod:`.guiwidgets`,
+:mod:`.guiholders` and :mod:`.guimenus`. What depends on drawing is not made up: a picture from
+ROOT's ``icons`` directory is not found, which is ROOT's null pointer, and the rest is refused.
 """
 
 from __future__ import annotations
@@ -19,26 +20,17 @@ from functools import partial
 from typing import Any
 
 from ...errors import UnsupportedFeatureError
+from ...gui.plaintext import HEIGHT, WIDTH
+from . import guiholders, guilayouts, guimenus, guiwidgets
 from .guienums import SCOPED, values
+from .guiholders import _unmarked
 from .guimethods import CLASSES
+from .guiplaces import MADE, _Composite, _Dimension, _Element, _Frame
 from .guirecords import _Widget
 from .refs import store
 from .strings import TString
 
 __all__ = list(CLASSES)
-
-
-def _whole(given: tuple[Any, ...]) -> list[int]:
-    """The whole numbers among what a frame was made with: its width, height and options."""
-    return [int(one) for one in given if isinstance(one, int) and not isinstance(one, bool)]
-
-
-class _Dimension:
-    """``TGDimension(w, h)``: a size, its members ROOT's."""
-
-    def __init__(self, width: Any = 0, height: Any = 0) -> None:
-        super().__init__(width, height)  # type: ignore[call-arg]
-        self.fWidth, self.fHeight = int(width), int(height)
 
 
 class _Words(str):
@@ -51,85 +43,6 @@ class _Words(str):
 
     def GetLength(self) -> int:
         return len(self)
-
-
-def _unmarked(text: str) -> str:
-    """``"&Open"`` without the mark of the key that chooses it, up to which ``&&`` is one ``&`` to
-    be read; what is after it is left as it is."""
-    read, at = "", 0
-    while (found := text.find("&", at)) >= 0:
-        read += text[at:found]
-        if text[found + 1 : found + 2] != "&":
-            return read + text[found + 1 :]
-        read, at = read + "&", found + 2
-    return read + text[at:]
-
-
-class _Frame(_Widget):
-    """What a frame does besides being recorded: its size and its options."""
-
-    #: The options ROOT's constructor gives the class when the macro gives none, and those it
-    #: adds to either.
-    OPTIONS, ADDED = 0, 0
-    #: Are its width, height and options what it is given after its parent?
-    SIZED = False
-    #: Which of the whole numbers it is given after its parent is its own, if any is.
-    NUMBERED = -1
-
-    def __init__(self, *given: Any, **named: Any) -> None:
-        super().__init__(*given, **named)
-        numbers = _whole(given[1:])
-        self._id = numbers[self.NUMBERED] if len(numbers) > self.NUMBERED >= 0 else -1
-        numbers = numbers if self.SIZED else []
-        self._width, self._height = (*numbers[:2], 0, 0)[:2]
-        options = numbers[2] if len(numbers) > 2 else self.OPTIONS
-        self._kept = {"Options": options | self.ADDED}
-
-    def WidgetId(self) -> int:
-        """``WidgetId``: the number a macro gave it, to know it by when it is clicked."""
-        return self._id
-
-    def ChangeOptions(self, options: int) -> None:
-        self._kept["Options"] = int(options)
-
-    def Resize(self, width: Any = 0, height: Any = 0) -> None:
-        """``Resize(w, h)``, or of a ``TGDimension``: the size it answers with from now on."""
-        if isinstance(width, _Dimension):
-            width, height = width.fWidth, width.fHeight
-        self._width, self._height = int(width), int(height)
-
-    def MoveResize(self, x: int, y: int, width: int = 0, height: int = 0) -> None:
-        del x, y
-        self.Resize(width, height)
-
-    def GetDefaultWidth(self) -> int:
-        return self._width
-
-    def GetDefaultHeight(self) -> int:
-        return self._height
-
-    def GetDefaultSize(self) -> Any:
-        """``GetDefaultSize``: the size it was given, since there are no fonts to lay it out by."""
-        return globals()["TGDimension"](self._width, self._height)
-
-    GetSize = GetDefaultSize
-
-    def GetPicture(self) -> None:
-        """``GetPicture``: the null pointer, of a picture ROOT's ``icons`` would have had."""
-
-    def Print(self, option: Any = "") -> None:
-        """Refused: it prints where each frame was laid out."""
-        raise UnsupportedFeatureError(
-            f"{self.ClassName}::Print lists where each frame was laid out, and xrdroot records "
-            f"the frames a macro makes without laying them out, which needs a window system's "
-            f"fonts; its list of frames says what was put in it"
-        )
-
-
-class _Sized(_Frame):
-    """A frame given its width, height and options straight after its parent."""
-
-    SIZED = True
 
 
 class _Worded(_Frame):
@@ -147,13 +60,31 @@ class _Button(_Worded):
     def __init__(self, *given: Any, **named: Any) -> None:
         super().__init__(*given, **named)
         self._text = _unmarked(self._text)
+        if isinstance(self._within, guiholders._Buttons):
+            self._within.Insert(self, self._id)
 
     def SetText(self, text: Any) -> None:
         self._text = _unmarked(str(text))
 
 
 class _Group(_Frame):
-    """``TGGroupFrame``: a frame with a title in its border."""
+    """``TGGroupFrame``: a frame with a title in its border, which is as high as a line of it."""
+
+    STYLED = 0
+
+    def __init__(self, *given: Any, **named: Any) -> None:
+        super().__init__(*given, **named)
+        self._edge = HEIGHT + 1
+
+    def ChangeOptions(self, options: int) -> None:
+        """``ChangeOptions``: everything but the border, which is for the title."""
+        edge = self._edge
+        super().ChangeOptions(options)
+        self._edge = edge
+
+    def _wants(self) -> tuple[int, int]:
+        width, height = super()._wants()
+        return max(WIDTH + 24, width), height
 
     def GetTitle(self) -> str:
         return self._text
@@ -162,19 +93,29 @@ class _Group(_Frame):
         self._text = str(title)
 
 
+class _Unstyled:
+    """A widget that is given no options, whatever else it is given."""
+
+    STYLED = -1
+
+
+class _String:
+    """``TGString``: the text a widget is handed."""
+
+    def GetString(self: Any) -> str:
+        return str(self._text)
+
+    Data = __str__ = GetString
+
+    def GetLength(self: Any) -> int:
+        return len(self._text)
+
+
 class _Hot:
     """``TGHotString``: the text of a menu's entry, which a key chooses."""
 
     def __init__(self, text: Any = "") -> None:
         super().__init__(_unmarked(str(text)))  # type: ignore[call-arg]
-
-    def GetString(self: Any) -> str:
-        return str(self._text)
-
-    Data = GetString
-
-    def GetLength(self: Any) -> int:
-        return len(self._text)
 
 
 def _held(made: str) -> Callable[..., Any]:
@@ -184,41 +125,16 @@ def _held(made: str) -> Callable[..., Any]:
         del given
         parts = self.__dict__.setdefault("_parts", {})
         if made not in parts:
-            parts[made] = globals()[made](self)
+            parts[made] = MADE[made](self)
         return parts[made]
 
     return get
 
 
-class _Embedded(_Frame):
-    """``TRootEmbeddedCanvas``: a frame with a canvas in it, which is as real as any other."""
-
-    def __init__(self, name: Any = None, *given: Any) -> None:
-        super().__init__(name, *given)
-        from ..graphics.canvas import TCanvas  # drawn above this, and wanted only here
-
-        numbers = _whole(given)
-        self._width, self._height = (*numbers[:2], 10, 10)[:2]
-        made: Any = TCanvas
-        self._canvas = made(str(name), self._width, self._height, 0) if name else None
-
-    def AdoptCanvas(self, canvas: Any) -> None:
-        self._canvas = canvas
-
-    def GetCanvasWindowId(self) -> int:
-        """``GetCanvasWindowId``: 0, the number of a window there is not."""
-        return 0
-
-
-class _Number(_Frame):
+class _NumberField:
     """``TGNumberEntry`` and its field: a number, typed or set."""
 
-    NUMBERED = 1
-
-    def __init__(self, parent: Any = None, value: float = 0, *given: Any) -> None:
-        super().__init__(parent, *given)
-        #: The number, in a list its field has too.
-        self._held = [value if isinstance(value, (int, float)) else 0]
+    _held: list[Any]
 
     def SetNumber(self, value: float, *given: Any) -> None:
         del given
@@ -234,11 +150,38 @@ class _Number(_Frame):
 
     GetHexNumber = GetIntNumber
 
-    def GetNumberEntry(self) -> Any:
-        """``GetNumberEntry``: the field the number is typed in, which holds the same one."""
-        field = _held("TGNumberEntryField")(self)
-        field._held = self._held
-        return field
+
+class _Field(_Unstyled, _NumberField):
+    """``TGNumberEntryField``: what the number is typed in."""
+
+    def __init__(self, parent: Any = None, number: int = -1, value: float = 0,
+                 *given: Any) -> None:  # fmt: skip
+        super().__init__(parent, number, *given)  # type: ignore[call-arg]
+        self._held = [value]
+
+
+class _Embedded(guiholders._Canvas):
+    """``TRootEmbeddedCanvas``: a frame with a canvas in it, which is as real as any other."""
+
+    def __init__(self, name: Any = None, *given: Any) -> None:
+        super().__init__(name, *given)
+        from ..graphics.canvas import TCanvas  # drawn above this, and wanted only here
+
+        made: Any = TCanvas
+        self._canvas = made(str(name), self._width, self._height, 0) if name else None
+
+        self._view.LISTED = False  # what ROOT puts in it belongs to the canvas
+
+    def Layout(self, *given: Any) -> None:
+        """``Layout``: nothing, for the canvas in it is as big as it is."""
+        del given
+
+    def AdoptCanvas(self, canvas: Any) -> None:
+        self._canvas = canvas
+
+    def GetCanvasWindowId(self) -> int:
+        """``GetCanvasWindowId``: 0, the number of a window there is not."""
+        return 0
 
 
 class _Buffer:
@@ -269,7 +212,7 @@ class _Entry(_Frame):
     def __init__(self, parent: Any = None, *given: Any) -> None:
         super().__init__(parent, *given)
         own: Any = next((one for one in given if isinstance(one, _Buffer)), None)
-        self._buffer = own if own is not None else globals()["TGTextBuffer"](self._text)
+        self._buffer = own if own is not None else MADE["TGTextBuffer"](self._text)
 
     def GetBuffer(self) -> Any:
         return self._buffer
@@ -374,9 +317,13 @@ class _Progress(_Frame):
 class _Tree(_Frame):
     """``TGListTree``: items, each under another or at the top."""
 
+    def _wants(self) -> tuple[int, int]:
+        """What it would like, which ROOT works out as it draws the items, and never does here."""
+        return 1, 1
+
     def AddItem(self, parent: Any, text: Any, *given: Any) -> Any:
         """``AddItem(parent, text)``: the new item, under ``parent``."""
-        item = globals()["TGListTreeItemStd"](str(text), *given)
+        item = MADE["TGListTreeItemStd"](str(text), *given)
         item._within, item._tops = parent or None, self._children
         (parent or self)._children.append(item)  # a macro writes the null pointer as 0
         return item
@@ -419,108 +366,6 @@ class _Files:
         self.fFileTypeIdx, self.fOverwrite, self.fMultipleSelection = 0, False, False
 
 
-class _Tab(_Frame):
-    """``TGTab``: pages, each a frame added by name."""
-
-    def AddTab(self, text: Any, *given: Any) -> Any:
-        """``AddTab(text)``: the page, to put frames in."""
-        del given
-        page = globals()["TGCompositeFrame"](self, 10, 10)
-        page.SetName(text)
-        self._children.append(page)
-        return page
-
-    def GetTabContainer(self, which: Any) -> Any:
-        """``GetTabContainer``: a page by its number or by its name."""
-        pages = self._children
-        if isinstance(which, int):
-            return pages[which] if 0 <= which < len(pages) else None
-        return next((page for page in pages if page.GetName() == str(which)), None)
-
-    def GetNumberOfTabs(self) -> int:
-        return len(self._children)
-
-    def GetCurrent(self) -> int:
-        return int(self._value)
-
-    def SetTab(self, which: int, emit: bool = True) -> bool:
-        del emit
-        self._value = which
-        return True
-
-
-class _Bar(_Frame):
-    """``TGMenuBar``: the menus added to it."""
-
-    def AddPopup(self, name: Any, menu: Any = None, *given: Any) -> Any:
-        """``AddPopup(name, menu, layout)``; or, without a menu, one made and handed back."""
-        del given
-        made = menu if isinstance(menu, _Widget) else globals()["TGPopupMenu"](self)
-        made.SetName(_unmarked(str(name)))
-        self._children.append(made)
-        return made
-
-    def GetPopup(self, name: Any) -> Any:
-        """``GetPopup(name)``: the menu of that name, or the null pointer."""
-        return next((one for one in self._children if one.GetName() == str(name)), None)
-
-
-class _Holder(_Frame):
-    """A frame with another in it that a macro asks for and adds to."""
-
-    GetContainer = _held("TGCompositeFrame")
-
-
-class _Windows(_Holder):
-    """``TGMdiMainFrame``: windows within a window, listed in a menu of it."""
-
-    GetWinListMenu = _held("TGPopupMenu")
-
-
-class _Entries(_Frame):
-    """``TGListBox``: lines, each with the number the macro chose, and the one selected."""
-
-    NUMBERED = 0
-
-    def __init__(self, *given: Any, **named: Any) -> None:
-        super().__init__(*given, **named)
-        self._lines: dict[int, str] = {}
-        self._chosen = -1
-
-    def AddEntry(self, text: Any, number: int) -> None:
-        self._lines[int(number)] = str(text)
-
-    def RemoveEntry(self, number: int) -> None:
-        self._lines.pop(int(number), None)
-
-    def RemoveAll(self) -> None:
-        self._lines.clear()
-
-    def GetNumberOfEntries(self) -> int:
-        return len(self._lines)
-
-    def Select(self, number: int, on: bool = True) -> None:
-        self._chosen = int(number) if on else -1
-
-    def GetSelected(self) -> int:
-        """``GetSelected``: the number of the line selected, -1 for none."""
-        return self._chosen
-
-    def FindEntry(self, text: Any) -> Any:
-        """``FindEntry(text)``: the line that says so, or the null pointer."""
-        found = (number for number, line in self._lines.items() if line == str(text))
-        return next(map(self.GetEntry, found), None)
-
-    def GetEntry(self, number: int) -> Any:
-        """``GetEntry(id)``: the line of that number, as a ``TGTextLBEntry``."""
-        if number not in self._lines:
-            return None
-        return globals()["TGTextLBEntry"](self, self._lines[number], number)
-
-    def GetSelectedEntry(self) -> Any:
-        return self.GetEntry(self._chosen)
-
-
 class _Line(_Worded):
     """``TGTextLBEntry``: a line of a list."""
 
@@ -532,16 +377,10 @@ class _Line(_Worded):
         return self._number
 
 
-class _Combo(_Entries):
-    GetListBox = _held("TGListBox")
-    GetTextEntry = _held("TGTextEntry")
+class _Windows(_Frame):
+    """``TGMdiMainFrame``: windows within a window, listed in a menu of it."""
 
-
-class _Canvas(_Holder):
-    """``TGCanvas``: a frame seen through a window smaller than it, which scrolls."""
-
-    SIZED = True
-    GetViewPort = _held("TGViewPort")
+    GetWinListMenu = _held("TGPopupMenu")
 
 
 class _Map(_Frame):
@@ -551,7 +390,7 @@ class _Map(_Frame):
         """``CreatePopup(id)``: the menu of the region ``id``, made the first time."""
         menus = self.__dict__.setdefault("_menus", {})
         if region not in menus:
-            menus[region] = globals()["TGPopupMenu"](self)
+            menus[region] = MADE["TGPopupMenu"](self)
         return menus[region]
 
     def GetPopup(self, region: int) -> Any:
@@ -580,39 +419,101 @@ class _Font(_Widget):
     GetFontHandle = GetFontStruct
 
 
-#: What a class does that ROOT's own does, over being recorded; a class after it in
-#: :data:`CLASSES` that is made from it does the same.
-BEHAVIOUR: dict[str, type] = {
-    "TGDimension": _Dimension,
-    "TGFrame": _Frame,
-    "TGButton": _Button,
-    "TGLabel": _Worded,
-    "TGHotString": _Hot,
-    "TGCompositeFrame": _Sized,
-    "TGCanvas": _Canvas,
-    "TGTab": _Tab,
-    "TRootEmbeddedCanvas": _Embedded,
-    "TGNumberEntry": _Number,
-    "TGNumberEntryField": _Number,
-    "TGTextBuffer": _Buffer,
-    "TGTextEntry": _Entry,
-    "TGSlider": _Slider,
-    "TGDoubleSlider": _Double,
-    "TGProgressBar": _Progress,
-    "TGListTree": _Tree,
-    "TGListTreeItem": _Item,
-    "TGFileInfo": _Files,
-    "TGMenuBar": _Bar,
-    "TGMdiMainFrame": _Windows,
-    "TGDockableFrame": _Holder,
-    "TGImageMap": _Map,
-    "TGFont": _Font,
-    "TRecorder": _Recordings,
-    "TGComboBox": _Combo,
-    "TGListBox": _Entries,
-    "TGTextLBEntry": _Line,
-    "TGGroupFrame": _Group,
+#: What a class does that ROOT's own does, over being recorded, the first first; a class after it
+#: in :data:`CLASSES` that is made from it does the same.
+BEHAVIOUR: dict[str, tuple[type, ...]] = {
+    **{name: (made,) for name, made in guilayouts.BEHAVIOUR.items()},
+    **{name: (made,) for name, made in guiwidgets.SIZES.items()},
+    "TGDimension": (_Dimension,),
+    "TGFrame": (_Frame,),
+    "TGFrameElement": (_Element,),
+    "TGButton": (_Button,),
+    "TGLabel": (guiwidgets._LabelSize, _Worded),
+    "TGString": (_String,),
+    "TGHotString": (_Hot,),
+    "TGCompositeFrame": (_Composite,),
+    "TGViewPort": (guiholders._ViewPort,),
+    "TGContainer": (guiholders._Container,),
+    "TGCanvas": (guiholders._Canvas,),
+    "TGTab": (guiholders._Tab,),
+    "TGTabLayout": (guiholders._Own,),
+    "TRootEmbeddedCanvas": (_Embedded,),
+    "TGNumberEntry": (guiholders._NumberBox, _NumberField),
+    "TGNumberEntryField": (_Field,),
+    "TGNumberEntryLayout": (guiholders._Own,),
+    "TGTextBuffer": (_Buffer,),
+    "TGTextEntry": (guiwidgets._EntrySize, _Entry),
+    "TGSlider": (_Slider,),
+    "TGDoubleSlider": (_Double,),
+    "TGProgressBar": (_Progress,),
+    "TGListTree": (_Tree,),
+    "TGListTreeItem": (_Item,),
+    "TGFileInfo": (_Files,),
+    "TGMenuEntry": (guimenus._Entry,),
+    "TGPopupMenu": (guimenus._Menu,),
+    "TGMenuBar": (guimenus._MenuBar,),
+    "TGMdiMainFrame": (_Windows,),
+    "TGDockableFrame": (guiholders._Dock,),
+    "TGImageMap": (_Map,),
+    "TGFont": (_Font,),
+    "TRecorder": (_Recordings,),
+    "TGLBContainer": (guiholders._Lines,),
+    "TGComboBox": (guiholders._Combo,),
+    "TGListBox": (guiholders._ListBox,),
+    "TGTextLBEntry": (guiwidgets._LineSize, _Line),
+    "TGGroupFrame": (_Group,),
+    "TGButtonGroup": (guiholders._Buttons,),
+    "TGHButtonGroup": (_Unstyled,),
+    "TGVButtonGroup": (_Unstyled,),
+    "TGStatusBar": (guiholders._Status,),
+    "TGShutter": (guiholders._Shutter,),
+    "TGShutterItem": (guiholders._ShutterItem,),
+    "TGToolBar": (guiholders._Tools,),
+    "ToolBarData_t": (guiholders._ToolData,),
+    "TGTransientFrame": (guiholders._Over,),
 }
+
+#: The width and height of a class that is given its own after its parent, when it is given
+#: none; ``None`` for one whose numbers there are something else. One made from
+#: ``TGCompositeFrame`` that is not here is as that is, and any other frame has none.
+SIZES: dict[str, tuple[int, int] | None] = {
+    "TGFrame": (1, 1),
+    "TGCompositeFrame": (1, 1),
+    "TGCanvas": (1, 1),
+    "TGIcon": (1, 1),
+    "TGSplitter": (2, 4),
+    "TGVSplitter": (4, 4),
+    "TGHSplitter": (4, 4),
+    "TGHorizontal3DLine": (4, 2),
+    "TGVertical3DLine": (2, 4),
+    "TGScrollBar": (1, 1),
+    "TGHScrollBar": (4, 2),
+    "TGVScrollBar": (2, 4),
+    "TGScrollBarElement": (16, 16),
+    "TGMenuBar": (60, 20),
+    "TGStatusBar": (4, 2),
+    "TRootEmbeddedCanvas": (10, 10),
+    "TGGroupFrame": None,
+    "TGNumberEntry": None,
+    "TGListBox": None,
+    "TGComboBox": None,
+    "TGDockableFrame": None,
+    "TGShutter": None,
+    "TGShutterItem": None,
+}
+
+#: The classes that are made of what ROOT makes them of, so that ``Print`` may list it.
+LISTED = frozenset(
+    """TGFrame TGCompositeFrame TGHorizontalFrame TGVerticalFrame TGMainFrame TGTransientFrame
+    TGGroupFrame TGButton TGTextButton TGCheckButton TGRadioButton TGPictureButton TGColorSelect
+    TGLabel TGTextEntry TGNumberEntry TGNumberEntryField TGHorizontal3DLine TGVertical3DLine
+    TGSplitter TGVSplitter TGHSplitter TGHSlider TGVSlider TGDoubleHSlider TGDoubleVSlider
+    TGHProgressBar TGVProgressBar TGHScrollBar TGVScrollBar TGScrollBarElement TGIcon TGCanvas
+    TRootEmbeddedCanvas TGViewPort TGContainer TGListTree TGLBContainer TGListBox TGComboBox
+    TGTextLBEntry TGButtonGroup TGHButtonGroup TGVButtonGroup TGMenuBar TGMenuTitle TGPopupMenu
+    TGDockableFrame TGDockButton TGDockHideButton TGTab TGTabElement TGStatusBar TGShutter
+    TGShutterItem TGToolBar""".split()
+)
 
 
 #: The options of a class made with none, and those its constructor adds to any it is given,
@@ -623,6 +524,8 @@ OPTIONS: dict[str, tuple[int, int]] = {
     "TGHorizontalFrame": (0, 0x4),
     "TGVerticalFrame": (0, 0x2),
     "TGGroupFrame": (0x2, 0),
+    "TGHButtonGroup": (0x4, 0),
+    "TGVButtonGroup": (0x2, 0),
     "TGTextButton": (0x10, 0),
     "TGPictureButton": (0x10, 0),
     "TGCheckButton": (0, 0),
@@ -670,8 +573,8 @@ def _enumerators(name: str) -> dict[str, Any]:
 
 def _made_from(name: str) -> tuple[type, ...]:
     """The classes ``name`` is made from: ROOT's bases, after what it does over being recorded."""
-    bases = tuple(globals()[base] for base in CLASSES[name][0].split()) or (_Widget,)
-    return (BEHAVIOUR[name], *bases) if name in BEHAVIOUR else bases
+    bases = tuple(MADE[base] for base in CLASSES[name][0].split()) or (_Widget,)
+    return (*BEHAVIOUR.get(name, ()), *bases)
 
 
 def _window(name: str) -> type[_Widget]:
@@ -681,11 +584,14 @@ def _window(name: str) -> type[_Widget]:
     members = _enumerators(name) | {"ClassName": name}
     if name in OPTIONS:
         members["OPTIONS"], members["ADDED"] = OPTIONS[name]
+    if name in SIZES or "TGFrame" in CLASSES[name][0].split():
+        members["SIZED"] = SIZES.get(name)
+    members["LISTED"] = name in LISTED
     members.update({one: _Recorder(one) for one in listed.split()
                     if not any(hasattr(base, one) for base in bases)})  # fmt: skip
     return type(name, bases, members)
 
 
 for _name in CLASSES:
-    globals()[_name] = _window(_name)
+    globals()[_name] = MADE[_name] = _window(_name)
 del _name

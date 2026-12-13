@@ -1,0 +1,2008 @@
+hints 9
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=31 h=88
+   TGFrame:	id=0 parent=0 x=1 y=3 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=21 w=31 h=9
+   TGFrame:	id=0 parent=0 x=5 y=30 w=12 h=40
+   TGFrame:	id=0 parent=0 x=0 y=77 w=31 h=11
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=150 h=161
+   TGFrame:	id=0 parent=0 x=1 y=3 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=21 w=31 h=9
+   TGFrame:	id=0 parent=0 x=5 y=30 w=12 h=40
+   TGFrame:	id=0 parent=0 x=0 y=77 w=150 h=84
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=33 h=21
+   TGFrame:	id=0 parent=0 x=1 y=3 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=21 w=31 h=9
+   TGFrame:	id=0 parent=0 x=5 y=30 w=12 h=40
+   TGFrame:	id=0 parent=0 x=0 y=77 w=33 h=84
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=33 h=21
+   TGFrame:	id=0 parent=0 x=1 y=3 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=5 y=9 w=12 h=40
+   TGFrame:	id=0 parent=0 x=0 y=56 w=33 h=84
+33 140
+hints 12
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=31 h=88
+   TGFrame:	id=0 parent=0 x=9 y=3 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=21 w=31 h=9
+   TGFrame:	id=0 parent=0 x=19 y=30 w=12 h=40
+   TGFrame:	id=0 parent=0 x=0 y=77 w=31 h=11
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=150 h=161
+   TGFrame:	id=0 parent=0 x=128 y=3 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=21 w=31 h=9
+   TGFrame:	id=0 parent=0 x=138 y=30 w=12 h=40
+   TGFrame:	id=0 parent=0 x=0 y=77 w=150 h=84
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=33 h=21
+   TGFrame:	id=0 parent=0 x=11 y=3 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=21 w=31 h=9
+   TGFrame:	id=0 parent=0 x=21 y=30 w=12 h=40
+   TGFrame:	id=0 parent=0 x=0 y=77 w=33 h=84
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=33 h=21
+   TGFrame:	id=0 parent=0 x=11 y=3 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=21 y=9 w=12 h=40
+   TGFrame:	id=0 parent=0 x=0 y=56 w=33 h=84
+33 140
+hints 2
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=31 h=88
+   TGFrame:	id=0 parent=0 x=5 y=3 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=21 w=31 h=9
+   TGFrame:	id=0 parent=0 x=9 y=30 w=12 h=40
+   TGFrame:	id=0 parent=0 x=0 y=77 w=31 h=11
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=150 h=161
+   TGFrame:	id=0 parent=0 x=65 y=3 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=21 w=31 h=9
+   TGFrame:	id=0 parent=0 x=69 y=30 w=12 h=40
+   TGFrame:	id=0 parent=0 x=0 y=77 w=150 h=84
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=33 h=21
+   TGFrame:	id=0 parent=0 x=6 y=3 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=21 w=31 h=9
+   TGFrame:	id=0 parent=0 x=10 y=30 w=12 h=40
+   TGFrame:	id=0 parent=0 x=0 y=77 w=33 h=84
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=33 h=21
+   TGFrame:	id=0 parent=0 x=6 y=3 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=10 y=9 w=12 h=40
+   TGFrame:	id=0 parent=0 x=0 y=56 w=33 h=84
+33 140
+hints 16
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=31 h=88
+   TGFrame:	id=0 parent=0 x=1 y=5 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=25 w=31 h=9
+   TGFrame:	id=0 parent=0 x=5 y=-2147483625 w=12 h=40
+   TGFrame:	id=0 parent=0 x=0 y=59 w=31 h=26
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=150 h=161
+   TGFrame:	id=0 parent=0 x=1 y=17 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=49 w=31 h=9
+   TGFrame:	id=0 parent=0 x=5 y=59 w=12 h=40
+   TGFrame:	id=0 parent=0 x=0 y=107 w=150 h=50
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=33 h=21
+   TGFrame:	id=0 parent=0 x=1 y=2147483642 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=3 w=31 h=9
+   TGFrame:	id=0 parent=0 x=5 y=2147483638 w=12 h=40
+   TGFrame:	id=0 parent=0 x=0 y=15 w=33 h=4
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=33 h=21
+   TGFrame:	id=0 parent=0 x=1 y=2147483642 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=5 y=2147483636 w=12 h=40
+   TGFrame:	id=0 parent=0 x=0 y=14 w=33 h=6
+33 62
+hints 64
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=31 h=88
+   TGFrame:	id=0 parent=0 x=1 y=3 w=28 h=14
+   TGFrame:	id=0 parent=0 x=0 y=21 w=31 h=9
+   TGFrame:	id=0 parent=0 x=5 y=30 w=26 h=40
+   TGFrame:	id=0 parent=0 x=0 y=77 w=31 h=11
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=150 h=161
+   TGFrame:	id=0 parent=0 x=1 y=3 w=147 h=14
+   TGFrame:	id=0 parent=0 x=0 y=21 w=31 h=9
+   TGFrame:	id=0 parent=0 x=5 y=30 w=145 h=40
+   TGFrame:	id=0 parent=0 x=0 y=77 w=150 h=84
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=33 h=21
+   TGFrame:	id=0 parent=0 x=1 y=3 w=30 h=14
+   TGFrame:	id=0 parent=0 x=0 y=21 w=31 h=9
+   TGFrame:	id=0 parent=0 x=5 y=30 w=28 h=40
+   TGFrame:	id=0 parent=0 x=0 y=77 w=33 h=84
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=33 h=21
+   TGFrame:	id=0 parent=0 x=1 y=3 w=30 h=14
+   TGFrame:	id=0 parent=0 x=0 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=5 y=9 w=28 h=40
+   TGFrame:	id=0 parent=0 x=0 y=56 w=33 h=84
+33 140
+hints 128
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=31 h=88
+   TGFrame:	id=0 parent=0 x=1 y=3 w=20 h=19
+   TGFrame:	id=0 parent=0 x=0 y=26 w=31 h=9
+   TGFrame:	id=0 parent=0 x=5 y=35 w=12 h=19
+   TGFrame:	id=0 parent=0 x=0 y=61 w=31 h=27
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=150 h=161
+   TGFrame:	id=0 parent=0 x=1 y=3 w=20 h=43
+   TGFrame:	id=0 parent=0 x=0 y=50 w=31 h=9
+   TGFrame:	id=0 parent=0 x=5 y=59 w=12 h=44
+   TGFrame:	id=0 parent=0 x=0 y=110 w=150 h=51
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=33 h=21
+   TGFrame:	id=0 parent=0 x=1 y=3 w=20 h=1
+   TGFrame:	id=0 parent=0 x=0 y=4 w=31 h=9
+   TGFrame:	id=0 parent=0 x=5 y=13 w=12 h=1
+   TGFrame:	id=0 parent=0 x=0 y=17 w=33 h=4
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=33 h=21
+   TGFrame:	id=0 parent=0 x=1 y=3 w=20 h=1
+   TGFrame:	id=0 parent=0 x=0 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=5 y=9 w=12 h=1
+   TGFrame:	id=0 parent=0 x=0 y=15 w=33 h=6
+33 23
+hints 192
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=31 h=88
+   TGFrame:	id=0 parent=0 x=1 y=3 w=28 h=19
+   TGFrame:	id=0 parent=0 x=0 y=26 w=31 h=9
+   TGFrame:	id=0 parent=0 x=5 y=35 w=26 h=19
+   TGFrame:	id=0 parent=0 x=0 y=61 w=31 h=27
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=150 h=161
+   TGFrame:	id=0 parent=0 x=1 y=3 w=147 h=43
+   TGFrame:	id=0 parent=0 x=0 y=50 w=31 h=9
+   TGFrame:	id=0 parent=0 x=5 y=59 w=145 h=44
+   TGFrame:	id=0 parent=0 x=0 y=110 w=150 h=51
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=33 h=21
+   TGFrame:	id=0 parent=0 x=1 y=3 w=30 h=1
+   TGFrame:	id=0 parent=0 x=0 y=4 w=31 h=9
+   TGFrame:	id=0 parent=0 x=5 y=13 w=28 h=1
+   TGFrame:	id=0 parent=0 x=0 y=17 w=33 h=4
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=33 h=21
+   TGFrame:	id=0 parent=0 x=1 y=3 w=30 h=1
+   TGFrame:	id=0 parent=0 x=0 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=5 y=9 w=28 h=1
+   TGFrame:	id=0 parent=0 x=0 y=15 w=33 h=6
+33 23
+hints 36
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=31 h=88
+   TGFrame:	id=0 parent=0 x=9 y=70 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=19 y=20 w=12 h=40
+   TGFrame:	id=0 parent=0 x=0 y=9 w=31 h=11
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=150 h=161
+   TGFrame:	id=0 parent=0 x=128 y=143 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=138 y=93 w=12 h=40
+   TGFrame:	id=0 parent=0 x=0 y=9 w=150 h=84
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=33 h=21
+   TGFrame:	id=0 parent=0 x=11 y=3 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=21 y=-47 w=12 h=40
+   TGFrame:	id=0 parent=0 x=0 y=9 w=33 h=84
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=33 h=21
+   TGFrame:	id=0 parent=0 x=11 y=3 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=21 y=-26 w=12 h=40
+   TGFrame:	id=0 parent=0 x=0 y=9 w=33 h=84
+33 140
+hints 18
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=31 h=88
+   TGFrame:	id=0 parent=0 x=5 y=5 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=25 w=31 h=9
+   TGFrame:	id=0 parent=0 x=9 y=-2147483625 w=12 h=40
+   TGFrame:	id=0 parent=0 x=0 y=59 w=31 h=26
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=150 h=161
+   TGFrame:	id=0 parent=0 x=65 y=17 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=49 w=31 h=9
+   TGFrame:	id=0 parent=0 x=69 y=59 w=12 h=40
+   TGFrame:	id=0 parent=0 x=0 y=107 w=150 h=50
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=33 h=21
+   TGFrame:	id=0 parent=0 x=6 y=2147483642 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=3 w=31 h=9
+   TGFrame:	id=0 parent=0 x=10 y=2147483638 w=12 h=40
+   TGFrame:	id=0 parent=0 x=0 y=15 w=33 h=4
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=33 h=21
+   TGFrame:	id=0 parent=0 x=6 y=2147483642 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=10 y=2147483636 w=12 h=40
+   TGFrame:	id=0 parent=0 x=0 y=14 w=33 h=6
+33 62
+hints 9
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=96 h=47
+   TGFrame:	id=0 parent=0 x=1 y=3 w=20 h=14
+   TGFrame:	id=0 parent=0 x=23 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=59 y=0 w=12 h=40
+   TGFrame:	id=0 parent=0 x=71 y=0 w=25 h=47
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=150 h=161
+   TGFrame:	id=0 parent=0 x=1 y=3 w=20 h=14
+   TGFrame:	id=0 parent=0 x=23 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=59 y=0 w=12 h=40
+   TGFrame:	id=0 parent=0 x=71 y=0 w=79 h=161
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=33 h=21
+   TGFrame:	id=0 parent=0 x=1 y=3 w=20 h=14
+   TGFrame:	id=0 parent=0 x=23 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=59 y=0 w=12 h=40
+   TGFrame:	id=0 parent=0 x=71 y=0 w=79 h=21
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=33 h=21
+   TGFrame:	id=0 parent=0 x=1 y=3 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=36 y=0 w=12 h=40
+   TGFrame:	id=0 parent=0 x=48 y=0 w=79 h=21
+127 47
+hints 12
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=96 h=47
+   TGFrame:	id=0 parent=0 x=74 y=3 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=61 y=0 w=12 h=40
+   TGFrame:	id=0 parent=0 x=31 y=0 w=25 h=47
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=150 h=161
+   TGFrame:	id=0 parent=0 x=128 y=3 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=115 y=0 w=12 h=40
+   TGFrame:	id=0 parent=0 x=31 y=0 w=79 h=161
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=33 h=21
+   TGFrame:	id=0 parent=0 x=11 y=3 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=-2 y=0 w=12 h=40
+   TGFrame:	id=0 parent=0 x=31 y=0 w=79 h=21
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=33 h=21
+   TGFrame:	id=0 parent=0 x=11 y=3 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=21 y=0 w=12 h=40
+   TGFrame:	id=0 parent=0 x=31 y=0 w=79 h=21
+127 47
+hints 2
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=96 h=47
+   TGFrame:	id=0 parent=0 x=-2147483648 y=3 w=20 h=14
+   TGFrame:	id=0 parent=0 x=21 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=59 y=0 w=12 h=40
+   TGFrame:	id=0 parent=0 x=73 y=0 w=21 h=47
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=150 h=161
+   TGFrame:	id=0 parent=0 x=9 y=3 w=20 h=14
+   TGFrame:	id=0 parent=0 x=39 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=86 y=0 w=12 h=40
+   TGFrame:	id=0 parent=0 x=109 y=0 w=39 h=161
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=33 h=21
+   TGFrame:	id=0 parent=0 x=2147483637 y=3 w=20 h=14
+   TGFrame:	id=0 parent=0 x=-1 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=-2147483622 y=0 w=12 h=40
+   TGFrame:	id=0 parent=0 x=29 y=0 w=39 h=21
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=33 h=21
+   TGFrame:	id=0 parent=0 x=2147483637 y=3 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=-2147483620 y=0 w=12 h=40
+   TGFrame:	id=0 parent=0 x=32 y=0 w=1 h=21
+49 47
+hints 16
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=96 h=47
+   TGFrame:	id=0 parent=0 x=1 y=16 w=20 h=14
+   TGFrame:	id=0 parent=0 x=23 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=59 y=3 w=12 h=40
+   TGFrame:	id=0 parent=0 x=71 y=0 w=25 h=47
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=150 h=161
+   TGFrame:	id=0 parent=0 x=1 y=73 w=20 h=14
+   TGFrame:	id=0 parent=0 x=23 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=59 y=60 w=12 h=40
+   TGFrame:	id=0 parent=0 x=71 y=0 w=79 h=161
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=33 h=21
+   TGFrame:	id=0 parent=0 x=1 y=3 w=20 h=14
+   TGFrame:	id=0 parent=0 x=23 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=59 y=2147483638 w=12 h=40
+   TGFrame:	id=0 parent=0 x=71 y=0 w=79 h=21
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=33 h=21
+   TGFrame:	id=0 parent=0 x=1 y=3 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=36 y=2147483638 w=12 h=40
+   TGFrame:	id=0 parent=0 x=48 y=0 w=79 h=21
+127 47
+hints 64
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=96 h=47
+   TGFrame:	id=0 parent=0 x=1 y=3 w=18 h=14
+   TGFrame:	id=0 parent=0 x=21 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=57 y=0 w=17 h=40
+   TGFrame:	id=0 parent=0 x=74 y=0 w=22 h=47
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=150 h=161
+   TGFrame:	id=0 parent=0 x=1 y=3 w=36 h=14
+   TGFrame:	id=0 parent=0 x=39 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=75 y=0 w=35 h=40
+   TGFrame:	id=0 parent=0 x=110 y=0 w=40 h=161
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=33 h=21
+   TGFrame:	id=0 parent=0 x=1 y=3 w=4294967293 h=14
+   TGFrame:	id=0 parent=0 x=0 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=36 y=0 w=4294967292 h=40
+   TGFrame:	id=0 parent=0 x=32 y=0 w=1 h=21
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=33 h=21
+   TGFrame:	id=0 parent=0 x=1 y=3 w=4294967293 h=14
+   TGFrame:	id=0 parent=0 x=0 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=36 y=0 w=4294967292 h=40
+   TGFrame:	id=0 parent=0 x=32 y=0 w=1 h=21
+33 47
+hints 128
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=96 h=47
+   TGFrame:	id=0 parent=0 x=1 y=3 w=20 h=40
+   TGFrame:	id=0 parent=0 x=23 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=59 y=0 w=12 h=40
+   TGFrame:	id=0 parent=0 x=71 y=0 w=25 h=47
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=150 h=161
+   TGFrame:	id=0 parent=0 x=1 y=3 w=20 h=154
+   TGFrame:	id=0 parent=0 x=23 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=59 y=0 w=12 h=154
+   TGFrame:	id=0 parent=0 x=71 y=0 w=79 h=161
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=33 h=21
+   TGFrame:	id=0 parent=0 x=1 y=3 w=20 h=14
+   TGFrame:	id=0 parent=0 x=23 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=59 y=0 w=12 h=14
+   TGFrame:	id=0 parent=0 x=71 y=0 w=79 h=21
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=33 h=21
+   TGFrame:	id=0 parent=0 x=1 y=3 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=36 y=0 w=12 h=14
+   TGFrame:	id=0 parent=0 x=48 y=0 w=79 h=21
+127 21
+hints 192
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=96 h=47
+   TGFrame:	id=0 parent=0 x=1 y=3 w=18 h=40
+   TGFrame:	id=0 parent=0 x=21 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=57 y=0 w=17 h=40
+   TGFrame:	id=0 parent=0 x=74 y=0 w=22 h=47
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=150 h=161
+   TGFrame:	id=0 parent=0 x=1 y=3 w=36 h=154
+   TGFrame:	id=0 parent=0 x=39 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=75 y=0 w=35 h=154
+   TGFrame:	id=0 parent=0 x=110 y=0 w=40 h=161
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=33 h=21
+   TGFrame:	id=0 parent=0 x=1 y=3 w=4294967293 h=14
+   TGFrame:	id=0 parent=0 x=0 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=36 y=0 w=4294967292 h=14
+   TGFrame:	id=0 parent=0 x=32 y=0 w=1 h=21
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=33 h=21
+   TGFrame:	id=0 parent=0 x=1 y=3 w=4294967293 h=14
+   TGFrame:	id=0 parent=0 x=0 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=36 y=0 w=4294967292 h=14
+   TGFrame:	id=0 parent=0 x=32 y=0 w=1 h=21
+33 21
+hints 36
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=96 h=47
+   TGFrame:	id=0 parent=0 x=74 y=29 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=61 y=0 w=12 h=40
+   TGFrame:	id=0 parent=0 x=31 y=0 w=25 h=47
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=150 h=161
+   TGFrame:	id=0 parent=0 x=128 y=143 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=115 y=114 w=12 h=40
+   TGFrame:	id=0 parent=0 x=31 y=0 w=79 h=161
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=33 h=21
+   TGFrame:	id=0 parent=0 x=11 y=3 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=-2 y=-26 w=12 h=40
+   TGFrame:	id=0 parent=0 x=31 y=0 w=79 h=21
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=33 h=21
+   TGFrame:	id=0 parent=0 x=11 y=3 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=21 y=-26 w=12 h=40
+   TGFrame:	id=0 parent=0 x=31 y=0 w=79 h=21
+127 47
+hints 18
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=96 h=47
+   TGFrame:	id=0 parent=0 x=-2147483648 y=16 w=20 h=14
+   TGFrame:	id=0 parent=0 x=21 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=59 y=3 w=12 h=40
+   TGFrame:	id=0 parent=0 x=73 y=0 w=21 h=47
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=150 h=161
+   TGFrame:	id=0 parent=0 x=9 y=73 w=20 h=14
+   TGFrame:	id=0 parent=0 x=39 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=86 y=60 w=12 h=40
+   TGFrame:	id=0 parent=0 x=109 y=0 w=39 h=161
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=33 h=21
+   TGFrame:	id=0 parent=0 x=2147483637 y=3 w=20 h=14
+   TGFrame:	id=0 parent=0 x=-1 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=-2147483622 y=2147483638 w=12 h=40
+   TGFrame:	id=0 parent=0 x=29 y=0 w=39 h=21
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=33 h=21
+   TGFrame:	id=0 parent=0 x=2147483637 y=3 w=20 h=14
+   TGFrame:	id=0 parent=0 x=0 y=0 w=31 h=9
+   TGFrame:	id=0 parent=0 x=-2147483620 y=2147483638 w=12 h=40
+   TGFrame:	id=0 parent=0 x=32 y=0 w=1 h=21
+49 47
+way 0 hints 9
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=80
+   TGFrame:	id=0 parent=0 x=1 y=1 w=10 h=25
+   TGFrame:	id=0 parent=0 x=16 y=1 w=13 h=23
+   TGFrame:	id=0 parent=0 x=34 y=1 w=16 h=21
+   TGFrame:	id=0 parent=0 x=55 y=1 w=19 h=19
+   TGFrame:	id=0 parent=0 x=79 y=1 w=22 h=17
+   TGFrame:	id=0 parent=0 x=106 y=1 w=25 h=15
+   TGFrame:	id=0 parent=0 x=136 y=1 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=165 h=27
+   TGFrame:	id=0 parent=0 x=1 y=1 w=10 h=25
+   TGFrame:	id=0 parent=0 x=16 y=1 w=13 h=23
+   TGFrame:	id=0 parent=0 x=34 y=1 w=16 h=21
+   TGFrame:	id=0 parent=0 x=55 y=1 w=19 h=19
+   TGFrame:	id=0 parent=0 x=79 y=1 w=22 h=17
+   TGFrame:	id=0 parent=0 x=106 y=1 w=25 h=15
+   TGFrame:	id=0 parent=0 x=136 y=1 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=64 h=48
+   TGFrame:	id=0 parent=0 x=1 y=1 w=10 h=25
+   TGFrame:	id=0 parent=0 x=16 y=1 w=13 h=23
+   TGFrame:	id=0 parent=0 x=34 y=1 w=16 h=21
+   TGFrame:	id=0 parent=0 x=55 y=1 w=19 h=19
+   TGFrame:	id=0 parent=0 x=79 y=1 w=22 h=17
+   TGFrame:	id=0 parent=0 x=106 y=1 w=25 h=15
+   TGFrame:	id=0 parent=0 x=136 y=1 w=28 h=13
+way 1 hints 9
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=80
+   TGFrame:	id=0 parent=0 x=1 y=1 w=10 h=25
+   TGFrame:	id=0 parent=0 x=1 y=30 w=13 h=23
+   TGFrame:	id=0 parent=0 x=1 y=57 w=16 h=21
+   TGFrame:	id=0 parent=0 x=1 y=82 w=19 h=19
+   TGFrame:	id=0 parent=0 x=1 y=105 w=22 h=17
+   TGFrame:	id=0 parent=0 x=1 y=126 w=25 h=15
+   TGFrame:	id=0 parent=0 x=1 y=145 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=30 h=159
+   TGFrame:	id=0 parent=0 x=1 y=1 w=10 h=25
+   TGFrame:	id=0 parent=0 x=1 y=30 w=13 h=23
+   TGFrame:	id=0 parent=0 x=1 y=57 w=16 h=21
+   TGFrame:	id=0 parent=0 x=1 y=82 w=19 h=19
+   TGFrame:	id=0 parent=0 x=1 y=105 w=22 h=17
+   TGFrame:	id=0 parent=0 x=1 y=126 w=25 h=15
+   TGFrame:	id=0 parent=0 x=1 y=145 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=64 h=48
+   TGFrame:	id=0 parent=0 x=1 y=1 w=10 h=25
+   TGFrame:	id=0 parent=0 x=1 y=30 w=13 h=23
+   TGFrame:	id=0 parent=0 x=1 y=57 w=16 h=21
+   TGFrame:	id=0 parent=0 x=1 y=82 w=19 h=19
+   TGFrame:	id=0 parent=0 x=1 y=105 w=22 h=17
+   TGFrame:	id=0 parent=0 x=1 y=126 w=25 h=15
+   TGFrame:	id=0 parent=0 x=1 y=145 w=28 h=13
+way 2 hints 9
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=80
+   TGFrame:	id=0 parent=0 x=6 y=7 w=10 h=25
+   TGFrame:	id=0 parent=0 x=40 y=7 w=13 h=23
+   TGFrame:	id=0 parent=0 x=74 y=7 w=16 h=21
+   TGFrame:	id=0 parent=0 x=6 y=38 w=19 h=19
+   TGFrame:	id=0 parent=0 x=40 y=38 w=22 h=17
+   TGFrame:	id=0 parent=0 x=74 y=38 w=25 h=15
+   TGFrame:	id=0 parent=0 x=6 y=69 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=108 h=100
+   TGFrame:	id=0 parent=0 x=6 y=7 w=10 h=25
+   TGFrame:	id=0 parent=0 x=40 y=7 w=13 h=23
+   TGFrame:	id=0 parent=0 x=74 y=7 w=16 h=21
+   TGFrame:	id=0 parent=0 x=6 y=38 w=19 h=19
+   TGFrame:	id=0 parent=0 x=40 y=38 w=22 h=17
+   TGFrame:	id=0 parent=0 x=74 y=38 w=25 h=15
+   TGFrame:	id=0 parent=0 x=6 y=69 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=64 h=48
+   TGFrame:	id=0 parent=0 x=6 y=7 w=10 h=25
+   TGFrame:	id=0 parent=0 x=40 y=7 w=13 h=23
+   TGFrame:	id=0 parent=0 x=74 y=7 w=16 h=21
+   TGFrame:	id=0 parent=0 x=6 y=38 w=19 h=19
+   TGFrame:	id=0 parent=0 x=40 y=38 w=22 h=17
+   TGFrame:	id=0 parent=0 x=74 y=38 w=25 h=15
+   TGFrame:	id=0 parent=0 x=6 y=69 w=28 h=13
+way 3 hints 9
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=80
+   TGFrame:	id=0 parent=0 x=3 y=4 w=10 h=25
+   TGFrame:	id=0 parent=0 x=3 y=32 w=13 h=23
+   TGFrame:	id=0 parent=0 x=34 y=4 w=16 h=21
+   TGFrame:	id=0 parent=0 x=34 y=32 w=19 h=19
+   TGFrame:	id=0 parent=0 x=65 y=4 w=22 h=17
+   TGFrame:	id=0 parent=0 x=65 y=32 w=25 h=15
+   TGFrame:	id=0 parent=0 x=96 y=4 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=127 h=60
+   TGFrame:	id=0 parent=0 x=3 y=4 w=10 h=25
+   TGFrame:	id=0 parent=0 x=3 y=32 w=13 h=23
+   TGFrame:	id=0 parent=0 x=34 y=4 w=16 h=21
+   TGFrame:	id=0 parent=0 x=34 y=32 w=19 h=19
+   TGFrame:	id=0 parent=0 x=65 y=4 w=22 h=17
+   TGFrame:	id=0 parent=0 x=65 y=32 w=25 h=15
+   TGFrame:	id=0 parent=0 x=96 y=4 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=64 h=48
+   TGFrame:	id=0 parent=0 x=3 y=4 w=10 h=25
+   TGFrame:	id=0 parent=0 x=3 y=32 w=13 h=23
+   TGFrame:	id=0 parent=0 x=34 y=4 w=16 h=21
+   TGFrame:	id=0 parent=0 x=34 y=32 w=19 h=19
+   TGFrame:	id=0 parent=0 x=65 y=4 w=22 h=17
+   TGFrame:	id=0 parent=0 x=65 y=32 w=25 h=15
+   TGFrame:	id=0 parent=0 x=96 y=4 w=28 h=13
+way 4 hints 9
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=80
+   TGFrame:	id=0 parent=0 x=2 y=3 w=10 h=25
+   TGFrame:	id=0 parent=0 x=32 y=3 w=13 h=23
+   TGFrame:	id=0 parent=0 x=2 y=30 w=16 h=21
+   TGFrame:	id=0 parent=0 x=32 y=30 w=19 h=19
+   TGFrame:	id=0 parent=0 x=2 y=57 w=22 h=17
+   TGFrame:	id=0 parent=0 x=32 y=57 w=25 h=15
+   TGFrame:	id=0 parent=0 x=2 y=84 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=62 h=111
+   TGFrame:	id=0 parent=0 x=2 y=3 w=10 h=25
+   TGFrame:	id=0 parent=0 x=32 y=3 w=13 h=23
+   TGFrame:	id=0 parent=0 x=2 y=30 w=16 h=21
+   TGFrame:	id=0 parent=0 x=32 y=30 w=19 h=19
+   TGFrame:	id=0 parent=0 x=2 y=57 w=22 h=17
+   TGFrame:	id=0 parent=0 x=32 y=57 w=25 h=15
+   TGFrame:	id=0 parent=0 x=2 y=84 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=64 h=48
+   TGFrame:	id=0 parent=0 x=2 y=3 w=10 h=25
+   TGFrame:	id=0 parent=0 x=32 y=3 w=13 h=23
+   TGFrame:	id=0 parent=0 x=2 y=30 w=16 h=21
+   TGFrame:	id=0 parent=0 x=32 y=30 w=19 h=19
+   TGFrame:	id=0 parent=0 x=2 y=57 w=22 h=17
+   TGFrame:	id=0 parent=0 x=32 y=57 w=25 h=15
+   TGFrame:	id=0 parent=0 x=2 y=84 w=28 h=13
+way 5 hints 9
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=80
+   TGFrame:	id=0 parent=0 x=8 y=16 w=10 h=25
+   TGFrame:	id=0 parent=0 x=44 y=16 w=13 h=23
+   TGFrame:	id=0 parent=0 x=8 y=53 w=16 h=21
+   TGFrame:	id=0 parent=0 x=44 y=53 w=19 h=19
+   TGFrame:	id=0 parent=0 x=8 y=90 w=22 h=17
+   TGFrame:	id=0 parent=0 x=44 y=90 w=25 h=15
+   TGFrame:	id=0 parent=0 x=8 y=127 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=160
+   TGFrame:	id=0 parent=0 x=8 y=16 w=10 h=25
+   TGFrame:	id=0 parent=0 x=44 y=16 w=13 h=23
+   TGFrame:	id=0 parent=0 x=8 y=53 w=16 h=21
+   TGFrame:	id=0 parent=0 x=44 y=53 w=19 h=19
+   TGFrame:	id=0 parent=0 x=8 y=90 w=22 h=17
+   TGFrame:	id=0 parent=0 x=44 y=90 w=25 h=15
+   TGFrame:	id=0 parent=0 x=8 y=127 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=64 h=48
+   TGFrame:	id=0 parent=0 x=8 y=16 w=10 h=25
+   TGFrame:	id=0 parent=0 x=8 y=53 w=13 h=23
+   TGFrame:	id=0 parent=0 x=8 y=90 w=16 h=21
+   TGFrame:	id=0 parent=0 x=8 y=127 w=19 h=19
+   TGFrame:	id=0 parent=0 x=8 y=164 w=22 h=17
+   TGFrame:	id=0 parent=0 x=8 y=201 w=25 h=15
+   TGFrame:	id=0 parent=0 x=8 y=238 w=28 h=13
+way 6 hints 9
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=80
+   TGFrame:	id=0 parent=0 x=8 y=16 w=10 h=25
+   TGFrame:	id=0 parent=0 x=8 y=53 w=13 h=23
+   TGFrame:	id=0 parent=0 x=44 y=16 w=16 h=21
+   TGFrame:	id=0 parent=0 x=44 y=53 w=19 h=19
+   TGFrame:	id=0 parent=0 x=80 y=16 w=22 h=17
+   TGFrame:	id=0 parent=0 x=80 y=53 w=25 h=15
+   TGFrame:	id=0 parent=0 x=116 y=16 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=152 h=80
+   TGFrame:	id=0 parent=0 x=8 y=16 w=10 h=25
+   TGFrame:	id=0 parent=0 x=8 y=53 w=13 h=23
+   TGFrame:	id=0 parent=0 x=44 y=16 w=16 h=21
+   TGFrame:	id=0 parent=0 x=44 y=53 w=19 h=19
+   TGFrame:	id=0 parent=0 x=80 y=16 w=22 h=17
+   TGFrame:	id=0 parent=0 x=80 y=53 w=25 h=15
+   TGFrame:	id=0 parent=0 x=116 y=16 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=64 h=48
+   TGFrame:	id=0 parent=0 x=8 y=16 w=10 h=25
+   TGFrame:	id=0 parent=0 x=44 y=16 w=13 h=23
+   TGFrame:	id=0 parent=0 x=80 y=16 w=16 h=21
+   TGFrame:	id=0 parent=0 x=116 y=16 w=19 h=19
+   TGFrame:	id=0 parent=0 x=152 y=16 w=22 h=17
+   TGFrame:	id=0 parent=0 x=188 y=16 w=25 h=15
+   TGFrame:	id=0 parent=0 x=224 y=16 w=28 h=13
+way 7 hints 9
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=80
+   TGFrame:	id=0 parent=0 x=2 y=4 w=90 h=25
+   TGFrame:	id=0 parent=0 x=2 y=32 w=90 h=23
+   TGFrame:	id=0 parent=0 x=2 y=60 w=90 h=21
+   TGFrame:	id=0 parent=0 x=2 y=88 w=90 h=19
+   TGFrame:	id=0 parent=0 x=2 y=116 w=90 h=17
+   TGFrame:	id=0 parent=0 x=2 y=144 w=90 h=15
+   TGFrame:	id=0 parent=0 x=2 y=172 w=90 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=200
+   TGFrame:	id=0 parent=0 x=2 y=4 w=90 h=25
+   TGFrame:	id=0 parent=0 x=2 y=32 w=90 h=23
+   TGFrame:	id=0 parent=0 x=2 y=60 w=90 h=21
+   TGFrame:	id=0 parent=0 x=2 y=88 w=90 h=19
+   TGFrame:	id=0 parent=0 x=2 y=116 w=90 h=17
+   TGFrame:	id=0 parent=0 x=2 y=144 w=90 h=15
+   TGFrame:	id=0 parent=0 x=2 y=172 w=90 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=64 h=48
+   TGFrame:	id=0 parent=0 x=2 y=4 w=64 h=25
+   TGFrame:	id=0 parent=0 x=2 y=32 w=64 h=23
+   TGFrame:	id=0 parent=0 x=2 y=60 w=64 h=21
+   TGFrame:	id=0 parent=0 x=2 y=88 w=64 h=19
+   TGFrame:	id=0 parent=0 x=2 y=116 w=64 h=17
+   TGFrame:	id=0 parent=0 x=2 y=144 w=64 h=15
+   TGFrame:	id=0 parent=0 x=2 y=172 w=64 h=13
+way 8 hints 9
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=80
+   TGFrame:	id=0 parent=0 x=2 y=4 w=90 h=25
+   TGFrame:	id=0 parent=0 x=2 y=32 w=90 h=23
+   TGFrame:	id=0 parent=0 x=2 y=60 w=90 h=21
+   TGFrame:	id=0 parent=0 x=2 y=88 w=90 h=19
+   TGFrame:	id=0 parent=0 x=2 y=116 w=90 h=17
+   TGFrame:	id=0 parent=0 x=2 y=144 w=90 h=15
+   TGFrame:	id=0 parent=0 x=2 y=172 w=90 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=70 h=200
+   TGFrame:	id=0 parent=0 x=2 y=4 w=70 h=25
+   TGFrame:	id=0 parent=0 x=2 y=32 w=70 h=23
+   TGFrame:	id=0 parent=0 x=2 y=60 w=70 h=21
+   TGFrame:	id=0 parent=0 x=2 y=88 w=70 h=19
+   TGFrame:	id=0 parent=0 x=2 y=116 w=70 h=17
+   TGFrame:	id=0 parent=0 x=2 y=144 w=70 h=15
+   TGFrame:	id=0 parent=0 x=2 y=172 w=70 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=64 h=48
+   TGFrame:	id=0 parent=0 x=2 y=4 w=64 h=25
+   TGFrame:	id=0 parent=0 x=2 y=32 w=64 h=23
+   TGFrame:	id=0 parent=0 x=2 y=60 w=64 h=21
+   TGFrame:	id=0 parent=0 x=2 y=88 w=64 h=19
+   TGFrame:	id=0 parent=0 x=2 y=116 w=64 h=17
+   TGFrame:	id=0 parent=0 x=2 y=144 w=64 h=15
+   TGFrame:	id=0 parent=0 x=2 y=172 w=64 h=13
+way 0 hints 18
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=80
+   TGFrame:	id=0 parent=0 x=1 y=1 w=10 h=25
+   TGFrame:	id=0 parent=0 x=16 y=1 w=13 h=23
+   TGFrame:	id=0 parent=0 x=34 y=1 w=16 h=21
+   TGFrame:	id=0 parent=0 x=55 y=1 w=19 h=19
+   TGFrame:	id=0 parent=0 x=79 y=1 w=22 h=17
+   TGFrame:	id=0 parent=0 x=106 y=1 w=25 h=15
+   TGFrame:	id=0 parent=0 x=136 y=1 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=165 h=27
+   TGFrame:	id=0 parent=0 x=1 y=1 w=10 h=25
+   TGFrame:	id=0 parent=0 x=16 y=1 w=13 h=23
+   TGFrame:	id=0 parent=0 x=34 y=1 w=16 h=21
+   TGFrame:	id=0 parent=0 x=55 y=1 w=19 h=19
+   TGFrame:	id=0 parent=0 x=79 y=1 w=22 h=17
+   TGFrame:	id=0 parent=0 x=106 y=1 w=25 h=15
+   TGFrame:	id=0 parent=0 x=136 y=1 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=64 h=48
+   TGFrame:	id=0 parent=0 x=1 y=1 w=10 h=25
+   TGFrame:	id=0 parent=0 x=16 y=1 w=13 h=23
+   TGFrame:	id=0 parent=0 x=34 y=1 w=16 h=21
+   TGFrame:	id=0 parent=0 x=55 y=1 w=19 h=19
+   TGFrame:	id=0 parent=0 x=79 y=1 w=22 h=17
+   TGFrame:	id=0 parent=0 x=106 y=1 w=25 h=15
+   TGFrame:	id=0 parent=0 x=136 y=1 w=28 h=13
+way 1 hints 18
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=80
+   TGFrame:	id=0 parent=0 x=1 y=1 w=10 h=25
+   TGFrame:	id=0 parent=0 x=1 y=30 w=13 h=23
+   TGFrame:	id=0 parent=0 x=1 y=57 w=16 h=21
+   TGFrame:	id=0 parent=0 x=1 y=82 w=19 h=19
+   TGFrame:	id=0 parent=0 x=1 y=105 w=22 h=17
+   TGFrame:	id=0 parent=0 x=1 y=126 w=25 h=15
+   TGFrame:	id=0 parent=0 x=1 y=145 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=30 h=159
+   TGFrame:	id=0 parent=0 x=1 y=1 w=10 h=25
+   TGFrame:	id=0 parent=0 x=1 y=30 w=13 h=23
+   TGFrame:	id=0 parent=0 x=1 y=57 w=16 h=21
+   TGFrame:	id=0 parent=0 x=1 y=82 w=19 h=19
+   TGFrame:	id=0 parent=0 x=1 y=105 w=22 h=17
+   TGFrame:	id=0 parent=0 x=1 y=126 w=25 h=15
+   TGFrame:	id=0 parent=0 x=1 y=145 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=64 h=48
+   TGFrame:	id=0 parent=0 x=1 y=1 w=10 h=25
+   TGFrame:	id=0 parent=0 x=1 y=30 w=13 h=23
+   TGFrame:	id=0 parent=0 x=1 y=57 w=16 h=21
+   TGFrame:	id=0 parent=0 x=1 y=82 w=19 h=19
+   TGFrame:	id=0 parent=0 x=1 y=105 w=22 h=17
+   TGFrame:	id=0 parent=0 x=1 y=126 w=25 h=15
+   TGFrame:	id=0 parent=0 x=1 y=145 w=28 h=13
+way 2 hints 18
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=80
+   TGFrame:	id=0 parent=0 x=6 y=7 w=10 h=25
+   TGFrame:	id=0 parent=0 x=40 y=7 w=13 h=23
+   TGFrame:	id=0 parent=0 x=74 y=7 w=16 h=21
+   TGFrame:	id=0 parent=0 x=6 y=38 w=19 h=19
+   TGFrame:	id=0 parent=0 x=40 y=38 w=22 h=17
+   TGFrame:	id=0 parent=0 x=74 y=38 w=25 h=15
+   TGFrame:	id=0 parent=0 x=6 y=69 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=108 h=100
+   TGFrame:	id=0 parent=0 x=6 y=7 w=10 h=25
+   TGFrame:	id=0 parent=0 x=40 y=7 w=13 h=23
+   TGFrame:	id=0 parent=0 x=74 y=7 w=16 h=21
+   TGFrame:	id=0 parent=0 x=6 y=38 w=19 h=19
+   TGFrame:	id=0 parent=0 x=40 y=38 w=22 h=17
+   TGFrame:	id=0 parent=0 x=74 y=38 w=25 h=15
+   TGFrame:	id=0 parent=0 x=6 y=69 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=64 h=48
+   TGFrame:	id=0 parent=0 x=6 y=7 w=10 h=25
+   TGFrame:	id=0 parent=0 x=40 y=7 w=13 h=23
+   TGFrame:	id=0 parent=0 x=74 y=7 w=16 h=21
+   TGFrame:	id=0 parent=0 x=6 y=38 w=19 h=19
+   TGFrame:	id=0 parent=0 x=40 y=38 w=22 h=17
+   TGFrame:	id=0 parent=0 x=74 y=38 w=25 h=15
+   TGFrame:	id=0 parent=0 x=6 y=69 w=28 h=13
+way 3 hints 18
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=80
+   TGFrame:	id=0 parent=0 x=3 y=4 w=10 h=25
+   TGFrame:	id=0 parent=0 x=3 y=32 w=13 h=23
+   TGFrame:	id=0 parent=0 x=34 y=4 w=16 h=21
+   TGFrame:	id=0 parent=0 x=34 y=32 w=19 h=19
+   TGFrame:	id=0 parent=0 x=65 y=4 w=22 h=17
+   TGFrame:	id=0 parent=0 x=65 y=32 w=25 h=15
+   TGFrame:	id=0 parent=0 x=96 y=4 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=127 h=60
+   TGFrame:	id=0 parent=0 x=3 y=4 w=10 h=25
+   TGFrame:	id=0 parent=0 x=3 y=32 w=13 h=23
+   TGFrame:	id=0 parent=0 x=34 y=4 w=16 h=21
+   TGFrame:	id=0 parent=0 x=34 y=32 w=19 h=19
+   TGFrame:	id=0 parent=0 x=65 y=4 w=22 h=17
+   TGFrame:	id=0 parent=0 x=65 y=32 w=25 h=15
+   TGFrame:	id=0 parent=0 x=96 y=4 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=64 h=48
+   TGFrame:	id=0 parent=0 x=3 y=4 w=10 h=25
+   TGFrame:	id=0 parent=0 x=3 y=32 w=13 h=23
+   TGFrame:	id=0 parent=0 x=34 y=4 w=16 h=21
+   TGFrame:	id=0 parent=0 x=34 y=32 w=19 h=19
+   TGFrame:	id=0 parent=0 x=65 y=4 w=22 h=17
+   TGFrame:	id=0 parent=0 x=65 y=32 w=25 h=15
+   TGFrame:	id=0 parent=0 x=96 y=4 w=28 h=13
+way 4 hints 18
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=80
+   TGFrame:	id=0 parent=0 x=2 y=3 w=10 h=25
+   TGFrame:	id=0 parent=0 x=32 y=3 w=13 h=23
+   TGFrame:	id=0 parent=0 x=2 y=30 w=16 h=21
+   TGFrame:	id=0 parent=0 x=32 y=30 w=19 h=19
+   TGFrame:	id=0 parent=0 x=2 y=57 w=22 h=17
+   TGFrame:	id=0 parent=0 x=32 y=57 w=25 h=15
+   TGFrame:	id=0 parent=0 x=2 y=84 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=62 h=111
+   TGFrame:	id=0 parent=0 x=2 y=3 w=10 h=25
+   TGFrame:	id=0 parent=0 x=32 y=3 w=13 h=23
+   TGFrame:	id=0 parent=0 x=2 y=30 w=16 h=21
+   TGFrame:	id=0 parent=0 x=32 y=30 w=19 h=19
+   TGFrame:	id=0 parent=0 x=2 y=57 w=22 h=17
+   TGFrame:	id=0 parent=0 x=32 y=57 w=25 h=15
+   TGFrame:	id=0 parent=0 x=2 y=84 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=64 h=48
+   TGFrame:	id=0 parent=0 x=2 y=3 w=10 h=25
+   TGFrame:	id=0 parent=0 x=32 y=3 w=13 h=23
+   TGFrame:	id=0 parent=0 x=2 y=30 w=16 h=21
+   TGFrame:	id=0 parent=0 x=32 y=30 w=19 h=19
+   TGFrame:	id=0 parent=0 x=2 y=57 w=22 h=17
+   TGFrame:	id=0 parent=0 x=32 y=57 w=25 h=15
+   TGFrame:	id=0 parent=0 x=2 y=84 w=28 h=13
+way 5 hints 18
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=80
+   TGFrame:	id=0 parent=0 x=17 y=16 w=10 h=25
+   TGFrame:	id=0 parent=0 x=51 y=17 w=13 h=23
+   TGFrame:	id=0 parent=0 x=14 y=55 w=16 h=21
+   TGFrame:	id=0 parent=0 x=48 y=56 w=19 h=19
+   TGFrame:	id=0 parent=0 x=11 y=94 w=22 h=17
+   TGFrame:	id=0 parent=0 x=45 y=95 w=25 h=15
+   TGFrame:	id=0 parent=0 x=8 y=133 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=160
+   TGFrame:	id=0 parent=0 x=17 y=16 w=10 h=25
+   TGFrame:	id=0 parent=0 x=51 y=17 w=13 h=23
+   TGFrame:	id=0 parent=0 x=14 y=55 w=16 h=21
+   TGFrame:	id=0 parent=0 x=48 y=56 w=19 h=19
+   TGFrame:	id=0 parent=0 x=11 y=94 w=22 h=17
+   TGFrame:	id=0 parent=0 x=45 y=95 w=25 h=15
+   TGFrame:	id=0 parent=0 x=8 y=133 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=64 h=48
+   TGFrame:	id=0 parent=0 x=17 y=16 w=10 h=25
+   TGFrame:	id=0 parent=0 x=15 y=54 w=13 h=23
+   TGFrame:	id=0 parent=0 x=14 y=92 w=16 h=21
+   TGFrame:	id=0 parent=0 x=12 y=130 w=19 h=19
+   TGFrame:	id=0 parent=0 x=11 y=168 w=22 h=17
+   TGFrame:	id=0 parent=0 x=9 y=206 w=25 h=15
+   TGFrame:	id=0 parent=0 x=8 y=244 w=28 h=13
+way 6 hints 18
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=80
+   TGFrame:	id=0 parent=0 x=17 y=16 w=10 h=25
+   TGFrame:	id=0 parent=0 x=15 y=54 w=13 h=23
+   TGFrame:	id=0 parent=0 x=50 y=18 w=16 h=21
+   TGFrame:	id=0 parent=0 x=48 y=56 w=19 h=19
+   TGFrame:	id=0 parent=0 x=83 y=20 w=22 h=17
+   TGFrame:	id=0 parent=0 x=81 y=58 w=25 h=15
+   TGFrame:	id=0 parent=0 x=116 y=22 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=152 h=80
+   TGFrame:	id=0 parent=0 x=17 y=16 w=10 h=25
+   TGFrame:	id=0 parent=0 x=15 y=54 w=13 h=23
+   TGFrame:	id=0 parent=0 x=50 y=18 w=16 h=21
+   TGFrame:	id=0 parent=0 x=48 y=56 w=19 h=19
+   TGFrame:	id=0 parent=0 x=83 y=20 w=22 h=17
+   TGFrame:	id=0 parent=0 x=81 y=58 w=25 h=15
+   TGFrame:	id=0 parent=0 x=116 y=22 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=64 h=48
+   TGFrame:	id=0 parent=0 x=17 y=16 w=10 h=25
+   TGFrame:	id=0 parent=0 x=51 y=17 w=13 h=23
+   TGFrame:	id=0 parent=0 x=86 y=18 w=16 h=21
+   TGFrame:	id=0 parent=0 x=120 y=19 w=19 h=19
+   TGFrame:	id=0 parent=0 x=155 y=20 w=22 h=17
+   TGFrame:	id=0 parent=0 x=189 y=21 w=25 h=15
+   TGFrame:	id=0 parent=0 x=224 y=22 w=28 h=13
+way 7 hints 18
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=80
+   TGFrame:	id=0 parent=0 x=2 y=4 w=90 h=25
+   TGFrame:	id=0 parent=0 x=2 y=32 w=90 h=23
+   TGFrame:	id=0 parent=0 x=2 y=60 w=90 h=21
+   TGFrame:	id=0 parent=0 x=2 y=88 w=90 h=19
+   TGFrame:	id=0 parent=0 x=2 y=116 w=90 h=17
+   TGFrame:	id=0 parent=0 x=2 y=144 w=90 h=15
+   TGFrame:	id=0 parent=0 x=2 y=172 w=90 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=200
+   TGFrame:	id=0 parent=0 x=2 y=4 w=90 h=25
+   TGFrame:	id=0 parent=0 x=2 y=32 w=90 h=23
+   TGFrame:	id=0 parent=0 x=2 y=60 w=90 h=21
+   TGFrame:	id=0 parent=0 x=2 y=88 w=90 h=19
+   TGFrame:	id=0 parent=0 x=2 y=116 w=90 h=17
+   TGFrame:	id=0 parent=0 x=2 y=144 w=90 h=15
+   TGFrame:	id=0 parent=0 x=2 y=172 w=90 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=64 h=48
+   TGFrame:	id=0 parent=0 x=2 y=4 w=64 h=25
+   TGFrame:	id=0 parent=0 x=2 y=32 w=64 h=23
+   TGFrame:	id=0 parent=0 x=2 y=60 w=64 h=21
+   TGFrame:	id=0 parent=0 x=2 y=88 w=64 h=19
+   TGFrame:	id=0 parent=0 x=2 y=116 w=64 h=17
+   TGFrame:	id=0 parent=0 x=2 y=144 w=64 h=15
+   TGFrame:	id=0 parent=0 x=2 y=172 w=64 h=13
+way 8 hints 18
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=80
+   TGFrame:	id=0 parent=0 x=2 y=4 w=90 h=25
+   TGFrame:	id=0 parent=0 x=2 y=32 w=90 h=23
+   TGFrame:	id=0 parent=0 x=2 y=60 w=90 h=21
+   TGFrame:	id=0 parent=0 x=2 y=88 w=90 h=19
+   TGFrame:	id=0 parent=0 x=2 y=116 w=90 h=17
+   TGFrame:	id=0 parent=0 x=2 y=144 w=90 h=15
+   TGFrame:	id=0 parent=0 x=2 y=172 w=90 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=70 h=200
+   TGFrame:	id=0 parent=0 x=2 y=4 w=70 h=25
+   TGFrame:	id=0 parent=0 x=2 y=32 w=70 h=23
+   TGFrame:	id=0 parent=0 x=2 y=60 w=70 h=21
+   TGFrame:	id=0 parent=0 x=2 y=88 w=70 h=19
+   TGFrame:	id=0 parent=0 x=2 y=116 w=70 h=17
+   TGFrame:	id=0 parent=0 x=2 y=144 w=70 h=15
+   TGFrame:	id=0 parent=0 x=2 y=172 w=70 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=64 h=48
+   TGFrame:	id=0 parent=0 x=2 y=4 w=64 h=25
+   TGFrame:	id=0 parent=0 x=2 y=32 w=64 h=23
+   TGFrame:	id=0 parent=0 x=2 y=60 w=64 h=21
+   TGFrame:	id=0 parent=0 x=2 y=88 w=64 h=19
+   TGFrame:	id=0 parent=0 x=2 y=116 w=64 h=17
+   TGFrame:	id=0 parent=0 x=2 y=144 w=64 h=15
+   TGFrame:	id=0 parent=0 x=2 y=172 w=64 h=13
+way 0 hints 36
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=80
+   TGFrame:	id=0 parent=0 x=1 y=1 w=10 h=25
+   TGFrame:	id=0 parent=0 x=16 y=1 w=13 h=23
+   TGFrame:	id=0 parent=0 x=34 y=1 w=16 h=21
+   TGFrame:	id=0 parent=0 x=55 y=1 w=19 h=19
+   TGFrame:	id=0 parent=0 x=79 y=1 w=22 h=17
+   TGFrame:	id=0 parent=0 x=106 y=1 w=25 h=15
+   TGFrame:	id=0 parent=0 x=136 y=1 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=165 h=27
+   TGFrame:	id=0 parent=0 x=1 y=1 w=10 h=25
+   TGFrame:	id=0 parent=0 x=16 y=1 w=13 h=23
+   TGFrame:	id=0 parent=0 x=34 y=1 w=16 h=21
+   TGFrame:	id=0 parent=0 x=55 y=1 w=19 h=19
+   TGFrame:	id=0 parent=0 x=79 y=1 w=22 h=17
+   TGFrame:	id=0 parent=0 x=106 y=1 w=25 h=15
+   TGFrame:	id=0 parent=0 x=136 y=1 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=64 h=48
+   TGFrame:	id=0 parent=0 x=1 y=1 w=10 h=25
+   TGFrame:	id=0 parent=0 x=16 y=1 w=13 h=23
+   TGFrame:	id=0 parent=0 x=34 y=1 w=16 h=21
+   TGFrame:	id=0 parent=0 x=55 y=1 w=19 h=19
+   TGFrame:	id=0 parent=0 x=79 y=1 w=22 h=17
+   TGFrame:	id=0 parent=0 x=106 y=1 w=25 h=15
+   TGFrame:	id=0 parent=0 x=136 y=1 w=28 h=13
+way 1 hints 36
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=80
+   TGFrame:	id=0 parent=0 x=1 y=1 w=10 h=25
+   TGFrame:	id=0 parent=0 x=1 y=30 w=13 h=23
+   TGFrame:	id=0 parent=0 x=1 y=57 w=16 h=21
+   TGFrame:	id=0 parent=0 x=1 y=82 w=19 h=19
+   TGFrame:	id=0 parent=0 x=1 y=105 w=22 h=17
+   TGFrame:	id=0 parent=0 x=1 y=126 w=25 h=15
+   TGFrame:	id=0 parent=0 x=1 y=145 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=30 h=159
+   TGFrame:	id=0 parent=0 x=1 y=1 w=10 h=25
+   TGFrame:	id=0 parent=0 x=1 y=30 w=13 h=23
+   TGFrame:	id=0 parent=0 x=1 y=57 w=16 h=21
+   TGFrame:	id=0 parent=0 x=1 y=82 w=19 h=19
+   TGFrame:	id=0 parent=0 x=1 y=105 w=22 h=17
+   TGFrame:	id=0 parent=0 x=1 y=126 w=25 h=15
+   TGFrame:	id=0 parent=0 x=1 y=145 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=64 h=48
+   TGFrame:	id=0 parent=0 x=1 y=1 w=10 h=25
+   TGFrame:	id=0 parent=0 x=1 y=30 w=13 h=23
+   TGFrame:	id=0 parent=0 x=1 y=57 w=16 h=21
+   TGFrame:	id=0 parent=0 x=1 y=82 w=19 h=19
+   TGFrame:	id=0 parent=0 x=1 y=105 w=22 h=17
+   TGFrame:	id=0 parent=0 x=1 y=126 w=25 h=15
+   TGFrame:	id=0 parent=0 x=1 y=145 w=28 h=13
+way 2 hints 36
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=80
+   TGFrame:	id=0 parent=0 x=6 y=7 w=10 h=25
+   TGFrame:	id=0 parent=0 x=40 y=7 w=13 h=23
+   TGFrame:	id=0 parent=0 x=74 y=7 w=16 h=21
+   TGFrame:	id=0 parent=0 x=6 y=38 w=19 h=19
+   TGFrame:	id=0 parent=0 x=40 y=38 w=22 h=17
+   TGFrame:	id=0 parent=0 x=74 y=38 w=25 h=15
+   TGFrame:	id=0 parent=0 x=6 y=69 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=108 h=100
+   TGFrame:	id=0 parent=0 x=6 y=7 w=10 h=25
+   TGFrame:	id=0 parent=0 x=40 y=7 w=13 h=23
+   TGFrame:	id=0 parent=0 x=74 y=7 w=16 h=21
+   TGFrame:	id=0 parent=0 x=6 y=38 w=19 h=19
+   TGFrame:	id=0 parent=0 x=40 y=38 w=22 h=17
+   TGFrame:	id=0 parent=0 x=74 y=38 w=25 h=15
+   TGFrame:	id=0 parent=0 x=6 y=69 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=64 h=48
+   TGFrame:	id=0 parent=0 x=6 y=7 w=10 h=25
+   TGFrame:	id=0 parent=0 x=40 y=7 w=13 h=23
+   TGFrame:	id=0 parent=0 x=74 y=7 w=16 h=21
+   TGFrame:	id=0 parent=0 x=6 y=38 w=19 h=19
+   TGFrame:	id=0 parent=0 x=40 y=38 w=22 h=17
+   TGFrame:	id=0 parent=0 x=74 y=38 w=25 h=15
+   TGFrame:	id=0 parent=0 x=6 y=69 w=28 h=13
+way 3 hints 36
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=80
+   TGFrame:	id=0 parent=0 x=3 y=4 w=10 h=25
+   TGFrame:	id=0 parent=0 x=3 y=32 w=13 h=23
+   TGFrame:	id=0 parent=0 x=34 y=4 w=16 h=21
+   TGFrame:	id=0 parent=0 x=34 y=32 w=19 h=19
+   TGFrame:	id=0 parent=0 x=65 y=4 w=22 h=17
+   TGFrame:	id=0 parent=0 x=65 y=32 w=25 h=15
+   TGFrame:	id=0 parent=0 x=96 y=4 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=127 h=60
+   TGFrame:	id=0 parent=0 x=3 y=4 w=10 h=25
+   TGFrame:	id=0 parent=0 x=3 y=32 w=13 h=23
+   TGFrame:	id=0 parent=0 x=34 y=4 w=16 h=21
+   TGFrame:	id=0 parent=0 x=34 y=32 w=19 h=19
+   TGFrame:	id=0 parent=0 x=65 y=4 w=22 h=17
+   TGFrame:	id=0 parent=0 x=65 y=32 w=25 h=15
+   TGFrame:	id=0 parent=0 x=96 y=4 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=64 h=48
+   TGFrame:	id=0 parent=0 x=3 y=4 w=10 h=25
+   TGFrame:	id=0 parent=0 x=3 y=32 w=13 h=23
+   TGFrame:	id=0 parent=0 x=34 y=4 w=16 h=21
+   TGFrame:	id=0 parent=0 x=34 y=32 w=19 h=19
+   TGFrame:	id=0 parent=0 x=65 y=4 w=22 h=17
+   TGFrame:	id=0 parent=0 x=65 y=32 w=25 h=15
+   TGFrame:	id=0 parent=0 x=96 y=4 w=28 h=13
+way 4 hints 36
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=80
+   TGFrame:	id=0 parent=0 x=2 y=3 w=10 h=25
+   TGFrame:	id=0 parent=0 x=32 y=3 w=13 h=23
+   TGFrame:	id=0 parent=0 x=2 y=30 w=16 h=21
+   TGFrame:	id=0 parent=0 x=32 y=30 w=19 h=19
+   TGFrame:	id=0 parent=0 x=2 y=57 w=22 h=17
+   TGFrame:	id=0 parent=0 x=32 y=57 w=25 h=15
+   TGFrame:	id=0 parent=0 x=2 y=84 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=62 h=111
+   TGFrame:	id=0 parent=0 x=2 y=3 w=10 h=25
+   TGFrame:	id=0 parent=0 x=32 y=3 w=13 h=23
+   TGFrame:	id=0 parent=0 x=2 y=30 w=16 h=21
+   TGFrame:	id=0 parent=0 x=32 y=30 w=19 h=19
+   TGFrame:	id=0 parent=0 x=2 y=57 w=22 h=17
+   TGFrame:	id=0 parent=0 x=32 y=57 w=25 h=15
+   TGFrame:	id=0 parent=0 x=2 y=84 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=64 h=48
+   TGFrame:	id=0 parent=0 x=2 y=3 w=10 h=25
+   TGFrame:	id=0 parent=0 x=32 y=3 w=13 h=23
+   TGFrame:	id=0 parent=0 x=2 y=30 w=16 h=21
+   TGFrame:	id=0 parent=0 x=32 y=30 w=19 h=19
+   TGFrame:	id=0 parent=0 x=2 y=57 w=22 h=17
+   TGFrame:	id=0 parent=0 x=32 y=57 w=25 h=15
+   TGFrame:	id=0 parent=0 x=2 y=84 w=28 h=13
+way 5 hints 36
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=80
+   TGFrame:	id=0 parent=0 x=26 y=16 w=10 h=25
+   TGFrame:	id=0 parent=0 x=59 y=18 w=13 h=23
+   TGFrame:	id=0 parent=0 x=20 y=57 w=16 h=21
+   TGFrame:	id=0 parent=0 x=53 y=59 w=19 h=19
+   TGFrame:	id=0 parent=0 x=14 y=98 w=22 h=17
+   TGFrame:	id=0 parent=0 x=47 y=100 w=25 h=15
+   TGFrame:	id=0 parent=0 x=8 y=139 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=160
+   TGFrame:	id=0 parent=0 x=26 y=16 w=10 h=25
+   TGFrame:	id=0 parent=0 x=59 y=18 w=13 h=23
+   TGFrame:	id=0 parent=0 x=20 y=57 w=16 h=21
+   TGFrame:	id=0 parent=0 x=53 y=59 w=19 h=19
+   TGFrame:	id=0 parent=0 x=14 y=98 w=22 h=17
+   TGFrame:	id=0 parent=0 x=47 y=100 w=25 h=15
+   TGFrame:	id=0 parent=0 x=8 y=139 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=64 h=48
+   TGFrame:	id=0 parent=0 x=26 y=16 w=10 h=25
+   TGFrame:	id=0 parent=0 x=23 y=55 w=13 h=23
+   TGFrame:	id=0 parent=0 x=20 y=94 w=16 h=21
+   TGFrame:	id=0 parent=0 x=17 y=133 w=19 h=19
+   TGFrame:	id=0 parent=0 x=14 y=172 w=22 h=17
+   TGFrame:	id=0 parent=0 x=11 y=211 w=25 h=15
+   TGFrame:	id=0 parent=0 x=8 y=250 w=28 h=13
+way 6 hints 36
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=80
+   TGFrame:	id=0 parent=0 x=26 y=16 w=10 h=25
+   TGFrame:	id=0 parent=0 x=23 y=55 w=13 h=23
+   TGFrame:	id=0 parent=0 x=56 y=20 w=16 h=21
+   TGFrame:	id=0 parent=0 x=53 y=59 w=19 h=19
+   TGFrame:	id=0 parent=0 x=86 y=24 w=22 h=17
+   TGFrame:	id=0 parent=0 x=83 y=63 w=25 h=15
+   TGFrame:	id=0 parent=0 x=116 y=28 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=152 h=80
+   TGFrame:	id=0 parent=0 x=26 y=16 w=10 h=25
+   TGFrame:	id=0 parent=0 x=23 y=55 w=13 h=23
+   TGFrame:	id=0 parent=0 x=56 y=20 w=16 h=21
+   TGFrame:	id=0 parent=0 x=53 y=59 w=19 h=19
+   TGFrame:	id=0 parent=0 x=86 y=24 w=22 h=17
+   TGFrame:	id=0 parent=0 x=83 y=63 w=25 h=15
+   TGFrame:	id=0 parent=0 x=116 y=28 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=64 h=48
+   TGFrame:	id=0 parent=0 x=26 y=16 w=10 h=25
+   TGFrame:	id=0 parent=0 x=59 y=18 w=13 h=23
+   TGFrame:	id=0 parent=0 x=92 y=20 w=16 h=21
+   TGFrame:	id=0 parent=0 x=125 y=22 w=19 h=19
+   TGFrame:	id=0 parent=0 x=158 y=24 w=22 h=17
+   TGFrame:	id=0 parent=0 x=191 y=26 w=25 h=15
+   TGFrame:	id=0 parent=0 x=224 y=28 w=28 h=13
+way 7 hints 36
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=80
+   TGFrame:	id=0 parent=0 x=2 y=4 w=90 h=25
+   TGFrame:	id=0 parent=0 x=2 y=32 w=90 h=23
+   TGFrame:	id=0 parent=0 x=2 y=60 w=90 h=21
+   TGFrame:	id=0 parent=0 x=2 y=88 w=90 h=19
+   TGFrame:	id=0 parent=0 x=2 y=116 w=90 h=17
+   TGFrame:	id=0 parent=0 x=2 y=144 w=90 h=15
+   TGFrame:	id=0 parent=0 x=2 y=172 w=90 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=200
+   TGFrame:	id=0 parent=0 x=2 y=4 w=90 h=25
+   TGFrame:	id=0 parent=0 x=2 y=32 w=90 h=23
+   TGFrame:	id=0 parent=0 x=2 y=60 w=90 h=21
+   TGFrame:	id=0 parent=0 x=2 y=88 w=90 h=19
+   TGFrame:	id=0 parent=0 x=2 y=116 w=90 h=17
+   TGFrame:	id=0 parent=0 x=2 y=144 w=90 h=15
+   TGFrame:	id=0 parent=0 x=2 y=172 w=90 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=64 h=48
+   TGFrame:	id=0 parent=0 x=2 y=4 w=64 h=25
+   TGFrame:	id=0 parent=0 x=2 y=32 w=64 h=23
+   TGFrame:	id=0 parent=0 x=2 y=60 w=64 h=21
+   TGFrame:	id=0 parent=0 x=2 y=88 w=64 h=19
+   TGFrame:	id=0 parent=0 x=2 y=116 w=64 h=17
+   TGFrame:	id=0 parent=0 x=2 y=144 w=64 h=15
+   TGFrame:	id=0 parent=0 x=2 y=172 w=64 h=13
+way 8 hints 36
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=80
+   TGFrame:	id=0 parent=0 x=2 y=4 w=90 h=25
+   TGFrame:	id=0 parent=0 x=2 y=32 w=90 h=23
+   TGFrame:	id=0 parent=0 x=2 y=60 w=90 h=21
+   TGFrame:	id=0 parent=0 x=2 y=88 w=90 h=19
+   TGFrame:	id=0 parent=0 x=2 y=116 w=90 h=17
+   TGFrame:	id=0 parent=0 x=2 y=144 w=90 h=15
+   TGFrame:	id=0 parent=0 x=2 y=172 w=90 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=70 h=200
+   TGFrame:	id=0 parent=0 x=2 y=4 w=70 h=25
+   TGFrame:	id=0 parent=0 x=2 y=32 w=70 h=23
+   TGFrame:	id=0 parent=0 x=2 y=60 w=70 h=21
+   TGFrame:	id=0 parent=0 x=2 y=88 w=70 h=19
+   TGFrame:	id=0 parent=0 x=2 y=116 w=70 h=17
+   TGFrame:	id=0 parent=0 x=2 y=144 w=70 h=15
+   TGFrame:	id=0 parent=0 x=2 y=172 w=70 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=64 h=48
+   TGFrame:	id=0 parent=0 x=2 y=4 w=64 h=25
+   TGFrame:	id=0 parent=0 x=2 y=32 w=64 h=23
+   TGFrame:	id=0 parent=0 x=2 y=60 w=64 h=21
+   TGFrame:	id=0 parent=0 x=2 y=88 w=64 h=19
+   TGFrame:	id=0 parent=0 x=2 y=116 w=64 h=17
+   TGFrame:	id=0 parent=0 x=2 y=144 w=64 h=15
+   TGFrame:	id=0 parent=0 x=2 y=172 w=64 h=13
+way 0 hints 64
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=80
+   TGFrame:	id=0 parent=0 x=1 y=1 w=10 h=25
+   TGFrame:	id=0 parent=0 x=16 y=1 w=13 h=23
+   TGFrame:	id=0 parent=0 x=34 y=1 w=16 h=21
+   TGFrame:	id=0 parent=0 x=55 y=1 w=19 h=19
+   TGFrame:	id=0 parent=0 x=79 y=1 w=22 h=17
+   TGFrame:	id=0 parent=0 x=106 y=1 w=25 h=15
+   TGFrame:	id=0 parent=0 x=136 y=1 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=165 h=27
+   TGFrame:	id=0 parent=0 x=1 y=1 w=10 h=25
+   TGFrame:	id=0 parent=0 x=16 y=1 w=13 h=23
+   TGFrame:	id=0 parent=0 x=34 y=1 w=16 h=21
+   TGFrame:	id=0 parent=0 x=55 y=1 w=19 h=19
+   TGFrame:	id=0 parent=0 x=79 y=1 w=22 h=17
+   TGFrame:	id=0 parent=0 x=106 y=1 w=25 h=15
+   TGFrame:	id=0 parent=0 x=136 y=1 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=64 h=48
+   TGFrame:	id=0 parent=0 x=1 y=1 w=10 h=25
+   TGFrame:	id=0 parent=0 x=16 y=1 w=13 h=23
+   TGFrame:	id=0 parent=0 x=34 y=1 w=16 h=21
+   TGFrame:	id=0 parent=0 x=55 y=1 w=19 h=19
+   TGFrame:	id=0 parent=0 x=79 y=1 w=22 h=17
+   TGFrame:	id=0 parent=0 x=106 y=1 w=25 h=15
+   TGFrame:	id=0 parent=0 x=136 y=1 w=28 h=13
+way 1 hints 64
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=80
+   TGFrame:	id=0 parent=0 x=1 y=1 w=10 h=25
+   TGFrame:	id=0 parent=0 x=1 y=30 w=13 h=23
+   TGFrame:	id=0 parent=0 x=1 y=57 w=16 h=21
+   TGFrame:	id=0 parent=0 x=1 y=82 w=19 h=19
+   TGFrame:	id=0 parent=0 x=1 y=105 w=22 h=17
+   TGFrame:	id=0 parent=0 x=1 y=126 w=25 h=15
+   TGFrame:	id=0 parent=0 x=1 y=145 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=30 h=159
+   TGFrame:	id=0 parent=0 x=1 y=1 w=10 h=25
+   TGFrame:	id=0 parent=0 x=1 y=30 w=13 h=23
+   TGFrame:	id=0 parent=0 x=1 y=57 w=16 h=21
+   TGFrame:	id=0 parent=0 x=1 y=82 w=19 h=19
+   TGFrame:	id=0 parent=0 x=1 y=105 w=22 h=17
+   TGFrame:	id=0 parent=0 x=1 y=126 w=25 h=15
+   TGFrame:	id=0 parent=0 x=1 y=145 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=64 h=48
+   TGFrame:	id=0 parent=0 x=1 y=1 w=10 h=25
+   TGFrame:	id=0 parent=0 x=1 y=30 w=13 h=23
+   TGFrame:	id=0 parent=0 x=1 y=57 w=16 h=21
+   TGFrame:	id=0 parent=0 x=1 y=82 w=19 h=19
+   TGFrame:	id=0 parent=0 x=1 y=105 w=22 h=17
+   TGFrame:	id=0 parent=0 x=1 y=126 w=25 h=15
+   TGFrame:	id=0 parent=0 x=1 y=145 w=28 h=13
+way 2 hints 64
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=80
+   TGFrame:	id=0 parent=0 x=6 y=7 w=10 h=25
+   TGFrame:	id=0 parent=0 x=40 y=7 w=13 h=23
+   TGFrame:	id=0 parent=0 x=74 y=7 w=16 h=21
+   TGFrame:	id=0 parent=0 x=6 y=38 w=19 h=19
+   TGFrame:	id=0 parent=0 x=40 y=38 w=22 h=17
+   TGFrame:	id=0 parent=0 x=74 y=38 w=25 h=15
+   TGFrame:	id=0 parent=0 x=6 y=69 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=108 h=100
+   TGFrame:	id=0 parent=0 x=6 y=7 w=10 h=25
+   TGFrame:	id=0 parent=0 x=40 y=7 w=13 h=23
+   TGFrame:	id=0 parent=0 x=74 y=7 w=16 h=21
+   TGFrame:	id=0 parent=0 x=6 y=38 w=19 h=19
+   TGFrame:	id=0 parent=0 x=40 y=38 w=22 h=17
+   TGFrame:	id=0 parent=0 x=74 y=38 w=25 h=15
+   TGFrame:	id=0 parent=0 x=6 y=69 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=64 h=48
+   TGFrame:	id=0 parent=0 x=6 y=7 w=10 h=25
+   TGFrame:	id=0 parent=0 x=40 y=7 w=13 h=23
+   TGFrame:	id=0 parent=0 x=74 y=7 w=16 h=21
+   TGFrame:	id=0 parent=0 x=6 y=38 w=19 h=19
+   TGFrame:	id=0 parent=0 x=40 y=38 w=22 h=17
+   TGFrame:	id=0 parent=0 x=74 y=38 w=25 h=15
+   TGFrame:	id=0 parent=0 x=6 y=69 w=28 h=13
+way 3 hints 64
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=80
+   TGFrame:	id=0 parent=0 x=3 y=4 w=10 h=25
+   TGFrame:	id=0 parent=0 x=3 y=32 w=13 h=23
+   TGFrame:	id=0 parent=0 x=34 y=4 w=16 h=21
+   TGFrame:	id=0 parent=0 x=34 y=32 w=19 h=19
+   TGFrame:	id=0 parent=0 x=65 y=4 w=22 h=17
+   TGFrame:	id=0 parent=0 x=65 y=32 w=25 h=15
+   TGFrame:	id=0 parent=0 x=96 y=4 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=127 h=60
+   TGFrame:	id=0 parent=0 x=3 y=4 w=10 h=25
+   TGFrame:	id=0 parent=0 x=3 y=32 w=13 h=23
+   TGFrame:	id=0 parent=0 x=34 y=4 w=16 h=21
+   TGFrame:	id=0 parent=0 x=34 y=32 w=19 h=19
+   TGFrame:	id=0 parent=0 x=65 y=4 w=22 h=17
+   TGFrame:	id=0 parent=0 x=65 y=32 w=25 h=15
+   TGFrame:	id=0 parent=0 x=96 y=4 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=64 h=48
+   TGFrame:	id=0 parent=0 x=3 y=4 w=10 h=25
+   TGFrame:	id=0 parent=0 x=3 y=32 w=13 h=23
+   TGFrame:	id=0 parent=0 x=34 y=4 w=16 h=21
+   TGFrame:	id=0 parent=0 x=34 y=32 w=19 h=19
+   TGFrame:	id=0 parent=0 x=65 y=4 w=22 h=17
+   TGFrame:	id=0 parent=0 x=65 y=32 w=25 h=15
+   TGFrame:	id=0 parent=0 x=96 y=4 w=28 h=13
+way 4 hints 64
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=80
+   TGFrame:	id=0 parent=0 x=2 y=3 w=10 h=25
+   TGFrame:	id=0 parent=0 x=32 y=3 w=13 h=23
+   TGFrame:	id=0 parent=0 x=2 y=30 w=16 h=21
+   TGFrame:	id=0 parent=0 x=32 y=30 w=19 h=19
+   TGFrame:	id=0 parent=0 x=2 y=57 w=22 h=17
+   TGFrame:	id=0 parent=0 x=32 y=57 w=25 h=15
+   TGFrame:	id=0 parent=0 x=2 y=84 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=62 h=111
+   TGFrame:	id=0 parent=0 x=2 y=3 w=10 h=25
+   TGFrame:	id=0 parent=0 x=32 y=3 w=13 h=23
+   TGFrame:	id=0 parent=0 x=2 y=30 w=16 h=21
+   TGFrame:	id=0 parent=0 x=32 y=30 w=19 h=19
+   TGFrame:	id=0 parent=0 x=2 y=57 w=22 h=17
+   TGFrame:	id=0 parent=0 x=32 y=57 w=25 h=15
+   TGFrame:	id=0 parent=0 x=2 y=84 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=64 h=48
+   TGFrame:	id=0 parent=0 x=2 y=3 w=10 h=25
+   TGFrame:	id=0 parent=0 x=32 y=3 w=13 h=23
+   TGFrame:	id=0 parent=0 x=2 y=30 w=16 h=21
+   TGFrame:	id=0 parent=0 x=32 y=30 w=19 h=19
+   TGFrame:	id=0 parent=0 x=2 y=57 w=22 h=17
+   TGFrame:	id=0 parent=0 x=32 y=57 w=25 h=15
+   TGFrame:	id=0 parent=0 x=2 y=84 w=28 h=13
+way 5 hints 64
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=80
+   TGFrame:	id=0 parent=0 x=8 y=16 w=28 h=25
+   TGFrame:	id=0 parent=0 x=44 y=16 w=28 h=23
+   TGFrame:	id=0 parent=0 x=8 y=53 w=28 h=21
+   TGFrame:	id=0 parent=0 x=44 y=53 w=28 h=19
+   TGFrame:	id=0 parent=0 x=8 y=90 w=28 h=17
+   TGFrame:	id=0 parent=0 x=44 y=90 w=28 h=15
+   TGFrame:	id=0 parent=0 x=8 y=127 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=160
+   TGFrame:	id=0 parent=0 x=8 y=16 w=28 h=25
+   TGFrame:	id=0 parent=0 x=44 y=16 w=28 h=23
+   TGFrame:	id=0 parent=0 x=8 y=53 w=28 h=21
+   TGFrame:	id=0 parent=0 x=44 y=53 w=28 h=19
+   TGFrame:	id=0 parent=0 x=8 y=90 w=28 h=17
+   TGFrame:	id=0 parent=0 x=44 y=90 w=28 h=15
+   TGFrame:	id=0 parent=0 x=8 y=127 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=64 h=48
+   TGFrame:	id=0 parent=0 x=8 y=16 w=28 h=25
+   TGFrame:	id=0 parent=0 x=8 y=53 w=28 h=23
+   TGFrame:	id=0 parent=0 x=8 y=90 w=28 h=21
+   TGFrame:	id=0 parent=0 x=8 y=127 w=28 h=19
+   TGFrame:	id=0 parent=0 x=8 y=164 w=28 h=17
+   TGFrame:	id=0 parent=0 x=8 y=201 w=28 h=15
+   TGFrame:	id=0 parent=0 x=8 y=238 w=28 h=13
+way 6 hints 64
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=80
+   TGFrame:	id=0 parent=0 x=8 y=16 w=28 h=25
+   TGFrame:	id=0 parent=0 x=8 y=53 w=28 h=23
+   TGFrame:	id=0 parent=0 x=44 y=16 w=28 h=21
+   TGFrame:	id=0 parent=0 x=44 y=53 w=28 h=19
+   TGFrame:	id=0 parent=0 x=80 y=16 w=28 h=17
+   TGFrame:	id=0 parent=0 x=80 y=53 w=28 h=15
+   TGFrame:	id=0 parent=0 x=116 y=16 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=152 h=80
+   TGFrame:	id=0 parent=0 x=8 y=16 w=28 h=25
+   TGFrame:	id=0 parent=0 x=8 y=53 w=28 h=23
+   TGFrame:	id=0 parent=0 x=44 y=16 w=28 h=21
+   TGFrame:	id=0 parent=0 x=44 y=53 w=28 h=19
+   TGFrame:	id=0 parent=0 x=80 y=16 w=28 h=17
+   TGFrame:	id=0 parent=0 x=80 y=53 w=28 h=15
+   TGFrame:	id=0 parent=0 x=116 y=16 w=28 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=64 h=48
+   TGFrame:	id=0 parent=0 x=8 y=16 w=28 h=25
+   TGFrame:	id=0 parent=0 x=44 y=16 w=28 h=23
+   TGFrame:	id=0 parent=0 x=80 y=16 w=28 h=21
+   TGFrame:	id=0 parent=0 x=116 y=16 w=28 h=19
+   TGFrame:	id=0 parent=0 x=152 y=16 w=28 h=17
+   TGFrame:	id=0 parent=0 x=188 y=16 w=28 h=15
+   TGFrame:	id=0 parent=0 x=224 y=16 w=28 h=13
+way 7 hints 64
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=80
+   TGFrame:	id=0 parent=0 x=2 y=4 w=90 h=25
+   TGFrame:	id=0 parent=0 x=2 y=32 w=90 h=23
+   TGFrame:	id=0 parent=0 x=2 y=60 w=90 h=21
+   TGFrame:	id=0 parent=0 x=2 y=88 w=90 h=19
+   TGFrame:	id=0 parent=0 x=2 y=116 w=90 h=17
+   TGFrame:	id=0 parent=0 x=2 y=144 w=90 h=15
+   TGFrame:	id=0 parent=0 x=2 y=172 w=90 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=200
+   TGFrame:	id=0 parent=0 x=2 y=4 w=90 h=25
+   TGFrame:	id=0 parent=0 x=2 y=32 w=90 h=23
+   TGFrame:	id=0 parent=0 x=2 y=60 w=90 h=21
+   TGFrame:	id=0 parent=0 x=2 y=88 w=90 h=19
+   TGFrame:	id=0 parent=0 x=2 y=116 w=90 h=17
+   TGFrame:	id=0 parent=0 x=2 y=144 w=90 h=15
+   TGFrame:	id=0 parent=0 x=2 y=172 w=90 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=64 h=48
+   TGFrame:	id=0 parent=0 x=2 y=4 w=64 h=25
+   TGFrame:	id=0 parent=0 x=2 y=32 w=64 h=23
+   TGFrame:	id=0 parent=0 x=2 y=60 w=64 h=21
+   TGFrame:	id=0 parent=0 x=2 y=88 w=64 h=19
+   TGFrame:	id=0 parent=0 x=2 y=116 w=64 h=17
+   TGFrame:	id=0 parent=0 x=2 y=144 w=64 h=15
+   TGFrame:	id=0 parent=0 x=2 y=172 w=64 h=13
+way 8 hints 64
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=80
+   TGFrame:	id=0 parent=0 x=2 y=4 w=90 h=25
+   TGFrame:	id=0 parent=0 x=2 y=32 w=90 h=23
+   TGFrame:	id=0 parent=0 x=2 y=60 w=90 h=21
+   TGFrame:	id=0 parent=0 x=2 y=88 w=90 h=19
+   TGFrame:	id=0 parent=0 x=2 y=116 w=90 h=17
+   TGFrame:	id=0 parent=0 x=2 y=144 w=90 h=15
+   TGFrame:	id=0 parent=0 x=2 y=172 w=90 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=70 h=200
+   TGFrame:	id=0 parent=0 x=2 y=4 w=70 h=25
+   TGFrame:	id=0 parent=0 x=2 y=32 w=70 h=23
+   TGFrame:	id=0 parent=0 x=2 y=60 w=70 h=21
+   TGFrame:	id=0 parent=0 x=2 y=88 w=70 h=19
+   TGFrame:	id=0 parent=0 x=2 y=116 w=70 h=17
+   TGFrame:	id=0 parent=0 x=2 y=144 w=70 h=15
+   TGFrame:	id=0 parent=0 x=2 y=172 w=70 h=13
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=64 h=48
+   TGFrame:	id=0 parent=0 x=2 y=4 w=64 h=25
+   TGFrame:	id=0 parent=0 x=2 y=32 w=64 h=23
+   TGFrame:	id=0 parent=0 x=2 y=60 w=64 h=21
+   TGFrame:	id=0 parent=0 x=2 y=88 w=64 h=19
+   TGFrame:	id=0 parent=0 x=2 y=116 w=64 h=17
+   TGFrame:	id=0 parent=0 x=2 y=144 w=64 h=15
+   TGFrame:	id=0 parent=0 x=2 y=172 w=64 h=13
+fixed 0 90 140
+fixed 1 90 26
+fixed 2 90 25
+fixed 3 90 139
+fixed 0 34 80
+fixed 1 154 80
+fixed 2 133 80
+fixed 3 28 80
+fixed 0 90 80
+fixed 1 90 80
+fixed 2 90 80
+fixed 3 90 80
+table 0
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=200 h=180
+   TGFrame:	id=0 parent=0 x=1 y=3 w=20 h=10
+   TGFrame:	id=0 parent=0 x=0 y=57 w=183 h=50
+   TGFrame:	id=0 parent=0 x=185 y=45 w=15 h=70
+   TGFrame:	id=0 parent=0 x=172 y=148 w=11 h=13
+   TGFrame:	id=0 parent=0 x=50 y=163 w=132 h=17
+109 93
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=60 h=50
+   TGFrame:	id=0 parent=0 x=1 y=3 w=20 h=10
+   TGFrame:	id=0 parent=0 x=0 y=19 w=185 h=50
+   TGFrame:	id=0 parent=0 x=187 y=7 w=15 h=70
+   TGFrame:	id=0 parent=0 x=174 y=71 w=11 h=13
+   TGFrame:	id=0 parent=0 x=39 y=86 w=145 h=4294967260
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=202 h=103
+   TGFrame:	id=0 parent=0 x=1 y=3 w=20 h=10
+   TGFrame:	id=0 parent=0 x=0 y=36 w=187 h=68
+   TGFrame:	id=0 parent=0 x=189 y=33 w=15 h=70
+   TGFrame:	id=0 parent=0 x=176 y=124 w=11 h=13
+   TGFrame:	id=0 parent=0 x=34 y=139 w=152 h=4294967260
+table 0
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=200 h=180
+   TGFrame:	id=0 parent=0 x=2 y=4 w=20 h=10
+   TGFrame:	id=0 parent=0 x=1 y=57 w=181 h=49
+   TGFrame:	id=0 parent=0 x=184 y=45 w=15 h=70
+   TGFrame:	id=0 parent=0 x=171 y=147 w=11 h=13
+   TGFrame:	id=0 parent=0 x=51 y=162 w=130 h=17
+111 95
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=60 h=50
+   TGFrame:	id=0 parent=0 x=2 y=4 w=20 h=10
+   TGFrame:	id=0 parent=0 x=1 y=20 w=183 h=49
+   TGFrame:	id=0 parent=0 x=186 y=7 w=15 h=70
+   TGFrame:	id=0 parent=0 x=173 y=71 w=11 h=13
+   TGFrame:	id=0 parent=0 x=40 y=86 w=143 h=4294967259
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=202 h=104
+   TGFrame:	id=0 parent=0 x=2 y=4 w=20 h=10
+   TGFrame:	id=0 parent=0 x=1 y=38 w=185 h=67
+   TGFrame:	id=0 parent=0 x=188 y=34 w=15 h=70
+   TGFrame:	id=0 parent=0 x=175 y=125 w=11 h=13
+   TGFrame:	id=0 parent=0 x=35 y=140 w=150 h=4294967259
+table 0
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=200 h=180
+   TGFrame:	id=0 parent=0 x=1 y=3 w=20 h=10
+   TGFrame:	id=0 parent=0 x=0 y=57 w=183 h=50
+   TGFrame:	id=0 parent=0 x=185 y=45 w=15 h=70
+   TGFrame:	id=0 parent=0 x=172 y=148 w=11 h=13
+   TGFrame:	id=0 parent=0 x=50 y=163 w=132 h=17
+200 93
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=60 h=50
+   TGFrame:	id=0 parent=0 x=1 y=3 w=20 h=10
+   TGFrame:	id=0 parent=0 x=0 y=19 w=185 h=50
+   TGFrame:	id=0 parent=0 x=187 y=7 w=15 h=70
+   TGFrame:	id=0 parent=0 x=174 y=71 w=11 h=13
+   TGFrame:	id=0 parent=0 x=39 y=86 w=145 h=4294967260
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=60 h=103
+   TGFrame:	id=0 parent=0 x=1 y=3 w=20 h=10
+   TGFrame:	id=0 parent=0 x=0 y=36 w=187 h=68
+   TGFrame:	id=0 parent=0 x=189 y=33 w=15 h=70
+   TGFrame:	id=0 parent=0 x=176 y=124 w=11 h=13
+   TGFrame:	id=0 parent=0 x=34 y=139 w=152 h=4294967260
+table 1
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=200 h=180
+   TGFrame:	id=0 parent=0 x=1 y=3 w=20 h=10
+   TGFrame:	id=0 parent=0 x=0 y=45 w=132 h=43
+   TGFrame:	id=0 parent=0 x=160 y=32 w=15 h=70
+   TGFrame:	id=0 parent=0 x=121 y=121 w=11 h=13
+   TGFrame:	id=0 parent=0 x=69 y=136 w=62 h=44
+139 102
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=60 h=50
+   TGFrame:	id=0 parent=0 x=1 y=3 w=20 h=10
+   TGFrame:	id=0 parent=0 x=0 y=13 w=134 h=11
+   TGFrame:	id=0 parent=0 x=162 y=-17 w=15 h=70
+   TGFrame:	id=0 parent=0 x=123 y=24 w=11 h=13
+   TGFrame:	id=0 parent=0 x=70 y=39 w=63 h=11
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=202 h=182
+   TGFrame:	id=0 parent=0 x=1 y=3 w=20 h=10
+   TGFrame:	id=0 parent=0 x=0 y=46 w=136 h=44
+   TGFrame:	id=0 parent=0 x=164 y=33 w=15 h=70
+   TGFrame:	id=0 parent=0 x=125 y=123 w=11 h=13
+   TGFrame:	id=0 parent=0 x=71 y=138 w=64 h=44
+table 1
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=200 h=180
+   TGFrame:	id=0 parent=0 x=2 y=4 w=20 h=10
+   TGFrame:	id=0 parent=0 x=1 y=46 w=131 h=43
+   TGFrame:	id=0 parent=0 x=159 y=32 w=15 h=70
+   TGFrame:	id=0 parent=0 x=121 y=121 w=11 h=13
+   TGFrame:	id=0 parent=0 x=69 y=136 w=62 h=43
+141 104
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=60 h=50
+   TGFrame:	id=0 parent=0 x=2 y=4 w=20 h=10
+   TGFrame:	id=0 parent=0 x=1 y=13 w=134 h=10
+   TGFrame:	id=0 parent=0 x=163 y=-17 w=15 h=70
+   TGFrame:	id=0 parent=0 x=124 y=23 w=11 h=13
+   TGFrame:	id=0 parent=0 x=71 y=38 w=63 h=11
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=204 h=180
+   TGFrame:	id=0 parent=0 x=2 y=4 w=20 h=10
+   TGFrame:	id=0 parent=0 x=1 y=46 w=136 h=43
+   TGFrame:	id=0 parent=0 x=165 y=32 w=15 h=70
+   TGFrame:	id=0 parent=0 x=126 y=121 w=11 h=13
+   TGFrame:	id=0 parent=0 x=72 y=136 w=64 h=43
+table 1
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=200 h=180
+   TGFrame:	id=0 parent=0 x=1 y=3 w=20 h=10
+   TGFrame:	id=0 parent=0 x=0 y=45 w=132 h=43
+   TGFrame:	id=0 parent=0 x=160 y=32 w=15 h=70
+   TGFrame:	id=0 parent=0 x=121 y=121 w=11 h=13
+   TGFrame:	id=0 parent=0 x=69 y=136 w=62 h=44
+200 102
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=60 h=50
+   TGFrame:	id=0 parent=0 x=1 y=3 w=20 h=10
+   TGFrame:	id=0 parent=0 x=0 y=13 w=134 h=11
+   TGFrame:	id=0 parent=0 x=162 y=-17 w=15 h=70
+   TGFrame:	id=0 parent=0 x=123 y=24 w=11 h=13
+   TGFrame:	id=0 parent=0 x=70 y=39 w=63 h=11
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=60 h=182
+   TGFrame:	id=0 parent=0 x=1 y=3 w=20 h=10
+   TGFrame:	id=0 parent=0 x=0 y=46 w=136 h=44
+   TGFrame:	id=0 parent=0 x=164 y=33 w=15 h=70
+   TGFrame:	id=0 parent=0 x=125 y=123 w=11 h=13
+   TGFrame:	id=0 parent=0 x=71 y=138 w=64 h=44
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=0 h=60
+0 0
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=0 h=60
+   TGFrame:	id=0 parent=0 x=0 y=10 w=2 h=15
+   TGFrame:	id=0 parent=0 x=0 y=10 w=2 h=15
+   TGFrame:	id=0 parent=0 x=0 y=10 w=2 h=15
+   TGFrame:	id=0 parent=0 x=0 y=10 w=2 h=15
+   TGFrame:	id=0 parent=0 x=0 y=5 w=2 h=10
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=333 h=100
+   TGFrame:	id=0 parent=0 x=0 y=10 w=2 h=15
+   TGFrame:	id=0 parent=0 x=0 y=10 w=2 h=15
+   TGFrame:	id=0 parent=0 x=0 y=17 w=2 h=25
+   TGFrame:	id=0 parent=0 x=0 y=17 w=2 h=25
+   TGFrame:	id=0 parent=0 x=0 y=8 w=2 h=10
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=50 h=20
+   TGFrame:	id=0 parent=0 x=0 y=10 w=2 h=15
+   TGFrame:	id=0 parent=0 x=0 y=10 w=2 h=15
+   TGFrame:	id=0 parent=0 x=0 y=10 w=2 h=15
+   TGFrame:	id=0 parent=0 x=0 y=10 w=2 h=15
+   TGFrame:	id=0 parent=0 x=0 y=5 w=2 h=10
+0 60
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=150 h=1014
+   TGGroupFrame:	id=0 parent=0 x=2 y=2 w=146 h=82
+      TGLabel:	id=0 parent=0 x=14 y=14 w=50 h=11
+      TGLabel:	id=0 parent=0 x=11 y=28 w=25 h=21
+      TGLabel:	id=0 parent=0 x=11 y=49 w=0 h=11
+      TGLabel:	id=0 parent=0 x=11 y=60 w=55 h=11
+   TGGroupFrame:	id=0 parent=0 x=0 y=86 w=29 h=22
+   TGTextButton:	id=0 parent=0 x=0 y=108 w=78 h=17
+   TGCheckButton:	id=0 parent=0 x=0 y=125 w=35 h=12
+   TGRadioButton:	id=0 parent=0 x=0 y=137 w=36 h=12
+   TGCheckButton:	id=0 parent=0 x=0 y=149 w=1 h=12
+   TGRadioButton:	id=0 parent=0 x=0 y=161 w=1 h=12
+   TGPictureButton:	id=0 parent=0 x=0 y=173 w=5 h=4
+   TGTextButton:	id=0 parent=0 x=0 y=177 w=20 h=28
+   TGTextButton:	id=0 parent=0 x=0 y=205 w=77 h=33
+   TGTextButton:	id=0 parent=0 x=0 y=238 w=88 h=17
+   TGLabel:	id=0 parent=0 x=0 y=255 w=80 h=11
+   TGLabel:	id=0 parent=0 x=0 y=266 w=38 h=18
+   TGTextEntry:	id=0 parent=0 x=0 y=284 w=13 h=17
+   TGTextEntry:	id=0 parent=0 x=0 y=301 w=150 h=17
+   TGTextEntry:	id=0 parent=0 x=0 y=318 w=44 h=23
+   TGNumberEntry:	id=0 parent=0 x=0 y=341 w=22 h=17
+      TGNumberEntryField:	id=0 parent=0 x=0 y=0 w=11 h=17
+      TGPictureButton:	id=0 parent=0 x=11 y=0 w=11 h=8
+      TGPictureButton:	id=0 parent=0 x=11 y=8 w=11 h=9
+   TGNumberEntry:	id=0 parent=0 x=0 y=358 w=21 h=17
+      TGNumberEntryField:	id=0 parent=0 x=0 y=0 w=10 h=17
+      TGPictureButton:	id=0 parent=0 x=10 y=0 w=11 h=8
+      TGPictureButton:	id=0 parent=0 x=10 y=8 w=11 h=9
+   TGNumberEntry:	id=0 parent=0 x=0 y=375 w=90 h=17
+      TGNumberEntryField:	id=0 parent=0 x=0 y=0 w=79 h=17
+      TGPictureButton:	id=0 parent=0 x=79 y=0 w=11 h=8
+      TGPictureButton:	id=0 parent=0 x=79 y=8 w=11 h=9
+   TGNumberEntryField:	id=0 parent=0 x=0 y=392 w=13 h=17
+   TGHorizontal3DLine:	id=0 parent=0 x=0 y=409 w=4 h=2
+   TGVertical3DLine:	id=0 parent=0 x=0 y=411 w=2 h=4
+   TGHSlider:	id=0 parent=0 x=0 y=415 w=90 h=24
+   TGVSlider:	id=0 parent=0 x=0 y=439 w=24 h=60
+   TGDoubleHSlider:	id=0 parent=0 x=0 y=499 w=91 h=24
+   TGDoubleVSlider:	id=0 parent=0 x=0 y=523 w=24 h=61
+   TGHProgressBar:	id=0 parent=0 x=0 y=584 w=120 h=16
+   TGHProgressBar:	id=0 parent=0 x=0 y=600 w=121 h=24
+   TGHProgressBar:	id=0 parent=0 x=0 y=624 w=122 h=14
+   TGVProgressBar:	id=0 parent=0 x=0 y=638 w=24 h=50
+   TGVProgressBar:	id=0 parent=0 x=0 y=688 w=13 h=52
+   TGHScrollBar:	id=0 parent=0 x=0 y=740 w=80 h=16
+   TGVScrollBar:	id=0 parent=0 x=0 y=756 w=16 h=81
+   TGColorSelect:	id=0 parent=0 x=0 y=837 w=43 h=21
+   TGIcon:	id=0 parent=0 x=0 y=858 w=1 h=1
+   TGVSplitter:	id=0 parent=0 x=0 y=859 w=5 h=6
+   TGHSplitter:	id=0 parent=0 x=0 y=865 w=7 h=8
+   TGCanvas:	id=0 parent=0 x=0 y=873 w=120 h=60
+   TRootEmbeddedCanvas:	id=0 parent=0 x=0 y=933 w=130 h=70
+   TGToolBar:	id=0 parent=0 x=0 y=1003 w=0 h=0
+   TGTextLBEntry:	id=0 parent=0 x=0 y=1003 w=5 h=11
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=300 h=900
+   TGGroupFrame:	id=0 parent=0 x=2 y=2 w=296 h=82
+      TGLabel:	id=0 parent=0 x=14 y=14 w=50 h=11
+      TGLabel:	id=0 parent=0 x=11 y=28 w=25 h=21
+      TGLabel:	id=0 parent=0 x=11 y=49 w=0 h=11
+      TGLabel:	id=0 parent=0 x=11 y=60 w=55 h=11
+   TGGroupFrame:	id=0 parent=0 x=0 y=86 w=29 h=22
+   TGTextButton:	id=0 parent=0 x=0 y=108 w=78 h=17
+   TGCheckButton:	id=0 parent=0 x=0 y=125 w=35 h=12
+   TGRadioButton:	id=0 parent=0 x=0 y=137 w=36 h=12
+   TGCheckButton:	id=0 parent=0 x=0 y=149 w=1 h=12
+   TGRadioButton:	id=0 parent=0 x=0 y=161 w=1 h=12
+   TGPictureButton:	id=0 parent=0 x=0 y=173 w=5 h=4
+   TGTextButton:	id=0 parent=0 x=0 y=177 w=20 h=28
+   TGTextButton:	id=0 parent=0 x=0 y=205 w=77 h=33
+   TGTextButton:	id=0 parent=0 x=0 y=238 w=88 h=17
+   TGLabel:	id=0 parent=0 x=0 y=255 w=80 h=11
+   TGLabel:	id=0 parent=0 x=0 y=266 w=38 h=18
+   TGTextEntry:	id=0 parent=0 x=0 y=284 w=13 h=17
+   TGTextEntry:	id=0 parent=0 x=0 y=301 w=150 h=17
+   TGTextEntry:	id=0 parent=0 x=0 y=318 w=44 h=23
+   TGNumberEntry:	id=0 parent=0 x=0 y=341 w=22 h=17
+      TGNumberEntryField:	id=0 parent=0 x=0 y=0 w=11 h=17
+      TGPictureButton:	id=0 parent=0 x=11 y=0 w=11 h=8
+      TGPictureButton:	id=0 parent=0 x=11 y=8 w=11 h=9
+   TGNumberEntry:	id=0 parent=0 x=0 y=358 w=21 h=17
+      TGNumberEntryField:	id=0 parent=0 x=0 y=0 w=10 h=17
+      TGPictureButton:	id=0 parent=0 x=10 y=0 w=11 h=8
+      TGPictureButton:	id=0 parent=0 x=10 y=8 w=11 h=9
+   TGNumberEntry:	id=0 parent=0 x=0 y=375 w=90 h=17
+      TGNumberEntryField:	id=0 parent=0 x=0 y=0 w=79 h=17
+      TGPictureButton:	id=0 parent=0 x=79 y=0 w=11 h=8
+      TGPictureButton:	id=0 parent=0 x=79 y=8 w=11 h=9
+   TGNumberEntryField:	id=0 parent=0 x=0 y=392 w=13 h=17
+   TGHorizontal3DLine:	id=0 parent=0 x=0 y=409 w=4 h=2
+   TGVertical3DLine:	id=0 parent=0 x=0 y=411 w=2 h=4
+   TGHSlider:	id=0 parent=0 x=0 y=415 w=90 h=24
+   TGVSlider:	id=0 parent=0 x=0 y=439 w=24 h=60
+   TGDoubleHSlider:	id=0 parent=0 x=0 y=499 w=91 h=24
+   TGDoubleVSlider:	id=0 parent=0 x=0 y=523 w=24 h=61
+   TGHProgressBar:	id=0 parent=0 x=0 y=584 w=120 h=16
+   TGHProgressBar:	id=0 parent=0 x=0 y=600 w=121 h=24
+   TGHProgressBar:	id=0 parent=0 x=0 y=624 w=122 h=14
+   TGVProgressBar:	id=0 parent=0 x=0 y=638 w=24 h=50
+   TGVProgressBar:	id=0 parent=0 x=0 y=688 w=13 h=52
+   TGHScrollBar:	id=0 parent=0 x=0 y=740 w=80 h=16
+   TGVScrollBar:	id=0 parent=0 x=0 y=756 w=16 h=81
+   TGColorSelect:	id=0 parent=0 x=0 y=837 w=43 h=21
+   TGIcon:	id=0 parent=0 x=0 y=858 w=1 h=1
+   TGVSplitter:	id=0 parent=0 x=0 y=859 w=5 h=6
+   TGHSplitter:	id=0 parent=0 x=0 y=865 w=7 h=8
+   TGCanvas:	id=0 parent=0 x=0 y=873 w=120 h=60
+   TRootEmbeddedCanvas:	id=0 parent=0 x=0 y=933 w=130 h=70
+   TGToolBar:	id=0 parent=0 x=0 y=1003 w=0 h=0
+   TGTextLBEntry:	id=0 parent=0 x=0 y=1003 w=5 h=11
+TGLabel:	id=0 parent=0 x=0 y=0 w=65 h=11
+65 11
+TGLabel:	id=0 parent=0 x=0 y=0 w=65 h=11
+25 31
+TGTextButton:	id=0 parent=0 x=0 y=0 w=65 h=10
+73 17
+TGTextButton:	id=0 parent=0 x=0 y=0 w=65 h=10
+46 34
+TGCheckButton:	id=0 parent=0 x=0 y=0 w=35 h=12
+35 12
+TGRadioButton:	id=0 parent=0 x=0 y=0 w=36 h=12
+36 12
+TGPictureButton:	id=0 parent=0 x=0 y=0 w=5 h=4
+5 4
+TGTextEntry:	id=0 parent=0 x=0 y=0 w=13 h=17
+13 17
+TGHSlider:	id=0 parent=0 x=0 y=0 w=66 h=20
+66 24
+TGVSlider:	id=0 parent=0 x=0 y=0 w=50 h=36
+24 36
+TGVSlider:	id=0 parent=0 x=0 y=0 w=24 h=52
+24 52
+TGDoubleVSlider:	id=0 parent=0 x=0 y=0 w=50 h=20
+24 20
+TGTextLBEntry:	id=0 parent=0 x=0 y=0 w=5 h=11
+5 11
+TGTextLBEntry:	id=0 parent=0 x=0 y=0 w=5 h=11
+5 11
+TGButtonGroup:	id=0 parent=0 x=0 y=0 w=1 h=1
+29 22
+TGTab:	id=0 parent=0 x=0 y=0 w=40 h=30
+   TGCompositeFrame:	id=0 parent=0 x=0 y=0 w=40 h=14
+4 20
+TGListBox:	id=0 parent=0 x=0 y=0 w=10 h=10
+   TGViewPort:	id=0 parent=0 x=0 y=0 w=6 h=6
+      TGLBContainer:	id=0 parent=0 x=0 y=0 w=10 h=10
+   TGVScrollBar:	id=0 parent=0 x=0 y=0 w=16 h=6
+10 10
+TGComboBox:	id=0 parent=0 x=0 y=0 w=10 h=10
+   TGTextLBEntry:	id=0 parent=0 x=0 y=0 w=5 h=11
+   TGScrollBarElement:	id=0 parent=0 x=0 y=0 w=16 h=16
+10 10
+TGComboBox:	id=0 parent=0 x=0 y=0 w=10 h=10
+   TGTextEntry:	id=0 parent=0 x=0 y=0 w=13 h=17
+   TGScrollBarElement:	id=0 parent=0 x=0 y=0 w=16 h=16
+10 10
+TGStatusBar:	id=0 parent=0 x=0 y=0 w=50 h=15
+   TGHorizontalFrame:	id=0 parent=0 x=2 y=2 w=0 h=0
+50 15
+TGShutter:	id=0 parent=0 x=0 y=0 w=10 h=10
+10 10
+TGDockableFrame:	id=0 parent=0 x=0 y=0 w=12 h=9
+   TGCompositeFrame:	id=0 parent=0 x=0 y=0 w=10 h=9
+      TGDockHideButton:	id=0 parent=0 x=0 y=0 w=10 h=8
+      TGDockButton:	id=0 parent=0 x=0 y=8 w=10 h=1
+   TGCompositeFrame:	id=0 parent=0 x=12 y=0 w=0 h=9
+12 9
+TGPopupMenu:	id=0 parent=0 x=0 y=0 w=10 h=10
+10 10
+TGMenuBar:	id=0 parent=0 x=0 y=0 w=60 h=20
+2 2
+TGHorizontal3DLine:	id=0 parent=0 x=0 y=0 w=4 h=2
+4 2
+TGHProgressBar:	id=0 parent=0 x=0 y=0 w=4 h=24
+4 24
+TGVProgressBar:	id=0 parent=0 x=0 y=0 w=24 h=4
+24 4
+TGVScrollBar:	id=0 parent=0 x=0 y=0 w=2 h=4
+16 4
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=1 h=1
+0 0
+TGTransientFrame:	id=0 parent=0 x=0 y=0 w=1 h=1
+0 0
+TGVSplitter:	id=0 parent=0 x=0 y=0 w=4 h=4
+4 4
+TGViewPort:	id=0 parent=0 x=1 y=1 w=98 h=78
+   TGListTree:	id=0 parent=0 x=0 y=0 w=98 h=78
+TGListTree:	id=0 parent=0 x=0 y=0 w=98 h=78
+1 1
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=71 h=183
+   TGHButtonGroup:	id=0 parent=0 x=0 y=0 w=71 h=39
+      TGTextButton:	id=0 parent=0 x=11 y=11 w=23 h=17
+      TGRadioButton:	id=0 parent=0 x=34 y=11 w=26 h=12
+   TGVButtonGroup:	id=0 parent=0 x=0 y=39 w=47 h=51
+      TGTextButton:	id=0 parent=0 x=11 y=11 w=23 h=17
+      TGCheckButton:	id=0 parent=0 x=11 y=28 w=25 h=12
+   TGButtonGroup:	id=0 parent=0 x=0 y=90 w=65 h=54
+      TGTextButton:	id=0 parent=0 x=3 y=14 w=5 h=10
+      TGTextButton:	id=0 parent=0 x=34 y=14 w=10 h=10
+      TGTextButton:	id=0 parent=0 x=3 y=34 w=15 h=10
+      TGTextButton:	id=0 parent=0 x=34 y=34 w=20 h=10
+   TGButtonGroup:	id=0 parent=0 x=0 y=144 w=45 h=39
+      TGTextButton:	id=0 parent=0 x=11 y=11 w=23 h=17
+TGPopupMenu:	id=0 parent=0 x=0 y=0 w=45 h=49
+TGPopupMenu:	id=0 parent=0 x=0 y=0 w=43 h=19
+TGPopupMenu:	id=0 parent=0 x=0 y=0 w=35 h=36
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=66 h=45
+   TGMenuBar:	id=0 parent=0 x=1 y=1 w=64 h=17
+      TGMenuTitle:	id=0 parent=0 x=0 y=0 w=13 h=17
+      TGMenuTitle:	id=0 parent=0 x=17 y=0 w=13 h=17
+      TGMenuTitle:	id=0 parent=0 x=34 y=0 w=13 h=17
+      TGMenuTitle:	id=0 parent=0 x=51 y=0 w=13 h=17
+   TGDockableFrame:	id=0 parent=0 x=0 y=19 w=66 h=17
+      TGCompositeFrame:	id=0 parent=0 x=0 y=0 w=10 h=17
+         TGDockHideButton:	id=0 parent=0 x=0 y=0 w=10 h=8
+         TGDockButton:	id=0 parent=0 x=0 y=8 w=10 h=9
+      TGCompositeFrame:	id=0 parent=0 x=12 y=0 w=54 h=17
+         TGTextButton:	id=0 parent=0 x=0 y=0 w=54 h=17
+   TGDockableFrame:	id=0 parent=0 x=0 y=36 w=12 h=9
+      TGCompositeFrame:	id=0 parent=0 x=0 y=0 w=10 h=9
+         TGDockHideButton:	id=0 parent=0 x=0 y=0 w=10 h=8
+         TGDockButton:	id=0 parent=0 x=0 y=8 w=10 h=1
+      TGCompositeFrame:	id=0 parent=0 x=12 y=0 w=0 h=9
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=250 h=90
+   TGMenuBar:	id=0 parent=0 x=1 y=1 w=248 h=17
+      TGMenuTitle:	id=0 parent=0 x=0 y=0 w=13 h=17
+      TGMenuTitle:	id=0 parent=0 x=17 y=0 w=13 h=17
+      TGMenuTitle:	id=0 parent=0 x=34 y=0 w=13 h=17
+      TGMenuTitle:	id=0 parent=0 x=235 y=0 w=13 h=17
+   TGDockableFrame:	id=0 parent=0 x=0 y=19 w=250 h=17
+      TGCompositeFrame:	id=0 parent=0 x=0 y=0 w=10 h=17
+         TGDockHideButton:	id=0 parent=0 x=0 y=0 w=10 h=8
+         TGDockButton:	id=0 parent=0 x=0 y=8 w=10 h=9
+      TGCompositeFrame:	id=0 parent=0 x=12 y=0 w=238 h=17
+         TGTextButton:	id=0 parent=0 x=0 y=0 w=238 h=17
+   TGDockableFrame:	id=0 parent=0 x=0 y=36 w=12 h=9
+      TGCompositeFrame:	id=0 parent=0 x=0 y=0 w=10 h=9
+         TGDockHideButton:	id=0 parent=0 x=0 y=0 w=10 h=8
+         TGDockButton:	id=0 parent=0 x=0 y=8 w=10 h=1
+      TGCompositeFrame:	id=0 parent=0 x=12 y=0 w=0 h=9
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=250 h=90
+   TGMenuBar:	id=0 parent=0 x=1 y=1 w=248 h=17
+      TGMenuTitle:	id=0 parent=0 x=0 y=0 w=13 h=17
+      TGMenuTitle:	id=0 parent=0 x=17 y=0 w=13 h=17
+      TGMenuTitle:	id=0 parent=0 x=235 y=0 w=13 h=17
+   TGDockableFrame:	id=0 parent=0 x=0 y=19 w=250 h=17
+      TGCompositeFrame:	id=0 parent=0 x=0 y=0 w=10 h=17
+         TGDockHideButton:	id=0 parent=0 x=0 y=0 w=10 h=8
+         TGDockButton:	id=0 parent=0 x=0 y=0 w=10 h=17
+      TGCompositeFrame:	id=0 parent=0 x=12 y=0 w=238 h=17
+         TGTextButton:	id=0 parent=0 x=0 y=0 w=238 h=17
+   TGDockableFrame:	id=0 parent=0 x=0 y=36 w=12 h=9
+      TGCompositeFrame:	id=0 parent=0 x=0 y=0 w=10 h=9
+         TGDockHideButton:	id=0 parent=0 x=0 y=0 w=10 h=8
+         TGDockButton:	id=0 parent=0 x=0 y=8 w=10 h=1
+      TGCompositeFrame:	id=0 parent=0 x=12 y=0 w=0 h=9
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=250 h=90
+   TGMenuBar:	id=0 parent=0 x=1 y=1 w=248 h=17
+      TGMenuTitle:	id=0 parent=0 x=0 y=0 w=13 h=17
+      TGMenuTitle:	id=0 parent=0 x=17 y=0 w=13 h=17
+      TGMenuTitle:	id=0 parent=0 x=235 y=0 w=13 h=17
+   TGDockableFrame:	id=0 parent=0 x=0 y=19 w=250 h=17
+      TGCompositeFrame:	id=0 parent=0 x=0 y=0 w=10 h=17
+         TGDockHideButton:	id=0 parent=0 x=0 y=0 w=10 h=8
+         TGDockButton:	id=0 parent=0 x=0 y=0 w=10 h=17
+      TGCompositeFrame:	id=0 parent=0 x=12 y=0 w=238 h=17
+         TGTextButton:	id=0 parent=0 x=0 y=0 w=238 h=17
+   TGDockableFrame:	id=0 parent=0 x=0 y=36 w=12 h=9
+      TGCompositeFrame:	id=0 parent=0 x=0 y=0 w=10 h=9
+         TGDockHideButton:	id=0 parent=0 x=0 y=0 w=10 h=8
+         TGDockButton:	id=0 parent=0 x=0 y=8 w=10 h=1
+      TGCompositeFrame:	id=0 parent=0 x=12 y=0 w=0 h=9
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=250 h=90
+   TGMenuBar:	id=0 parent=0 x=1 y=1 w=248 h=17
+      TGMenuTitle:	id=0 parent=0 x=0 y=0 w=13 h=17
+      TGMenuTitle:	id=0 parent=0 x=17 y=0 w=13 h=17
+      TGMenuTitle:	id=0 parent=0 x=235 y=0 w=13 h=17
+   TGDockableFrame:	id=0 parent=0 x=0 y=19 w=250 h=8
+      TGCompositeFrame:	id=0 parent=0 x=0 y=0 w=10 h=8
+         TGDockHideButton:	id=0 parent=0 x=0 y=0 w=10 h=8
+         TGDockButton:	id=0 parent=0 x=0 y=0 w=10 h=17
+      TGCompositeFrame:	id=0 parent=0 x=12 y=0 w=238 h=17
+         TGTextButton:	id=0 parent=0 x=0 y=0 w=238 h=17
+   TGDockableFrame:	id=0 parent=0 x=0 y=27 w=12 h=9
+      TGCompositeFrame:	id=0 parent=0 x=0 y=0 w=10 h=9
+         TGDockHideButton:	id=0 parent=0 x=0 y=0 w=10 h=8
+         TGDockButton:	id=0 parent=0 x=0 y=8 w=10 h=1
+      TGCompositeFrame:	id=0 parent=0 x=12 y=0 w=0 h=9
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=250 h=90
+   TGMenuBar:	id=0 parent=0 x=1 y=1 w=248 h=17
+      TGMenuTitle:	id=0 parent=0 x=0 y=0 w=13 h=17
+      TGMenuTitle:	id=0 parent=0 x=17 y=0 w=13 h=17
+      TGMenuTitle:	id=0 parent=0 x=235 y=0 w=13 h=17
+   TGDockableFrame:	id=0 parent=0 x=0 y=19 w=250 h=17
+      TGCompositeFrame:	id=0 parent=0 x=0 y=0 w=10 h=17
+         TGDockHideButton:	id=0 parent=0 x=0 y=0 w=10 h=8
+         TGDockButton:	id=0 parent=0 x=0 y=0 w=10 h=17
+      TGCompositeFrame:	id=0 parent=0 x=12 y=0 w=238 h=17
+         TGTextButton:	id=0 parent=0 x=0 y=0 w=238 h=17
+   TGDockableFrame:	id=0 parent=0 x=0 y=36 w=12 h=9
+      TGCompositeFrame:	id=0 parent=0 x=0 y=0 w=10 h=9
+         TGDockHideButton:	id=0 parent=0 x=0 y=0 w=10 h=8
+         TGDockButton:	id=0 parent=0 x=0 y=8 w=10 h=1
+      TGCompositeFrame:	id=0 parent=0 x=12 y=0 w=0 h=9
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=94 h=90
+   TGTab:	id=0 parent=0 x=0 y=0 w=94 h=90
+      TGCompositeFrame:	id=0 parent=0 x=0 y=16 w=94 h=74
+      TGTabElement:	id=0 parent=0 x=0 y=0 w=48 h=17
+      TGCompositeFrame:	id=0 parent=0 x=2 y=18 w=90 h=70
+         TGTextButton:	id=0 parent=0 x=5 y=5 w=68 h=17
+      TGTabElement:	id=0 parent=0 x=47 y=2 w=45 h=15
+      TGCompositeFrame:	id=0 parent=0 x=2 y=18 w=90 h=70
+         TGFrame:	id=0 parent=0 x=0 y=0 w=60 h=70
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=94 h=90
+   TGTab:	id=0 parent=0 x=0 y=0 w=94 h=90
+      TGCompositeFrame:	id=0 parent=0 x=0 y=16 w=94 h=74
+      TGTabElement:	id=0 parent=0 x=2 y=2 w=45 h=15
+      TGCompositeFrame:	id=0 parent=0 x=2 y=18 w=90 h=70
+         TGTextButton:	id=0 parent=0 x=5 y=5 w=68 h=17
+      TGTabElement:	id=0 parent=0 x=45 y=0 w=48 h=17
+      TGCompositeFrame:	id=0 parent=0 x=2 y=18 w=90 h=70
+         TGFrame:	id=0 parent=0 x=0 y=0 w=60 h=70
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=300 h=200
+   TGTab:	id=0 parent=0 x=0 y=0 w=300 h=200
+      TGCompositeFrame:	id=0 parent=0 x=0 y=16 w=300 h=184
+      TGTabElement:	id=0 parent=0 x=2 y=2 w=45 h=15
+      TGCompositeFrame:	id=0 parent=0 x=2 y=18 w=296 h=180
+         TGTextButton:	id=0 parent=0 x=5 y=5 w=68 h=17
+      TGTabElement:	id=0 parent=0 x=45 y=0 w=48 h=17
+      TGCompositeFrame:	id=0 parent=0 x=2 y=18 w=296 h=180
+         TGFrame:	id=0 parent=0 x=0 y=0 w=60 h=70
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=300 h=200
+   TGTab:	id=0 parent=0 x=0 y=0 w=300 h=200
+      TGCompositeFrame:	id=0 parent=0 x=0 y=16 w=300 h=184
+      TGTabElement:	id=0 parent=0 x=0 y=0 w=48 h=17
+      TGCompositeFrame:	id=0 parent=0 x=2 y=18 w=296 h=180
+         TGFrame:	id=0 parent=0 x=0 y=0 w=60 h=70
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=150 h=158
+   TGListBox:	id=0 parent=0 x=2 y=2 w=100 h=46
+      TGViewPort:	id=0 parent=0 x=1 y=1 w=82 h=44
+         TGLBContainer:	id=0 parent=0 x=0 y=0 w=82 h=132
+            TGTextLBEntry:	id=0 parent=0 x=0 y=0 w=82 h=11
+            TGTextLBEntry:	id=0 parent=0 x=0 y=11 w=82 h=11
+            TGTextLBEntry:	id=0 parent=0 x=0 y=22 w=82 h=11
+            TGTextLBEntry:	id=0 parent=0 x=0 y=33 w=82 h=11
+            TGTextLBEntry:	id=0 parent=0 x=0 y=44 w=82 h=11
+            TGTextLBEntry:	id=0 parent=0 x=0 y=55 w=82 h=11
+            TGTextLBEntry:	id=0 parent=0 x=0 y=66 w=82 h=11
+            TGTextLBEntry:	id=0 parent=0 x=0 y=77 w=82 h=11
+            TGTextLBEntry:	id=0 parent=0 x=0 y=88 w=82 h=11
+            TGTextLBEntry:	id=0 parent=0 x=0 y=99 w=82 h=11
+            TGTextLBEntry:	id=0 parent=0 x=0 y=110 w=82 h=11
+            TGTextLBEntry:	id=0 parent=0 x=0 y=121 w=82 h=11
+      TGVScrollBar:	id=0 parent=0 x=83 y=1 w=16 h=44
+   TGComboBox:	id=0 parent=0 x=0 y=50 w=150 h=20
+      TGTextLBEntry:	id=0 parent=0 x=1 y=1 w=132 h=18
+      TGScrollBarElement:	id=0 parent=0 x=133 y=1 w=16 h=18
+   TGComboBox:	id=0 parent=0 x=0 y=70 w=80 h=20
+      TGTextEntry:	id=0 parent=0 x=1 y=1 w=62 h=18
+      TGScrollBarElement:	id=0 parent=0 x=63 y=1 w=16 h=18
+   TGListBox:	id=0 parent=0 x=0 y=90 w=150 h=68
+      TGViewPort:	id=0 parent=0 x=1 y=1 w=148 h=66
+         TGLBContainer:	id=0 parent=0 x=0 y=0 w=148 h=66
+            TGTextLBEntry:	id=0 parent=0 x=0 y=0 w=148 h=11
+      TGVScrollBar:	id=0 parent=0 x=0 y=0 w=16 h=6
+TGLBContainer:	id=0 parent=0 x=0 y=0 w=82 h=132
+   TGTextLBEntry:	id=0 parent=0 x=0 y=0 w=82 h=11
+   TGTextLBEntry:	id=0 parent=0 x=0 y=11 w=82 h=11
+   TGTextLBEntry:	id=0 parent=0 x=0 y=22 w=82 h=11
+   TGTextLBEntry:	id=0 parent=0 x=0 y=33 w=82 h=11
+   TGTextLBEntry:	id=0 parent=0 x=0 y=44 w=82 h=11
+   TGTextLBEntry:	id=0 parent=0 x=0 y=55 w=82 h=11
+   TGTextLBEntry:	id=0 parent=0 x=0 y=66 w=82 h=11
+   TGTextLBEntry:	id=0 parent=0 x=0 y=77 w=82 h=11
+   TGTextLBEntry:	id=0 parent=0 x=0 y=88 w=82 h=11
+   TGTextLBEntry:	id=0 parent=0 x=0 y=99 w=82 h=11
+   TGTextLBEntry:	id=0 parent=0 x=0 y=110 w=82 h=11
+   TGTextLBEntry:	id=0 parent=0 x=0 y=121 w=82 h=11
+TGLBContainer:	id=0 parent=0 x=0 y=0 w=148 h=66
+   TGTextLBEntry:	id=0 parent=0 x=0 y=0 w=148 h=11
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=120 h=165
+   TGStatusBar:	id=0 parent=0 x=0 y=0 w=120 h=15
+      TGHorizontalFrame:	id=0 parent=0 x=2 y=2 w=0 h=0
+   TGStatusBar:	id=0 parent=0 x=0 y=15 w=120 h=15
+      TGHorizontalFrame:	id=0 parent=0 x=2 y=2 w=0 h=0
+      TGHorizontalFrame:	id=0 parent=0 x=2 y=2 w=0 h=0
+      TGHorizontalFrame:	id=0 parent=0 x=2 y=2 w=0 h=0
+   TGStatusBar:	id=0 parent=0 x=0 y=30 w=120 h=15
+      TGHorizontalFrame:	id=0 parent=0 x=2 y=2 w=0 h=0
+      TGHorizontalFrame:	id=0 parent=0 x=2 y=2 w=0 h=0
+      TGHorizontalFrame:	id=0 parent=0 x=2 y=2 w=0 h=0
+   TGShutter:	id=0 parent=0 x=0 y=45 w=90 h=120
+      TGShutterItem:	id=0 parent=0 x=1 y=1 w=88 h=101
+         TGTextButton:	id=0 parent=0 x=0 y=0 w=88 h=17
+         TGCanvas:	id=0 parent=0 x=0 y=17 w=88 h=84
+      TGShutterItem:	id=0 parent=0 x=1 y=102 w=88 h=17
+         TGTextButton:	id=0 parent=0 x=0 y=0 w=88 h=17
+         TGCanvas:	id=0 parent=0 x=0 y=17 w=88 h=10
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=260 h=300
+   TGStatusBar:	id=0 parent=0 x=0 y=0 w=260 h=15
+      TGHorizontalFrame:	id=0 parent=0 x=2 y=2 w=0 h=0
+   TGStatusBar:	id=0 parent=0 x=0 y=15 w=260 h=15
+      TGHorizontalFrame:	id=0 parent=0 x=2 y=2 w=0 h=0
+      TGHorizontalFrame:	id=0 parent=0 x=2 y=2 w=0 h=0
+      TGHorizontalFrame:	id=0 parent=0 x=2 y=2 w=0 h=0
+   TGStatusBar:	id=0 parent=0 x=0 y=30 w=260 h=15
+      TGHorizontalFrame:	id=0 parent=0 x=2 y=2 w=0 h=0
+      TGHorizontalFrame:	id=0 parent=0 x=2 y=2 w=0 h=0
+      TGHorizontalFrame:	id=0 parent=0 x=2 y=2 w=0 h=0
+   TGShutter:	id=0 parent=0 x=0 y=45 w=90 h=120
+      TGShutterItem:	id=0 parent=0 x=1 y=1 w=88 h=101
+         TGTextButton:	id=0 parent=0 x=0 y=0 w=88 h=17
+         TGCanvas:	id=0 parent=0 x=0 y=17 w=88 h=84
+      TGShutterItem:	id=0 parent=0 x=1 y=102 w=88 h=17
+         TGTextButton:	id=0 parent=0 x=0 y=0 w=88 h=17
+         TGCanvas:	id=0 parent=0 x=0 y=17 w=88 h=10
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=120 h=60
+   TGCanvas:	id=0 parent=0 x=0 y=0 w=120 h=60
+TGViewPort:	id=0 parent=0 x=1 y=1 w=102 h=58
+   TGCompositeFrame:	id=0 parent=0 x=0 y=0 w=102 h=172
+      TGFrame:	id=0 parent=0 x=8 y=16 w=32 h=12
+      TGFrame:	id=0 parent=0 x=48 y=16 w=32 h=13
+      TGFrame:	id=0 parent=0 x=8 y=48 w=32 h=14
+      TGFrame:	id=0 parent=0 x=48 y=48 w=32 h=15
+      TGFrame:	id=0 parent=0 x=8 y=80 w=32 h=16
+      TGFrame:	id=0 parent=0 x=48 y=80 w=32 h=17
+      TGFrame:	id=0 parent=0 x=8 y=112 w=32 h=18
+      TGFrame:	id=0 parent=0 x=48 y=112 w=32 h=19
+      TGFrame:	id=0 parent=0 x=8 y=144 w=32 h=20
+TGHScrollBar:	id=0 parent=0 x=0 y=0 w=116 h=16
+TGVScrollBar:	id=0 parent=0 x=103 y=1 w=16 h=58
+TGCompositeFrame:	id=0 parent=0 x=0 y=0 w=48 h=304
+   TGFrame:	id=0 parent=0 x=8 y=16 w=32 h=12
+   TGFrame:	id=0 parent=0 x=8 y=48 w=32 h=13
+   TGFrame:	id=0 parent=0 x=8 y=80 w=32 h=14
+   TGFrame:	id=0 parent=0 x=8 y=112 w=32 h=15
+   TGFrame:	id=0 parent=0 x=8 y=144 w=32 h=16
+   TGFrame:	id=0 parent=0 x=8 y=176 w=32 h=17
+   TGFrame:	id=0 parent=0 x=8 y=208 w=32 h=18
+   TGFrame:	id=0 parent=0 x=8 y=240 w=32 h=19
+   TGFrame:	id=0 parent=0 x=8 y=272 w=32 h=20
+TGHScrollBar:	id=0 parent=0 x=1 y=43 w=32 h=16
+TGVScrollBar:	id=0 parent=0 x=33 y=1 w=16 h=42
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=120 h=60
+   TGCanvas:	id=0 parent=0 x=0 y=0 w=120 h=60
+TGViewPort:	id=0 parent=0 x=1 y=1 w=102 h=58
+   TGCompositeFrame:	id=0 parent=0 x=0 y=0 w=102 h=144
+      TGFrame:	id=0 parent=0 x=70 y=0 w=32 h=16
+      TGFrame:	id=0 parent=0 x=70 y=16 w=32 h=16
+      TGFrame:	id=0 parent=0 x=70 y=32 w=32 h=16
+      TGFrame:	id=0 parent=0 x=70 y=48 w=32 h=16
+      TGFrame:	id=0 parent=0 x=70 y=64 w=32 h=16
+      TGFrame:	id=0 parent=0 x=70 y=80 w=32 h=16
+      TGFrame:	id=0 parent=0 x=70 y=96 w=32 h=16
+      TGFrame:	id=0 parent=0 x=70 y=112 w=32 h=16
+      TGFrame:	id=0 parent=0 x=70 y=128 w=32 h=16
+TGHScrollBar:	id=0 parent=0 x=0 y=0 w=116 h=16
+TGVScrollBar:	id=0 parent=0 x=103 y=1 w=16 h=58
+TGCompositeFrame:	id=0 parent=0 x=0 y=0 w=32 h=144
+   TGFrame:	id=0 parent=0 x=0 y=0 w=32 h=16
+   TGFrame:	id=0 parent=0 x=0 y=16 w=32 h=16
+   TGFrame:	id=0 parent=0 x=0 y=32 w=32 h=16
+   TGFrame:	id=0 parent=0 x=0 y=48 w=32 h=16
+   TGFrame:	id=0 parent=0 x=0 y=64 w=32 h=16
+   TGFrame:	id=0 parent=0 x=0 y=80 w=32 h=16
+   TGFrame:	id=0 parent=0 x=0 y=96 w=32 h=16
+   TGFrame:	id=0 parent=0 x=0 y=112 w=32 h=16
+   TGFrame:	id=0 parent=0 x=0 y=128 w=32 h=16
+TGHScrollBar:	id=0 parent=0 x=0 y=0 w=116 h=16
+TGVScrollBar:	id=0 parent=0 x=33 y=1 w=16 h=58
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=60 h=300
+   TGCanvas:	id=0 parent=0 x=0 y=0 w=60 h=300
+TGViewPort:	id=0 parent=0 x=1 y=1 w=42 h=282
+   TGCompositeFrame:	id=0 parent=0 x=0 y=0 w=48 h=304
+      TGFrame:	id=0 parent=0 x=8 y=16 w=32 h=12
+      TGFrame:	id=0 parent=0 x=8 y=48 w=32 h=13
+      TGFrame:	id=0 parent=0 x=8 y=80 w=32 h=14
+      TGFrame:	id=0 parent=0 x=8 y=112 w=32 h=15
+      TGFrame:	id=0 parent=0 x=8 y=144 w=32 h=16
+      TGFrame:	id=0 parent=0 x=8 y=176 w=32 h=17
+      TGFrame:	id=0 parent=0 x=8 y=208 w=32 h=18
+      TGFrame:	id=0 parent=0 x=8 y=240 w=32 h=19
+      TGFrame:	id=0 parent=0 x=8 y=272 w=32 h=20
+TGHScrollBar:	id=0 parent=0 x=1 y=283 w=42 h=16
+TGVScrollBar:	id=0 parent=0 x=43 y=1 w=16 h=282
+TGCompositeFrame:	id=0 parent=0 x=0 y=0 w=48 h=304
+   TGFrame:	id=0 parent=0 x=8 y=16 w=32 h=12
+   TGFrame:	id=0 parent=0 x=8 y=48 w=32 h=13
+   TGFrame:	id=0 parent=0 x=8 y=80 w=32 h=14
+   TGFrame:	id=0 parent=0 x=8 y=112 w=32 h=15
+   TGFrame:	id=0 parent=0 x=8 y=144 w=32 h=16
+   TGFrame:	id=0 parent=0 x=8 y=176 w=32 h=17
+   TGFrame:	id=0 parent=0 x=8 y=208 w=32 h=18
+   TGFrame:	id=0 parent=0 x=8 y=240 w=32 h=19
+   TGFrame:	id=0 parent=0 x=8 y=272 w=32 h=20
+TGHScrollBar:	id=0 parent=0 x=1 y=43 w=32 h=16
+TGVScrollBar:	id=0 parent=0 x=33 y=1 w=16 h=42
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=20 h=300
+   TGCanvas:	id=0 parent=0 x=0 y=0 w=20 h=300
+TGViewPort:	id=0 parent=0 x=1 y=1 w=18 h=282
+   TGCompositeFrame:	id=0 parent=0 x=0 y=0 w=32 h=282
+      TGFrame:	id=0 parent=0 x=0 y=0 w=32 h=31
+      TGFrame:	id=0 parent=0 x=0 y=31 w=32 h=31
+      TGFrame:	id=0 parent=0 x=0 y=62 w=32 h=32
+      TGFrame:	id=0 parent=0 x=0 y=94 w=32 h=31
+      TGFrame:	id=0 parent=0 x=0 y=125 w=32 h=31
+      TGFrame:	id=0 parent=0 x=0 y=156 w=32 h=32
+      TGFrame:	id=0 parent=0 x=0 y=188 w=32 h=31
+      TGFrame:	id=0 parent=0 x=0 y=219 w=32 h=31
+      TGFrame:	id=0 parent=0 x=0 y=250 w=32 h=32
+TGHScrollBar:	id=0 parent=0 x=1 y=283 w=18 h=16
+TGVScrollBar:	id=0 parent=0 x=0 y=0 w=16 h=296
+TGCompositeFrame:	id=0 parent=0 x=0 y=0 w=32 h=282
+   TGFrame:	id=0 parent=0 x=0 y=0 w=32 h=31
+   TGFrame:	id=0 parent=0 x=0 y=31 w=32 h=31
+   TGFrame:	id=0 parent=0 x=0 y=62 w=32 h=32
+   TGFrame:	id=0 parent=0 x=0 y=94 w=32 h=31
+   TGFrame:	id=0 parent=0 x=0 y=125 w=32 h=31
+   TGFrame:	id=0 parent=0 x=0 y=156 w=32 h=32
+   TGFrame:	id=0 parent=0 x=0 y=188 w=32 h=31
+   TGFrame:	id=0 parent=0 x=0 y=219 w=32 h=31
+   TGFrame:	id=0 parent=0 x=0 y=250 w=32 h=32
+TGHScrollBar:	id=0 parent=0 x=1 y=283 w=18 h=16
+TGVScrollBar:	id=0 parent=0 x=33 y=1 w=16 h=58
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=30 h=50
+   TGFrame:	id=0 parent=0 x=0 y=0 w=30 h=10
+   TGFrame:	id=0 parent=0 x=0 y=10 w=20 h=40
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=52 h=42
+   TGFrame:	id=0 parent=0 x=1 y=1 w=30 h=10
+   TGFrame:	id=0 parent=0 x=31 y=1 w=20 h=40
+0 1
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=52 h=42
+   TGFrame:	id=0 parent=0 x=1 y=1 w=30 h=10
+   TGFrame:	id=0 parent=0 x=1 y=1 w=20 h=40
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=52 h=42
+   TGFrame:	id=0 parent=0 x=1 y=1 w=30 h=10
+   TGFrame:	id=0 parent=0 x=31 y=1 w=20 h=40
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=22 h=42
+   TGFrame:	id=0 parent=0 x=1 y=1 w=20 h=40
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=80 h=90
+   TGFrame:	id=0 parent=0 x=7 y=8 w=9 h=10
+80 1 1
+  in TGFrame:	id=0 parent=0 x=1 y=1 w=30 h=10
+TGFrame:	0
+	TGMainFrame:	0
+TGMainFrame:	0
+TGTransientFrame:	id=0 parent=0 x=10 y=20 w=31 h=33
+TGTransientFrame:	id=0 parent=0 x=10 y=20 w=31 h=33
+TGTransientFrame:	id=0 parent=0 x=10 y=20 w=31 h=33
+TGTransientFrame:	id=0 parent=0 x=10 y=20 w=31 h=33
+TGTransientFrame:	id=0 parent=0 x=10 y=20 w=31 h=33
+TGTransientFrame:	id=0 parent=0 x=10 y=20 w=31 h=33
+TGTransientFrame:	id=0 parent=0 x=10 y=20 w=31 h=33
+TGTransientFrame:	id=0 parent=0 x=10 y=20 w=31 h=33
+TGTransientFrame:	id=0 parent=0 x=10 y=20 w=31 h=33
+kLHintsLeft | kLHintsTop, fPadtop=0, fPadbottom=0, fPadleft=0, fPadright=0
+kLHintsCenterX | kLHintsCenterY | kLHintsExpandX | kLHintsExpandY, fPadtop=3, fPadbottom=4, fPadleft=1, fPadright=2
+kLHintsRight | kLHintsBottom, fPadtop=0, fPadbottom=0, fPadleft=0, fPadright=0
+kLHintsNoHints, fPadtop=0, fPadbottom=0, fPadleft=0, fPadright=0

@@ -21,7 +21,7 @@ class Node:
     kind: str
     #: The text a widget was given, empty for a frame.
     text: str = ""
-    #: The size asked for with ``SetSize``, zero when none was.
+    #: The size the macro asked for, zero when it asked for none.
     width: int = 0
     height: int = 0
     #: The children, in the order they were added.
@@ -31,12 +31,18 @@ class Node:
 
 
 def node_of(widget: Any) -> Node:
-    """The tree of a recorded widget: its own kind and text, and its children's."""
+    """The tree of a recorded widget: its own kind and text, and its children's.
+
+    Its size is the one the macro meant for it, where it knows: batch mode's own layout is for
+    letters five pixels wide, and what is drawn here has real ones.
+    """
+    held = (getattr(widget, "_width", 0), getattr(widget, "_height", 0))
+    width, height = getattr(widget, "_meant", held)
     return Node(
         kind=str(getattr(widget, "ClassName", "")),
         text=str(getattr(widget, "_text", "")),
-        width=int(getattr(widget, "_width", 0)),
-        height=int(getattr(widget, "_height", 0)),
+        width=int(width),
+        height=int(height),
         children=[node_of(child) for child in getattr(widget, "_children", ())],
         canvas=getattr(widget, "_canvas", None),
     )
