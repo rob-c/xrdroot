@@ -1522,7 +1522,7 @@ def _tprocessid(buf: WBuffer, members: dict[str, Any]) -> tuple[str, ...]:
     index = buf.start(1)
     _write_tnamed(buf, {"fBits": 0, **members})
     buf.end(index)
-    return ("TNamed",)
+    return ("TProcessID", "TNamed")
 
 
 def _tbits(buf: WBuffer, members: dict[str, Any]) -> tuple[str, ...]:

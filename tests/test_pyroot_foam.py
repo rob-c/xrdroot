@@ -18,6 +18,7 @@ import xrdroot
 import xrdroot.pyroot as ROOT
 from xrdroot.cppstd.streams import cout
 from xrdroot.pycint.execute import run
+from xrdroot.streamers import read_infos
 
 DATA = Path(__file__).parent / "data"
 
@@ -434,6 +435,10 @@ def test_the_process_a_foam_s_cells_are_of_is_listed_behind_the_foam(tmp_path):
     assert listed == [("FoamX", "TFoam"), ("ProcessID0", "TProcessID")]
     again = ROOT.TFile(str(tmp_path / "ours.root"))
     assert [(key.GetName(), key.GetClassName()) for key in again.GetListOfKeys()] == listed
+    # and the file says how it is laid out, as ROOT's does, for a reader to have all of it
+    with xrdroot.open_root(str(tmp_path / "ours.root")) as ours:
+        assert "TProcessID" in dict(read_infos(ours._source))
+        assert ours["ProcessID0"]["TNamed"]["fBits"] == 0
 
 
 def _next_events(foam, count=3):
