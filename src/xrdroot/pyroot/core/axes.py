@@ -18,6 +18,7 @@ import numpy as np
 from ...booking import even_bin
 from ...cppstd.contraction import fmuladd
 from ...fillrandom import AXIS_RANGE
+from .changedlabels import ChangedLabels
 from .messages import message
 from .objects import TNamed, renamed
 
@@ -114,7 +115,7 @@ def _checked(spec: Any) -> Any:
     return (1, 0.0, 1.0)
 
 
-class TAxis(TNamed, TAttAxis):
+class TAxis(ChangedLabels, TNamed, TAttAxis):
     """``TAxis``: the bins of one axis, where they are, and what the axis is called."""
 
     CLASS_TITLE = "Axis class"
@@ -415,13 +416,8 @@ class TAxis(TNamed, TAttAxis):
         """How labels are drawn, kept for the drawing."""
         self._row["_labels_option"] = str(option)
 
-    def ChangeLabel(self, *args: Any) -> None:
-        """``ChangeLabel``: a drawn label restyled, which the drawing reads."""
-        self._row.setdefault("_changed_labels", []).append(args)  # a list: not walked into
-
-    def ChangeLabelByValue(self, *args: Any) -> None:
-        """``ChangeLabelByValue``: the label at a value restyled, kept beside those by number."""
-        self._row.setdefault("_changed_labels_by_value", []).append(args)
+    def _drawn_as(self) -> dict[str, Any]:
+        return self._row
 
     def SetTimeDisplay(self, value: bool) -> None:
         self._row["fTimeDisplay"] = bool(value)
