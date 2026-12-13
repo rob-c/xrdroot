@@ -37,6 +37,8 @@ from .reader import TTreeReader, TTreeReaderArray, TTreeReaderValue
 from .selector import TSelector, TSelectorList
 from .tree import TTree
 from .viewer import TTreeViewer
+from .viewitems import TTVLVEntry
+from .viewrecords import TTVRecord, TTVSession
 
 __all__ = [
     "TTree",
@@ -61,6 +63,9 @@ __all__ = [
     "TSelectorList",
     "TBasket",
     "TTreeViewer",
+    "TTVLVEntry",
+    "TTVRecord",
+    "TTVSession",
     "TTreePlayer",
     "TTreeProcessorMT",
     "TTreeProcessorMP",

@@ -1,0 +1,278 @@
+TGHorizontalFrame:	id=0 parent=0 x=0 y=0 w=60 h=40
+   TGFrame:	id=0 parent=0 x=0 y=0 w=20 h=10
+   TGFrame:	id=0 parent=0 x=25 y=15 w=10 h=10
+   TGFrame:	id=0 parent=0 x=44 y=0 w=12 h=10
+TGHorizontalFrame:	id=0 parent=0 x=0 y=0 w=75 h=40
+   TGFrame:	id=0 parent=0 x=0 y=0 w=25 h=10
+   TGFrame:	id=0 parent=0 x=32 y=15 w=10 h=10
+   TGFrame:	id=0 parent=0 x=55 y=0 w=12 h=10
+TGHorizontalFrame:	id=0 parent=0 x=0 y=0 w=100 h=40
+   TGFrame:	id=0 parent=0 x=0 y=0 w=33 h=10
+   TGFrame:	id=0 parent=0 x=44 y=15 w=10 h=10
+   TGFrame:	id=0 parent=0 x=75 y=0 w=12 h=10
+TGHorizontalFrame:	id=0 parent=0 x=0 y=0 w=150 h=40
+   TGFrame:	id=0 parent=0 x=0 y=0 w=50 h=10
+   TGFrame:	id=0 parent=0 x=70 y=15 w=10 h=10
+   TGFrame:	id=0 parent=0 x=119 y=0 w=12 h=10
+TGHorizontalFrame:	id=0 parent=0 x=0 y=0 w=50 h=40
+   TGFrame:	id=0 parent=0 x=-3 y=0 w=50 h=10
+   TGFrame:	id=0 parent=0 x=41 y=0 w=10 h=10
+TGHorizontalFrame:	id=0 parent=0 x=0 y=0 w=80 h=40
+   TGFrame:	id=0 parent=0 x=5 y=0 w=50 h=10
+   TGFrame:	id=0 parent=0 x=65 y=0 w=10 h=10
+TGHorizontalFrame:	id=0 parent=0 x=0 y=0 w=200 h=40
+   TGFrame:	id=0 parent=0 x=25 y=0 w=50 h=10
+   TGFrame:	id=0 parent=0 x=145 y=0 w=10 h=10
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=90
+   TGFrame:	id=0 parent=0 x=2 y=4 w=90 h=10
+   TGFrame:	id=0 parent=0 x=0 y=0 w=30 h=12
+   TGFrame:	id=0 parent=0 x=2 y=19 w=90 h=11
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=90
+   TGFrame:	id=0 parent=0 x=2 y=4 w=20 h=10
+   TGFrame:	id=0 parent=0 x=34 y=4 w=30 h=12
+   TGFrame:	id=0 parent=0 x=2 y=19 w=25 h=11
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=90
+   TGFrame:	id=0 parent=0 x=2 y=4 w=20 h=10
+   TGFrame:	id=0 parent=0 x=2 y=19 w=30 h=12
+   TGFrame:	id=0 parent=0 x=2 y=34 w=25 h=11
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=90 h=90
+   TGFrame:	id=0 parent=0 x=0 y=10 w=20 h=20
+   TGFrame:	id=0 parent=0 x=0 y=10 w=30 h=20
+   TGFrame:	id=0 parent=0 x=0 y=10 w=25 h=20
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=30 h=60
+   TGFrame:	id=0 parent=0 x=0 y=0 w=40 h=10
+   TGFrame:	id=0 parent=0 x=0 y=0 w=20 h=10
+   TGFrame:	id=0 parent=0 x=0 y=0 w=20 h=10
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=100 h=60
+   TGFrame:	id=0 parent=0 x=0 y=0 w=40 h=10
+   TGFrame:	id=0 parent=0 x=0 y=0 w=20 h=10
+   TGFrame:	id=0 parent=0 x=0 y=0 w=20 h=10
+TGMainFrame:	id=0 parent=0 x=0 y=0 w=200 h=60
+   TGFrame:	id=0 parent=0 x=0 y=0 w=40 h=10
+   TGFrame:	id=0 parent=0 x=0 y=0 w=20 h=10
+   TGFrame:	id=0 parent=0 x=0 y=0 w=20 h=10
+1
+1
+1
+1
+100 16 16
+16
+0
+ 2 5 9 12 of 4, -1 chosen
+ 1 2 5 6 9 12 20 of 7, -1 chosen
+1
+ 1 2 5 6 9 12 20 8 of 8, 5 chosen
+ 1 2 5 9 6 9 12 20 8 of 9, -1 chosen
+newer
+ 9 9 12 20 8 of 5, 9 chosen
+ 9 9 12 20 8 25 30 of 7, 9 chosen
+25 1 1 11
+TGListBox:	id=0 parent=0 x=0 y=0 w=60 h=47
+   TGViewPort:	id=0 parent=0 x=1 y=1 w=42 h=45
+      TGLBContainer:	id=0 parent=0 x=0 y=0 w=42 h=77
+         TGTextLBEntry:	id=0 parent=0 x=0 y=0 w=42 h=11
+         TGTextLBEntry:	id=0 parent=0 x=0 y=11 w=42 h=11
+         TGTextLBEntry:	id=0 parent=0 x=0 y=22 w=42 h=11
+         TGTextLBEntry:	id=0 parent=0 x=0 y=33 w=42 h=11
+         TGTextLBEntry:	id=0 parent=0 x=0 y=44 w=42 h=11
+         TGTextLBEntry:	id=0 parent=0 x=0 y=55 w=5 h=11
+         TGTextLBEntry:	id=0 parent=0 x=0 y=66 w=5 h=11
+   TGVScrollBar:	id=0 parent=0 x=43 y=1 w=16 h=45
+TGListBox:	id=0 parent=0 x=0 y=0 w=60 h=46
+   TGViewPort:	id=0 parent=0 x=1 y=1 w=42 h=44
+      TGLBContainer:	id=0 parent=0 x=0 y=0 w=42 h=77
+         TGTextLBEntry:	id=0 parent=0 x=0 y=0 w=42 h=11
+         TGTextLBEntry:	id=0 parent=0 x=0 y=11 w=42 h=11
+         TGTextLBEntry:	id=0 parent=0 x=0 y=22 w=42 h=11
+         TGTextLBEntry:	id=0 parent=0 x=0 y=33 w=42 h=11
+         TGTextLBEntry:	id=0 parent=0 x=0 y=44 w=42 h=11
+         TGTextLBEntry:	id=0 parent=0 x=0 y=55 w=5 h=11
+         TGTextLBEntry:	id=0 parent=0 x=0 y=66 w=5 h=11
+   TGVScrollBar:	id=0 parent=0 x=43 y=1 w=16 h=44
+TGListBox:	id=0 parent=0 x=3 y=4 w=12 h=24
+   TGViewPort:	id=0 parent=0 x=1 y=1 w=10 h=22
+      TGLBContainer:	id=0 parent=0 x=0 y=0 w=10 h=77
+         TGTextLBEntry:	id=0 parent=0 x=0 y=0 w=10 h=11
+         TGTextLBEntry:	id=0 parent=0 x=0 y=11 w=10 h=11
+         TGTextLBEntry:	id=0 parent=0 x=0 y=22 w=10 h=11
+         TGTextLBEntry:	id=0 parent=0 x=0 y=33 w=10 h=11
+         TGTextLBEntry:	id=0 parent=0 x=0 y=44 w=10 h=11
+         TGTextLBEntry:	id=0 parent=0 x=0 y=55 w=5 h=11
+         TGTextLBEntry:	id=0 parent=0 x=0 y=66 w=5 h=11
+   TGVScrollBar:	id=0 parent=0 x=11 y=1 w=16 h=22
+2 7 2
+TGLBContainer:	id=0 parent=0 x=0 y=0 w=10 h=77
+   TGTextLBEntry:	id=0 parent=0 x=0 y=0 w=10 h=11
+   TGTextLBEntry:	id=0 parent=0 x=0 y=11 w=10 h=11
+   TGTextLBEntry:	id=0 parent=0 x=0 y=22 w=10 h=11
+   TGTextLBEntry:	id=0 parent=0 x=0 y=33 w=10 h=11
+   TGTextLBEntry:	id=0 parent=0 x=0 y=44 w=10 h=11
+   TGTextLBEntry:	id=0 parent=0 x=0 y=55 w=5 h=11
+   TGTextLBEntry:	id=0 parent=0 x=0 y=66 w=5 h=11
+ 9 9 12 20 8 25 of 6, 9 chosen
+ of 0, -1 chosen
+TGListBox:	id=0 parent=0 x=3 y=4 w=12 h=24
+   TGViewPort:	id=0 parent=0 x=1 y=1 w=10 h=22
+      TGLBContainer:	id=0 parent=0 x=0 y=0 w=10 h=22
+   TGVScrollBar:	id=0 parent=0 x=11 y=1 w=16 h=22
+ 1 3 2 4 of 4, 2 chosen
+4 2 0 1 1
+TGComboBox:	id=0 parent=0 x=0 y=0 w=80 h=20
+   TGTextLBEntry:	id=0 parent=0 x=1 y=1 w=62 h=18
+   TGScrollBarElement:	id=0 parent=0 x=63 y=1 w=16 h=18
+two 1
+one
+TGComboBox:	id=0 parent=0 x=0 y=0 w=80 h=20
+   TGScrollBarElement:	id=0 parent=0 x=63 y=1 w=16 h=18
+   TGTextEntry:	id=0 parent=0 x=1 y=1 w=62 h=18
+TGComboBox:	id=0 parent=0 x=0 y=0 w=80 h=20
+   TGScrollBarElement:	id=0 parent=0 x=63 y=1 w=16 h=18
+   TGTextLBEntry:	id=0 parent=0 x=1 y=1 w=62 h=18
+ 2 4 of 2, -1 chosen
+0
+1 0 16
+TGTab:	id=0 parent=0 x=0 y=0 w=120 h=90
+   TGCompositeFrame:	id=0 parent=0 x=0 y=16 w=120 h=74
+   TGTabElement:	id=0 parent=0 x=0 y=0 w=48 h=17
+   TGCompositeFrame:	id=0 parent=0 x=2 y=18 w=116 h=70
+   TGTabElement:	id=0 parent=0 x=47 y=2 w=45 h=15
+   TGCompositeFrame:	id=0 parent=0 x=2 y=18 w=116 h=70
+   TGTabElement:	id=0 parent=0 x=92 y=2 w=45 h=15
+   TGCompositeFrame:	id=0 parent=0 x=2 y=18 w=116 h=70
+   TGTabElement:	id=0 parent=0 x=137 y=2 w=45 h=15
+   TGCompositeFrame:	id=0 parent=0 x=2 y=18 w=116 h=70
+1 0 0 1
+1 0
+TGTab:	id=0 parent=0 x=0 y=0 w=120 h=90
+   TGCompositeFrame:	id=0 parent=0 x=0 y=16 w=120 h=74
+   TGTabElement:	id=0 parent=0 x=2 y=2 w=45 h=15
+   TGCompositeFrame:	id=0 parent=0 x=2 y=18 w=116 h=70
+   TGTabElement:	id=0 parent=0 x=47 y=2 w=45 h=15
+   TGCompositeFrame:	id=0 parent=0 x=2 y=18 w=116 h=70
+   TGTabElement:	id=0 parent=0 x=90 y=0 w=48 h=17
+   TGCompositeFrame:	id=0 parent=0 x=2 y=18 w=116 h=70
+   TGTabElement:	id=0 parent=0 x=137 y=2 w=45 h=15
+   TGCompositeFrame:	id=0 parent=0 x=2 y=18 w=116 h=70
+1 1 1
+second tab4 1 1
+renamed
+1 45
+45
+0 of 3
+1 of 2
+94
+TGTab:	id=0 parent=0 x=0 y=0 w=120 h=90
+   TGCompositeFrame:	id=0 parent=0 x=0 y=16 w=120 h=74
+   TGTabElement:	id=0 parent=0 x=2 y=2 w=45 h=15
+   TGCompositeFrame:	id=0 parent=0 x=2 y=18 w=116 h=70
+   TGTabElement:	id=0 parent=0 x=45 y=0 w=48 h=17
+   TGCompositeFrame:	id=0 parent=0 x=2 y=18 w=116 h=70
+4 20
+ -1:1:6(2,4,35,13) -1:0:2(2,17,0,4) 1:2:2(2,21,45,13) 5:2:2(2,34,35,13) 2:2:2(2,47,35,13) -1:0:2(2,60,0,4) -1:1:6(2,64,35,13) -2:3:2(2,77,43,13) 4:2:2(2,90,35,13) 45x105
+One Ctrl+1 One 1 1
+1 1
+ -1:1:2(2,4,35,13) -1:0:2(2,17,0,4) 1:2:10(2,21,45,13) 5:2:0(2,34,35,13) 2:2:10(2,47,35,13) -1:0:2(2,60,0,4) -1:1:2(2,64,35,13) -2:3:2(2,77,43,13) 4:2:6(2,90,35,13) 45x105
+1 0 0 0
+ -1:1:2(2,4,35,13) -1:0:2(2,17,0,4) 1:2:66(2,21,45,13) 5:2:0(2,34,35,13) 2:2:82(2,47,35,13) -1:0:2(2,60,0,4) -1:1:2(2,64,35,13) -2:3:2(2,77,43,13) 4:2:70(2,90,35,13) 45x105
+1 0
+1 0
+ -1:1:2(2,4,35,13) -1:0:2(2,17,0,4) 1:2:96(2,21,45,13) 5:2:0(2,21,35,13) 2:2:82(2,34,35,13) -1:0:2(2,47,0,4) -1:1:2(2,51,35,13) -2:3:2(2,64,43,13) 4:2:100(2,77,35,13) 43x79
+ -1:1:2(2,4,35,13) -1:0:2(2,17,0,4) 1:2:66(2,21,45,13) 5:2:2(2,34,35,13) -1:0:2(2,47,0,4) -1:1:2(2,51,35,13) -2:3:2(2,64,43,13) 45x79
+1 1 1
+200 m0@0 before@0 m1@0 m2@0 m3@0 m4@0 m5@0 padded@0 right@0 titled@0
+120 >>@106 m0@2 before@17 m1@31 m3@48 m4@67 padded@89 titled@103
+90 >>@76 m0@2 before@17 m1@31 m3@48
+60 >>@46 m0@2 before@17
+30 >>@16
+5 >>@-9
+40 >>@26 m0@2
+91 >>@77 m0@2 before@17 m1@31 m3@48
+121 >>@107 m0@2 before@17 m1@31 m3@48 m4@67
+160 >>@146 m0@2 before@17 m1@31 m3@48 m4@67 padded@89 right@132 titled@103
+400 m0@2 before@17 m1@31 m3@48 m4@67 padded@89 m2@382 m5@361 right@346 titled@103
+1 1 9
+m2
+titled
+1 1 2 3 4
+kLHintsExpandX, fPadtop=7, fPadbottom=8, fPadleft=5, fPadright=6
+1 2 3 4 9
+1 2 3 4 3
+5 6 7 8.5 9
+1 1
+44 1
+1 0 2
+1 1
+1 0 0
+0 1
+TGFrame:	id=0 parent=0 x=3 y=4 w=5 h=6
+TGFrame:	id=0 parent=0 x=-9 y=10 w=7 h=8
+7 0
+TGFrame:	id=0 parent=0 x=1 y=2 w=7 h=8
+0
+title 11
+12 3 1 1
+TGButtonGroup:	id=0 parent=0 x=0 y=0 w=52 h=73
+   TGTextButton:	id=0 parent=0 x=14 y=11 w=23 h=17
+   TGTextButton:	id=0 parent=0 x=11 y=28 w=23 h=17
+   TGTextButton:	id=0 parent=0 x=11 y=45 w=23 h=17
+TGButtonGroup:	id=0 parent=0 x=0 y=0 w=45 h=56
+   TGTextButton:	id=0 parent=0 x=11 y=11 w=23 h=17
+   TGTextButton:	id=0 parent=0 x=11 y=28 w=23 h=17
+2
+TGShutter:	id=0 parent=0 x=0 y=0 w=70 h=130
+   TGShutterItem:	id=0 parent=0 x=1 y=1 w=68 h=94
+      TGTextButton:	id=0 parent=0 x=0 y=0 w=68 h=17
+      TGCanvas:	id=0 parent=0 x=0 y=17 w=68 h=77
+   TGShutterItem:	id=0 parent=0 x=1 y=95 w=68 h=17
+      TGTextButton:	id=0 parent=0 x=0 y=0 w=68 h=17
+      TGCanvas:	id=0 parent=0 x=0 y=17 w=8 h=10
+   TGShutterItem:	id=0 parent=0 x=1 y=112 w=68 h=17
+      TGTextButton:	id=0 parent=0 x=0 y=0 w=68 h=17
+      TGCanvas:	id=0 parent=0 x=0 y=17 w=8 h=10
+1 1
+TGShutter:	id=0 parent=0 x=0 y=0 w=70 h=130
+   TGShutterItem:	id=0 parent=0 x=1 y=1 w=68 h=17
+      TGTextButton:	id=0 parent=0 x=0 y=0 w=68 h=17
+      TGCanvas:	id=0 parent=0 x=0 y=17 w=68 h=77
+   TGShutterItem:	id=0 parent=0 x=1 y=18 w=68 h=94
+      TGTextButton:	id=0 parent=0 x=0 y=0 w=68 h=17
+      TGCanvas:	id=0 parent=0 x=0 y=17 w=68 h=77
+   TGShutterItem:	id=0 parent=0 x=1 y=112 w=68 h=17
+      TGTextButton:	id=0 parent=0 x=0 y=0 w=68 h=17
+      TGCanvas:	id=0 parent=0 x=0 y=17 w=8 h=10
+1
+1
+TGShutter:	id=0 parent=0 x=0 y=0 w=70 h=130
+   TGShutterItem:	id=0 parent=0 x=1 y=1 w=68 h=128
+      TGTextButton:	id=0 parent=0 x=0 y=0 w=68 h=17
+      TGCanvas:	id=0 parent=0 x=0 y=17 w=68 h=111
+4 free
+a b 1
+TGStatusBar:	id=0 parent=0 x=0 y=0 w=80 h=15
+   TGHorizontalFrame:	id=0 parent=0 x=0 y=0 w=5 h=15
+   TGHorizontalFrame:	id=0 parent=0 x=0 y=0 w=5 h=15
+   TGHorizontalFrame:	id=0 parent=0 x=0 y=0 w=5 h=15
+8 1 2
+17 17 22
+TGNumberEntry:	id=0 parent=0 x=0 y=0 w=10 h=30
+   TGNumberEntryField:	id=0 parent=0 x=0 y=0 w=10 h=30
+   TGPictureButton:	id=0 parent=0 x=-1000 y=0 w=20 h=15
+   TGPictureButton:	id=0 parent=0 x=-1000 y=15 w=20 h=15
+TGViewPort:	id=0 parent=0 x=1 y=1 w=42 h=32
+   TGCompositeFrame:	id=0 parent=0 x=0 y=0 w=200 h=190
+0 0 0 0
+TGCompositeFrame:	id=0 parent=0 x=0 y=0 w=200 h=190
+2
+TGViewPort:	id=0 parent=0 x=1 y=1 w=42 h=48
+   TGCompositeFrame:	id=0 parent=0 x=0 y=0 w=200 h=190
+TGCompositeFrame:	id=0 parent=0 x=-3 y=-4 w=200 h=190
+TGCompositeFrame:	id=0 parent=0 x=-3 y=-4 w=58 h=48
+1
+11 1
+TGToolBar:	id=0 parent=0 x=0 y=0 w=17 h=8
+   TGPictureButton:	id=0 parent=0 x=4 y=2 w=5 h=4
+   TGPictureButton:	id=0 parent=0 x=12 y=2 w=5 h=4
+1
+0 6
+0
+1

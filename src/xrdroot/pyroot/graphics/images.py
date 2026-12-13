@@ -356,6 +356,19 @@ class TASImage(ImageEditing, ImageDrawing, TAttImage, TNamed):
         del option
         print(f'{Indent.text()}TImage: "{self.GetName()}"')
 
+    def GetPixmap(self) -> int:
+        """``GetPixmap``: the picture as the window system has it, which is 0 where there is
+        none: ROOT's answer in batch mode. ROOT stops altogether at a picture of nothing."""
+        if not self.IsValid():
+            raise ValueError("there is no picture to make a pixmap of: read one, or set one")
+        return 0
+
+    def GetMask(self) -> int:
+        """``GetMask``: where it is not transparent, as the window system has it: 0 likewise."""
+        if not self.IsValid():
+            message("Warning", "TASImage::GetMask", "No image")
+        return 0
+
     def __getattr__(self, name: str) -> Any:
         if name in LEFT_OUT:
             raise UnsupportedFeatureError(f"TASImage::{name} is not supported yet; a picture can "
@@ -369,8 +382,8 @@ LEFT_OUT = frozenset({
     "Append", "Blur", "CopyArea", "CropPolygon", "CropSpans", "DrawCellArray", "DrawCircle",
     "DrawCubeBezier", "DrawDashLine", "DrawEllips", "DrawEllips2", "DrawFillArea",
     "DrawPolyLine", "DrawSegments", "DrawStraightEllips", "FillPolygon", "FillSpans",
-    "FloodFill", "FromGLBuffer", "FromWindow", "GetImageBuffer", "GetMask", "GetPixels",
-    "GetPixmap", "GetScanline", "PaintImage", "PolyPoint", "SetImageBuffer", "SetJpegDpi", "Slice",
+    "FloodFill", "FromGLBuffer", "FromWindow", "GetImageBuffer", "GetPixels",
+    "GetScanline", "PaintImage", "PolyPoint", "SetImageBuffer", "SetJpegDpi", "Slice",
 })  # fmt: skip
 
 

@@ -15,7 +15,7 @@ import pytest
 import xrdroot.pyroot as ROOT
 from xrdroot.errors import UnsupportedFeatureError
 from xrdroot.pycint import run
-from xrdroot.pyroot.core import classmenus, guienums, guimethods, guiwindows
+from xrdroot.pyroot.core import classmenus, guienums, guimethods, guiplaces, guiwindows
 
 DATA = Path(__file__).parent / "data"
 
@@ -126,21 +126,29 @@ def test_a_canvas_in_a_frame_is_a_canvas():
     assert ROOT.TRootEmbeddedCanvas().GetCanvas() is None
 
 
-def test_what_a_window_would_have_laid_out_is_refused_and_its_pictures_are_not_there():
+def test_an_empty_frame_would_like_to_be_nothing_whatever_size_it_has():
+    """ROOT's default size of a frame is what its layout manager makes of those in it: none."""
     frame = _frame()
     assert (frame.GetSize().fWidth, frame.GetDefaultWidth(), frame.GetDefaultHeight()) == (
-        100, 100, 50)  # fmt: skip
+        100, 0, 0)  # fmt: skip
     assert frame.GetPicture() is None
     frame.ChangeOptions(8)
     assert frame.GetOptions() == 8
-    with pytest.raises(UnsupportedFeatureError, match="lists where each frame was laid out"):
-        frame.Print()
+    assert (frame.GetDefaultWidth(), frame.GetDefaultHeight()) == (2, 2)
+
+
+def test_a_widget_whose_parts_are_not_roots_is_not_listed():
+    """``TGTextView`` is three frames in ROOT, and one here: the list would be short of two."""
+    with pytest.raises(UnsupportedFeatureError, match="TGTextView::Print lists where every part"):
+        ROOT.TGTextView(_frame(), 10, 10).Print()
 
 
 def test_the_parts_of_a_frame_are_made_once():
     view = ROOT.TGCanvas(_frame(), 10, 10)
     assert view.GetViewPort() is view.GetViewPort()
-    assert view.GetContainer().ClassName == "TGCompositeFrame"
+    windows = ROOT.TGMdiMainFrame(_frame())
+    assert windows.GetContainer() is windows.GetContainer()
+    assert windows.GetContainer().ClassName == "TGCompositeFrame"
     assert ROOT.TGMdiMainFrame(_frame()).GetWinListMenu().ClassName == "TGPopupMenu"
     assert ROOT.TGComboBox(_frame(), "typed", 3).GetTextEntry().ClassName == "TGTextEntry"
 
@@ -183,8 +191,9 @@ def test_a_labels_words_are_text_and_roots_string_too():
 def test_the_client_hands_out_fonts_contexts_and_no_pictures():
     client = ROOT.TGClient()
     pool, pixel = client.GetResourcePool(), np.array([7], dtype=np.uint64)
-    assert pool.GetPicturePool() is pool
-    assert (pool.GetPicture("bld_open.png"), client.GetPicture("bld_open.png")) == (None, None)
+    assert pool.GetPicturePool() is client.GetPicturePool()
+    assert client.GetPicturePool().GetPicture("bld_open.png") is None
+    assert client.GetPicture("bld_open.png") is None
     assert pool.GetDefaultFont().GetFontStruct() == client.GetFont("courier").GetFontHandle() == 0
     assert pool.GetFrameGC().GetGC() == client.GetGC().GetGC() == 0
     assert (client.GetColorByName("red", pixel), pixel[0]) == (True, 0)
@@ -193,7 +202,7 @@ def test_the_client_hands_out_fonts_contexts_and_no_pictures():
 
 
 def test_only_whole_numbers_are_a_frames_size():
-    assert guiwindows._whole((None, 3, True, 2.5, 4)) == [3, 4]
+    assert guiplaces._whole((None, 3, True, 2.5, 4)) == [3, 4]
 
 
 def test_eves_display_is_refused_as_root_refuses_it_with_no_window():
@@ -240,3 +249,40 @@ def test_a_function_of_pythons_is_dispatched_to():
 def test_a_hot_string_is_read_as_text():
     hot = ROOT.TGHotString("E&xit")
     assert (hot.GetString(), hot.Data(), hot.GetLength()) == ("Exit", "Exit", 4)
+
+
+def test_a_pixmap_and_the_picture_made_of_it_are_what_roots_batch_mode_has(capfd):
+    run(DATA / "guipixmaps.C")
+    printed = capfd.readouterr()
+    assert printed.out == (DATA / "guipixmaps.txt").read_text()
+    assert "Warning in <TASImage::GetMask>: No image" in printed.err
+
+
+def test_a_pixmap_of_no_picture_is_refused():
+    """ROOT reads through a null pointer there, and stops."""
+    with pytest.raises(ValueError, match="no picture to make a pixmap of"):
+        ROOT.TImage.Create().GetPixmap()
+
+
+def test_the_client_frees_a_picture_of_its_pools_and_of_no_other():
+    client = ROOT.TGClient()
+    pool = client.GetPicturePool()
+    ours = pool.GetPicture("ours", 0, 0)
+    client.FreePicture(None)
+    client.FreePicture(ROOT.TGClient().GetPicturePool().GetPicture("ours", 0, 0))
+    assert client.GetPicture("ours__1x1") is ours
+    client.FreePicture(ours)
+    client.FreePicture(ours)
+    assert client.GetPicture("ours__1x1") is None
+
+
+def test_an_item_told_nothing_says_so_and_no_item_is_no_matter():
+    tree = ROOT.TGListTree()
+    item = tree.AddItem(None, "one")
+    assert (item.GetUserData(), item.GetTipText(), item.GetTipTextLength()) == (None, "", 0)
+    item.SetUserData(tree)
+    assert item.GetUserData() is tree
+    tree.OpenItem(None)
+    tree.CloseItem(None)
+    tree.SetToolTipItem(None, "lost")
+    assert not item.IsOpen()

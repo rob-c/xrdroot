@@ -148,7 +148,12 @@ def test_the_viewer_over_an_engine_tree_has_no_cut_names_to_read(tree):
 
 def test_the_viewer_refuses_what_is_not_a_tree():
     with pytest.raises(UnsupportedFeatureError, match="shows a tree's columns"):
-        TTreeViewer("tree")
+        TTreeViewer(3)
+
+
+def test_a_name_is_that_of_the_tree_to_view_and_no_tree_where_there_is_none():
+    """``TTreeViewer(const char *)``: ROOT looks for it, and says nothing if it is not there."""
+    assert TTreeViewer("no such tree").GetTree() is None
 
 
 # -- the window, which a session that is not in batch gets -----------------------------------

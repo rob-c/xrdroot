@@ -24,11 +24,12 @@ class _Pool(_Widget):
     ClassName = "TGResourcePool"
 
     def GetPicturePool(self) -> Any:
-        return self
+        """``GetPicturePool``: the pool of pictures, which this one has in it."""
+        return self._kept_pictures
 
-    def GetPicture(self, name: Any, *given: Any) -> None:
-        """``GetPicture(name)``: the null pointer, as ROOT's is for a picture it does not find
-        in its ``icons`` directory, which is not here."""
+    def __init__(self, *given: Any) -> None:
+        super().__init__(*given)
+        self._kept_pictures = _records.TGPicturePool()  # type: ignore[attr-defined]
 
     def _font(self) -> Any:
         return _records.TGFont("helvetica")  # type: ignore[attr-defined]
@@ -60,9 +61,15 @@ class TGClient(_Widget):
     def GetResourcePool(self) -> Any:
         return self._pool
 
-    GetPicturePool = GetResourcePool
+    def GetPicturePool(self) -> Any:
+        return self._pool.GetPicturePool()
 
-    GetPicture = _Pool.GetPicture
+    def GetPicture(self, name: Any) -> Any:
+        """``GetPicture(name)``: the pool's, which is the null pointer for one of ROOT's icons."""
+        return self.GetPicturePool().GetPicture(name)
+
+    def FreePicture(self, picture: Any) -> None:
+        self.GetPicturePool().FreePicture(picture)
 
     def GetFont(self, name: Any, *given: Any) -> Any:
         return _records.TGFont(str(name), *given)  # type: ignore[attr-defined]

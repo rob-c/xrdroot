@@ -69,7 +69,7 @@ from .shapes import (
     TPolyMarker,
     TWbox,
 )
-from .signals import TPyDispatcher
+from .signals import TPyDispatcher, TQObjSender
 from .style import TStyle, get_style, gStyle, set_style
 from .text import TAnnotation, TGaxis, TLatex, TMathText, TText
 from .virtualx import TVirtualX, gVirtualX
@@ -84,7 +84,7 @@ __all__ = [
     # the OpenGL viewer
     "TGLViewer", "TGLSAViewer", "TGLEmbeddedViewer", "TGLRnrCtx", "TGLUtil", "TGLClip",
     "TGLClipSet", "TGLFaceSet", "TGLLightSet", "TGLCamera", "TGLOrthoCamera",
-    "TGLPerspectiveCamera", "TPyDispatcher",
+    "TGLPerspectiveCamera", "TPyDispatcher", "TQObjSender",
     "TGLAutoRotator", "TViewer3DPad",
     "TGLTH3Composition", "TGLParametricEquation", "TGLVertex3",
     # pads

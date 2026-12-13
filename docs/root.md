@@ -2128,7 +2128,7 @@ the frame's own axes when `drawAxes` is set and they have a range.
 `gEnv`, ROOT's resources from `.rootrc` files, is there for the settings macros
 read and set.
 
-**Windows, buttons and menus.** ROOT's GUI classes - `TGMainFrame`, `TGTextButton`, `TGListBox`, `TGNumberEntry`, `TGPopupMenu` and the rest of them, with their bases, member functions and enumerators - are made and told things as ROOT makes them in batch mode, where no window is opened either: a frame keeps its size, options and children, a button its text less the mark of its key, a list its lines and the one selected, a slider its range. What only a screen could answer is refused in a sentence - where a frame was laid out (`TGFrame::Print`), or a recorded session played back (`TRecorder::Replay`) - and so is Eve's event display (`TEveManager::Create`), which ROOT stops at in batch mode as well. `gEve` is the null pointer. `TClass::GetMenuList` and `MakeCustomMenuList` give the items of a class's context menu, which a macro may add to with `TClassMenuItem`. `TPyDispatcher` makes a Python function a slot.
+**Windows, buttons and menus.** ROOT's GUI classes - `TGMainFrame`, `TGTextButton`, `TGListBox`, `TGNumberEntry`, `TGPopupMenu` and the rest of them, with their bases, member functions and enumerators - are made and told things as ROOT makes them in batch mode, where no window is opened either: a frame keeps its size, options and children, a button its text less the mark of its key, a list its lines and the one selected, a slider its range. Each is where ROOT puts it and as big: the layout managers (`TGVerticalLayout`, `TGHorizontalLayout`, `TGMatrixLayout`, `TGRowLayout`, `TGTableLayout`, `TGXYLayout`, `TGTileLayout` and its two) are worked out as ROOT works them out, with batch mode's letters of five pixels, and `TGFrame::Print` lists the numbers ROOT lists. A class whose own parts are not made here (`TGTextView`, `TGMdiMainFrame`, the dialogues) refuses that list by name. An image's `GetPixmap` and `GetMask` are 0, as with no window system they are ROOT's, and `TGPicturePool` shares the pictures made of them; one of ROOT's own icons is the null pointer. What only a screen could answer is refused in a sentence - a recorded session played back (`TRecorder::Replay`) - and so is Eve's event display (`TEveManager::Create`), which ROOT stops at in batch mode as well. `gEve` is the null pointer. `TClass::GetMenuList` and `MakeCustomMenuList` give the items of a class's context menu, which a macro may add to with `TClassMenuItem`. `TPyDispatcher` makes a Python function a slot, and `TQObjSender` sends the signals of a class that is no `TQObject`.
 
 **Web windows.** `ROOT::RWebWindow` and `ROOT::RFileDialog` keep what they are told, and `Show()` shows nothing and returns 0, as in ROOT's batch mode. A browser of their own - `Show("headless")`, `RBrowser`, `RGeomDescription`'s viewer - and waiting for someone to answer are refused.
 
@@ -3114,6 +3114,29 @@ already served and returns at once. A window opens files, so a tree still being
 written, or one in memory, is told in one sentence on standard error what to run
 once its file is closed, and no window is opened. A batch session (`xrdroot run`,
 the tutorial and suite harnesses, a test) opens nothing and says nothing.
+
+A macro that sets ROOT's viewer up itself is answered by the same viewer.
+`TTreeViewer("T")` takes the tree of that name and `TTreeViewer()` none until
+`SetTreeName`; `ExpressionItem(i)` is a `TTVLVEntry` - X, Y, Z, the cut and the scan
+list, then the user's own expressions (`SetNexpressions`) and the tree's leaves - and
+an alias that begins with `~` may be used in the others. `ExecuteDraw` is `TTree::Draw`
+of them. A `TTVSession` keeps `TTVRecord`s, each what was on the axes, the cut, the
+option and the code to run, and `Show` draws one again:
+
+```cpp
+auto viewer = new TTreeViewer("T");
+viewer->ExpressionItem(5)->SetExpression("sqrt(px*px+py*py)", "~pt");
+viewer->ExpressionItem(0)->SetExpression("~pt*2", "~twice");
+auto session = new TTVSession(viewer);
+viewer->SetSession(session);
+session->Show(session->AddRecord());
+viewer->SaveSource("again.C");            // a macro that opens all of this again
+```
+
+Each draw is a step of the viewer's own session, so `viewer.Show()` opens the workbench
+with those pictures in it. The macro `SaveSource` writes runs here and in ROOT; the one
+ROOT 6.40 writes itself does not compile. What is only for ROOT's own window - the
+dialogue of `EditExpression`, `ExecuteSpider`, `ProcessMessage` - is refused by name.
 
 The viewer is also where the studies live — the four an analysis asks for by
 habit, each one gesture from the grid:
