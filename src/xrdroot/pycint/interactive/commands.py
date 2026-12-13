@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess
 import sys
 import textwrap
 from collections.abc import Callable
@@ -240,7 +239,9 @@ def _files(interp: Interpreter, rest: str) -> list[Said]:
 
 def _shell(interp: Interpreter, rest: str) -> list[Said]:
     """``.! command``: a shell command, what it prints said in order."""
-    done = subprocess.run(rest, shell=True, capture_output=True, text=True, check=False)
+    from ...pyroot.core.programs import captured
+
+    done = captured(rest)
     out = [Said(line) for line in done.stdout.splitlines()]
     return out + [Said(line, True) for line in done.stderr.splitlines()]
 

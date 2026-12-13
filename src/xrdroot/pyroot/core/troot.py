@@ -32,7 +32,7 @@ from .collections import THashList, TList
 from .directories import TDirectory, current_directory, set_current
 from .messages import Error, message
 from .objects import TNamed, TObject
-from .paths import expanded, tutorials
+from .paths import ETC, expanded, tutorials
 from .strings import TString
 
 __all__ = ["TROOT", "gROOT", "gDebug", "gCling", "gInterpreter", "gObjectTable", "TInterpreter",
@@ -817,6 +817,11 @@ class TROOT(TDirectory):
     @staticmethod
     def GetTutorialsDir() -> TString:
         return TString(tutorials())
+
+    @staticmethod
+    def GetEtcDir() -> TString:
+        """``GetEtcDir``: where the files ROOT keeps in its ``etc`` are, as far as they are here."""
+        return TString(str(ETC))
 
     @staticmethod
     def GetDataDir() -> TString:

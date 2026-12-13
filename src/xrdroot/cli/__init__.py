@@ -76,6 +76,8 @@ COMMANDS = [
     "run",
     "root",
     "build",
+    "hist2workspace",
+    "prepareHistFactory",
     "browse",
     "view",
 ]
