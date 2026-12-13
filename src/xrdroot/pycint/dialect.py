@@ -169,6 +169,7 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     ("GetResult", 3): (1, 2),
     ("GetRange", 2): (0, 1),
     ("GetRange", 4): (0, 1, 2, 3),
+    ("ComputeRange", 4): (0, 1, 2, 3),
     ("GetRange", 6): (0, 1, 2, 3, 4, 5),
     ("GetParLimits", 3): (1, 2),
     ("GetParameter", 3): (1, 2),

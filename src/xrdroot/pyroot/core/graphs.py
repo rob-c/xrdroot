@@ -717,8 +717,15 @@ class TGraph(TNamed, TAttLine, TAttFill, TAttMarker):
 
     # -- the frame it is drawn in ----------------------------------------------------------------
 
-    def ComputeRange(self) -> tuple[float, float, float, float]:
-        """``ComputeRange``: the least and greatest x and y, bars included."""
+    def ComputeRange(self, *ends: Any) -> tuple[float, float, float, float]:
+        """``ComputeRange(xmin, ymin, xmax, ymax)``: the least and greatest x and y, bars
+        included, stored in what is given as well as given back."""
+        found = self._reach()
+        for place, end in zip(ends, found, strict=False):
+            store(place, end)
+        return found
+
+    def _reach(self) -> tuple[float, float, float, float]:
         x, y = self._points
         if not len(x):
             return 0.0, 0.0, 0.0, 0.0
