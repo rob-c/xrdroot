@@ -663,7 +663,10 @@ def test_a_selector_that_aborts_ends_its_loop_and_one_that_aborts_a_file_goes_on
     whole = _saying("Whole", stop='if (v == 1) Abort("enough", kAbortProcess);')
     assert numbers.Process(whole) == -1
     said = capfd.readouterr()
-    assert said.out.split("\n")[-2] == "1:1" and "Info in <Whole::AbortProcess>: enough" in said.err
+    assert (
+        said.out.split("\n")[-2] == "1:1"
+        and "Info in <TSelector::AbortProcess>: enough" in said.err
+    )
     part = _saying("Part", stop='if (v == 1) Abort("next", kAbortFile);')
     assert numbers.Process(part) == 6  # the next file's first entry is missed, as ROOT misses it
     said = capfd.readouterr()

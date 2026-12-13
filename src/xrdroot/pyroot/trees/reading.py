@@ -241,10 +241,25 @@ class _Reading(_TreeCore):
 
     def SetBranchStatus(self, pattern: str, status: Any = 1, found: Any = None) -> None:
         """Turn the branches ``pattern`` matches - a name, or a wildcard - on or off."""
-        for leaf in self._leaves():
-            names = (leaf.branch, leaf.column, leaf.name)
-            if any(fnmatch.fnmatchcase(each, pattern) for each in names):
-                (self._disabled.discard if status else self._disabled.add)(leaf.column)
+        if getattr(self, "_files", True):
+            for leaf in self._leaves():
+                names = (leaf.branch, leaf.column, leaf.name)
+                if any(fnmatch.fnmatchcase(each, pattern) for each in names):
+                    (self._disabled.discard if status else self._disabled.add)(leaf.column)
+        self._propagate_branch_status(pattern, status)
+
+    def _propagate_branch_status(self, pattern: str, status: Any) -> None:
+        """Forward ``SetBranchStatus`` to attached friends (handling ``alias.branch``)."""
+        if getattr(self, "_setting_status", False):
+            return
+        self._setting_status = True
+        try:
+            prefix, dot, rest = pattern.partition(".")
+            for alias, friend in self._friends:
+                target = rest if dot and alias == prefix else pattern
+                friend.SetBranchStatus(target, status)
+        finally:
+            self._setting_status = False
 
     def GetBranchStatus(self, name: str) -> bool:
         return any(
@@ -298,10 +313,25 @@ class _Reading(_TreeCore):
         """Make ``entry`` the one being read; which it is in its own tree comes back."""
         if getattr(self, "_notify", None) is not None:
             self._notify.Notify()
-        if not 0 <= entry < self.GetEntries():
-            return -2
-        self._read_entry = int(entry)
-        return int(entry)
+        in_range = 0 <= entry < self.GetEntries()
+        if in_range:
+            self._read_entry = int(entry)
+        friend_hit = self._load_tree_friends(int(entry))
+        return int(entry) if in_range or friend_hit else -2
+
+    def _load_tree_friends(self, entry: int) -> bool:
+        """Propagate ``LoadTree`` to friends (cycle-safe); True if any friend holds ``entry``."""
+        if getattr(self, "_loading_tree", False):
+            return False
+        self._loading_tree = True
+        hit = False
+        try:
+            for _, friend in self._friends:
+                if friend.LoadTree(entry) >= 0:
+                    hit = True
+        finally:
+            self._loading_tree = False
+        return hit
 
     def GetTree(self) -> Any:
         return self
@@ -391,11 +421,27 @@ class _Reading(_TreeCore):
         found = self._branch_info(name)
         if found is not None:
             return TBranch(self, found)
-        for _alias, friend in self._friends:
-            theirs: TBranch | None = friend.GetBranch(name)
-            if theirs is not None:
-                return theirs
-        return None
+        return self._friend_branch(name)
+
+    def _friend_branch(self, name: str) -> TBranch | None:
+        """Look up ``name`` (or ``alias.branch``) in attached friends, guarding cycles."""
+        if getattr(self, "_finding_branch", False):
+            return None
+        self._finding_branch = True
+        try:
+            prefix, dot, rest = name.partition(".")
+            for alias, friend in self._friends:
+                wanted = rest if dot and alias == prefix else name
+                theirs: TBranch | None = friend.GetBranch(wanted)
+                if theirs is not None:
+                    return theirs
+            return None
+        finally:
+            self._finding_branch = False
+
+    def FindBranch(self, name: str) -> TBranch | None:
+        """``TTree::FindBranch``: alias for :meth:`GetBranch` across this tree and its friends."""
+        return self.GetBranch(name)
 
     def GetListOfBranches(self) -> ListOf:
         return ListOf(TBranch(self, branch) for branch in self._layout())
@@ -409,4 +455,22 @@ class _Reading(_TreeCore):
             branch = self.GetBranch(name)
             return None if branch is None else branch.GetLeaf(leafname)
         leaf = self._leaf_info(name.replace("/", "."))
-        return None if leaf is None else TLeaf(self, leaf)
+        if leaf is not None:
+            return TLeaf(self, leaf)
+        return self._friend_leaf(name)
+
+    def _friend_leaf(self, name: str) -> TLeaf | None:
+        """Look up ``name`` (or ``alias.leaf``) in attached friends, guarding cycles."""
+        if getattr(self, "_finding_leaf", False):
+            return None
+        self._finding_leaf = True
+        try:
+            prefix, dot, rest = name.partition(".")
+            for alias, friend in self._friends:
+                wanted = rest if dot and alias == prefix else name
+                theirs: TLeaf | None = friend.GetLeaf(wanted)
+                if theirs is not None:
+                    return theirs
+            return None
+        finally:
+            self._finding_leaf = False

@@ -649,6 +649,12 @@ class TObject(TObjectBase):
         """A plain object holds nothing to find."""
         return None
 
+    def Execute(self, method: Any, params: Any = None, error: Any = None) -> None:
+        """``TObject::Execute``: invoke ``method`` (a name or ``TMethod``) on this object."""
+        from .interpmeta import execute_method
+
+        execute_method(self, method, params, error)
+
     def Error(self, method: str, fmt: str, *args: Any) -> None:
         """``Error``: ROOT's message, from this object's class and ``method``."""
         from .messages import message

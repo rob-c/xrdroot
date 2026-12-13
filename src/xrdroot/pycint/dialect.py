@@ -199,6 +199,7 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     **{("GetComponents", count): tuple(range(count)) for count in (1, 3, 4, 9, 12, 16)},
     ("GetAngle", 1): (0,),
     ("GetObject", 2): (1,),
+    ("Execute", 1): (0,),
     # ``ranluxpp``'s ``to_ranlux(lcg, ranlux, unsigned &c)`` fills the carry the macro hands
     # it, which is how ``to_lcg(ranlux, c, lcg)`` names the state a residue came from.
     ("to_ranlux", 3): (2,),

@@ -1429,7 +1429,12 @@ class TClass(TNamed):
 
     def HasDictionary(self) -> bool:
         """``HasDictionary``: does anything here describe the class's members?"""
-        return self._class() is not None or self._name in INFOS or _template(self._name)
+        return (
+            self._class() is not None
+            or self._name in INFOS
+            or _template(self._name)
+            or self._name in ("string", "std::string")
+        )
 
     def GetClassInfo(self) -> ClassInfo | None:
         """``GetClassInfo()``: the interpreter's descriptor of the class - ``nullptr`` when no
@@ -2180,11 +2185,11 @@ class TClass(TNamed):
                 made.Add(method)
         return made
 
-    def GetMenuItems(self) -> Any:
+    def GetMenuItems(self, items: Any = None) -> Any:
         """``GetMenuItems``: list of context-menu method items on this class."""
         from .collections import TList
 
-        return TList()
+        return items if items is not None else TList()
 
     def GetMenuList(self) -> Any:
         """``GetMenuList``: the items of the menu a right click on an object opens, which at
@@ -2242,7 +2247,9 @@ class TClass(TNamed):
         """The ``TMethod`` of each function ``cls`` describes, then one a Python name alone made."""
         found: list[Any] = []
         spelled: set[str] = set()
-        for signature in cls.__dict__.get("_cxx_methods_", ()):
+        raw_sigs = list(cls.__dict__.get("_cxx_methods_", ()))
+        raw_sigs.extend(_BUILTIN_SIGNATURES.get(cls.__name__, ()))
+        for signature in raw_sigs:
             found.append(TMethod(signature[0], self, tuple(signature)))
             spelled.add(_python_name(signature[0]))
         for name in sorted(vars(cls)):
@@ -2254,7 +2261,15 @@ class TClass(TNamed):
     def GetMethodAny(self, name: Any) -> Any:
         return next((m for m in self.GetListOfMethods() if m.GetName() == str(name)), None)
 
-    GetMethodAllAny = GetMethodAny
+    def GetMethodAllAny(self, name: Any) -> Any:
+        found = self.GetMethodAny(name)
+        if found is not None:
+            return found
+        for base in self._base_classes():
+            found = base.GetMethodAllAny(name)
+            if found is not None:
+                return found
+        return None
 
     def GetMethod(self, method: Any, params: Any = "", isconst: bool = False) -> Any:
         """``GetMethod``: the function called ``method`` that ``params`` - its parameters'
@@ -2280,6 +2295,10 @@ class TClass(TNamed):
         ]  # fmt: skip
         if candidates:
             return _preferred(candidates, bool(isconst))
+        for base in self._base_classes():
+            inherited = base.GetMethodWithPrototype(name, proto, isconst, mode)
+            if inherited is not None:
+                return inherited
         if not self._made_here(str(name), str(proto)):
             return None
         made = TMethod(str(name), self)
@@ -3326,11 +3345,24 @@ class TMethod(TNamed):
         spelled = ", ".join(params)
         return f"{returns} {owner}::{self.GetName()}({spelled})" + (" const" if const else "")
 
+    def GetSignature(self) -> str:
+        """``GetSignature``: parenthesised parameter list, e.g. ``(const char*)``."""
+        if self._signature is None:
+            return "()"
+        return f"({', '.join(self._signature[2])})"
+
     def GetNargs(self) -> int:
         """``GetNargs``: how many parameters the declaration names; none when it is unknown."""
         if self._signature is None:
             return 0
         return len(self._signature[2])
+
+    def GetNargsOpt(self) -> int:
+        """``GetNargsOpt``: how many trailing parameters have defaults."""
+        if self._signature is None:
+            return 0
+        raw: tuple[Any, ...] = self._signature
+        return int(raw[9]) if len(raw) > 9 else 0
 
     def GetListOfMethodArgs(self) -> list[TMethodArg]:
         """``GetListOfMethodArgs``: the parameter types in ROOT's order.
@@ -3372,19 +3404,46 @@ class TMethod(TNamed):
         spelled = self.GetName()[len("operator") :].strip()
         return bool(spelled) and (spelled[0].isalpha() or spelled[0] == "_")
 
+    def _const_ok(self, const: bool, static: bool, kind: str, isconst: bool, mode: int) -> bool:
+        """Whether this method's constness satisfies an ``isconst`` / ``mode`` lookup."""
+        if isconst and not (const or static) and kind not in ("constructor", "destructor"):
+            return False
+        return not (mode == kExactMatch and not isconst and const and not static)
+
     def _given(self, wanted: tuple[str, ...], mode: int, isconst: bool) -> bool:
         """Can it be called with arguments of ``wanted`` on a const object, or not?"""
         if self._signature is None:
             return not wanted
-        const, static = self._signature[3], self._signature[4]
-        declared = tuple(_squashed(each) for each in self._signature[2])
-        kind = self._signature[8]
-        if isconst and not (const or static) and kind not in ("constructor", "destructor"):
+        const, static, kind = self._signature[3], self._signature[4], self._signature[8]
+        if not self._const_ok(const, static, kind, isconst, mode):
             return False
+        declared = tuple(_squashed(each) for each in self._signature[2])
         if len(declared) != len(wanted):
             return False
         return all(_matches(one, other, mode)
                    for one, other in zip(wanted, declared, strict=True))  # fmt: skip
+
+
+#: C++ signatures for core built-in ROOT methods so reflection and ``Execute`` see exact prototypes.
+_BUILTIN_SIGNATURES: dict[str, tuple[tuple[Any, ...], ...]] = {
+    "TObject": (
+        ("Print", "void", ("const char*",), True, False, False, False, False, "method", 1),
+    ),
+    "TNamed": (
+        ("Sizeof", "Int_t", (), True, False, False, False, False, "method", 0),
+        ("SetName", "void", ("const char*",), False, False, False, False, False, "method", 0),
+    ),
+    "TH1": (
+        ("Reset", "void", ("const char*",), False, False, False, False, False, "method", 1),
+        (
+            "Divide", "Bool_t", ("const TF1*", "Double_t"),
+            False, False, False, False, False, "method", 1,
+        ),
+    ),
+    "TH1F": (
+        ("Reset", "void", ("const char*",), False, False, False, False, False, "method", 1),
+    ),
+}
 
 
 def _double32_alias(spelled: Any, text: str) -> TClass | None:

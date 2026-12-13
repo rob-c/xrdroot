@@ -426,16 +426,28 @@ def _compiled(spec: str, args: tuple[Any, ...]) -> int:
     return DIALECT.status(value, made.returns)
 
 
+#: Macro paths loaded in interpreted mode (``.L macro.C``) in this session.
+_INTERPRETED: set[Path] = set()
+#: Macro basenames executed via ``.x macro.C`` in this session (eligible for ``.U``).
+EXECUTED_MACROS: dict[str, Path] = {}
+
+
 def load(path: str | Path, *, root: Any = None) -> dict[str, Any]:
     """``.L path``: translate the macro and define what it declares, calling nothing - or, for
     ``path+``, build and load its library; for ``libFoo.so``, load that library."""
     text = str(path).strip()
     if aclic.split(text)[1]:
-        _read(_path(text))
+        source_path = _path(text)
+        _read(source_path)
+        if source_path.resolve() in _INTERPRETED:
+            from ..pyroot.core.messages import message
+
+            message("Info", "ACLiC", "script has already been loaded in interpreted mode")
         return aclic.load(text).module
     if aclic.is_library(text):
         return _library(text)
     where = _path(path)
+    _INTERPRETED.add(where.resolve())
     from .interactive.commands import remember_source  # the prompt's ``.typedef`` reads it
 
     remember_source(where)
@@ -554,6 +566,7 @@ def _x_ran(spec: str, given: str, root: Any) -> tuple[Any, Any]:
         value, made = aclic.call(spec, arguments(given))
         return value, made.returns
     where = _path(spec)
+    EXECUTED_MACROS[where.name] = where.resolve()
     source = _read(where)
     # Cling finishes the preprocessor pass over a macro before its statements run, so a
     # `#define` in the macro is kept for the `.x` it runs itself; the run's dialect is the

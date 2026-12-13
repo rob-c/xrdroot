@@ -171,13 +171,19 @@ def _load(interp: Interpreter, rest: str) -> list[Said]:
 
 
 def _unload(interp: Interpreter, rest: str) -> list[Said]:
-    """``.U file.C``: what ``.L`` declared from the file, forgotten - and the typedefs it
-    declared with it, since cling's ``.typedef`` lists what the session still holds."""
+    """``.U file.C``: what ``.L`` or ``.x`` declared from the file, forgotten - and the typedefs
+    it declared with it, since cling's ``.typedef`` lists what the session still holds."""
+    from ..execute import EXECUTED_MACROS
+
     key = str(Path(split_call(rest)[0].rstrip("+"))) if rest else ""
     names = interp.loaded.pop(key, None)
     if names is None:
-        return [Said(f"error: {rest or 'nothing'} was not loaded with .L, so there is "
-                     "nothing to unload", True)]  # fmt: skip
+        executed_path = EXECUTED_MACROS.pop(Path(key).name, None) if key else None
+        if executed_path is None:
+            return [Said(f"error: {rest or 'nothing'} was not loaded with .L, so there is "
+                         "nothing to unload", True)]  # fmt: skip
+        SOURCES.pop(str(executed_path), None)
+        return []
     forget(names, key)
     SOURCES.pop(str(Path(key).resolve()), None)
     return []
