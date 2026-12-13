@@ -398,6 +398,9 @@ def test_a_benchmarks_speed_is_masked_as_its_timings_are():
      " Time for old Vector 1.70679  1.69896"),
     ("Time using TF1::Integral :\t\t\t0.209013", "Time using TF1::Integral :\t\t\t9.09989e-05",
      "Time using TF2::Integral :\t\t\t0.209013"),
+    ("Best path found with tau = 0.0800 after 0.913 sec      ",
+     "Best path found with tau = 0.0800 after 2 sec      ",
+     "Best path found with tau = 0.0900 after 2 sec      "),
 ])  # fmt: skip
 def test_what_is_one_machines_or_one_moments_is_masked_and_what_it_is_of_is_not(one, two, other):
     assert compare.normalise(one) == compare.normalise(two) != compare.normalise(other)

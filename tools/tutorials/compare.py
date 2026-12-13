@@ -128,6 +128,8 @@ REWRITES = [
     # new Vector 0.185266 0.17", "Time using TF1::Integral : 0.209013".
     (re.compile(r"(\bTime (?:for|using) \S.*?)(?: \d+(?:\.\d+)?(?:e[-+]\d+)?){1,2} ?$"),
      r"\1 <time>"),
+    # How long TMVA searched for RuleFit's path: "Best path found with tau = 0.0800 after 0.7 sec".
+    (re.compile(r"(\bafter) \d+(?:\.\d+)?(?:e[-+]\d+)? sec ?$"), r"\1 <time> sec"),
 ]  # fmt: skip
 
 #: Lines that are about the run rather than the tutorial, dropped from both sides.
