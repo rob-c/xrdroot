@@ -226,7 +226,7 @@ def _resolve_callable(klass: Any, method_name: str) -> Any:
     py_cls = klass._class() if hasattr(klass, "_class") else klass
     if py_cls is None:
         return None
-    short = klass.GetName().rsplit("::", 1)[-1] if hasattr(klass, "GetName") else py_cls.__name__
+    short = klass.GetName().rsplit("::", 1)[-1] if hasattr(klass, "_class") else py_cls.__name__
     if method_name in (py_cls.__name__, short):
         return py_cls
     return getattr(py_cls, method_name, None)
