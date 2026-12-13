@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from .objects import BranchRecord
 
-__all__ = ["BUDGET", "CONNECTIONS", "GROUP", "Stream"]
+__all__ = ["BUDGET", "CONNECTIONS", "GROUP", "Stream", "vector_read"]
 
 #: Connections one file is streamed over. ROOT's loop opens one for each of its threads.
 CONNECTIONS = 6
@@ -49,7 +49,7 @@ PATIENCE = 16
 Wanted = tuple[int, int, bool]
 
 
-def _vector_read(handle: Any) -> Callable[[Any], list[bytes]] | None:
+def vector_read(handle: Any) -> Callable[[Any], list[bytes]] | None:
     """The vector read of an open file, under whatever buffering it is wrapped in."""
     raw = getattr(handle, "raw", handle)
     return getattr(getattr(raw, "file", raw), "readv", None)
@@ -93,7 +93,7 @@ class _Lines:
             handle.close()
 
     def _bring(self, handle: Any, wanted: list[Wanted], promises: list[Future[Any]]) -> None:
-        read = _vector_read(handle)
+        read = vector_read(handle)
         assert read is not None  # a stream is made only over a handle that has one
         bodies = read([(seek, size) for seek, size, _ in wanted])
         for (_, _, indexed), body, promise in zip(wanted, bodies, promises, strict=True):
@@ -153,7 +153,7 @@ class Stream:
     @classmethod
     def over(cls, handle: Any, reopen: Any, parse: Callable[[bytes, bool], Any]) -> Stream | None:
         """A stream beside an open file, if it can be opened again and read in vectors."""
-        if reopen is None or _vector_read(handle) is None:
+        if reopen is None or vector_read(handle) is None:
             return None
         return cls(reopen, parse)
 

@@ -21,10 +21,12 @@ from typing import IO, TYPE_CHECKING, Any
 from .buffer import Buffer, as_datetime
 from .compression import decompress
 from .errors import FormatError, UnsupportedFeatureError
-from .streaming import Stream
+from .streaming import Stream, vector_read
 from .transport import parse
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from xrdclient.config import Config
 
 __all__ = ["Key", "Directory", "ROOTFile", "open_root"]
@@ -279,6 +281,14 @@ class Source:
 
             self._stream = Stream.over(self.handle, self._reopen, Basket.parsed)
         return self._stream
+
+    def vector(self) -> Callable[[list[tuple[int, int]]], list[bytes]] | None:
+        """How several places of this file are read in one request, for a file on a network
+        that can be: an RNTuple asks for a column's next pages with it. ``None`` for a file
+        on a disk, whose reads are not worth gathering."""
+        if self._pid != os.getpid():
+            self._adopt()
+        return vector_read(self.handle) if "://" in str(self.name) else None
 
     def _stop_streaming(self) -> None:
         stream, self._stream = getattr(self, "_stream", None), None

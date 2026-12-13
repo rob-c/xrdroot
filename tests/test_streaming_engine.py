@@ -344,3 +344,28 @@ def test_a_tree_and_a_chain_send_for_the_columns_they_are_told_of(tmp_path, monk
         chain.expect(["x", "y", "no such column"], 7)
         chain.expect(["x"], 10)  # past the last entry there is no file
     assert told == [(True, ["x"], 2)]
+
+
+def test_only_a_file_on_a_network_says_how_several_places_of_it_are_read_at_once(tmp_path) -> None:
+    """An RNTuple brings a column's next pages together where that saves a wait apiece: a
+    file on a disk has none to save, and one that cannot be asked so says so with ``None``."""
+    log: list = []
+    far = Source(Remote(log), "root://host//a.root", False)
+    read = far.vector()
+    assert read is not None
+    assert read([(5, 1), (9, 1)]) == [b"5", b"9"]
+    assert log == [[(5, 1), (9, 1)]]
+    assert Source(io.BytesIO(b"root"), "http://host/a.root", False).vector() is None
+    assert Source(Remote(log), str(tmp_path / "a.root"), False).vector() is None
+
+
+def test_a_process_that_inherited_a_file_opens_it_before_it_reads_several_places() -> None:
+    log: list = []
+    opened = Remote(log)
+    far = Source(Remote([]), "root://host//a.root", False, reopen=lambda: opened)
+    far._pid = -1
+    read = far.vector()
+    assert read is not None
+    read([(7, 1)])
+    assert far.handle is opened
+    assert log == [[(7, 1)]]
