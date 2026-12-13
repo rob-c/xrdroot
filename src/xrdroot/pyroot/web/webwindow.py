@@ -1,12 +1,9 @@
-"""``RWebWindow`` and ``RFileDialog``: ROOT 7's windows in a web browser, where none is opened.
+"""``RFileDialog``, and the classes of ROOT 7's whose work is all a web browser's.
 
-A web window is a page a browser loads from ROOT and the messages the two send each other. In
-batch mode - which is how a macro is run here - ROOT ignores ``Show()`` without a word: no
-server is started, no browser, nobody connects, and the macro goes on. So here: a window keeps
-the page, the size and the callbacks it is given, and answers that it has no connections.
-
-A window shown ``headless`` is another matter, for ROOT then starts a browser with no screen and
-talks to it. That is refused, as is waiting for an answer nobody can give.
+In batch mode - which is how a macro is run here - ROOT ignores ``Show()`` of a dialogue without
+a word, and so it is here: it keeps what it is given, and nobody chooses a file. Waiting for
+somebody to is refused, and so are the browser and the viewer, which are nothing but pages.
+A window of the program's own is :mod:`.rwebwindow`'s.
 """
 
 from __future__ import annotations
@@ -14,19 +11,9 @@ from __future__ import annotations
 from typing import Any, NoReturn
 
 from ...errors import UnsupportedFeatureError
+from .rwebwindow import _shown
 
-__all__ = ["RBrowser", "RFileDialog", "RGeomDescription", "RGeomViewer", "RWebWindow"]  # fmt: skip
-
-
-def _shown(what: str, given: Any) -> int:
-    """``Show``: nothing, as in ROOT's batch mode, unless a browser was asked for all the same."""
-    if "headless" in str(given).lower():
-        raise UnsupportedFeatureError(
-            f"{what}::Show({str(given)!r}) starts a web browser without a screen and talks to the "
-            "page in it, and xrdroot runs no browser; Show() with no argument is ignored, as ROOT "
-            "ignores it in batch mode, and TCanvas::SaveAs writes a picture without a browser"
-        )
-    return 0
+__all__ = ["RBrowser", "RFileDialog", "RGeomDescription", "RGeomViewer"]
 
 
 def _unanswered(what: str, instead: str) -> NoReturn:
@@ -34,124 +21,6 @@ def _unanswered(what: str, instead: str) -> NoReturn:
         f"{what} waits for an answer from a page in a web browser, and xrdroot opens none, so "
         f"there would never be one; {instead}"
     )
-
-
-class RWebWindow:
-    """``RWebWindow``: a page for a browser, what it is to be told, and nobody reading it."""
-
-    def __init__(self) -> None:
-        self._page, self._panel, self._size, self._place = "", "", (0, 0), (-1, -1)
-        self._limit, self._version, self._user = 1, "", ""
-        #: What to call when a browser connects, sends something, and goes.
-        self._callbacks: dict[str, Any] = {}
-
-    @staticmethod
-    def Create() -> RWebWindow:
-        return RWebWindow()
-
-    def SetDefaultPage(self, page: Any) -> None:
-        """``SetDefaultPage``: the page itself, or ``file:`` and the name of it."""
-        self._page = str(page)
-
-    def SetPanelName(self, name: Any) -> None:
-        """``SetPanelName``: the openui5 panel shown, on ROOT's own page for one."""
-        self._panel = str(name)
-        self.SetDefaultPage("file:rootui5sys/panel/panel.html")
-
-    def SetGeometry(self, width: int, height: int) -> None:
-        self._size = (int(width), int(height))
-
-    def GetWidth(self) -> int:
-        return self._size[0]
-
-    def GetHeight(self) -> int:
-        return self._size[1]
-
-    def SetPosition(self, x: int, y: int) -> None:
-        self._place = (int(x), int(y))
-
-    def GetX(self) -> int:
-        return self._place[0]
-
-    def GetY(self) -> int:
-        return self._place[1]
-
-    def SetConnLimit(self, limit: int = 0) -> None:
-        """``SetConnLimit``: how many browsers may have it open at once; 0 for any number."""
-        self._limit = int(limit)
-
-    def GetConnLimit(self) -> int:
-        return self._limit
-
-    def SetClientVersion(self, version: Any) -> None:
-        self._version = str(version)
-
-    def GetClientVersion(self) -> str:
-        return self._version
-
-    def SetUserArgs(self, args: Any) -> None:
-        self._user = str(args)
-
-    def GetUserArgs(self) -> str:
-        return self._user
-
-    def SetConnectCallBack(self, called: Any) -> None:
-        self._callbacks["connect"] = called
-
-    def SetDataCallBack(self, called: Any) -> None:
-        self._callbacks["data"] = called
-
-    def SetDisconnectCallBack(self, called: Any) -> None:
-        self._callbacks["disconnect"] = called
-
-    def SetCallBacks(self, connect: Any, data: Any, disconnect: Any = None) -> None:
-        """``SetCallBacks``: what is called when a browser connects, sends something and goes."""
-        self.SetConnectCallBack(connect)
-        self.SetDataCallBack(data)
-        self.SetDisconnectCallBack(disconnect)
-
-    def Show(self, args: Any = "") -> int:
-        """``Show``: 0, for no connection, since in batch mode ROOT ignores it."""
-        return _shown("RWebWindow", args)
-
-    def IsShown(self) -> bool:
-        return False
-
-    def NumConnections(self, pending: bool = False) -> int:
-        del pending
-        return 0
-
-    def HasConnection(self, connection: int = 0, active: bool = True) -> bool:
-        del connection, active
-        return False
-
-    def CanSend(self, connection: int, direct: bool = True) -> bool:
-        del connection, direct
-        return False
-
-    def Send(self, connection: int, data: Any) -> None:
-        """``Send``: to a connection there is not, which ROOT also sends nothing."""
-
-    def SendBinary(self, connection: int, data: Any, length: int | None = None) -> None:
-        """``SendBinary``: nor anything in bytes."""
-
-    def CloseConnections(self) -> None:
-        """``CloseConnections``: there are none."""
-
-    def Sync(self) -> None:
-        """``Sync``: there is no message waiting to be dealt with."""
-
-    UseServerThreads = StartThread = StopThread = AssignThreadId = Reset = Sync
-
-    def WaitFor(self, check: Any) -> NoReturn:
-        """Refused: what it waits for is what a page would have sent."""
-        del check
-        _unanswered("RWebWindow::WaitFor", "call the function that deals with the answer yourself")
-
-    def WaitForTimed(self, check: Any, duration: float = 50.0) -> NoReturn:
-        """Refused, as ``WaitFor`` is: the time would only pass."""
-        del duration
-        self.WaitFor(check)
 
 
 class RFileDialog:

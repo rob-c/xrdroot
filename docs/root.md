@@ -1757,7 +1757,8 @@ decoration: 4 pixels narrower and 28 shorter, so 700 by 500 saves as 696 by
 472. A negative width asks for the picture itself to be that size.
 
 **Pictures without a window.** `TWebCanvas` is ROOT's canvas drawn in a web
-browser, and the browser window itself is refused in a full sentence; its batch
+browser, and the browser window itself is refused in a full sentence;
+`CreateWebCanvas` gives a canvas like any other, as it is in batch. Its batch
 API is here, and produces pictures with the renderer `SaveAs` uses —
 `TWebCanvas.ProduceImage(c, "x.png")` writes the bytes `c.SaveAs("x.png")`
 writes, and its `width` and `height` ask for those many pixels instead of the
@@ -2130,7 +2131,17 @@ read and set.
 
 **Windows, buttons and menus.** ROOT's GUI classes - `TGMainFrame`, `TGTextButton`, `TGListBox`, `TGNumberEntry`, `TGPopupMenu` and the rest of them, with their bases, member functions and enumerators - are made and told things as ROOT makes them in batch mode, where no window is opened either: a frame keeps its size, options and children, a button its text less the mark of its key, a list its lines and the one selected, a slider its range. What only a screen could answer is refused in a sentence - where a frame was laid out (`TGFrame::Print`), or a recorded session played back (`TRecorder::Replay`) - and so is Eve's event display (`TEveManager::Create`), which ROOT stops at in batch mode as well. `gEve` is the null pointer. `TClass::GetMenuList` and `MakeCustomMenuList` give the items of a class's context menu, which a macro may add to with `TClassMenuItem`. `TPyDispatcher` makes a Python function a slot.
 
-**Web windows.** `ROOT::RWebWindow` and `ROOT::RFileDialog` keep what they are told, and `Show()` shows nothing and returns 0, as in ROOT's batch mode. A browser of their own - `Show("headless")`, `RBrowser`, `RGeomDescription`'s viewer - and waiting for someone to answer are refused.
+**Web windows.** `ROOT::RWebWindow` and `ROOT::RFileDialog` keep what they are told, and `Show()` shows nothing and returns 0, as in ROOT's batch mode. xrdroot starts no browser, so `Show("headless")`, `RBrowser` and `RGeomDescription`'s viewer are refused. A window may be opened in a browser of your own all the same: `GetUrl()` starts the windows' server, on the loopback, and gives an address with a key that lets one browser in, once.
+
+```python
+window = ROOT.RWebWindow.Create()
+window.SetDefaultPage("file:ping.html")      # the files beside it are served too
+window.SetDataCallBack(lambda connection, text: window.Send(connection, text))
+print(window.GetUrl())                       # http://localhost:9210/win1/?key=...#...
+window.Run(60)                               # or gSystem.ProcessEvents() in a loop
+```
+
+The page talks to it with JSROOT's own `connectWebWindow`, which it loads from where `THttpServer::SetJSROOT` says: every message is signed with the window's key and the session's and numbered, so nobody else can join in or repeat one, and `CanSend`, `SetMaxQueueLength` and the credits a browser gives are ROOT's. Callbacks are called when the program has a moment - `ProcessEvents`, `Sync`, `WaitFor`, `WaitForTimed`, `Run` - or at once, in the connection's thread, after `UseServerThreads`. `SetConnToken`, `SetRequireAuthKey`, `SetConnLimit` with `RWebWindowsManager::SetSingleConnMode(false)`, and a page that is loaded again work as in ROOT. A window or a canvas inside another's page is not there, nor are the openui5 panels of `SetPanelName`, whose page is part of ROOT's installation. The port is one of 8800 to 9799, or the one `WebGui.HttpPort` names.
 
 **A server of published objects.** `THttpServer("http:8080")` publishes what a program registers with it to a browser: ROOT's own REST endpoints, answered in plain Python's `http.server` from a thread of their own, on the loopback unless the URL names another address. The URL is ROOT's — `http:port` or `http:host:port`, which `http://host:port` and a trailing slash name as well — and its options are ROOT's too: `top=` names the root of the hierarchy, `rw` lets a browser call the published objects' methods, and `thrds=` is accepted and changes nothing here, since every request is already a thread. `Register` publishes an object under its own name in a folder made on the way, `RegisterCommand` publishes a button — a C++ statement, which runs through the translator, or `/path/->Method(args)`, which calls that object's method — and `Hide`, `SetItemField`, `CreateItem`, `SetTopName`, `SetReadOnly`, `SetJSROOT` and `SetDefaultPage` are the rest of what a program says about it.
 

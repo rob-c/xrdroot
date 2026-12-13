@@ -13,9 +13,6 @@ ROOT::Experimental`` finds them.
 
 from __future__ import annotations
 
-from typing import Any
-
-from ...errors import UnsupportedFeatureError
 from .attrs import RColor
 from .axes import RAttrAxis, RAttrAxisLabels, RAttrAxisTicks, RAttrAxisTitle, RAttrLineEnding
 from .drawables import (
@@ -52,29 +49,7 @@ __all__ = [
     "RLegendEntry", "RLegendCustomDrawable", "RFrameTitle", "RAxisDrawable",
     "TObjectDrawable", "RFont", "RAttrLine", "RAttrFill", "RAttrBorder", "RAttrFont",
     "RAttrText", "RAttrMarker", "RAttrMargins", "RAttrAxis", "RAttrAxisTitle", "RAttrAxisTicks",
-    "RAttrAxisLabels", "RAttrLineEnding", "RWebWindowsManager",
+    "RAttrAxisLabels", "RAttrLineEnding",
 ]  # fmt: skip
 
 
-class RWebWindowsManager:
-    """``RWebWindowsManager``: the server of ROOT 7's web windows - of which, in batch, there
-    are none to serve; asking for it is harmless, asking it to serve one is refused."""
-
-    _instance: RWebWindowsManager | None = None
-
-    @staticmethod
-    def Instance() -> RWebWindowsManager:
-        if RWebWindowsManager._instance is None:
-            RWebWindowsManager._instance = RWebWindowsManager()
-        return RWebWindowsManager._instance
-
-    @staticmethod
-    def SetSingleConnMode(on: bool = True) -> None:
-        """``SetSingleConnMode``: may one browser only have a window open? None has."""
-
-    def __getattr__(self, name: str) -> Any:
-        if name.startswith("__"):
-            raise AttributeError(name)
-        raise UnsupportedFeatureError(
-            f"RWebWindowsManager::{name} is not supported: it serves ROOT 7's windows to a web "
-            f"browser, and xrdroot runs in batch, with no browser and no window to serve.")

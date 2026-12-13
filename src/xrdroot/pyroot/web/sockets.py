@@ -131,7 +131,7 @@ class SocketServing:
 
     # -- the page ----------------------------------------------------------------------
 
-    def _handler_answer(self, address: str) -> THttpCallArg | None:
+    def _handler_answer(self, address: str, query: str) -> THttpCallArg | None:
         """A handler's page, or a file beside it, or ``None`` where no handler has one."""
         path, _, name = unquote(address).rpartition("/")
         if name not in ("", "index.htm"):
@@ -146,10 +146,11 @@ class SocketServing:
             arg = THttpCallArg()
             arg.SetMethod("GET")
             arg.SetPathAndFileName(f"{path}/{name}")
+            arg.SetQuery(query)
             arg.SetContentType("text/html")
             arg.SetContent(self._imported(_page(content)))
             handler.VerifyDefaultPageContent(arg)
-        return arg
+        return None if arg.Is404() else arg
 
     def _imported(self, page: str) -> str:
         if IMPORTMAP in page and not self._jsroot:

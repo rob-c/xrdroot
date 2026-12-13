@@ -823,7 +823,7 @@ class THttpServer(TNamed, SocketServing):
 
     def _otherwise(self, address: str, query: str) -> _Reply:
         """The answer of a web socket's handler, or else of the program's ``MissedRequest``."""
-        arg = self._handler_answer(address)
+        arg = self._handler_answer(address, query)
         if arg is None:
             return self._missed(address, query)
         return _Reply(200, arg.GetContentType(), arg.GetContent(), arg.headers())

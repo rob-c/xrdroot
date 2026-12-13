@@ -12,12 +12,12 @@ from __future__ import annotations
 
 from .callarg import THttpCallArg
 from .httpserver import THttpServer
+from .rwebwindow import RWebWindow, RWebWindowsManager
 from .webwindow import (
     RBrowser,
     RFileDialog,
     RGeomDescription,
     RGeomViewer,
-    RWebWindow,
 )
 from .wshandler import THttpWSHandler
 
@@ -27,6 +27,7 @@ __all__ = [
     "RGeomDescription",
     "RGeomViewer",
     "RWebWindow",
+    "RWebWindowsManager",
     "THttpCallArg",
     "THttpServer",
     "THttpWSHandler",

@@ -3,7 +3,8 @@
 ROOT's ``TWebCanvas`` is a ``TCanvasImp``: the window a ``TCanvas`` gets when ROOT is told
 to draw in a web browser, its pictures made by a JavaScript client that paints the canvas
 ROOT streams to it and hands back a PNG. That client is a browser window, which this has
-none of, so a ``TWebCanvas`` here is refused in a full sentence - what a script asks for
+none of, so a ``TWebCanvas`` here is refused in a full sentence, and ``CreateWebCanvas`` gives
+a canvas like any other, which only its window is refused of - what a script asks for
 when it asks for the window is a picture, and :class:`TWebCanvas`'s statics are how ROOT
 itself produces one without a screen.
 
@@ -147,7 +148,11 @@ class TWebCanvas:
     @staticmethod
     def CreateWebCanvas(name: Any = "", title: Any = "", width: int = 1200,
                         height: int = 800) -> Any:  # fmt: skip
-        raise UnsupportedFeatureError(REFUSED)
+        """``CreateWebCanvas``: a canvas of that size, as ROOT's is until its window is asked
+        for: drawn on, updated and saved as any other. Showing it is what needs a browser."""
+        from ..canvas import TCanvas
+
+        return TCanvas(str(name), str(title), int(width), int(height))
 
     @staticmethod
     def NewCanvas(canvas: Any = None, name: Any = "", x: int = 0, y: int = 0, width: int = 0,

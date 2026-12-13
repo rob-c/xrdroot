@@ -1,4 +1,4 @@
-"""ROOT 7's web windows, which nobody opens here, and a server's answers of the program's own."""
+"""ROOT 7's web windows while nobody has one open, and a server's answers of the program's own."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ def port():
         return sock.getsockname()[1]
 
 
-def test_a_web_window_keeps_what_it_is_told_and_is_not_shown():
+def test_a_web_window_keeps_what_it_is_told_and_is_not_shown(monkeypatch):
     """ROOT ignores ``Show()`` in batch mode without a word, and returns no connection."""
     window = ROOT.RWebWindow.Create()
     window.SetDefaultPage("file:page.html")
@@ -34,8 +34,10 @@ def test_a_web_window_keeps_what_it_is_told_and_is_not_shown():
     assert window.Show() == 0
     assert (window.GetWidth(), window.GetHeight(), window.GetX(), window.GetY()) == (
         300, 500, 10, 20)  # fmt: skip
-    assert (window.GetConnLimit(), window.GetClientVersion(), window.GetUserArgs()) == (
-        3, "1.2", "{}")  # fmt: skip
+    assert (window.GetClientVersion(), window.GetUserArgs()) == ("1.2", "{}")
+    assert window.GetConnLimit() == 1  # until ROOT is told that one browser is not the most
+    monkeypatch.setattr(ROOT.RWebWindowsManager, "_single", False)
+    assert window.GetConnLimit() == 3
     assert not (window.IsShown() or window.HasConnection() or window.CanSend(1))
     assert window.NumConnections() == 0
 
@@ -43,7 +45,6 @@ def test_a_web_window_keeps_what_it_is_told_and_is_not_shown():
 def test_what_is_sent_to_nobody_is_sent_nowhere():
     window = ROOT.RWebWindow()
     window.SetPanelName("localapp.view.Panel")
-    ROOT.RWebWindowsManager.SetSingleConnMode(False)
     assert window.Send(1, "text") is None
     assert window.SendBinary(1, b"\0", 1) is None
     assert (window.Sync(), window.CloseConnections(), window.StartThread()) == (None, None, None)
@@ -54,7 +55,7 @@ def test_a_browser_without_a_screen_is_refused_and_so_is_waiting_for_one():
     with pytest.raises(UnsupportedFeatureError, match="xrdroot runs no browser"):
         window.Show("headless")
     with pytest.raises(UnsupportedFeatureError, match="there would never be one"):
-        window.WaitForTimed(lambda waited: 0, 5.0)
+        window.WaitFor(lambda waited: 0)
 
 
 def test_a_file_dialogue_is_told_its_filters_and_nobody_chooses():
