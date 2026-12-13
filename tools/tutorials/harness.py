@@ -290,18 +290,24 @@ def oracle_command(tutorial: Tutorial, oracle: Oracle, seed: int | None = None) 
             )
         return [oracle.python or "python3", name]
     flags = list(tutorial.flags) or ["-b", "-q"]
-    prelude = ["-e", LINE_BUFFERED] if tutorial.path in FORKING else []
-    if seed is not None and clock_pinned(tutorial.path):
-        prelude += ["-e", PINNED_CLOCK.format(seed=seed)]
-    if seed is not None:
-        prelude += ["-e", PINNED_SEED.format(seed=seed)]
     return [
         oracle.root,
         *flags,
         *([] if "-l" in flags else ["-l"]),
-        *prelude,
+        *(word for line in _prelude(tutorial.path, seed) for word in ("-e", line)),
         name + tutorial.suffix,
     ]
+
+
+def _prelude(path: str, seed: int | None) -> list[str]:
+    """The C++ lines ROOT is given before the macro: how it is to write its output, and the
+    clock and generator its seed stands for."""
+    lines = [LINE_BUFFERED] if path in FORKING else []
+    if seed is None:
+        return lines
+    if clock_pinned(path):
+        lines.append(PINNED_CLOCK.format(seed=seed))
+    return [*lines, PINNED_SEED.format(seed=seed)]
 
 
 def ci_environment(tutorial: Tutorial) -> dict[str, str]:
