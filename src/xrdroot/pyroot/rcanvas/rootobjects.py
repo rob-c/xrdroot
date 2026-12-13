@@ -35,6 +35,11 @@ FACES = {
 }
 #: The precision of a ``TAttText`` font whose size is in pixels.
 PIXELS = 3
+#: How much smaller than asked ROOT 6 draws a text in a picture - FreeType's scale, and
+#: ``TASImage``'s - which the page ROOT 7 draws in does not: its letters are the size asked.
+SHRUNK = 0.93376068 * 0.985
+#: How many pixels a marker of size 1 is across.
+MARK = 8.0
 #: A fill style that lets what is under the pad show.
 CLEAR = 4000
 
@@ -106,6 +111,30 @@ def _restyled(item: TObjectDrawable) -> Any:
     return made
 
 
+def _enlarged(axis: Any) -> None:
+    """An axis's letters as big as the page has them, and its title where it was: the distance
+    to it is so many of its sizes."""
+    for size, setter in ((axis.GetLabelSize(), axis.SetLabelSize),
+                         (axis.GetTitleSize(), axis.SetTitleSize)):  # fmt: skip
+        if size < 1.0:  # of the pad, and not in pixels
+            setter(size / SHRUNK)
+    axis.SetTitleOffset(axis.GetTitleOffset() * SHRUNK)
+
+
+def _paged(item: TObjectDrawable) -> Any:
+    """The object as ROOT 7's page draws it: its axes' letters not shrunk, and its markers a
+    whole number of pixels from the middle to the edge, which is then gone round with a pen."""
+    made = _restyled(item)
+    if not made.InheritsFrom("TH1"):
+        return made
+    made = made.Clone() if made is item.object else made
+    for axis in (made.GetXaxis(), made.GetYaxis()):
+        _enlarged(axis)
+    across = MARK * made.GetMarkerSize()
+    made.SetMarkerSize((2 * round(across / 2) + 1) / MARK)
+    return made
+
+
 def _ranged(frame: Any) -> bool:
     """Whether a frame's axes were given ranges; else they are the first object's."""
     return bool(frame.x.min < frame.x.max and frame.y.min < frame.y.max)
@@ -120,6 +149,7 @@ def _axes(pad: TPad, frame: Any) -> None:
         for part, size in (("Title", given.title.size), ("Label", given.labels.size)):
             if size < 1.0:  # of the pad, as ROOT 6 has it, and not the attributes' own pixels
                 getattr(axis, f"Set{part}Size")(size)
+        _enlarged(axis)
     pad.members.update(fLogx=int(bool(x.log)), fLogy=int(bool(y.log)),
                        fGridx=int(frame.gridX), fGridy=int(frame.gridY))  # fmt: skip
     pad.add(made, "")
@@ -129,14 +159,14 @@ def _pad(sheet: _Sheet, number: int, held: Held) -> None:
     """One pad of the sheet, and the objects in it."""
     x, y, width, height = held.place
     pad = TPad(f"rpad_{number}", "", x, y, x + width, y + height)
-    pad.members.update(fFillStyle=CLEAR, fFrameFillStyle=CLEAR, fBorderMode=0)
+    pad.members.update(fFillStyle=CLEAR, fFrameFillStyle=CLEAR, fBorderMode=0, paged=True)
     if held.margins is not None:
         pad.SetMargin(*held.margins)
     sheet._adopt(pad, number)
     if held.frame is not None and held.frame.drawAxes and _ranged(held.frame):
         _axes(pad, held.frame)
     for item in held.items:
-        pad.add(_restyled(item), item.option)
+        pad.add(_paged(item), item.option)
 
 
 def paint_objects(figure: Any, size: tuple[float, float], pads: list[Held]) -> None:

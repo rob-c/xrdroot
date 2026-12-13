@@ -225,3 +225,26 @@ def test_a_legend_of_nothing_is_its_box(tmp_path) -> None:
     legend = canvas.Draw[ROOT.RLegend](ROOT.RPadPos(0.1, 0.1), ROOT.RPadExtent(0.5, 0.5))
     legend.fill.style, legend.fill.color = ROOT.RAttrFill.kSolid, ROOT.RColor(0, 0, 255)
     assert coloured(saved(canvas, tmp_path), (0, 0, 255)).any()
+
+
+def test_a_page_s_axis_letters_are_the_size_asked_and_the_object_keeps_its_own() -> None:
+    """ROOT 6 draws a text smaller than its size; ROOT 7's page does not, and its round marker
+    is a whole number of pixels to its edge with a pen's width round that."""
+    from xrdroot.pyroot.rcanvas.rootobjects import SHRUNK, _paged
+
+    hist = block()
+    hist.SetMarkerSize(1.2)
+    hist.GetXaxis().SetLabelSize(0.04)
+    hist.GetXaxis().SetTitleOffset(1.5)
+    hist.GetYaxis().SetLabelSize(20)  # in pixels, for a font of precision 3
+    held = ROOT.TObjectDrawable(hist, "E")
+    made = _paged(held)
+    assert made.GetXaxis().GetLabelSize() * SHRUNK == pytest.approx(0.04)
+    assert made.GetXaxis().GetTitleOffset() / SHRUNK == pytest.approx(1.5)
+    assert (made.GetYaxis().GetLabelSize(), 8 * made.GetMarkerSize()) == pytest.approx((20, 11))
+    assert hist.GetXaxis().GetLabelSize() == pytest.approx(0.04)
+    assert (hist.GetMarkerSize(), hist.GetXaxis().GetTitleOffset()) == pytest.approx((1.2, 1.5))
+    held.line.width = 3  # a copy already, in the attributes the drawable was given
+    assert _paged(held).GetLineWidth() == 3 and hist.GetLineWidth() == 0
+    line = ROOT.TLine(0, 0, 1, 1)
+    assert _paged(ROOT.TObjectDrawable(line, "")) is line  # with no axes to write on
