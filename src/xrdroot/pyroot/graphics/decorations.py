@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 from typing import Any
+from weakref import WeakSet
 
 from ...canvas.frame import NO_TITLE
 from ...canvas.model import lookup
@@ -168,13 +169,49 @@ def _place(pad: Any, palette: Any) -> None:
         palette.members[f"fY{end}NDC"] = bottom + (y - y1) / (y2 - y1) * high
 
 
+#: The macros' own ``title`` paves a pad has painted, by then placed in fractions of it.
+PLACED: WeakSet[TPaveText] = WeakSet()
+
+
+def _retitled(pave: TPaveText, title: str, width: float) -> None:
+    """A macro's own ``title`` pave given the title that is painted, in its first line and as
+    wide as that needs - or, the first time, as wide as it was made, since ROOT works out where
+    a pave is only as it paints it. One with no line stays empty: a pad drawn without a title."""
+    line = pave.GetLine(0)
+    if line is not None and line.GetTitle() != title:
+        line.SetTitle(title)
+        if pave in PLACED:
+            pave.SetX2NDC(pave.GetX1NDC() + width)
+    PLACED.add(pave)
+
+
+def _own_title(pad: Any) -> TPaveText | None:
+    """The ``title`` pave a macro drew in the pad itself, if there is one."""
+    return next((one for one, _ in pad.primitives
+                 if isinstance(one, TPaveText) and one.GetName() == "title"), None)  # fmt: skip
+
+
+def _untitled(pad: Any, obj: Any) -> None:
+    """A pad painted with no title: what it had is gone, and a macro's own pave as well - but
+    not where it is the histogram that is told to have none."""
+    pad.made.pop("title", None)
+    if not int(lookup(obj, "fBits", 0) or 0) & NO_TITLE:
+        own = _own_title(pad)
+        pad.primitives[:] = [pair for pair in pad.primitives if own is None or pair[0] is not own]
+
+
 def _title(pad: Any, obj: Any) -> list[TPaveText]:
-    """The ``title`` pave ``gStyle`` puts at the top of a pad, if it asks for one."""
+    """The ``title`` pave ``gStyle`` puts at the top of a pad, if it asks for one and the
+    macro drew none of its own."""
     title = str(getattr(obj, "title", "") or "").split(";")[0]
     if not gStyle.GetOptTitle() or not title or int(lookup(obj, "fBits", 0) or 0) & NO_TITLE:
-        pad.made.pop("title", None)
+        _untitled(pad, obj)
         return []
     height, width = _title_size(pad, title)
+    own = _own_title(pad)
+    if own is not None:
+        _retitled(own, title, width)
+        return []
     x1, y1 = _aligned(gStyle.GetTitleX(), gStyle.GetTitleY(), width, height)
     pave = TPaveText(x1, y1, x1 + width, y1 + height, "blNDC")
     pave.members.update(

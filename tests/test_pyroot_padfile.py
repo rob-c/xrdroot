@@ -232,3 +232,54 @@ def test_a_title_a_pad_draws_itself_is_not_listed_twice():
     title = canvas.GetPrimitive("title")
     title.Draw()
     assert [obj.ClassName() for obj in canvas.GetListOfPrimitives()].count("TPaveText") == 1
+
+
+def _own_title(*lines):
+    """A histogram drawn under a ``title`` pave of the macro's own, and the pave."""
+    canvas, hist = ROOT.TCanvas("c", "c", 700, 500), _curve()
+    hist.Draw()
+    pave = ROOT.TPaveText(0.1, 0.9, 0.3, 0.99, "blNDC")
+    pave.SetName("title")
+    for line in lines:
+        pave.AddText(line)
+    pave.Draw()
+    return canvas, hist, pave
+
+
+def test_a_title_pave_of_the_macros_own_is_given_the_title_in_its_first_line():
+    """The widths ROOT 6.40.04 gives it: its own the first time, then what the title needs."""
+    canvas, hist, pave = _own_title("mine", "and more")
+    hist.SetTitle("a long title for it")
+    canvas.Update()
+    assert [pave.GetLine(at).GetTitle() for at in (0, 1)] == ["a long title for it", "and more"]
+    assert pave.GetX2NDC() == pytest.approx(0.3)
+    canvas.Update()
+    assert pave.GetX2NDC() == pytest.approx(0.3)
+    hist.SetTitle("a considerably longer title for it")
+    canvas.Update()
+    assert pave.GetX2NDC() == pytest.approx(0.632931, abs=0.002)
+    assert [obj.ClassName() for obj in canvas.GetListOfPrimitives()].count("TPaveText") == 1
+
+
+def test_an_empty_title_pave_is_how_a_pad_is_drawn_without_a_title():
+    """As ``palettes.C`` draws its own in its place."""
+    canvas, _hist, pave = _own_title()
+    canvas.Update()
+    assert canvas.GetPrimitive("title") is pave and pave.GetLine(0) is None
+
+
+def test_a_style_with_no_titles_takes_the_macros_title_pave_away():
+    canvas, _hist, _pave = _own_title("mine")
+    ROOT.gStyle.SetOptTitle(0)
+    try:
+        canvas.Update()
+    finally:
+        ROOT.gStyle.SetOptTitle(1)
+    assert canvas.GetPrimitive("title") is None
+
+
+def test_a_histogram_told_to_have_no_title_leaves_the_macros_pave_as_it_is():
+    canvas, hist, pave = _own_title("mine")
+    hist.SetBit(ROOT.TH1.kNoTitle)
+    canvas.Update()
+    assert canvas.GetPrimitive("title") is pave and pave.GetLine(0).GetTitle() == "mine"
