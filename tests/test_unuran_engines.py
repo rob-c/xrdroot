@@ -10,6 +10,7 @@ import math
 import random
 from collections import Counter
 from collections.abc import Callable, Sequence
+from itertools import pairwise
 from typing import Any
 
 import pytest
@@ -195,6 +196,21 @@ def test_a_walk_widens_a_rectangle_that_the_region_turns_out_to_reach_past() -> 
     assert made.top > 0.9 * whole[0]
     for (low, high), (first, last) in zip(made.sides, whole[1], strict=True):
         assert low < 0.5 * first and high > 0.5 * last
+
+
+def test_a_walk_goes_between_two_peaks_as_often_as_it_should() -> None:
+    """The search for the rectangle's sides finds one peak's; a try along a whole side of the
+    domain still finds the other. Half the points belong to each, within 0.018 for ROOT's walk
+    of as many (the spread over forty seeds), and the same for this one."""
+
+    def peaks(x: Sequence[float]) -> float:
+        return sum(math.exp(-sum((each - at) ** 2 for each in x) / 0.01) for at in (1 / 3, 2 / 3))
+
+    made = HitAndRun(peaks, uniform(), domain=[(0.0, 1.0)] * 2, center=[0.0, 0.0])
+    points = [made() for _ in range(100000)]
+    assert sum(x + y < 1.0 for x, y in points) / 100000 == pytest.approx(0.5, abs=0.06)
+    crossed = sum((a[0] + a[1] < 1.0) != (b[0] + b[1] < 1.0) for a, b in pairwise(points))
+    assert crossed > 1000
 
 
 @pytest.mark.parametrize("engine", [Rectangle, HitAndRun])

@@ -177,19 +177,27 @@ class HitAndRun(_Region):
             self._step()
         return self._point(self._at[0], self._at[1:])
 
-    def _grown(self) -> None:
-        """Move the rectangle's sides out, along the walk's line, to where they are outside the
-        region: the search for its edges may have found no more than the highest one near."""
+    def _line(self) -> tuple[float, float]:
+        """The part of the walk's line the region is in: along a ``u``, from one end of the
+        domain to the other at the walk's height, or to the rectangle's side where the domain
+        has no end. A side, or the top, is moved out to where it is outside the region first:
+        the search for it may have found no more than the highest of one near peak."""
         if not self._turn:
             while self._inside(self.top):
                 self.top *= GROWTH
-            return
-        low, high = self.sides[self._turn - 1]
+            return 0.0, self.top
+        axis, v = self._turn - 1, self._at[0]
+        low, high = self.sides[axis] = self._outside(*self.sides[axis])
+        first, last = ((end - self._center[axis]) * v for end in self._domain[axis])
+        return first if math.isfinite(first) else low, last if math.isfinite(last) else high
+
+    def _outside(self, low: float, high: float) -> tuple[float, float]:
+        """The two sides along a ``u``, each moved out until the region does not reach it."""
         while low < 0.0 and self._inside(low):
             low *= GROWTH
         while high > 0.0 and self._inside(high):
             high *= GROWTH
-        self.sides[self._turn - 1] = low, high
+        return low, high
 
     def _inside(self, there: float) -> bool:
         """Whether the walk's point, moved ``there`` along its line, is of the region."""
@@ -201,8 +209,7 @@ class HitAndRun(_Region):
         """Move along one coordinate, to a point of the line through the region. A try that is
         outside is where the next is at most: the region's part of the line is sooner found."""
         self._turn = (self._turn + 1) % len(self._at)
-        self._grown()
-        low, high = self.sides[self._turn - 1] if self._turn else (0.0, self.top)
+        low, high = self._line()
         here = self._at[self._turn]
         while True:
             there = high + self._uniform() * (low - high)
