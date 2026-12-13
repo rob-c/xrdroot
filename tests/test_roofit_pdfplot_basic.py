@@ -506,7 +506,7 @@ def test_a_multivariate_gaussian_is_normalised_over_all_its_variables_in_closed_
     assert mvg.getVal() == pytest.approx(0.945722609592, rel=REL)
     assert mvg.getVal(xs) == pytest.approx(0.0420312650533, rel=1e-7)
     assert integral(mvg, xs) == pytest.approx(22.5004555155, rel=1e-7)
-    assert mvg.analytic_names(frozenset(["x", "y"]), None) == frozenset()
+    assert mvg.analytic_names(frozenset(["x", "y"]), None) == frozenset(["x", "y"])
 
 
 def test_a_multivariate_gaussian_draws_its_events_by_the_choleskian_as_root_does() -> None:
@@ -528,7 +528,7 @@ def test_a_multivariate_gaussian_draws_its_events_by_the_choleskian_as_root_does
         ],
         rel=1e-14,
     )
-    assert mvg.generator_code(frozenset(["x"])) == 0
+    assert mvg.generator_code(frozenset(["x"])) == 1  # ROOT has one for some of them as for all
 
 
 def test_a_multivariate_gaussian_draws_again_until_its_event_is_inside_the_ranges() -> None:

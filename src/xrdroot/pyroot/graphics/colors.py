@@ -429,6 +429,14 @@ class TColor:
         return list(gStyle.palette())
 
     @staticmethod
+    def InvertPalette() -> None:
+        """``InvertPalette``: the palette from its last colour to its first."""
+        from .style import gStyle
+
+        inverted = TColor.GetPalette()[::-1]
+        gStyle.SetPalette(len(inverted), inverted)
+
+    @staticmethod
     def GetColorPalette(i: int) -> int:
         """``GetColorPalette(i)``: the palette's colour ``i``, as ``gStyle`` has it."""
         from .style import gStyle

@@ -184,6 +184,11 @@ PROVIDERS: dict[tuple[str, str], tuple[str, str, str]] = {
         'pyroot', 'xrdroot.pyroot.trees.formula', 'registered_function',
     ),
     ('root.class', 'TBox'): ('pyroot', 'xrdroot.pyroot.graphics.shapes', 'TBox'),
+    ('root.class', 'TDecompLU'): (
+        'pyroot', 'xrdroot.pyroot.linalg.decompositions', 'TDecompLU',
+    ),
+    ('root.class', 'TFile'): ('pyroot', 'xrdroot.pyroot.core.files', 'TFile'),
+    ('root.class', 'TMatrixD'): ('pyroot', 'xrdroot.pyroot.linalg.matrices', 'TMatrixD'),
     ('root.class', 'TGaxis'): ('pyroot', 'xrdroot.pyroot.graphics.text', 'TGaxis'),
     ('root.class', 'TLegend'): ('pyroot', 'xrdroot.pyroot.graphics.legend', 'TLegend'),
     ('root.class', 'TLine'): ('pyroot', 'xrdroot.pyroot.graphics.shapes', 'TLine'),

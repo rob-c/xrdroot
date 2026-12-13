@@ -75,6 +75,13 @@ def _pave() -> Any:
     return TPaveText
 
 
+def _session_style(made: Any) -> Any:
+    """A frame's histogram in ``gStyle``'s attributes, as any ROOT books is."""
+    from ..core.histcore import _in_style
+
+    return _in_style(made)
+
+
 def _histogram_wrapper() -> Any:
     """The core part's wrapping of an :class:`xrdroot.Histogram` as a ``TH1``, or none (the swap
     point).
@@ -100,3 +107,4 @@ _histograms.set_wrapper(_histogram_wrapper())
 _params.set_pave(_pave())
 _frame.set_drawer(draw_hook)
 _frame.set_axis(_axis())
+_frame.set_style(_session_style)

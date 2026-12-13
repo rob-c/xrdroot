@@ -2348,7 +2348,10 @@ initializes the available samplers.
   coefficients are reflected in expected counts. `RooExtendedBinding` gives a density's
   `expectedEvents()` as a function - 1 without the observable set it may be built with, the
   density's integral over that set with one - so an expected count can be a term in an
-  expression or a parameterisation.
+  expression or a parameterisation. `RooLagrangianMorphFunc` morphs one-dimensional histograms
+  of samples made at known couplings to any other values of them, with one vertex or a
+  production and a decay vertex, flags and non-interfering couplings; its coefficient files,
+  factory and persistence are not there yet.
 - **Data**: `RooDataSet` and `RooDataHist` (imported from trees, histograms or slices;
   reduced, appended, binned, tabulated; with global observables) and `createHistogram`, whose
   `AutoBinning`/`AutoSymBinning` take the range from the data and whose histogram keeps the
