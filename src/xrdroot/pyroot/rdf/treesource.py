@@ -74,7 +74,30 @@ def _matched(tree: Any, friend: Any) -> bool:
     it - which a chain's data does not."""
     if _index(friend) is not None:
         return False
-    return hasattr(tree._xrd, "friends") and len(friend._xrd) == len(tree._xrd)
+    return hasattr(tree._xrd, "add_friend") and len(friend._xrd) == len(tree._xrd)
+
+
+class _FriendSource(Befriended):
+    """``Befriended`` that also resolves unambiguous bare friend column names."""
+
+    def _bare_names(self) -> list[str]:
+        taken = set(self.main.names())
+        counts: dict[str, int] = {}
+        for one in self.friends:
+            for col in one.source.names():
+                if col not in taken:
+                    counts[col] = counts.get(col, 0) + 1
+        return [col for col, n in counts.items() if n == 1]
+
+    def names(self) -> list[str]:
+        return list(dict.fromkeys([*super().names(), *self._bare_names()]))
+
+    def _split(self, name: str) -> tuple[Friend, str] | None:
+        found = super()._split(name)
+        if found is not None or name in self.main.names():
+            return found
+        matches = [one for one in self.friends if name in one.source.names()]
+        return (matches[0], name) if len(matches) == 1 else None
 
 
 def source_of(tree: Any) -> Source | None:
@@ -88,4 +111,4 @@ def source_of(tree: Any) -> Source | None:
     if not friends:
         return main
     made = [Friend(alias, source_of(one) or Table(one._xrd), _index(one)) for alias, one in friends]
-    return Befriended(main, made)
+    return _FriendSource(main, made)

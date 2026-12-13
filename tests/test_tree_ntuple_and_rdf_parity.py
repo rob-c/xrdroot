@@ -691,3 +691,216 @@ def test_selector_get_selector_abort_and_interpreted_tformula(tmp_path: Path) ->
     finally:
         DECLARED.pop("__test_free_fn", None)
         DECLARED.pop("__test_cls", None)
+
+
+def test_tchain_url_and_tree_spec_splitting() -> None:
+    from xrdroot.pyroot.trees.chain import _normalise_remote, _split
+
+    assert _normalise_remote("://") == "://"
+    assert _normalise_remote("root://h//a//b.root") == "root://h//a/b.root"
+    assert _normalise_remote("root://h/a//b.root") == "root://h/a/b.root"
+    assert _split("a.root?#tr", "def") == ("a.root", "tr")
+    assert _split("root://h//a//f.root?q=1&#tr", "def") == ("root://h//a/f.root?q=1&", "tr")
+    assert _split("root://h//f.root//sub/tr", "def") == ("root://h//f.root", "sub/tr")
+    assert _split("local.root/sub/tr", "def") == ("local.root", "sub/tr")
+    assert _split("root://h//f.root", "def") == ("root://h//f.root", "def")
+
+
+def test_tchain_globbing_expand_glob_and_plugin_manager(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    (sub / "dir.root").mkdir()
+    p1 = sub / "f1.root"
+    ROOT.RDataFrame(2).Define("x", "1").Snapshot("t", str(p1))
+
+    ch = ROOT.TChain("t")
+    assert bool(ch.GetListOfFiles()) is True
+    assert ch.GetListOfFiles().GetEntries() == 0
+    assert ch.Add(str(tmp_path / "missing_dir" / "*.root")) == 0
+    assert ch.Add("root://host//dir/*.root") == 1
+    assert ch.Add(str(sub / "*.root")) == 1
+    monkeypatch.chdir(sub)
+    ch2 = ROOT.TChain("t")
+    assert ch2.Add("*.root") == 1
+    assert str(p1.resolve()) in ch2.GetListOfFiles()[0].GetTitle()
+    assert ROOT.Internal.TreeUtils.ExpandGlob(str(sub / "*.root")) == [str(p1)]
+    with pytest.raises(RuntimeError, match="could not open directory"):
+        ROOT.Internal.TreeUtils.ExpandGlob(str(tmp_path / "no_such_dir" / "*.root"))
+
+
+def test_plugin_manager_and_tclass_empty_lookups() -> None:
+    pm = ROOT.gROOT.GetPluginManager()
+    assert pm is ROOT.gROOT.GetPluginManager()
+    handler = pm.FindHandler("TFile", "root://")
+    assert handler is not None
+    assert handler.GetClass() == ""
+    assert ROOT.TClass.GetClass("") is None
+    assert ROOT.TClass.GetClass(None) is None
+    assert ROOT.TClass.GetClass("TTree") is not None
+    assert not hasattr(ROOT.Internal, "NoSuchInternalAttr")
+
+
+def test_tchain_subtree_friend_set_branch_address(tmp_path: Path) -> None:
+    p1, p2 = tmp_path / "main.root", tmp_path / "fr.root"
+    ROOT.RDataFrame(2).Define("a", "rdfentry_ + 1").Snapshot("t", str(p1))
+    ROOT.RDataFrame(2).Define("b", "rdfentry_ + 10").Snapshot("t", str(p2))
+
+    ch = ROOT.TChain("t")
+    ch.Add(str(p1))
+    ch.LoadTree(0)
+    sub = ch.GetTree()
+    f2 = ROOT.TFile(str(p2))
+    sub.AddFriend(f2.Get("t"), "fr")
+    va = array.array("Q", [0])
+    vb = array.array("Q", [0])
+    results = (
+        ch.GetTree() is sub,
+        ch.SetBranchAddress("a", va),
+        ch.SetBranchAddress("b", vb),
+        ch.SetBranchAddress("no_such_branch", va) < 0,
+    )
+    ch.GetEntry(1)
+    assert (results, va[0], vb[0]) == ((True, 0, 0, True), 2, 11)
+    f2.Close()
+
+
+def test_ttree_player_scan_redirect_and_ifstream_rdbuf(tmp_path: Path) -> None:
+    p1 = tmp_path / "scan_main.root"
+    ROOT.RDataFrame(2).Define("a", "rdfentry_ + 1").Snapshot("t", str(p1))
+    ch = ROOT.TChain("t")
+    ch.Add(str(p1))
+    player = ch.GetPlayer()
+    out_txt = tmp_path / "scan.txt"
+    player.SetScanRedirect(True)
+    player.SetScanFileName(str(out_txt))
+    state = (player is ch.GetPlayer(), player.GetScanRedirect(), player.GetScanFileName())
+    n_redir = ch.Scan("a")
+    player.SetScanRedirect(False)
+    n_plain = ch.Scan("a")
+    text = out_txt.read_text(encoding="utf-8")
+    stream = ROOT.std.ifstream(str(out_txt))
+    assert (state, n_redir, n_plain, "==>" not in text, "2" in text) == (
+        (True, True, str(out_txt)), 2, 2, True, True,
+    )
+    assert (stream.rdbuf(), stream.rdbuf()) == (text, "")
+
+
+def test_rdf_slot_stack_loop_manager_and_std_set_insert(monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+
+    s = ROOT.std.set["int"]()
+    r1 = s.insert(7)
+    r2 = s.insert(7)
+    assert (r1.second, r2.second, len(s)) == (True, False, 1)
+
+    stack = ROOT.Internal.RSlotStack(1)
+    raii = ROOT.Internal.RSlotStackRAII(stack)
+    assert raii.fSlot == 0
+    got: list[int] = []
+
+    def _waiter() -> None:
+        got.append(stack.GetSlot())
+
+    th = threading.Thread(target=_waiter)
+    th.start()
+    raii._destruct()
+    raii._destruct()
+    th.join(timeout=2.0)
+    assert got == [0]
+    stack.ReturnSlot(0)
+    with pytest.raises(RuntimeError, match="full RSlotStack"):
+        stack.ReturnSlot(0)
+
+    lm_empty = ROOT.Detail.RDF.RLoopManager()
+    assert lm_empty.GetLoopManagerUnchecked() is lm_empty
+    with pytest.raises(RuntimeError, match="invalid event loop"):
+        lm_empty.Run()
+
+    t = ROOT.TTree("t", "t")
+    lm = ROOT.Detail.RDF.RLoopManager(t)
+    lm.ToJitExec("int __w3_ok = 1;")
+    lm.Run()
+    lm.ToJitExec("this is not valid c++ @@@")
+    with pytest.raises(RuntimeError, match="Failed to JIT code"):
+        lm.Run()
+
+    from xrdroot.pyroot.core import troot
+
+    monkeypatch.setattr(troot, "_translator", lambda _name: None)
+    lm.ToJitExec("ignored")
+    lm.Run()
+
+
+def test_rdf_friends_snapshot_chain_and_persisted_ffriends(tmp_path: Path) -> None:
+    p1, p2, p3 = tmp_path / "f1.root", tmp_path / "f2.root", tmp_path / "f3.root"
+    ROOT.RDataFrame(2).Define("x", "1").Snapshot("t", str(p1))
+    ROOT.RDataFrame(2).Define("y", "2").Define("z", "3").Snapshot("t2", str(p2))
+    ROOT.RDataFrame(2).Define("z", "4").Snapshot("t3", str(p3))
+
+    # Friend chain bare unique column, colliding main column, and ambiguous bare column
+    c1, c2, c3, c4 = ROOT.TChain("t"), ROOT.TChain("t2"), ROOT.TChain("t3"), ROOT.TChain("t")
+    c1.Add(str(p1))
+    c2.Add(str(p2))
+    c3.Add(str(p3))
+    c4.Add(str(p1))
+    c1.AddFriend(c2)
+    c1.AddFriend(c3)
+    c1.AddFriend(c4, "dup")
+    df_c = ROOT.RDataFrame(c1)
+    assert int(df_c.Max("x").GetValue()) == 1
+    assert int(df_c.Max("y").GetValue()) == 2
+    assert int(df_c.Max("t2.z").GetValue()) == 3
+    with pytest.raises(RuntimeError, match='Unknown column: "z"'):
+        df_c.Max("z")
+
+    # Snapshot with friends (unique column + colliding column renamed alias_col)
+    f1, f2, f1b = ROOT.TFile(str(p1)), ROOT.TFile(str(p2)), ROOT.TFile(str(p1))
+    t1 = f1.Get("t")
+    t1.AddFriend(f2.Get("t2"), "t2")
+    t1.AddFriend(f1b.Get("t"), "dup")
+    out_snap = tmp_path / "snap.root"
+    snapped = ROOT.RDataFrame(t1).Snapshot("t", str(out_snap))
+    assert sorted(snapped.GetColumnNames()) == ["dup_x", "x", "y", "z"]
+    f1.Close()
+    f2.Close()
+    f1b.Close()
+
+    # Persisted fFriends: 0-branch tree with same-file + external-file friends, plus empty tree
+    p_auto = tmp_path / "auto_friends.root"
+    fa = ROOT.TFile(str(p_auto), "RECREATE")
+    t_empty = ROOT.TTree("empty", "empty")
+    assert t_empty.Write() == 0
+    ta = ROOT.TTree("t1", "t1")
+    tb = ROOT.TTree("t2", "t2")
+    val = array.array("i", [42])
+    tb.Branch("x", val, "x/I")
+    ta.Fill()
+    ta.Fill()
+    tb.Fill()
+    tb.Fill()
+    ta.AddFriend(tb)
+    ta.AddFriend("ext=t2", str(p2))
+    ta.Write()
+    tb.Write()
+    fa.Close()
+
+    assert int(ROOT.RDataFrame("t1", str(p_auto)).Max("t2.x").GetValue()) == 42
+    assert int(ROOT.RDataFrame("t1", str(p_auto)).Max("ext.y").GetValue()) == 2
+    from xrdroot.chain import Chain
+
+    ch_raw = Chain("t1", [str(p_auto)])
+    assert "t2.x" in ch_raw and 123 not in ch_raw and "missing" not in ch_raw
+    assert ch_raw.friends and ch_raw["t2.x"].array().tolist() == [42, 42]
+    with pytest.raises(KeyError):
+        _ = ch_raw["missing"]
+    ch_raw.close()
+
+    # ChainedBranch._branch missing column across second file
+    p_nob = tmp_path / "no_branch.root"
+    ROOT.RDataFrame(1).Define("other", "1").Snapshot("t", str(p_nob))
+    ch_miss = Chain("t", [str(p1), str(p_nob)])
+    with pytest.raises(KeyError):
+        _ = ch_miss["x"].typename
+    ch_miss.close()

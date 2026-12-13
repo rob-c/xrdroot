@@ -26,7 +26,7 @@ from ._base import hooks
 from .friends import _Friends
 from .printing import element_lines, show_lines, tree_lines
 
-__all__ = ["_Player", "MAX_ENTRIES"]
+__all__ = ["_Player", "MAX_ENTRIES", "TTreePlayer"]
 
 #: ``TTree::kMaxEntries``: the ``nentries`` that means all of them.
 MAX_ENTRIES = 1_000_000_000_000_000_000
@@ -79,8 +79,45 @@ def _refuse_picture(text: str, option: str) -> None:
     )
 
 
+def _write_scan(scan_file: str, output: str) -> None:
+    """Write redirected ``TTree::Scan`` output without the trailing ``==> N selected`` line."""
+    from pathlib import Path
+
+    body = "\n".join(line for line in output.splitlines() if not line.startswith("==>"))
+    Path(scan_file).write_text(body + "\n", encoding="utf-8")
+
+
+class TTreePlayer:
+    """``TTreePlayer``: player facade holding scan redirection settings for a tree."""
+
+    def __init__(self, tree: Any = None) -> None:
+        self._tree = tree
+        self._scan_redirect = False
+        self._scan_file = ""
+
+    def SetScanRedirect(self, on: bool = False) -> None:
+        self._scan_redirect = bool(on)
+
+    def GetScanRedirect(self) -> bool:
+        return self._scan_redirect
+
+    def SetScanFileName(self, name: Any) -> None:
+        self._scan_file = str(name)
+
+    def GetScanFileName(self) -> str:
+        return self._scan_file
+
+
 class _Player(_Friends):
     """What a tree draws, scans and prints."""
+
+    def GetPlayer(self) -> TTreePlayer:
+        """``TTree::GetPlayer()``: return the player facade controlling ``Scan`` redirection."""
+        player: TTreePlayer | None = getattr(self, "_tree_player", None)
+        if player is None:
+            player = TTreePlayer(self)
+            self._tree_player = player
+        return player
 
     def _view(self, text: str = "") -> Any:
         """What is drawn and scanned: every entry, or the ones the entry list names - and of
@@ -304,6 +341,11 @@ class _Player(_Friends):
         registry[name] = made
         return len(kept)
 
+    def _scan_file(self) -> str:
+        """Scan redirect destination path, or empty string when printing to stdout."""
+        player = getattr(self, "_tree_player", None)
+        return player._scan_file if player is not None and player._scan_redirect else ""
+
     def Scan(
         self,
         varexp: str = "",
@@ -313,7 +355,11 @@ class _Player(_Friends):
         firstentry: int = 0,
     ) -> int:
         """``TTree::Scan``: print ROOT's table of values; how many entries it selected."""
+        import io
+
         settings, conversions = _scan_settings(option)
+        scan_file = self._scan_file()
+        sink: Any = io.StringIO() if scan_file else sys.stdout
         text = self._view().scan(
             str(varexp or ""),
             str(selection or ""),
@@ -322,10 +368,12 @@ class _Player(_Friends):
             width=settings.get("colsize"),
             precision=settings.get("precision"),
             conversions=conversions,
-            file=sys.stdout,
+            file=sink,
             aliases=self._selection_aliases(),
             on_error=_column_refused,
         )
+        if scan_file:
+            _write_scan(scan_file, sink.getvalue())
         found = re.search(r"==> (\d+) selected", text)
         if found is not None:
             return int(found.group(1))
