@@ -1,5 +1,10 @@
 {
   "pinned": {
+    "math/fit/TwoHistoFit2D.C": {
+      "draw": "ROOT prints 'SET PRINT 0 16.85' where ours prints 'SET PRINT 0 0'",
+      "why": "the tutorial sets arglist[0] and gives ExecuteCommand two values, so ROOT prints an element of an array on the stack that nothing has written: what an earlier call left there. With the array declared 'double arglist[100] = {};' and nothing else changed, ROOT 6.40.04 prints every line as ours does",
+      "ref": "measured on 2026-12-13"
+    },
     "math/fit/fitConvolution.C": {
       "draw": "ROOT's fit ends at Edm 6.207e-07 with p0 = 7.32861 +/- 0.0370982, ours at 1.58469e-07 with 7.3286 +/- 0.0370698, after the same 447 calls and at the same chi2 of 298.12",
       "why": "ROOT transforms with FFTW and xrdroot with NumPy, and the two convolutions agree to one or two units in the last place. Minuit's path to this minimum turns on those: ROOT 6.40.04 itself, its own function moved by at most one unit in the last place, ended eight fits at Edm from 1.57e-07 to 1.72e-06 and p0's error from 0.037048 to 0.0370739, one of them at ours (1.57328e-07, 7.3286 +/- 0.0370689); ours with its transform so moved scatters the same way",
