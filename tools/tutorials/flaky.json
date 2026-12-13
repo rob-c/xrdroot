@@ -454,6 +454,32 @@
     "draw": "': fitness: -136.719 f_0: 12.4138 f_1: 11.819 f_2: 0' where the other run has ': fitness: -162.598 f_0: 13.4483 f_1: 12.8342 f_2: 0'",
     "runs": 5
    }
+  ],
+  "machine_learning/TMVARegression.C": [
+   {
+    "path": "machine_learning/TMVARegression.C",
+    "draw": "': Training phase 1 of 1: Optimizer ADAM (beta1=0.9,beta2=0.9' where the other run has ': Training phase 1 of 1: Optimizer ADAM (beta1=0.9,beta2=0.9'",
+    "runs": 3
+   }
+  ],
+  "machine_learning/TMVAClassification.C": [
+   {
+    "path": "machine_learning/TMVAClassification.C",
+    "draw": "': Par(0): 0.491175' where the other run has ': Par(0): 0.292185'",
+    "runs": 3
+   },
+   {
+    "path": "machine_learning/TMVAClassification.C",
+    "draw": "': Par(0): 0.506045' where the other run has ': Par(0): 0.292185'",
+    "runs": 3
+   }
+  ],
+  "machine_learning/TMVAMulticlass.C": [
+   {
+    "path": "machine_learning/TMVAMulticlass.C",
+    "draw": "': Training phase 1 of 1: Optimizer ADAM (beta1=0.9,beta2=0.9' where the other run has ': Training phase 1 of 1: Optimizer ADAM (beta1=0.9,beta2=0.9'",
+    "runs": 3
+   }
   ]
  }
 }
