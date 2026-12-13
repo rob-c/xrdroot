@@ -6,12 +6,15 @@ import importlib
 import json
 import json.decoder
 import math
+import subprocess
 import sys
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 
-from xrdroot.cli import shims
+from xrdroot.cli import main, shims
+from xrdroot.cli.run import SPAWNED
 
 #: The names the tests import under an alias, taken out of ``sys.modules`` after each.
 ALIASED = ("ROOT", "jsonalias", "cppyy")
@@ -107,3 +110,47 @@ def test_a_script_silencing_messages_on_root_is_obeyed(
     root.gErrorIgnoreLevel = root.kError
     root.Warning("here", "hidden")
     assert capsys.readouterr().err == "Warning in <here>: shown\n"
+
+
+#: A script whose second process imports ``ROOT`` as it runs the script again to find ``area``.
+SPAWNING = """
+import multiprocessing
+import sys
+import ROOT
+
+def area(side):
+    return ROOT.TMath.Power(side, 2), ROOT.__name__
+
+if __name__ == "__main__":
+    with multiprocessing.get_context("spawn").Pool(1) as pool:
+        print(pool.map(area, [2.0, 3.0]))
+"""
+
+
+def test_a_process_a_script_starts_imports_root_too(tmp_path: Path) -> None:
+    """As the workers of a distributed frame's ``LocalCluster`` do, each a new interpreter."""
+    script = tmp_path / "spawning.py"
+    script.write_text(SPAWNING)
+    ran = subprocess.run([sys.executable, "-m", "xrdroot", "run", str(script)],
+                         capture_output=True, text=True, timeout=200)  # fmt: skip
+    assert (ran.stdout, ran.returncode) == ("[(4.0, 'ROOT'), (9.0, 'ROOT')]\n", 0), ran.stderr
+
+
+def test_the_root_found_on_the_path_makes_way_for_the_real_one(
+    isolated: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delitem(sys.modules, "ROOT", raising=False)
+    monkeypatch.syspath_prepend(str(SPAWNED))
+    found = importlib.import_module("ROOT")
+    assert isinstance(found, shims.RootModule) and sys.modules["ROOT"] is found
+    assert found.TMath is importlib.import_module("xrdroot.pyroot").TMath
+
+
+def test_a_script_has_the_spawned_processes_root_on_its_path_only_while_it_runs(
+    isolated: None, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    script = tmp_path / "path.py"
+    script.write_text("import sys\nprint(sys.path[0])\n")
+    before = list(sys.path)
+    assert main(["run", str(script)]) == 0
+    assert capsys.readouterr().out.strip() == str(SPAWNED) and sys.path == before

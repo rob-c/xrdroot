@@ -128,6 +128,10 @@ def _pinned(seed: int | None) -> None:
         pin_clock_seed(seed)
 
 
+#: Where a process that a script starts finds ``ROOT``: see the module in it.
+SPAWNED = Path(__file__).parent / "spawned"
+
+
 def _script(path: Path, argv: list[str]) -> int:
     """A PyROOT script, run with ``import ROOT`` meaning :mod:`xrdroot.pyroot`.
 
@@ -141,13 +145,15 @@ def _script(path: Path, argv: list[str]) -> int:
 
     install_root()
     install_cppyy()
-    before, warned = sys.argv, python_warnings(True)
+    before, warned, spawned = sys.argv, python_warnings(True), str(SPAWNED)
     sys.argv = [str(path), *argv]
+    sys.path.insert(0, spawned)
     try:
         with split():
             runpy.run_path(str(path), run_name="__main__")
     finally:
         sys.argv = before
+        sys.path.remove(spawned)
         python_warnings(warned)
     return 0
 
