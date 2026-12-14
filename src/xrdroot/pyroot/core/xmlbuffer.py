@@ -16,9 +16,13 @@ from typing import Any
 from .buffers import TBuffer
 from .collections import TList
 from .jsonbuffer import TBufferJSON
+from .messages import message
 from .objects import TNamed
 
 __all__ = ["TBufferXML", "TXMLFile"]
+
+#: The class of a directory in a file, by which its key is told from an object's.
+DIRECTORY = "TDirectoryFile"
 
 
 def _scalar_to_xml(value: Any, tag: str, attrib: dict[str, str]) -> ET.Element:
@@ -139,10 +143,105 @@ class TBufferXML(TBuffer):
         return TBufferXML.ConvertFromXML(xml)
 
 
-class TXMLFile(TNamed):
+class TXMLDirectory(TNamed):
+    """What an XML file keeps its keys in: the file itself, and each directory in it.
+
+    ROOT has no class of this name. Its directories in an XML file are the ``TDirectoryFile``
+    they are in any other, whose keys are nodes within the directory's own ``<XmlKey>``.
+    """
+
+    def __init__(self, name: Any = "", title: Any = "") -> None:
+        super().__init__(str(name), str(title))
+        self._keys: dict[str, Any] = {}
+
+    def ClassName(self) -> str:
+        return DIRECTORY
+
+    def mkdir(self, name: Any, title: Any = "", returnExistingDirectory: bool = False) -> Any:
+        """``mkdir``: a directory below this one, and ``a/b`` makes both."""
+        head, _slash, rest = str(name).strip("/").partition("/")
+        found = self._keys.get(head)
+        if found is None:
+            found = self._keys[head] = TXMLDirectory(head, head if rest else str(title) or head)
+        elif not rest and not returnExistingDirectory:
+            message("Error", "TDirectoryFile::mkdir", "An object with name %s exists already", head)
+            return None
+        return found.mkdir(rest, title, returnExistingDirectory) if rest else found
+
+    def GetDirectory(self, path: Any) -> Any:
+        """``GetDirectory``: the directory of that path, or ``None`` where there is none."""
+        found = self.Get(path)
+        return found if isinstance(found, TXMLDirectory) else None
+
+    def WriteObject(self, obj: Any, name: Any = "", option: Any = "") -> int:
+        """``WriteObject(obj, name)``: store ``obj`` under ``name``."""
+        del option
+        key = str(name) or (obj.GetName() if hasattr(obj, "GetName") else type(obj).__name__)
+        self._keys[key] = obj
+        return 1
+
+    def WriteObjectAny(self, obj: Any, classname: Any, name: Any = "") -> int:
+        """``WriteObjectAny(obj, classname, name)``: store any object under ``name``."""
+        del classname
+        return self.WriteObject(obj, name)
+
+    def Get(self, name: Any) -> Any:
+        """``Get(name)``: return the object stored under ``name`` (or ``None``), a path of
+        directories before it or not."""
+        head, _slash, rest = str(name).split(";", 1)[0].strip("/").partition("/")
+        found = self._keys.get(head)
+        if not rest:
+            return found
+        return found.Get(rest) if isinstance(found, TXMLDirectory) else None
+
+    def GetObject(self, name: Any, target: Any) -> Any:
+        """``GetObject(name, ptr)``: fetch ``name`` and store it in ``target`` when a cell."""
+        found = self.Get(name)
+        if hasattr(target, "value"):
+            target.value = found
+        return found
+
+    def GetListOfKeys(self) -> TList:
+        """``GetListOfKeys()``: ``TList`` of ``TNamed`` descriptors for stored keys."""
+        made = TList()
+        for key_name, obj in self._keys.items():
+            cname = obj.ClassName() if hasattr(obj, "ClassName") else type(obj).__name__
+            made.Add(TNamed(key_name, str(cname)))
+        return made
+
+    def _fill(self, parent: ET.Element) -> None:
+        """Each key written as an ``<XmlKey>`` within ``parent``, a directory's own within it."""
+        for name, obj in self._keys.items():
+            key = ET.SubElement(parent, "XmlKey", {"name": name, "cycle": "1"})
+            if isinstance(obj, TXMLDirectory):
+                key.set("title", obj.GetTitle())
+                ET.SubElement(key, "Object", {"class": DIRECTORY})
+                obj._fill(key)
+                continue
+            payload = json.loads(str(TBufferJSON.ConvertToJSON(obj)))
+            key.append(_json_to_xml(payload, "Object"))
+
+    def _read(self, parent: ET.Element) -> None:
+        """The keys held within ``parent``, as :meth:`_fill` wrote them."""
+        for key in parent.findall("XmlKey"):
+            name, held = key.get("name", ""), key.find("Object")
+            if not name or held is None:
+                continue
+            if held.get("class") == DIRECTORY:
+                found = self._keys[name] = TXMLDirectory(name, key.get("title", name))
+                found._read(key)
+            else:
+                text = json.dumps(_xml_to_json(held))
+                self._keys[name] = TBufferJSON.ConvertFromJSON(text)
+
+
+class TXMLFile(TXMLDirectory):
     """``TXMLFile``: a ROOT file storing named objects as an XML document on disk."""
 
     CLASS_TITLE = "ROOT file in XML format"
+
+    def ClassName(self) -> str:
+        return "TXMLFile"
 
     def __init__(
         self,
@@ -157,7 +256,6 @@ class TXMLFile(TNamed):
         self._layout = 2
         self._open_flag = False
         self._zombie = False
-        self._keys: dict[str, Any] = {}
         self._open_file()
 
     def _open_file(self) -> None:
@@ -172,19 +270,8 @@ class TXMLFile(TNamed):
         if not path.exists():
             self._zombie = True
             return
-        self._load_disk(path)
+        self._read(ET.fromstring(path.read_text(encoding="utf-8")))
         self._open_flag = True
-
-    def _load_disk(self, path: Path) -> None:
-        """Parse every keyed ``<XmlKey>`` entry from ``path``."""
-        root = ET.fromstring(path.read_text(encoding="utf-8"))
-        for key_elem in root.findall("XmlKey"):
-            key_name = key_elem.attrib.get("name", "")
-            obj_elem = key_elem.find("Object")
-            if key_name and obj_elem is not None:
-                self._keys[key_name] = TBufferJSON.ConvertFromJSON(
-                    json.dumps(_xml_to_json(obj_elem))
-                )
 
     @classmethod
     def Open(
@@ -209,42 +296,10 @@ class TXMLFile(TNamed):
     def SetXmlLayout(self, layout: int) -> None:
         self._layout = int(layout)
 
-    def WriteObject(self, obj: Any, name: Any = "", option: Any = "") -> int:
-        """``WriteObject(obj, name)``: store ``obj`` under ``name``."""
-        del option
-        key = str(name) or (obj.GetName() if hasattr(obj, "GetName") else type(obj).__name__)
-        self._keys[key] = obj
-        return 1
-
-    def WriteObjectAny(self, obj: Any, classname: Any, name: Any = "") -> int:
-        """``WriteObjectAny(obj, classname, name)``: store any object under ``name``."""
-        del classname
-        return self.WriteObject(obj, name)
-
-    def Get(self, name: Any) -> Any:
-        """``Get(name)``: return the object stored under ``name`` (or ``None``)."""
-        key = str(name).split(";", 1)[0]
-        return self._keys.get(key)
-
-    def GetObject(self, name: Any, target: Any) -> Any:
-        """``GetObject(name, ptr)``: fetch ``name`` and store it in ``target`` when a cell."""
-        found = self.Get(name)
-        if hasattr(target, "value"):
-            target.value = found
-        return found
-
     def cd(self, path: Any = "") -> bool:
         """``cd()``: report whether this XML file is open as the current directory."""
         del path
         return self._open_flag
-
-    def GetListOfKeys(self) -> TList:
-        """``GetListOfKeys()``: ``TList`` of ``TNamed`` descriptors for stored keys."""
-        made = TList()
-        for key_name, obj in self._keys.items():
-            cname = obj.ClassName() if hasattr(obj, "ClassName") else type(obj).__name__
-            made.Add(TNamed(key_name, str(cname)))
-        return made
 
     def Write(self, name: Any = "", option: int = 0, bufsize: int = 0) -> int:
         """``Write()``: flush all keyed objects to the XML file on disk."""
@@ -252,10 +307,7 @@ class TXMLFile(TNamed):
         if not self._open_flag or self._option == "READ":
             return 0
         root = ET.Element("root", {"setup": f"{self._layout}x0"})
-        for key_name, obj in self._keys.items():
-            key_elem = ET.SubElement(root, "XmlKey", {"name": key_name, "cycle": "1"})
-            payload = json.loads(str(TBufferJSON.ConvertToJSON(obj)))
-            key_elem.append(_json_to_xml(payload, "Object"))
+        self._fill(root)
         ET.indent(root, space="  ")
         text = '<?xml version="1.0"?>\n' + ET.tostring(root, encoding="unicode") + "\n"
         Path(self._name).write_text(text, encoding="utf-8")
@@ -267,6 +319,10 @@ class TXMLFile(TNamed):
         if self._open_flag and self._option != "READ":
             self.Write()
         self._open_flag = False
+
+    def _destruct(self) -> None:
+        """``delete file``: closed, and so written, as ROOT's destructor does."""
+        self.Close()
 
     def __enter__(self) -> TXMLFile:
         return self

@@ -63,6 +63,25 @@ def test_txml_file_writes_reads_and_handles_missing_paths(tmp_path: Path) -> Non
         assert fbare.Get("empty") is None
 
 
+def test_an_xml_file_keeps_its_directories_and_what_is_in_them(tmp_path: Path, capsys: Any) -> None:
+    """``roottest/root/io/xml/runXmlDir.C``: keys three directories down, found by path."""
+    path = tmp_path / "dirs.xml"
+    made = ROOT.TFile.Open(str(path), "recreate")
+    inner = made.mkdir("dir1").mkdir("dir2", "the second")
+    inner.mkdir("dir3/dir4").WriteObject(ROOT.TNamed("deep", "t"), "obj")
+    inner.WriteObject(ROOT.TNamed("name2", "title2"), "obj2")
+    assert made.mkdir("dir1") is None and made.mkdir("dir1", "", True) is made.Get("dir1")
+    assert "An object with name dir1 exists already" in capsys.readouterr().err
+    made._destruct()  # ``delete f``
+
+    read = ROOT.TFile.Open(str(path))
+    assert (read.ClassName(), read.Get("dir1").ClassName()) == ("TXMLFile", "TDirectoryFile")
+    assert read.GetDirectory("dir1/dir2").GetTitle() == "the second"
+    assert read.Get("dir1/dir2/obj2").GetTitle() == "title2"
+    assert read.Get("dir1/dir2/dir3/dir4/obj;1").GetName() == "deep"
+    assert read.Get("dir1/dir2/obj2/none") is None and read.GetDirectory("dir1/none") is None
+
+
 def test_tarchive_tzipfile_and_tfile_open_hash_member(tmp_path: Path) -> None:
     inner = tmp_path / "inner.root"
     f_inner = ROOT.TFile.Open(str(inner), "RECREATE")
