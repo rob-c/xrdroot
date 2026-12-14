@@ -28,7 +28,7 @@ from weakref import WeakKeyDictionary
 import numpy as np
 
 from ...cppstd.containers import std
-from ...cppstd.objects import Pair
+from ...cppstd.objects import ObjectArray, Pair
 from ...pycxx.runtime.namespace import DECLARED
 from ...pycxx.symbols import member_name
 from ...wclasses import TYPES
@@ -562,8 +562,7 @@ def root_row(obj: Any, classname: str) -> dict[str, Any]:
         row["fBits"] = int(held.get("fBits", 0))
         row["fUniqueID"] = int(held.get("fUniqueID", 0))
     if isinstance(obj, TNamed):
-        row["fName"] = TNamed.GetName(obj)
-        row["fTitle"] = TNamed.GetTitle(obj)
+        row.update(_name_kept(obj))
     for element in INFOS.get(classname, (0, 0, ()))[2]:
         member = element[1]
         if element[0] == "TStreamerBase":
@@ -571,6 +570,15 @@ def root_row(obj: Any, classname: str) -> dict[str, Any]:
         elif member not in row:
             row[member] = _root_member(obj, member, element[0], element[8])
     return row
+
+
+def _name_kept(obj: TNamed) -> dict[str, str]:
+    """The name and title ``obj`` is written with: the ones it keeps, whatever a ``GetName`` a
+    macro's class has of its own says - an axis's in the row of members it is made of."""
+    held = getattr(obj, "_row", None)
+    if isinstance(held, dict) and "TNamed" in held:
+        return {name: str(held["TNamed"][name]) for name in ("fName", "fTitle")}
+    return {"fName": TNamed.GetName(obj), "fTitle": TNamed.GetTitle(obj)}
 
 
 def _root_member(obj: Any, member: str, kind: str = "", typename: str = "") -> Any:
@@ -1155,6 +1163,8 @@ def converted(value: Any, found: Spelled, current: Any) -> Any:
     if found.stars:
         return _pointed_at(value, found, current)
     if found.name in STL_KINDS:
+        if current is None and isinstance(value, list):  # one that another container holds
+            current = new_value(found.text())
         return _refilled(value, found, current)
     if found.name in ARRAY_TEMPLATES and found.args:
         return _array_refilled(value, found, current)
@@ -1175,7 +1185,22 @@ def _pointed_at(value: Any, found: Spelled, current: Any) -> Any:
     """
     if found.name in TYPES or found.name in WIDTHS:
         return _array_of(value, found.name)
+    if found.name == "string" and isinstance(value, str):
+        return std.string(value)  # an object, which a macro follows the pointer to
+    if found.name in STL_KINDS and found.stars == 1 and isinstance(value, (list, Mapping)):
+        return _container_pointed_at(value, found._replace(stars=0), current)
     return _pointed(value, found, current)
+
+
+def _container_pointed_at(value: Any, found: Spelled, current: Any) -> Any:
+    """The container a pointer is to - ``map<int,T> *f`` - as ROOT makes one to read into where
+    the constructor left none, or the array of them that ``vector<T> *f[N]`` is."""
+    if type(current) in (list, ObjectArray, np.ndarray):
+        for at, one in enumerate(value):
+            current[at] = _container_pointed_at(one, found, current[at])
+        return current
+    made = new_value(found.text()) if current is None else current
+    return _refilled(value, found, made)
 
 
 def _bitset_of(width: int, value: Any) -> Any:
@@ -1530,15 +1555,27 @@ def _c_name(typename: str) -> str:
 
 def _refilled(value: Any, found: Spelled, current: Any) -> Any:
     """A container member given the items read, each converted to what it holds now."""
+    if isinstance(current, ObjectArray):  # ``vector<T> f[N]``: each read into its own
+        for at, one in enumerate(value):
+            current[at] = _refilled(one, found, current[at])
+        return current
     if current is None or not hasattr(current, "clear"):
         return value
     current.clear()
     items = list(value.items()) if isinstance(value, Mapping) else list(value)
-    if found.name in MAPS:
-        key_type, value_type = found.args
-        for key, item in map(_pair_of, items):
-            _put(current, converted(key, key_type, None), converted(item, value_type, None))
-        return current
+    return (_map_filled if found.name in MAPS else _sequence_filled)(items, found, current)
+
+
+def _map_filled(items: list[Any], found: Spelled, current: Any) -> Any:
+    """An emptied map given the items read, a key and a value each."""
+    key_type, value_type = found.args
+    for key, item in map(_pair_of, items):
+        _put(current, converted(key, key_type, None), converted(item, value_type, None))
+    return current
+
+
+def _sequence_filled(items: list[Any], found: Spelled, current: Any) -> Any:
+    """Any other emptied container given the items read, in their order."""
     add = getattr(current, "push_back", None) or _appender(current)
     for item in items:
         add(converted(item, found.args[0], None))

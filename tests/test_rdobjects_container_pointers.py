@@ -178,14 +178,14 @@ def test_an_array_of_pointers_to_containers_of_a_self_streaming_class_is_refused
         reader_for("ContainerHolder", catalogue)
 
 
-def test_an_array_of_pointers_to_maps_is_refused_by_the_container_it_does_not_read():
-    """A ``map<string,int> *f[2]`` is an array of pointers to a container of more than one
-    type, which is not the count-and-items shape this reading is for: the member is refused
-    by the container it names."""
+def test_an_array_of_pointers_to_vectors_of_maps_is_refused_by_the_container_it_does_not_read():
+    """A ``vector<map<int,TNamed> > *f[2]`` is an array of pointers to a container of
+    containers of objects, which is not the count-and-items shape this reading is for: the
+    member is refused by the container it names. One of maps is read (``Event::fMaps``)."""
     catalogue, _source = _described(
-        CONTAINERS.replace("LINES", "map<string,int> *fMaps[2];"), "ContainerHolder"
+        CONTAINERS.replace("LINES", "vector<map<int,TNamed> > *fMaps[2];"), "ContainerHolder"
     )
-    with pytest.raises(_Unreadable, match=r"'fMaps', an array of pointers to map<string,int>"):
+    with pytest.raises(_Unreadable, match=r"'fMaps', an array of pointers to vector<map<"):
         reader_for("ContainerHolder", catalogue)
 
 

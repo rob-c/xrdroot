@@ -3118,9 +3118,11 @@ ELEMENT_CLASSES: dict[str, type[TStreamerElement]] = {cls.__name__: cls for cls 
 
 def element_of(element: Element) -> TStreamerElement:
     """The ``TStreamerElement`` an element of a layout is, of its own subclass - a container's
-    ``kStreamer``, which a file says in its place, read back as the ``kSTL`` it is."""
+    ``kStreamer``, which a file says in its place, read back as the ``kSTL`` it is: as
+    ``kSTLp`` for a pointer to one, and with ``kOffsetL`` on top for an array."""
     if element[0] in ("TStreamerSTL", "TStreamerSTLstring") and element[3] == 500:
-        element = (*element[:3], 300, *element[4:])
+        stype = 71 if element[8].endswith("*") else 300
+        element = (*element[:3], stype + (20 if element[5] else 0), *element[4:])
     return ELEMENT_CLASSES.get(element[0], TStreamerElement)(element)
 
 

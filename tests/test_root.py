@@ -1127,15 +1127,17 @@ def test_a_container_of_pointers_written_field_by_field_is_refused():
         _objects(lambda buf: {})(Buffer(record(MEMBER_WISE | 1)))
 
 
-def test_a_container_of_pairs_written_pair_by_pair_is_refused():
+def test_a_container_of_pairs_is_read_in_columns_or_pair_by_pair():
+    """A ``//||`` member's pairs are records of their own: no version, a checksum, its parts."""
     read = _sequence(parse("pair<char,char>"))
     pairs = struct.pack(">hI", 1, 2) + bytes([1, 2, 3, 4])
     assert read(Buffer(record(MEMBER_WISE | 9, pairs))) == [(1, 3), (2, 4)]
-    with pytest.raises(UnsupportedFeatureError, match="pair by pair"):
-        read(Buffer(record(9)))
-    body = struct.pack(">hI", 1, 2) + bytes([1, 2, 3, 4, 5])
-    with pytest.raises(FormatError, match="cannot be trusted"):
-        read(Buffer(record(MEMBER_WISE | 9, body)))
+    each = [record(0, struct.pack(">I", 0x69032978) + bytes(pair)) for pair in ((1, 3), (2, 4))]
+    body = struct.pack(">I", 2) + b"".join(each)
+    assert read(Buffer(record(9, body))) == [(1, 3), (2, 4)]
+    for written in (record(9, body + b"5"), record(MEMBER_WISE | 9, pairs + b"5")):
+        with pytest.raises(FormatError, match="cannot be trusted"):
+            read(Buffer(written))
 
 
 def test_a_graph_or_histogram_inside_another_object_is_still_one():

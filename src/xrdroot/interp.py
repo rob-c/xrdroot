@@ -17,11 +17,11 @@ import re
 import struct
 import sys
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 import numpy as np
 
-from .buffer import Buffer, as_datetime, gather, numbers
+from .buffer import BYTE_COUNT_MASK, Buffer, as_datetime, gather, numbers
 from .cxx import SEQUENCES, Complex, Mapping, Pair, Prim, Seq, Str, parse, py_name
 from .errors import FormatError, UnsupportedFeatureError
 from .plugins import lookup, lookup_loaded
@@ -452,33 +452,52 @@ def _complex_of(code: str) -> Any:
 _COMPLEX_CLASSES: dict[str, Any] = {}
 
 
-def _sequence(item: Any) -> Callable[[Buffer], Any]:
-    def read(buf: Buffer) -> Any:
+def _pair_run(item: Pair, mapped: bool = False) -> Callable[[Buffer], list[Any]]:
+    """A container of pairs, written like a map that is not one: all the firsts in a block,
+    then all the seconds - or, of a member marked ``//||``, each pair a record of its own, and
+    of a ``multimap``, which is ``mapped``, its key and its value with no record."""
+    one = (lambda buf: _pairs_of(Mapping(item.first, item.second), buf, 1)[0]) if mapped else (
+        _streamed(lambda buf: (_pair_part(item.first, buf), _pair_part(item.second, buf))))
+
+    def read(buf: Buffer) -> list[Any]:
         version, end = buf.header()
-        if isinstance(item, Pair):
-            # A container of pairs is written like a map that is not one: all
-            # the firsts in a block, then all the seconds.
-            if not version & MEMBER_WISE:
-                raise UnsupportedFeatureError(
-                    "this container of pairs was written pair by pair, which this "
-                    "reader has never seen a file do and will not decode on a guess"
-                )
+        if version & MEMBER_WISE:
             if buf.i16() <= 0:
                 buf.u32()  # a pair has no version of its own, only a checksum
             count = buf.u32()
             firsts = _block(item.first, buf, count)
             seconds = _block(item.second, buf, count)
-            if end is not None and buf.pos != end:
-                raise FormatError(
-                    f"a container of {count} pairs ended {abs(end - buf.pos)} bytes "
-                    f"from where it said it would, so what was read out of it "
-                    f"cannot be trusted"
-                )
-            if isinstance(item, Complex):
-                one_of = cast(Prim, item.first)
-                return [_complex_of(one_of.typecode)(real, imaginary)
-                        for real, imaginary in zip(firsts, seconds, strict=True)]
-            return list(zip(firsts, seconds, strict=True))
+            found = list(zip(firsts, seconds, strict=True))
+        else:
+            found = [one(buf) for _ in range(buf.u32())]
+        if end is not None and buf.pos != end:
+            raise FormatError(
+                f"a container of {len(found)} pairs ended {abs(end - buf.pos)} bytes "
+                f"from where it said it would, so what was read out of it "
+                f"cannot be trusted"
+            )
+        if isinstance(item, Complex):
+            made = _complex_of(cast(Prim, item.first).typecode)
+            return [made(real, imaginary) for real, imaginary in found]
+        return found
+
+    return read
+
+
+def _pair_part(node: Any, buf: Buffer) -> Any:
+    """One part of a pair that is an object of its own, which is a member of it: a string, or a
+    container, has a record in front that a number has not."""
+    if isinstance(node, Prim):
+        return _single(node, buf)
+    return _member_string(buf) if isinstance(node, Str) else _reader(node)(buf)
+
+
+def _sequence(item: Any) -> Callable[[Buffer], Any]:
+    if isinstance(item, Pair):
+        return _pair_run(item)
+
+    def read(buf: Buffer) -> Any:
+        version, _end = buf.header()
         if version & MEMBER_WISE:
             raise UnsupportedFeatureError(
                 "this container was written field by field, which happens for a "
@@ -1079,7 +1098,7 @@ def _embedded(name: str, source: Source, seen: tuple[str, ...]) -> Callable[[Buf
         return lambda buf: buf.objarray(held)
     if name in CLONES:
         pool = _Described(source, seen)
-        return lambda buf: buf.clones(pool, lambda held: _fields(held, source, seen))
+        return lambda buf: buf.clones(pool, columns=lambda held: _fields(held, source, seen))
     if name in ARRAYS:
         prim = ARRAYS[name]
         return lambda buf: _numbers(prim, None, buf, buf.i32())
@@ -1125,9 +1144,9 @@ def _description(source: Source, name: str) -> dict[str, Member] | None:
     return found
 
 
-def _fields(name: str, source: Source, seen: tuple[str, ...]) -> list[tuple[str, Step]] | None:
-    """The members of one class in order, or ``None`` for a class that has no
-    such list - because it streams itself, or because the file does not
+def _fields(name: str, source: Source, seen: tuple[str, ...]) -> list[tuple[str, Fill]] | None:
+    """The members of one class in order, each read for every object at once, or ``None`` for
+    a class that has no such list - because it streams itself, or because the file does not
     describe it - which is the sign that field-by-field data cannot be read.
     """
     if name in SELF_STREAMING:
@@ -1141,19 +1160,19 @@ def _fields(name: str, source: Source, seen: tuple[str, ...]) -> list[tuple[str,
 
 def _flattened(
     steps: list[tuple[str, Step]], members: list[Member], source: Source, seen: tuple[str, ...]
-) -> list[tuple[str, Step]] | None:
+) -> list[tuple[str, Fill]] | None:
     """A class's fields with each base class's own fields in its place, as field-by-field
     data lays them out: ``TStreamerInfo::WriteBufferClones`` writes a base's members each
     for every object, not a base for each object."""
-    found: list[tuple[str, Step]] = []
+    found: list[tuple[str, Fill]] = []
     for (label, step), member in zip(steps, members, strict=True):
         if member.stype != 0 or member.typename != "BASE":
-            found.append((label, step))
+            found.append((label, _column(label, member, step, source, seen)))
             continue
         inner = _fields(member.name, source, seen)
         if inner is None:
             return None
-        found += [(label, _into(label, sub, one)) for sub, one in inner]
+        found += [(label, _into_column(label, one)) for _sub, one in inner]
     return found
 
 
@@ -1179,18 +1198,6 @@ def _folded(
             row[label] = value
 
     return column
-
-
-def _into(label: str, sub: str, step: Step) -> Step:
-    """A base class's field, read into the base's own dictionary in the object's."""
-
-    def read(buf: Buffer, row: dict[str, Any]) -> dict[str, Any]:
-        held = row.get(label)
-        held = held if isinstance(held, dict) else {}
-        held[sub] = step(buf, held)
-        return held
-
-    return read
 
 
 def _base_flattened(member: Member) -> bool:
@@ -1282,10 +1289,9 @@ def _column(
     """One member's column, by what the member is, with ``fold`` applied to what it read when
     the word the file holds is not the word the object has."""
     node = parse(member.typename)
-    if isinstance(node, Str) and node.record:
-        return _string_column(label)
-    if isinstance(node, Mapping):
-        return _map_column(label, node)
+    spelled = _spelled_column(label, node)
+    if spelled is not None:
+        return spelled
     held = _class_held(member.typename) if node is None else None
     if held is not None and not held[1] and _columns(held[0], source, seen) is not None:
         # A container of a class the file describes member by member, one record for every
@@ -1295,6 +1301,17 @@ def _column(
         return _container_column(label, held[0], source, seen)
     fill = _each_row(label, step)
     return fill if fold is None else _folded(fill, label, fold)
+
+
+def _spelled_column(label: str, node: Any) -> Fill | None:
+    """The column of a string or a container whose type says all of what it holds, or ``None``."""
+    if isinstance(node, Str) and node.record:
+        return _string_column(label)
+    if isinstance(node, Mapping):
+        return _map_column(label, node)
+    if isinstance(node, Seq) and not isinstance(node.item, Pair):
+        return _values_column(label, node)
+    return None
 
 
 def _each_row(label: str, step: Step) -> Fill:
@@ -1341,6 +1358,20 @@ def _string_column(label: str) -> Fill:
             buf.header()
             for row in rows:
                 row[label] = buf.string()
+
+    return column
+
+
+def _values_column(label: str, node: Seq) -> Fill:
+    """Every object's container of numbers, strings or containers of them, inside one record:
+    each one's count and what it holds."""
+
+    def column(buf: Buffer, rows: list[dict[str, Any]]) -> None:
+        if rows:
+            _version, end = buf.header()
+            for row in rows:
+                row[label] = _items(node.item, buf, buf.u32())
+            _ended(buf, end, f"the containers of {len(rows)} objects")
 
     return column
 
@@ -1792,6 +1823,9 @@ def _pointers(classes: dict[str, Any], length: int) -> Callable[[Buffer], Any]:
 #: The streamer type ROOT gives a member that points at a container: ``kSTLp``.
 STL_POINTER = 71
 
+#: The streamer type a file gives every container: ``kStreamer``.
+STREAMER = 500
+
 #: The streamer type of a container held by value: ``kSTL``.
 STL = 300
 
@@ -1802,6 +1836,28 @@ STL_POINTERS = STL_POINTER + OFFSET_L
 #: The streamer type of an array of containers: ``kSTL`` and the array offset, which is what
 #: ``Event::fVectorD`` - ``vector<double> f[4]`` - is described as.
 STL_ARRAY = STL + OFFSET_L
+
+
+def _settled(member: Member) -> Member:
+    """``member`` with the streamer type its container has in memory.
+
+    A file says 500 of every container, whatever it is: that it is an array of them, or a
+    pointer to one, is in the length and the type's star, which is where ROOT finds it as
+    it reads the file's description.
+    """
+    if member.stype != STREAMER or not (member.length > 1 or member.typename.endswith("*")):
+        return member
+    if not _a_standard_container(member.typename.rstrip("* ")):
+        return member
+    plain = STL_POINTER if member.typename.endswith("*") else STL
+    stype = plain + OFFSET_L if member.length > 1 else plain
+    return Member(member.name, member.title, stype, member.typename, member.length,
+                  dims=member.dims)  # fmt: skip
+
+
+def _a_standard_container(name: str) -> bool:
+    head, angle, _rest = name.replace("std::", "").strip().partition("<")
+    return bool(angle) and (head in SEQUENCES or head in POINTER_MAPS)
 
 
 def _held_container(member: Member) -> str:
@@ -1826,7 +1882,8 @@ def _held_container(member: Member) -> str:
 def _containers_held(
     member: Member, source: Source, seen: tuple[str, ...]
 ) -> Callable[[Buffer], list[Any]]:
-    """The containers an array of pointers to them holds - ``vector<TNamed> *f[6]``.
+    """The containers an array of them, or of pointers to them, holds -
+    ``vector<TNamed> *f[6]``.
 
     ROOT writes the whole array into *one* record: the count and the items of each element
     in turn, with no record per element as a container of containers gets and no word saying
@@ -1841,6 +1898,8 @@ def _containers_held(
     if isinstance(node, (Prim, Str, Seq)):
         item = node.item if isinstance(node, Seq) else node
         return _array_of(_counted_items(item), length, held)
+    if _pair_mapped(held):
+        return _array_of_maps(held, length, source, seen)
     found = _class_held(held)
     if found is None:
         raise _Unreadable(
@@ -1857,7 +1916,7 @@ def _containers_held(
             f"{member.name!r}, an array of pointers to containers of {name}, which streams "
             f"itself rather than being written a member at a time as such a container is"
         )
-    return _array_of_members(columns, length, name)
+    return _array_of_members(columns, length, name, _held_whole(held, source, seen))
 
 
 def _recorded(length: int, one: Callable[[Buffer], Any]) -> Callable[[Buffer], list[Any]]:
@@ -1912,17 +1971,42 @@ def _array_of(
 
 
 def _array_of_members(
-    columns: list[tuple[str, Fill]], length: int, name: str
+    columns: list[tuple[str, Fill]], length: int, name: str, whole: Callable[[Buffer], list[Any]]
 ) -> Callable[[Buffer], list[Any]]:
     """One record holding ``length`` containers of ``name``, written a member at a time: the
     class's version once for the whole array, then each element's count and its objects'
-    members as columns, which is how ROOT writes ``vector<TNamed> *f[6]``."""
+    members as columns, which is how ROOT writes ``vector<TNamed> *f[6]`` - or, of a member
+    marked ``//||``, each element's objects ``whole``."""
 
     def read(buf: Buffer) -> list[Any]:
-        _version, end = buf.header()
-        _versioned(buf)
-        found = [_group(buf, columns) for _ in range(length)]
+        version, end = buf.header()
+        if version & MEMBER_WISE:
+            _versioned(buf)
+            found = [_group(buf, columns) for _ in range(length)]
+        else:
+            found = [whole(buf) for _ in range(length)]
         _ended(buf, end, f"the {length} containers of {name}")
+        return found
+
+    return read
+
+
+def _array_of_maps(
+    held: str, length: int, source: Source, seen: tuple[str, ...]
+) -> Callable[[Buffer], list[Any]]:
+    """One record holding ``length`` maps, ``map<int,A> f[2]``: the pair's version once, then
+    each map's count and its pairs as columns, or each map whole."""
+    columns = _pair_columns(held, source, seen)
+    whole = _held_whole(held, source, seen)
+
+    def read(buf: Buffer) -> list[Any]:
+        version, end = buf.header()
+        if version & MEMBER_WISE:
+            _versioned(buf)
+            found = [_pairs_in_columns(buf, columns) for _ in range(length)]
+        else:
+            found = [whole(buf) for _ in range(length)]
+        _ended(buf, end, f"the {length} maps of {held}")
         return found
 
     return read
@@ -1937,16 +2021,23 @@ def _parsed_step(member: Member, node: Any, named: str) -> Step:
     length byte and its characters. A member that is
     no array at all is described with a length of one, ROOT's maximum index, or none.
     """
-    if isinstance(node, Str) and member.length > 1 and not node.record:
-        # ``TString fNames[12]``: ROOT describes an array of strings as the one string
-        # element with the array offset on its type, exactly as it describes
+    if isinstance(node, Str) and member.length > 1:
+        # ``TString fNames[12]``: ROOT describes an array of strings, ``std::string``'s too, as
+        # the one string element with the array offset on its type, exactly as it describes
         # ``vector<double> f[4]``, and writes the twelve where the declaration said.
         return _plainly(_recorded(member.length, _string))
     if member.stype == STL_ARRAY and isinstance(node, Seq):
         # ``vector<double> f[4]``: the whole array in one record, each element's count
         # and items in turn - which is one reading per element and not one for the lot.
         return _plainly(_array_of(_counted_items(node.item), member.length, named))
+    if isinstance(node, Seq) and isinstance(node.item, Pair) and not isinstance(node.item, Complex):
+        return _plainly(_pair_run(node.item, _pair_mapped(named)))
     return _plainly(_reader(node))
+
+
+def _array_of_objects(member: Member) -> bool:
+    """Is ``member`` an array of containers of anything its name alone does not spell?"""
+    return member.stype == STL_ARRAY and not isinstance(parse(member.typename), (Str, Seq))
 
 
 def _container_step(member: Member, source: Source, seen: tuple[str, ...]) -> Step | None:
@@ -1961,27 +2052,34 @@ def _container_step(member: Member, source: Source, seen: tuple[str, ...]) -> St
     class that derives from a container is described with the container as the element's
     name and no type name of its own: ``UShortVector`` is a ``vector<unsigned short>``.
     """
-    if member.stype == STL_POINTERS:
+    member = _settled(member)
+    if member.stype == STL_POINTERS or _array_of_objects(member):
         return _plainly(_containers_held(member, source, seen))
     named = _held_container(member)
     held = _class_held(named)
     if held is not None and held[1]:
-        # A container of pointers holds *objects*, whatever they point at: an item is the
-        # class it names and then the object, so ``list<string*>`` - which ``Event`` keeps
-        # three of - is four pointers and not four strings, however much the item's type
-        # name looks like the string a container of strings holds.
-        classes = _Described(source, seen)
-        return _plainly(_objects(lambda buf: buf.any(classes)))
+        return _plainly(_objects(_pointed_item(held[0], source, seen)))
     node = parse(named)
     if node is not None:
         return _parsed_step(member, node, named)
     if held is None:
-        mapped = (_pointer_map(named, source, seen) or _pair_map(named, source, seen)
-                  or _pair_sequence(named, source, seen))
-        if mapped is not None:
-            return mapped
-        return _nested_containers(named, source, seen)
-    name, _pointed = held
+        return (_pointer_map(named, source, seen) or _pair_map(named, source, seen)
+                or _pair_sequence(named, source, seen) or _nested_containers(named, source, seen))
+    return _objects_step(member, held[0], source, seen)
+
+
+def _pointed_item(name: str, source: Source, seen: tuple[str, ...]) -> Callable[[Buffer], Any]:
+    """One item of a container of pointers: an *object*, the class it names and then the object
+    - but a string's pointer is followed to the string and nothing else is written, so
+    ``list<string*>`` reads as the ``list<string>`` beside it does."""
+    if _is_text(name):
+        return _string
+    classes = _Described(source, seen)
+    return lambda buf: buf.any(classes)
+
+
+def _objects_step(member: Member, name: str, source: Source, seen: tuple[str, ...]) -> Step:
+    """How a container of objects of the class ``name`` reads."""
     # A class the file describes can also be written field by field; one that streams
     # itself, such as a TArrayD or a TH1F, only ever comes whole - one record per item,
     # with no member-wise bit in front, which is how such a container's own key holds its
@@ -2038,6 +2136,21 @@ def _member_wise_choice(
         return (reconciled, True) if found is None else (found, False)
 
     return choose
+
+
+def _telling_pair(pair: str, source: Source) -> Source:
+    """``source``, made to describe ``pair`` by its two types where it says nothing of it -
+    unless one of them is a class it does not describe either, which nothing can lay out."""
+    from .wdeclared import Catalogue, Declaration
+
+    if source.streamers().get(pair) is not None:
+        return source
+    described = {name: Declaration(name, 1, False, (), ()) for name in source.streamers()}
+    try:
+        layout = Catalogue(described).info(pair)
+    except UnsupportedFeatureError:
+        return source
+    return cast("Source", _Recorded(source, pair, layout))
 
 
 class _Recorded:
@@ -2194,22 +2307,49 @@ def _pair_map(typename: str, source: Source, seen: tuple[str, ...]) -> Step | No
     here that the pair's own members do not already describe.
 
     The description is looked up only once a map has a pair to read: an empty one is a count
-    and no more, and the writer of a file that holds no pairs never describes them - ROOT's
-    own description of a pair a file never wrote is not in that file to be found.
+    and no more, and the writer of a file that holds no pairs never describes them. ROOT
+    leaves out some that it does write - one whose value is a class of the program's - and
+    there the pair is laid out as ROOT emulates it, from the two types its name spells.
     """
-    head, angle, rest = typename.replace("std::", "").strip().partition("<")
-    if not angle or not rest.endswith(">") or head not in POINTER_MAPS:
+    if not _pair_mapped(typename) or not typename.strip().endswith(">"):
         return None
-    pair = f"{PAIR_CLASS}<{rest[:-1]}>"
-    found: list[list[tuple[str, Fill]]] = []
+    columns = _pair_columns(typename, source, seen)
+
+    def read(buf: Buffer) -> list[tuple[Any, Any]]:
+        version, end = buf.header()
+        if version & MEMBER_WISE:
+            _versioned(buf)
+            pairs = _pairs_in_columns(buf, columns)
+        else:
+            pairs = _held_whole(typename, source, seen)(buf)
+        _ended(buf, end, f"{len(pairs)} pairs of {typename}")
+        return pairs
+
+    return _plainly(read)
+
+
+class _Pairs(NamedTuple):
+    """How the pairs of a map written a member at a time read."""
+
+    #: The column of every key, then that of every value.
+    plan: list[tuple[str, Fill]]
     #: The pair's members that are a class held by value - a map's ``TH1F`` value - which read
     #: back dressed as the objects they are, the way the same class's own key answers one.
-    by_value: list[tuple[str, str]] = []
+    by_value: list[tuple[str, str]]
 
-    def columns() -> list[tuple[str, Fill]]:
+
+def _pair_columns(
+    typename: str, source: Source, seen: tuple[str, ...]
+) -> Callable[[], _Pairs]:
+    """The columns of a map's pairs, worked out when a map first has a pair to read."""
+    pair = f"{PAIR_CLASS}<{typename.strip().partition('<')[2][:-1]}>"
+    found: list[_Pairs] = []
+
+    def columns() -> _Pairs:
         if not found:
-            members = source.streamers().get(pair)
-            plan = _columns(pair, source, seen)
+            told = _telling_pair(pair, source)
+            members = told.streamers().get(pair)
+            plan = _columns(pair, told, seen)
             if plan is None or len(plan) != 2:
                 raise UnsupportedFeatureError(
                     f"a {typename} is written as a container of {pair}, and this file's "
@@ -2217,34 +2357,64 @@ def _pair_map(typename: str, source: Source, seen: tuple[str, ...]) -> Step | No
                     f"one: read the file with a reader that has ROOT's own description of "
                     f"{pair} instead"
                 )
-            found.append(plan)
-            by_value.extend(
+            by_value = [
                 (member.name, member.typename)
                 for member in (members or {}).values()
                 if member.stype in OBJECTS_HELD_BY_VALUE
-            )
+            ]
+            found.append(_Pairs(plan, by_value))
         return found[0]
 
-    def read(buf: Buffer) -> list[tuple[Any, Any]]:
-        version, end = buf.header()
-        if not version & MEMBER_WISE:
-            raise UnsupportedFeatureError(
-                f"a {typename} whose pairs were not written field by field is not a shape "
-                f"this reader decodes: ROOT writes a map of objects a member at a time, so "
-                f"a file that holds one the other way was written by something else"
-            )
-        _versioned(buf)
-        count = buf.i32()
-        plan = columns() if count else []
-        rows: list[dict[str, Any]] = [{} for _ in range(count)]
-        for _label, column in plan:
-            column(buf, rows)
-        _dress_held(rows, by_value)
-        _ended(buf, end, f"{count} pairs of {typename}")
-        key, value = (label for label, _column in plan) if plan else ("first", "second")
-        return [(row[key], row[value]) for row in rows]
+    return columns
 
-    return _plainly(read)
+
+def _pairs_in_columns(buf: Buffer, columns: Callable[[], _Pairs]) -> list[tuple[Any, Any]]:
+    """One map's pairs: how many, then every key and every value."""
+    count = buf.i32()
+    if not count:
+        return []
+    plan, by_value = columns()
+    rows: list[dict[str, Any]] = [{} for _ in range(count)]
+    for _label, column in plan:
+        column(buf, rows)
+    _dress_held(rows, by_value)
+    key, value = (label for label, _column in plan)
+    return [(row[key], row[value]) for row in rows]
+
+
+def _is_text(name: str) -> bool:
+    """Is ``name`` the standard library's string?"""
+    return name.removeprefix("std::") in ("string", "basic_string")
+
+
+def _held_whole(
+    typename: str, source: Source, seen: tuple[str, ...]
+) -> Callable[[Buffer], list[Any]]:
+    """What a container whose member is marked ``//||`` holds: a count, then each item as it
+    stands - of a map, each key and its value with no pair round them."""
+    from .cxx import _split
+
+    head, _angle, rest = typename.replace("std::", "").strip().partition("<")
+    inside = rest.strip()[:-1]
+    if head not in POINTER_MAPS:
+        one = _side(inside, source, seen)
+        return lambda buf: [one(buf) for _ in range(buf.u32())]
+    key, value = (_side(part, source, seen) for part in cast("tuple[str, str]", _split(inside)))
+    return lambda buf: [(key(buf), value(buf)) for _ in range(buf.u32())]
+
+
+def _side(spelled: str, source: Source, seen: tuple[str, ...]) -> Callable[[Buffer], Any]:
+    """One part of an item of such a container: a number, a string, an object by itself or by
+    pointer, or a container of its own with no record in front of it."""
+    name = spelled.strip()
+    node = parse(name)
+    if name.endswith("*"):
+        return _pointed_item(name.rstrip("* "), source, seen)
+    if node is not None:
+        return lambda buf: _single(node, buf)
+    if _inside_container(f"vector<{name}>") is not None:
+        return _held_whole(name, source, seen)
+    return _dressed_object(name, source, seen)
 
 
 def _dress_held(rows: list[dict[str, Any]], held: list[tuple[str, str]]) -> None:
@@ -2484,7 +2654,21 @@ def _nested_containers(named: str, source: Source, seen: tuple[str, ...]) -> Ste
     # `_container_step` answers no step only for a member that is no container, and
     # `_inside_container` has just said this one is - a nesting of any depth one rule.
     inner = cast(Step, _container_step(Member("", "", STL, inside, 0), source, seen))
-    return _plainly(_objects(lambda buf: inner(buf, {})))
+    whole = _held_whole(inside, source, seen)
+
+    def one(buf: Buffer) -> Any:
+        return inner(buf, {}) if _begins_a_record(buf) else whole(buf)
+
+    return _plainly(_objects(one))
+
+
+def _begins_a_record(buf: Buffer) -> bool:
+    """Is what comes next a record's byte count, rather than how many items a container in a
+    member marked ``//||`` has, which is written with no record and is never so large?"""
+    at = buf.pos
+    word = buf.u32()
+    buf.pos = at
+    return bool(word & BYTE_COUNT_MASK)
 
 
 def _inside_container(typename: str) -> str | None:
@@ -2775,10 +2959,15 @@ def _unparsed(name: str, header: bool, branch: BranchRecord, source: Source) -> 
 
     A branch that names the class itself holds the whole object; a member of a
     split class whose own type is a class would have been split in turn, so
-    finding one here means a shape this reader does not decode.
+    finding one here means a shape this reader does not decode - but for a
+    container of objects, ``vector<Top*> fValues``, which the branch of the
+    member holds whole.
     """
     if not header:
         return _whole(name, source, branch.streamed)  # the whole object
+    held = _whole_container(name.rstrip("*"), source)
+    if held is not None:
+        return held
     return Refused(
         f"{name or 'an unnamed type'}, which is a C++ type this reader does not "
         f"decode; a split file has its members as branches of their own"

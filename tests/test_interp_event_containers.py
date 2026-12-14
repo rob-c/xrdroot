@@ -107,16 +107,19 @@ def test_a_map_nothing_was_put_in_is_read_without_its_pair_being_described() -> 
     assert _step("4000 000c 400a 0000 00000000 00000000", {}) == []
 
 
-def test_a_pair_a_file_does_not_describe_is_refused_in_a_sentence() -> None:
+def test_a_pair_a_file_does_not_describe_is_laid_out_by_its_two_types() -> None:
+    """ROOT's file of a ``map<int,A>`` describes ``A`` and no ``pair<int,A>``. A pair of a
+    class it says nothing of either is refused."""
+    assert _step(ONE_PAIR, {"K": {}}) == [({}, 7)]
     with pytest.raises(UnsupportedFeatureError, match="does not describe a pair"):
-        _step(ONE_PAIR, {"K": {}})
+        _step(ONE_PAIR, {})
 
 
-def test_a_map_written_pair_by_pair_is_refused_in_a_sentence() -> None:
-    """ROOT writes a map of objects a member at a time; one written the other way is not a
-    shape this reader decodes, and saying so is better than reading it as something else."""
-    with pytest.raises(UnsupportedFeatureError, match="field by field"):
-        _step("4000 000a 000a 00000001", {"pair<K,int>": PAIR, "K": {}})
+def test_a_map_of_a_member_marked_whole_is_each_key_and_its_value() -> None:
+    """As ROOT 6.40 writes the map of a member whose comment is ``//||``: no checksum and no
+    pair, the key's own record and then the value."""
+    described = {"pair<K,int>": PAIR, "K": {}}
+    assert _step("4000 0010 000a 00000001 4000 0002 0000 00000007", described) == [({}, 7)]
 
 
 def test_a_class_deriving_from_a_container_names_it_in_the_elements_name() -> None:
@@ -145,17 +148,20 @@ def test_an_array_of_containers_reads_one_container_per_position() -> None:
     assert [list(one) for one in found] == [[1.0], []]
 
 
-def test_a_list_of_pointers_holds_objects_and_not_the_things_they_point_at() -> None:
-    """``list<string*>`` is a list of *pointers*, so its items name the class they point at -
-    a ``list<string>`` is the strings themselves, and reading one as the other loses the
-    pointer that is in the bytes."""
-    member = _element("TStreamerSTL", "list<string*>", 500, "list<string*>")
-    step = _container_step(member, _File({}), ())
-    assert step is not None
+def test_a_list_of_pointers_holds_objects_but_for_strings_which_are_themselves() -> None:
+    """The items of a ``list<TObject*>`` name the class they point at. ROOT 6.40 follows the
+    pointers of a ``list<string*>`` and writes nothing of them: these are its bytes for one of
+    ``one`` and ``two``, where this test once held bytes no ROOT had written."""
+
+    def read(kind: str, written: str) -> Any:
+        step = _container_step(_element("TStreamerSTL", kind, 500, kind), _File({}), ())
+        assert step is not None
+        return step(Buffer(bytes.fromhex(written)), {})
+
     # the count, then one pointer: a class name and nothing the file describes of it
-    assert step(Buffer(bytes.fromhex("4000 0011 000a 00000001 40000009 ffffffff 6800")), {}) == [
-        "h"
-    ]
+    assert read("list<K*>", "4000 0011 000a 00000001 40000009 ffffffff 4b00") == ["K"]
+    strings = "4000 000e 000a 00000002 036f6e65 0374776f"
+    assert read("list<string*>", strings) == ["one", "two"]
 
 
 def test_a_counted_array_of_strings_reads_the_strings_themselves() -> None:

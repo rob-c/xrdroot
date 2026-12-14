@@ -1538,7 +1538,7 @@ def _element_record(buf: WBuffer, element: Element, kind: str) -> None:
     sub = buf.start(SUBVERSIONS[kind])
     base = buf.start(4)  # the TStreamerElement the subclass builds on
     buf.named(name, title, BITS | _element_bits(kind, stype, title, extras))
-    buf.i32(STREAMER if kind == "TStreamerSTL" and stype == STL else stype)
+    buf.i32(STREAMER if kind == "TStreamerSTL" else stype)  # an array of them or a pointer too
     buf.i32(size)
     buf.i32(alen)
     buf.i32(adim)

@@ -1256,7 +1256,7 @@ class ObjectSlot:
         if isinstance(value, bytes):
             return len(value)
         if isinstance(value, (tuple, list)) and any(
-            isinstance(part, (tuple, list)) for part in value
+            isinstance(part, (tuple, list, bytes)) for part in value
         ):
             return sum(self.nbytes(part) for part in value)
         return 8 * int(np.size(value))

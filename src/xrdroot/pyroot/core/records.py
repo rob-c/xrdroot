@@ -175,6 +175,19 @@ def _tobject_from(members: Any) -> Any:
     return _identity(TObject(), members)
 
 
+def _axis_from(members: Any) -> Any:
+    """An axis that is no histogram's, as ``Event::fMapTAxisp`` of ``roottest/root/io/bigevent``
+    holds its keys: a made one's members with what was read in their places. ``TAxis *f //[n]``
+    is as many of them."""
+    from .axes import TAxis
+
+    if isinstance(members, list):
+        return [_axis_from(one) for one in members]
+    made = TAxis()
+    made._row.update(members)
+    return made
+
+
 def _bits_from(members: Any) -> Any:
     from .bits import TBits
 
@@ -275,6 +288,7 @@ def _register() -> None:
     register_members("TFolder", _folder_from)
     register_members("TList", _list_from(TList))
     register_members("THashList", _list_from(THashList))
+    register_members("TAxis", _axis_from)
     register_members("TBits", _bits_from)
     register_members("TMacro", _macro_from)
 

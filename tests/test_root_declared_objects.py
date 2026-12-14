@@ -2456,8 +2456,8 @@ def test_a_base_that_is_a_container_is_described_as_roots_streamer_info_describe
     class with checksum 0x6ec7be1e and two elements - the container its base is, named
     ``vector<unsigned short>`` in 24 bytes, stltype 1 and ctype 12, then the member. Nothing
     in the file describes a ``vector``: the element is where the container's type is said, and
-    it carries no type name of its own - with the name repeated there the checksum is
-    0xe5acc7d6, so this class is the test of both."""
+    it carries the name twice, as its own and as its type's, though the checksum counts it
+    once. ROOT crashes on a file that leaves the second out, as this writer's once did."""
     from xrdroot.pyroot.core.declared import catalogue_of
 
     run_source(USHORT_BASED, "ushort.cxx", call=False)
@@ -2466,7 +2466,7 @@ def test_a_base_that_is_a_container_is_described_as_roots_streamer_info_describe
     sum_, version, elements = catalogue_of(cls).info("UShortVector")
     expect((sum_, 0x6EC7BE1E), (version, 1), (elements, (
         ("TStreamerSTL", "vector<unsigned short>", "", 300, 24, 0, 0, NO_DIMS,
-         "", (1, 12)),
+         "vector<unsigned short>", (1, 12)),
         ("TStreamerBasicType", "fNshorts",
          "length of STL std::vector (duplicated info)", 3, 4, 0, 0, NO_DIMS, "int", ()),
     )))  # fmt: skip

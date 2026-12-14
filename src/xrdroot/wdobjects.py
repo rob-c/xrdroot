@@ -24,7 +24,7 @@ from __future__ import annotations
 import datetime
 import struct
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, cast
 from weakref import WeakKeyDictionary
 
 import numpy as np
@@ -60,6 +60,9 @@ __all__ = ["Clones", "Instance", "DeclaredObject", "flat_record", "write_instanc
 
 #: ``TObject``'s ``kIsOnHeap`` and ``kNotDeleted``, which ROOT keeps out of what it writes.
 MEMORY_BITS = 0x03000000
+#: What a member's comment starts with to have it written whole: not split into branches, and a
+#: container of objects one object after another rather than member by member.
+UNSPLIT = "||"
 #: The version ROOT 6.40 gives the record round a container, a string or an array of
 #: ``TString``s, ``TObject``s or ``TNamed``s inside an object:
 #: ``TStreamerInfo``'s own class version.
@@ -645,6 +648,10 @@ class _Writer:
         self.buf.end(at)
 
     def _stl_string(self, element: Element, value: Any, members: Mapping[str, Any]) -> None:
+        """A ``std::string`` member, in a record of its own - which an array's strings share."""
+        if element[5]:
+            self._tstring(element, value, members)
+            return
         at = self.buf.start(STL_VERSION)
         self.buf.string(_text(value))
         self.buf.end(at)
@@ -690,8 +697,9 @@ class _Writer:
         # A container base names the container in the element's name and gives no type name
         # of its own; a member's element carries both, so either says what the container is.
         found = parse_type(element[8] or element[1])
+        whole = str(element[2]).startswith(UNSPLIT)
         if element[3] in (STL + OFFSET_L, STL_P + OFFSET_L):
-            self.container_array(found, value)
+            self.container_array(found, value, whole)
             return
         if element[3] == STL_P and found.name in ("string", "basic_string", "TString"):
             # A pointer to a string: the string itself, an empty one where it is null, which
@@ -700,7 +708,7 @@ class _Writer:
             self.buf.string(_text(value))
             self.buf.end(at)
             return
-        self.collection(found, value)
+        self.collection(found, value, whole)
 
     def _object(self, element: Element, value: Any, members: Mapping[str, Any]) -> None:
         """An object a class holds whole, as ``TLorentzVector fLorentz`` and the ``TVector3``
@@ -759,15 +767,11 @@ class _Writer:
 
     # -- containers ---------------------------------------------------------------------
 
-    def collection(self, found: Spelled, value: Any) -> None:
-        """A container member: its record, then its count and what it holds."""
-        width = bitset_width(found)
-        if width is not None:
-            # A bitset is written as the container of its bits: how many there are, then a byte
-            # each, the lowest bit first - the order C++ hands them out in.
-            at = self.buf.start(STL_VERSION)
-            self.items(Spelled("bool", (), 0), _bits(width, value))
-            self.buf.end(at)
+    def collection(self, found: Spelled, value: Any, whole: bool = False) -> None:
+        """A container member: its record, then its count and what it holds - member by member
+        where that is objects, unless they are to be written ``whole``, one after another."""
+        if whole or bitset_width(found) is not None:
+            self.container_array(found, [value], whole)
             return
         items, content = _contents(found, value)
         if self._member_wise(content):
@@ -787,10 +791,46 @@ class _Writer:
         self.items(content, items)
         self.buf.end(at)
 
+    def held_items(self, found: Spelled, value: Any) -> None:
+        """What a container of numbers, strings or pointers holds: its count and its items."""
+        items, content = _contents(found, value)
+        self.items(content, items)
+
+    def held_whole(self, found: Spelled, value: Any) -> None:
+        """What a container marked ``//||`` holds: its count, then each item as it stands. A map
+        is each key and its value with no pair round them, a container inside this one its own
+        count and items with no record, and an object the record its class gives it."""
+        items, content = _contents(found, value)
+        if found.name in MAPS:
+            self.sides(found.args, [(item["first"], item["second"]) for item in items])
+        elif self._member_wise(content) or (content.name in STL_KINDS and not content.stars):
+            self.sides((content,), [(item,) for item in items])
+        else:
+            self.items(content, items)
+
+    def sides(self, kinds: Sequence[Any], items: list[tuple[Any, ...]]) -> None:
+        """A count, then every item's parts in turn: the one of a list's, a map's two."""
+        self.buf.i32(len(items))
+        for item in items:
+            for kind, part in zip(kinds, item, strict=True):
+                self.side(kind, part)
+
+    def side(self, kind: Spelled, part: Any) -> None:
+        """One part of an item of a container written whole."""
+        basic = self.catalogue.basic(kind) if not kind.stars else None
+        if basic is not None:
+            self.buf.raw(pack_member(basic[0], "", _numeric([_number(part)])))
+        elif kind.name in STL_KINDS and not kind.stars:
+            self.held_whole(kind, part)
+        elif self._member_wise(kind):
+            self.record(class_name(kind), part)
+        else:
+            self.item(kind, part)
+
     def _member_wise(self, content: Spelled) -> bool:
         return _member_wise(self.catalogue, content)
 
-    def container_array(self, found: Spelled, value: Any) -> None:
+    def container_array(self, found: Spelled, value: Any, whole: bool = False) -> None:
         """An array of containers, as ``vector<double> f[4]`` is: ROOT writes the whole array
         into one record - its version, then each element's count and what it holds, in turn -
         rather than giving every element a record of its own, as a container nested in a
@@ -802,22 +842,23 @@ class _Writer:
         ``vector<TNamed> *f[2]`` - ``400a``, ``0001`` for ``TNamed``'s version, a count, the
         ``TObject`` base of each object and then a column per string.
         """
-        width = bitset_width(found)
-        if width is not None:  # a bitset's elements are its bits, and no object among them
-            at = self.buf.start(STL_VERSION)
-            for one in value or ():
-                self.items(Spelled("bool", (), 0), _bits(width, one))
-            self.buf.end(at)
-            return
-        content = _contents(found, None)[1]
-        if self._member_wise(content):
-            self.member_wise_array(found, content, value)
-            return
+        write = self.held_whole if whole else self.held_items
+        if bitset_width(found) is not None:
+            write = self.held_bits
+        elif not whole:
+            content = _contents(found, None)[1]
+            if self._member_wise(content):
+                self.member_wise_array(found, content, value)
+                return
         at = self.buf.start(STL_VERSION)
         for one in value or ():
-            items, content = _contents(found, one)
-            self.items(content, items)
+            write(found, one)
         self.buf.end(at)
+
+    def held_bits(self, found: Spelled, value: Any) -> None:
+        """A bitset as the container of its bits that it is: how many there are, then a byte
+        each, the lowest bit first - the order C++ hands them out in."""
+        self.items(Spelled("bool", (), 0), _bits(cast("int", bitset_width(found)), value))
 
     def member_wise_array(self, found: Spelled, content: Spelled, value: Any) -> None:
         """``vector<Obj> *f[N]``: one record for the whole array - the container's version
@@ -852,10 +893,10 @@ class _Writer:
     def item(self, content: Spelled, item: Any) -> None:
         """One item of a container written object-wise: a pointer, a string, or a container -
         its count and items, no record - which is all such a container holds but numbers."""
-        if content.stars:
+        if content.name == "string" or (content.name == "TString" and not content.stars):
+            self.buf.string(_text(item))  # what a ``std::string *`` points at, and no pointer
+        elif content.stars:
             self.pointer(class_name(content), item)
-        elif content.name in ("string", "TString"):
-            self.buf.string(_text(item))
         else:
             inner, held = _contents(content, item)
             if self._member_wise(held):
@@ -871,7 +912,7 @@ class _Writer:
             bases = [_members(row.get(name)) for row in rows]
             for inner in self.catalogue.info(name)[2]:
                 self.column(inner, bases)
-        elif kind == "TStreamerBasicType" and element[3] < OFFSET_L:
+        elif _a_number(element):
             values = [_number(row.get(name)) for row in rows]
             self.buf.raw(pack_member(element[3], element[2], _numeric(values)))
         elif kind in ("TStreamerSTL", "TStreamerSTLstring"):
@@ -951,6 +992,12 @@ def _run_of(value: Any, element: Element) -> list[Any]:
             f"order the declaration gives them"
         )
     return list(value)
+
+
+def _a_number(element: Element) -> bool:
+    """Is a member one number, as neither an array of them is nor a ``char *``, which ROOT
+    describes as a basic type too and writes as the text it points at?"""
+    return element[0] == "TStreamerBasicType" and element[3] < OFFSET_L and element[3] != CHAR_STAR
 
 
 def _contents(found: Spelled, value: Any) -> tuple[list[Any], Spelled]:
