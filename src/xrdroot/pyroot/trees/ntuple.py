@@ -76,8 +76,8 @@ class TNtuple(TTree):
         names = list(self._store.slots)
         self._store.extend(dict(zip(names, arrays, strict=True)), count)
         self._changed()
-        if count:
-            self._values = np.array([array[-1] for array in arrays], dtype=self._code)
+        if count and len(self._values):  # in place: each branch reads its variable from there
+            self._values[:] = [array[-1] for array in arrays]
         return int(count * len(arrays) * self._values.itemsize)
 
     def GetArgs(self) -> np.ndarray[Any, Any]:

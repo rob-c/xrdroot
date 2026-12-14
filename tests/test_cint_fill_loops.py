@@ -229,6 +229,17 @@ def test_an_ntuple_takes_a_column_for_each_variable_at_once() -> None:
         nt.Fill(np.array([1.0]), np.array([1.0, 2.0]))
 
 
+def test_an_empty_copy_of_an_ntuple_takes_entries_and_columns_in_turn() -> None:
+    nt = ROOT.TNtuple("first", "first", "x:y")
+    nt.Fill(1.0, 2.0)
+    copy = nt.CloneTree(0)
+    copy.Fill(3.0, 4.0)
+    copy.Fill(np.array([5.0, 7.0]), np.array([6.0, 8.0]))
+    copy.Fill(9.0, 10.0)
+    assert copy.Draw("x:y", "", "goff") == 4
+    assert (list(copy.GetV1()), list(copy.GetV2())) == ([3.0, 5.0, 7.0, 9.0], [4.0, 6.0, 8.0, 10.0])
+
+
 #: Each loop draws as many numbers as ROOT's and leaves the last of them: what ROOT 6.40.04
 #: prints for it on arm64 is :data:`LAST_DRAWN`.
 LAST = """

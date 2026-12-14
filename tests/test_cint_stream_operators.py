@@ -64,8 +64,20 @@ def test_a_writer_of_a_pointer_or_another_operator_is_a_function_of_its_own(
 def test_an_operator_with_no_python_function_is_still_refused() -> None:
     from xrdroot.pycint import Refusal
 
-    with pytest.raises(Refusal, match="the operator \\+\\+ defined outside a class"):
-        translate("struct T {}; T &operator++(T &t) { return t; }", "t.C")
+    with pytest.raises(Refusal, match="the operator ->\\* defined outside a class"):
+        translate("struct T {}; int operator->*(const T &t, int n) { return n; }", "t.C")
+
+
+def test_an_increment_defined_outside_a_class_changes_the_object_before_or_after(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    source = r"""
+    struct T { int n = 0; };
+    T &operator++(T &t) { ++t.n; return t; }
+    T operator++(T &t, int) { T was = t; ++t.n; return was; }
+    void t() { T a; T after = a++; T before = ++a; printf("%d %d %d\n", a.n, after.n, before.n); }
+    """
+    assert output(capsys, source) == "2 0 2\n"
 
 
 def test_the_runtime_writer_is_found_through_the_class_a_value_derives_from(
