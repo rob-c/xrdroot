@@ -22,7 +22,7 @@ from ...websocket import VERSION, Headers, WebSocket, accepted, same_origin
 from .callarg import THttpCallArg
 from .wshandler import IMPORTMAP, THttpWSHandler, _Asked, with_imports
 
-__all__ = ["SOCKET", "SocketServing", "seen_through"]
+__all__ = ["SOCKET", "SocketServing", "file_answer", "seen_through"]
 
 #: What a handler's socket is called, below its path.
 SOCKET = "root.websocket"
@@ -71,8 +71,12 @@ class SocketServing:
         with self._lock:
             return next((one for one in self._handlers if one.GetName() == str(name)), None)
 
-    def handler_at(self, path: str) -> THttpWSHandler | None:
-        """The handler whose path this is, by its name or in the hierarchy."""
+    def handler_at(self, path: str, user: str = "") -> THttpWSHandler | None:
+        """The handler whose path this is, by its name or in the hierarchy, if it is not
+        hidden from whoever is asking."""
+        parts = [part for part in path.split("/") if part]
+        if self._sniffer.restrictions.hidden(parts, user):
+            return None
         found = self.FindWS(path.strip("/"))
         if found is not None:
             return found
@@ -131,12 +135,12 @@ class SocketServing:
 
     # -- the page ----------------------------------------------------------------------
 
-    def _handler_answer(self, address: str, query: str) -> THttpCallArg | None:
+    def _handler_answer(self, address: str, query: str, user: str) -> THttpCallArg | None:
         """A handler's page, or a file beside it, or ``None`` where no handler has one."""
         path, _, name = unquote(address).rpartition("/")
         if name not in ("", "index.htm"):
-            return self._beside(f"{path}/{name}")
-        handler = self.handler_at(path)
+            return self._beside(f"{path}/{name}", user)
+        handler = self.handler_at(path, user)
         if handler is None:
             return None
         with self._lock:
@@ -147,6 +151,7 @@ class SocketServing:
             arg.SetMethod("GET")
             arg.SetPathAndFileName(f"{path}/{name}")
             arg.SetQuery(query)
+            arg.SetUserName(user)
             arg.SetContentType("text/html")
             arg.SetContent(self._imported(_page(content)))
             handler.VerifyDefaultPageContent(arg)
@@ -161,28 +166,33 @@ class SocketServing:
             )
         return with_imports(page, self._jsroot)
 
-    def _beside(self, path: str) -> THttpCallArg | None:
+    def _beside(self, path: str, user: str) -> THttpCallArg | None:
         """A file beside a handler's page, or below it, if the handler serves them."""
         above = path
         handler = None
         while handler is None and above:
             above = above.rpartition("/")[0]
-            handler = self.handler_at(above)
+            handler = self.handler_at(above, user)
         if handler is None or not handler.CanServeFiles():
             return None
         with self._lock:
             content = str(handler.GetDefaultPageContent())
         if not content.startswith(FILE):
             return None
-        found = _within(os.path.dirname(content[len(FILE) :]), path[len(above) + 1 :])
-        if found is None:
-            return None
-        arg = THttpCallArg()
-        arg.SetContentType(mimetypes.guess_type(found)[0] or "application/octet-stream")
-        with open(found, "rb") as handle:
-            arg.SetContent(handle.read())
-        arg.AddNoCacheHeader()
-        return arg
+        return file_answer(os.path.dirname(content[len(FILE) :]), path[len(above) + 1 :])
+
+
+def file_answer(directory: str, name: str) -> THttpCallArg | None:
+    """A file in a directory, or below it, as an answer; ``None`` where it may not be one."""
+    found = _within(directory, name)
+    if found is None:
+        return None
+    arg = THttpCallArg()
+    arg.SetContentType(mimetypes.guess_type(found)[0] or "application/octet-stream")
+    with open(found, "rb") as handle:
+        arg.SetContent(handle.read())
+    arg.AddNoCacheHeader()
+    return arg
 
 
 def _page(content: str) -> str:
@@ -215,15 +225,17 @@ def _within(directory: str, name: str) -> str | None:
     return found if inside and os.path.isfile(found) else None
 
 
-def seen_through(request: BaseHTTPRequestHandler, server: _Server) -> tuple[int, str] | None:
-    """Make a request a web socket and serve it to its end, or say with what status, and why,
-    it is refused."""
+def seen_through(
+    request: BaseHTTPRequestHandler, server: _Server, user: str = ""
+) -> tuple[int, str] | None:
+    """Make a request of ``user``'s a web socket and serve it to its end, or say with what
+    status, and why, it is refused."""
     address, _, query = request.path.partition("?")
     try:
         key = accepted(request.headers)
     except FormatError as wrong:
         return 400, f"{wrong}; this server speaks version {VERSION}"
-    handler = server.owner.handler_at(unquote(address).rpartition("/")[0])
+    handler = server.owner.handler_at(unquote(address).rpartition("/")[0], user)
     if key is None or handler is None:
         return 404, "There is no web socket at that path"
     if not server.owner.welcomes(request.headers):
@@ -232,7 +244,7 @@ def seen_through(request: BaseHTTPRequestHandler, server: _Server) -> tuple[int,
             "THttpServer::SetCors with its origin to let it"
         )
     asked = _Asked(unquote(address), query, str(request.headers),
-                   lambda who, arg: server.owner.process_ws(who, arg))  # fmt: skip
+                   lambda who, arg: server.owner.process_ws(who, arg), user)  # fmt: skip
 
     def upgrade() -> tuple[WebSocket, socket.socket]:
         request.wfile.write(

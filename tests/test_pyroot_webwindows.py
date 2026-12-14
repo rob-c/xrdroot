@@ -5,10 +5,12 @@ from __future__ import annotations
 import socket
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 import pytest
 
 import xrdroot.pyroot as ROOT
+from xrdroot import cint
 from xrdroot.errors import UnsupportedFeatureError
 from xrdroot.pyroot.web import THttpCallArg, THttpServer
 
@@ -190,3 +192,21 @@ def test_the_pieces_of_an_answer_end_at_an_empty_one():
     arg.SetChunked()
     arg.SetContent("one")
     assert list(arg.pieces(lambda asked: None)) == [b"one", b""]
+
+
+def test_what_a_window_is_to_be_shown_in_is_what_root_makes_of_it(capsys):
+    """Every way of naming a browser, its size and its address, against what ROOT printed."""
+    data = Path(__file__).parent / "data"
+    cint.run(str(data / "webargs.C"))
+    printed = capsys.readouterr().out.splitlines()
+    assert printed == (data / "webargs-6.40.txt").read_text().splitlines()
+
+
+def test_a_window_shown_with_arguments_is_shown_to_nobody():
+    window = ROOT.ROOT.RWebWindow.Create()
+    args = ROOT.ROOT.RWebDisplayArgs("chrome").SetUrlOpt("Single=View").SetWidgetKind("Eve")
+    assert (args.GetWidgetKind(), args.GetHttpServer(), str(args)) == ("Eve", None, "chrome")
+    assert window.Show(args) == 0
+    args.SetHeadless()
+    with pytest.raises(UnsupportedFeatureError, match="xrdroot runs no browser"):
+        window.Show(args)

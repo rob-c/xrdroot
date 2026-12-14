@@ -25,11 +25,11 @@ import pytest
 import xrdroot.pyroot as ROOT
 from xrdroot.errors import UnsupportedFeatureError
 from xrdroot.pyroot.web import httpserver
+from xrdroot.pyroot.web.commands import argument
 from xrdroot.pyroot.web.httpserver import (
     NO_CACHE,
     ROOT_VERSION,
     THttpServer,
-    _argument,
     _compact,
     _Engine,
     _engine,
@@ -300,10 +300,10 @@ def test_a_compact_level_is_the_number_asked_for_or_the_indented_one():
 
 
 def test_an_argument_is_read_as_the_number_or_the_text_it_looks_like():
-    assert _argument("12") == 12
-    assert _argument("-2") == -2
-    assert _argument("1.5") == 1.5
-    assert _argument("hpx") == "hpx"
+    assert argument("12") == 12
+    assert argument("-2") == -2
+    assert argument("1.5") == 1.5
+    assert argument("hpx") == "hpx"
 
 
 def test_a_value_is_answered_as_root_prints_one():
@@ -423,15 +423,6 @@ def test_a_command_that_names_no_item_is_not_published(server: THttpServer):
     assert _listed(server, "/Start/h.json")["Stop"]["_kind"] == "Command"
 
 
-def test_a_command_with_an_argument_for_the_browser_is_refused_in_a_sentence(
-    server: THttpServer,
-):
-    with pytest.raises(UnsupportedFeatureError) as refused:
-        server.RegisterCommand("/Set", "/hpx/->SetTitle(%arg1%)", "button")
-    assert "%arg" in str(refused.value)
-    assert "written out" in str(refused.value)
-
-
 def test_an_item_a_program_fills_with_fields_is_not_an_object(server: THttpServer):
     assert server.CreateItem("/Debug", "debug output") is True
     assert server.CreateItem("", "nothing") is False
@@ -465,13 +456,6 @@ def test_reading_and_writing_the_servers_own_settings(server: THttpServer):
     assert server.GetTopName() == "job1"
     assert server.ProcessRequests() == 0
     assert server.IsAnyEngine() is True
-
-
-def test_a_url_of_resources_on_the_disk_is_refused_in_a_sentence(server: THttpServer):
-    with pytest.raises(UnsupportedFeatureError) as refused:
-        server.AddLocation("/files", "/tmp")
-    assert "AddLocation" in str(refused.value)
-    assert "only the objects registered with it" in str(refused.value)
 
 
 # -- the endpoints --------------------------------------------------------------------

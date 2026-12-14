@@ -19,9 +19,12 @@ registered with it:
 
 A server is reachable from anywhere on the machine, so it listens on the loopback
 interface unless its URL names another one, and it hands out only what
-:meth:`THttpServer.Register` put in it: no file of the disk is served but the page a
-program names, and those beside it where its handler says they may be, which is
-why ``AddLocation`` is refused rather than offered. Requests are answered one
+:meth:`THttpServer.Register` put in it: no file of the disk is served but those a
+program names - its page, those beside it where its handler says they may be, the
+directories it gives to ``AddLocation`` and the scripts it gives to ``SetAutoLoad``.
+ROOT's serves the whole directory the program runs in too, as ``currentdir/``, with
+the accounts of its login if they are there. Who may ask at all, and for what, is
+:mod:`.access`'s. Requests are answered one
 thread each, and :meth:`THttpServer.SetTerminate` - or the server being garbage
 collected, or the interpreter exiting, which stops every live server before it
 takes its modules apart - closes the socket and joins the thread.
@@ -57,9 +60,11 @@ from ...winfo import INFOS
 from ...writer import WBuffer, _record
 from ..core.objects import TNamed, TObject
 from ..core.strings import TString
+from .access import Digest, Restrictions, login
 from .callarg import NO_CACHE, THttpCallArg
+from .commands import METHOD_COMMAND, argument, asked_for, filled, written_arguments
 from .rootjson import object_json
-from .sockets import SOCKET, SocketServing, seen_through
+from .sockets import SOCKET, SocketServing, file_answer, seen_through
 
 __all__ = ["THttpServer"]
 
@@ -92,11 +97,6 @@ ENDPOINTS = ("h.json", "item.json", "root.json", "root.bin", "exe.json", "cmd.js
 #: The schemes this can listen on. ``fastcgi:`` and ``https:`` are refused by name:
 #: one needs a FastCGI socket and a web server in front of it, the other a certificate.
 SCHEMES = ("http",)
-
-#: The one command shape this can run by itself: ``/path/->Method(args)``, which names
-#: an object of the hierarchy and one of its methods. Everything else is C++ and goes
-#: to the interpreter, as ROOT hands it to CINT.
-METHOD_COMMAND = re.compile(r"^/(?P<path>[^\s]*?)/->(?P<name>\w+)\((?P<args>[^)]*)\)\s*;?$")
 
 #: The answer to a path nothing is registered at, which ROOT also sends empty.
 NOT_FOUND = (404, "text/plain", b"Nothing is registered at that path")
@@ -230,17 +230,6 @@ def _compact(options: dict[str, str]) -> int:
         return 0
 
 
-def _argument(value: str) -> Any:
-    """One method argument, as the type it looks like: a whole number, a real one, or
-    the text it is - which is what ROOT's own sniffer does with a query's values."""
-    if re.fullmatch(r"[+-]?\d+", value):
-        return int(value)
-    try:
-        return float(value)
-    except ValueError:
-        return value
-
-
 def _value_json(value: Any) -> str:
     """What ``exe.json`` answers for the value a method returned, as ROOT prints it: a
     whole number as one, a real number in ``%e``, text quoted, and nothing as ``null``."""
@@ -288,6 +277,32 @@ class _Sniffer:
         #: ROOT's default: a server publishes, and only a ``SetReadOnly(kFALSE)`` lets a
         #: browser call a method of an object, which would let anyone change it.
         self.readonly = True
+        #: Who the request being answered comes from, if the server asked.
+        self.user = ""
+        self.restrictions = Restrictions()
+        self._autoload = ""
+
+    def SetAutoLoad(self, scripts: Any = "") -> None:
+        """``SetAutoLoad``: the scripts, with a ``;`` between them, a browser loads with the
+        tree. Those said to be in ``/currentdir/`` are served from the program's directory."""
+        self._autoload = str(scripts)
+
+    def GetAutoLoad(self) -> str:
+        return self._autoload
+
+    def Restrict(self, path: Any, options: Any) -> None:
+        """``Restrict``: say whom an item, or all a folder holds, is ``visible=`` to or
+        ``hidden=`` from, who may read it only (``readonly=``) or do anything with it
+        (``allow=``), and which of its methods (``allow_method=``) anyone may call."""
+        self.restrictions.add(_split(str(path)), _options(str(options)))
+
+    def HasRestriction(self, path: Any) -> bool:
+        return self.restrictions.covers(_split(str(path)))
+
+    def CheckRestriction(self, path: Any) -> int:
+        """``CheckRestriction``: 1 for an item that may only be read, 2 for one anything may be
+        done with, and 0 for one no restriction says so much of."""
+        return self.restrictions.access(_split(str(path)), self.user)
 
     # -- the tree ---------------------------------------------------------------------
 
@@ -343,7 +358,8 @@ class _Sniffer:
 
         An icon written ``button;path`` marks the command *fast*, which is what makes a
         browser draw it on the toolbar rather than in the tree, and gives it that icon;
-        a plain ``button`` is only the icon ROOT's own tutorials pass.
+        a plain ``button`` is only the icon ROOT's own tutorials pass. A command with
+        ``%arg1%`` in it has the browser ask for that argument first.
         """
         names = _split(cmdname)
         if not names:
@@ -356,6 +372,8 @@ class _Sniffer:
             icon = icon[len("button;"):]
         if icon:
             item.fields["_icon"] = icon
+        if asked_for(method):
+            item.fields["_numargs"] = str(asked_for(method))
         folder.childs[names[-1]] = item
         return True
 
@@ -395,26 +413,34 @@ class _Sniffer:
 
     # -- what the endpoints ask for -----------------------------------------------------
 
-    def doc(self, item: _Item, childs: bool, version: bool = True) -> dict[str, Any]:
-        """An item as JSON: its name, the version of ROOT whose tree this is, its kind,
-        the fields that say how to draw it, and - for a folder - its children.
+    def doc(self, parts: list[str], childs: bool) -> dict[str, Any]:
+        """The item at a path as JSON, with ROOT's version, the scripts to load with the tree
+        and who is asking: those are one session's, and said only of the item asked for."""
+        item = self.find("/".join(parts)) or self.top
+        told = self._told(item, parts, childs)
+        held = {"_name": told.pop("_name"), "_root_version": ROOT_VERSION}
+        if self._autoload:
+            held["_autoload"] = self._autoload
+        if childs and self.user:
+            held["_username"] = self.user
+        return {**held, **told}
 
-        ROOT writes the version into the item asked for and into the children of the
-        hierarchy only there, since one version is the whole session's. It also tells a
-        browser drawing the tree only the fields that decide how an item looks - the ones
-        it spells with a leading ``_`` - and gives the item's own value, the text of a
-        ``Text`` item say, only to a client that asks for that item alone.
+    def _told(self, item: _Item, parts: list[str], childs: bool) -> dict[str, Any]:
+        """An item's name, its kind, the fields that say how to draw it, and - for a folder -
+        its children, but for those hidden from whoever is asking.
+
+        ROOT tells a browser drawing the tree only the fields that decide how an item looks -
+        the ones it spells with a leading ``_`` - and gives the item's own value, the text of
+        a ``Text`` item say, only to a client that asks for that item alone.
         """
-        held: dict[str, Any] = {"_name": item.name}
-        if version:
-            held["_root_version"] = ROOT_VERSION
-        held["_kind"] = item.kind_of()
-        held["_title"] = item.title
+        held: dict[str, Any] = {"_name": item.name, "_kind": item.kind_of(), "_title": item.title}
         for name, value in item.fields.items():
             if not childs or name.startswith("_"):
                 held[name] = value
         if childs and item.childs:
-            held["_childs"] = [self.doc(child, True, False) for child in item.childs.values()]
+            below = [([*parts, name], child) for name, child in item.childs.items()]
+            held["_childs"] = [self._told(child, path, True) for path, child in below
+                               if not self.restrictions.hidden(path, self.user)]  # fmt: skip
         return held
 
 
@@ -422,11 +448,15 @@ class _Gone:
     """What a request finds when the server that answered for it has been dropped: a
     socket can hand over one last request between the close and the thread's end."""
 
-    def answer(self, path: str, options: str = "") -> _Reply:
+    def admitted(self, method: str, address: str, header: str | None) -> str:
+        """Anyone: there is nothing here to keep from them."""
+        return ""
+
+    def answer(self, path: str, options: str = "", user: str = "") -> _Reply:
         return _Reply(503, "text/plain; charset=utf-8",
                       b"The server that answered here has stopped")  # fmt: skip
 
-    def handler_at(self, path: str) -> None:
+    def handler_at(self, path: str, user: str = "") -> None:
         """No web socket is here any more."""
 
     def process_ws(self, handler: Any, arg: THttpCallArg) -> bool:
@@ -461,8 +491,11 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _socket(self) -> None:
         """Be a web socket for as long as the browser holds it open, if it may."""
+        user = self._admitted()
+        if user is None:
+            return
         try:
-            refused = seen_through(self, cast(_Server, self.server))
+            refused = seen_through(self, cast(_Server, self.server), user)
         except UnsupportedFeatureError as why:
             refused = 501, str(why)
         if refused is not None:
@@ -473,8 +506,21 @@ class _Handler(BaseHTTPRequestHandler):
         if status:
             self._send(_Reply(status, "text/plain", b"Only GET is served by this server"))
             return
+        user = self._admitted()
+        if user is not None:
+            self._send(cast(_Server, self.server).owner.answer(self.path, user=user), body)
+
+    def _admitted(self) -> str | None:
+        """Whose request this is, empty where the server does not ask; a request that does not
+        show whose it is is told to, and gets nothing else."""
         owner = cast(_Server, self.server).owner
-        self._send(owner.answer(self.path), body)
+        said = self.headers.get("Authorization")
+        user = owner.admitted(self.command, self.path, said)
+        if user is None:
+            self._send(_Reply(401, "text/plain; charset=utf-8", b"This server asks for a login",
+                              (("WWW-Authenticate", owner.challenge(said)),
+                               ("Cache-Control", NO_CACHE))))  # fmt: skip
+        return cast("str | None", user)
 
     def _send(self, reply: _Reply, body: bool = True) -> None:
         self.send_response(reply.status)
@@ -629,7 +675,8 @@ class THttpServer(TNamed, SocketServing):
         the same URL written the way a browser writes it - then ``?`` and the options
         ``top=``, which names the root of the hierarchy, ``rw``, which lets a browser
         call the published objects' methods, ``cors`` or ``cors=origin``, which is
-        :meth:`SetCors`, and ``thrds=N``, which is accepted and changes nothing here
+        :meth:`SetCors`, ``auth_file=`` with ``auth_domain=``, which ask for a login
+        (:class:`.access.Digest`), and ``thrds=N``, which is accepted and changes nothing here
         - ROOT keeps a pool of N worker threads, and every request is already a thread of
         its own.
         """
@@ -637,6 +684,8 @@ class THttpServer(TNamed, SocketServing):
         self._engine = _engine(engine)
         self._sniffer = _Sniffer(self._engine.options.get("top", TOP_NAME))
         self._sniffer.readonly = self._engine.options.get("rw") is None
+        self._login: Digest | None = login(self._engine.options)
+        self._locations: dict[str, str] = {}
         self._jsroot = JSROOT_DEFAULT
         self._default_page = ""
         self._terminated = False
@@ -734,16 +783,10 @@ class THttpServer(TNamed, SocketServing):
 
     def RegisterCommand(self, cmdname: str, method: str, icon: str = "") -> bool:
         """Publish ``method`` as a button: a C++ call, or ``/path/->Method(args)`` for one
-        of the published objects' own methods."""
-        if "%arg" in str(method):
-            raise UnsupportedFeatureError(
-                f"THttpServer cannot register {cmdname!r}: {method!r} asks the browser for "
-                "an argument, which ROOT's page prompts for and this server's page has no "
-                "box to ask in. Register a command with its arguments written out, and "
-                "give it a default that does what the browser would otherwise choose"
-            )
+        of the published objects' own methods. The browser asks for each ``%arg1%``,
+        ``%arg2%`` and on that the call has in it, and the call is made with the answers."""
         with self._lock:
-            return self._sniffer.command(cmdname, method, icon or None)
+            return self._sniffer.command(str(cmdname), str(method), icon or None)
 
     def Hide(self, fullname: str, hide: bool = True) -> bool:
         """Hide an item from the tree a browser draws, which keeps it as a button."""
@@ -796,15 +839,39 @@ class THttpServer(TNamed, SocketServing):
         """Serve this file, rather than the built-in page, at ``/``."""
         self._default_page = str(filename)
 
-    def AddLocation(self, prefix: str, path: str) -> None:
-        """Refused: ROOT's ``AddLocation`` serves a directory of the disk, and a server
-        that hands out a program's objects should not also hand out its files."""
-        raise UnsupportedFeatureError(
-            f"THttpServer::AddLocation({prefix!r}, {path!r}) is not supported: it serves "
-            "files from the local disk over HTTP, and this server serves only the "
-            "objects registered with it. Register the object, or serve the file with a "
-            "web server of its own"
-        )
+    def Restrict(self, path: Any, options: Any) -> None:
+        """``Restrict``: what the sniffer's is."""
+        with self._lock:
+            self._sniffer.Restrict(path, options)
+
+    def AddLocation(self, prefix: Any, path: Any) -> None:
+        """``AddLocation``: serve the files of a directory, and of those in it, below
+        ``prefix`` - but none that is hidden, and none a link takes outside it."""
+        with self._lock:
+            self._locations[unquote(str(prefix)).strip("/")] = str(path)
+
+    def _located(self, address: str) -> THttpCallArg | None:
+        """The file an address names in one of the places the program serves files from."""
+        asked = unquote(address).strip("/")
+        if f"/{asked}" in self._sniffer.GetAutoLoad().split(";"):
+            found = file_answer("", asked.removeprefix("currentdir/"))
+            if asked.startswith("currentdir/") and found is not None:
+                return found
+        for prefix, directory in self._locations.items():
+            if asked.startswith(f"{prefix}/" if prefix else ""):
+                return file_answer(directory, asked[len(prefix) :].lstrip("/"))
+        return None
+
+    # -- who is asking -----------------------------------------------------------------
+
+    def admitted(self, method: str, address: str, header: str | None) -> str | None:
+        """Whose request this is: no one's in particular on a server with no login, and
+        ``None`` for one that does not show whose it is on a server with one."""
+        return "" if self._login is None else self._login.user(method, address, header)
+
+    def challenge(self, header: str | None) -> str:
+        """What a browser is sent to have it ask for a name and a password."""
+        return "" if self._login is None else self._login.challenge(header)
 
     # -- answering a request -----------------------------------------------------------
 
@@ -821,18 +888,20 @@ class THttpServer(TNamed, SocketServing):
         with self._lock:
             self.MissedRequest(arg)
 
-    def _otherwise(self, address: str, query: str) -> _Reply:
-        """The answer of a web socket's handler, or else of the program's ``MissedRequest``."""
-        arg = self._handler_answer(address, query)
+    def _otherwise(self, address: str, query: str, user: str) -> _Reply:
+        """The answer of a web socket's handler, or else a file the program serves, or else
+        what its ``MissedRequest`` says."""
+        arg = self._handler_answer(address, query, user) or self._located(address)
         if arg is None:
-            return self._missed(address, query)
+            return self._missed(address, query, user)
         return _Reply(200, arg.GetContentType(), arg.GetContent(), arg.headers())
 
-    def _missed(self, address: str, query: str) -> _Reply:
+    def _missed(self, address: str, query: str, user: str) -> _Reply:
         """What the program's own ``MissedRequest`` answers, whole or in pieces."""
         arg = THttpCallArg()
         arg.SetPathAndFileName(unquote(address))
         arg.SetQuery(query)
+        arg.SetUserName(user)
         self._ask(arg)
         if arg.Is404():
             return _Reply(*NOT_FOUND)
@@ -853,16 +922,18 @@ class THttpServer(TNamed, SocketServing):
             return None
         return TString(reply.body.decode())
 
-    def answer(self, path: str, options: str = "") -> _Reply:
-        """The reply to one request, by the URL it asked for and the options it carried."""
+    def answer(self, path: str, options: str = "", user: str = "") -> _Reply:
+        """The reply to one request, by the URL it asked for, the options it carried and who
+        it comes from."""
         address, _, query = str(path).partition("?")
         asked = _options(f"{query}&{options}")
         parts = _split(address)
         try:
             with self._lock:
+                self._sniffer.user = user
                 reply = _Reply(*NOT_FOUND) if self._only else self._route(parts, asked)
             if reply.status == 404:
-                reply = self._otherwise(address, query)
+                reply = self._otherwise(address, query, user)
             return replace(reply, headers=(*reply.headers, *self._cors_headers()))
         except UnsupportedFeatureError as refusal:
             return _refused(refusal)
@@ -877,7 +948,11 @@ class THttpServer(TNamed, SocketServing):
         return cast(_Reply, handler(parts[:-1], options))
 
     def _item(self, parts: list[str]) -> _Item | None:
-        return self._sniffer.find("/" + "/".join(parts))
+        """The item at a path, or ``None`` where there is none for whoever is asking."""
+        sniffer = self._sniffer
+        if sniffer.restrictions.hidden(parts, sniffer.user):
+            return None
+        return sniffer.find("/" + "/".join(parts))
 
     # -- the endpoints ----------------------------------------------------------------
 
@@ -886,14 +961,14 @@ class THttpServer(TNamed, SocketServing):
         item = self._item(parts)
         if item is None:
             return _Reply(*NOT_FOUND)
-        return _json_reply(_write(self._sniffer.doc(item, True), _compact(options)))
+        return _json_reply(_write(self._sniffer.doc(parts, True), _compact(options)))
 
     def _endpoint_item_json(self, parts: list[str], options: dict[str, str]) -> _Reply:
         """One item's fields, and none of its children."""
         item = self._item(parts)
         if item is None:
             return _Reply(*NOT_FOUND)
-        return _json_reply(_write(self._sniffer.doc(item, False), _compact(options)))
+        return _json_reply(_write(self._sniffer.doc(parts, False), _compact(options)))
 
     def _endpoint_root_json(self, parts: list[str], options: dict[str, str]) -> _Reply:
         """One object, as ROOT's ``TBufferJSON`` writes it."""
@@ -923,25 +998,34 @@ class THttpServer(TNamed, SocketServing):
                       (("RootClassName", classname), ("MVersion", str(INFOS[classname][0])),
                        ("Cache-Control", NO_CACHE)))  # fmt: skip
 
+    def _may_call(self, parts: list[str], name: str) -> bool:
+        """May whoever is asking call this method of the item? Where no restriction says, it
+        is whether the server is read-only that does."""
+        sniffer = self._sniffer
+        access = sniffer.restrictions.access(parts, sniffer.user) or (1 if sniffer.readonly else 2)
+        return access == 2 or sniffer.restrictions.allows(parts, name)
+
     def _endpoint_exe_json(self, parts: list[str], options: dict[str, str]) -> _Reply:
         """The value one of an object's methods returns, which only a writable server
-        will run: a method may change the object, or the file behind it."""
+        will run, or one whose program lets this method be called with ``Restrict``: a
+        method may change the object, or the file behind it."""
         item = self._item(parts)
         if item is None or item.obj is None:
             return _Reply(*NOT_FOUND)
-        if self._sniffer.readonly:
+        name = options.get("method", "")
+        if not self._may_call(parts, name):
             return _forbidden(UnsupportedFeatureError(
                 "THttpServer is read-only, so it does not call an object's method: the "
                 "server's program decides what may run, and every published method "
-                "could change it. Call THttpServer::SetReadOnly(kFALSE) to allow it"
+                "could change it. Call THttpServer::SetReadOnly(kFALSE) to allow it, or "
+                "THttpServer::Restrict(path, 'allow_method=GetTitle') to allow one method"
             ))
-        name = options.get("method")
         if not name:
             return _Reply(*NOT_FOUND)
-        arguments = [_argument(value) for key, value in options.items()
+        arguments = [argument(value) for key, value in options.items()
                      if key not in ("method", "compact")]  # fmt: skip
         try:
-            method = getattr(item.obj, str(name))
+            method = getattr(item.obj, name)
         except AttributeError:
             return _Reply(*NOT_FOUND)
         return _json_reply(_value_json(method(*arguments)))
@@ -955,12 +1039,15 @@ class THttpServer(TNamed, SocketServing):
 
     def _endpoint_cmd_json(self, parts: list[str], options: dict[str, str]) -> _Reply:
         """Run a command, which is how a browser drives a read-only server: the answer is
-        ``0`` when it ran and ``false`` when the item is not a command or it could not
-        run, which is what ROOT answers for both."""
+        ``0`` when it ran and ``false`` when the item is not a command, it is not for
+        whoever is asking, an argument is missing or it could not run, which is what
+        ROOT answers for them all."""
         item = self._item(parts)
-        if item is None or not item.method:
+        restrictions, user = self._sniffer.restrictions, self._sniffer.user
+        if item is None or not item.method or restrictions.access(parts, user) == 1:
             return _json_reply("false")
-        return _json_reply("0" if self._run_command(item.method) else "false")
+        method = filled(item.method, options)
+        return _json_reply("0" if method and self._run_command(method) else "false")
 
     def _run_command(self, method: str) -> bool:
         """Run a command's method: on the object a ``/path/->Method(args)`` names, or as a
@@ -979,7 +1066,7 @@ class THttpServer(TNamed, SocketServing):
         method = getattr(item.obj, name, None)
         if method is None:
             return False
-        method(*[_argument(piece.strip()) for piece in args.split(",") if piece.strip()])
+        method(*written_arguments(args))
         return True
 
     def _interpret(self, statement: str) -> bool:
@@ -1011,7 +1098,7 @@ class THttpServer(TNamed, SocketServing):
                 "browser can fetch JSROOT from - and ask again, or call "
                 "SetDefaultPage('your.html') to serve a page of your own"
             ))
-        hierarchy = _write(self._sniffer.doc(self._sniffer.top, True), 3)
+        hierarchy = _write(self._sniffer.doc([], True), 3)
         page = PAGE.format(jsroot=self._jsroot, hierarchy=hierarchy)
         return _Reply(200, "text/html; charset=utf-8", page.encode(),
                       (("Cache-Control", NO_CACHE),))

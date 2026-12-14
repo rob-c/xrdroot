@@ -229,9 +229,11 @@ class _Asked:
     """The request a web socket began as, which every word about it repeats."""
 
     def __init__(
-        self, path: str, query: str, header: str, run: Callable[[Any, THttpCallArg], bool]
-    ) -> None:
+        self, path: str, query: str, header: str, run: Callable[[Any, THttpCallArg], bool],
+        user: str = "",
+    ) -> None:  # fmt: skip
         self._path, self._query, self._header, self._run = path, query, header, run
+        self._user = user
 
     def process(self, handler: Any, method: str, number: int, data: Any = "") -> bool:
         """Ask the handler's ``ProcessWS``, as the server has it asked."""
@@ -240,6 +242,7 @@ class _Asked:
         arg.SetPathAndFileName(self._path)
         arg.SetQuery(self._query)
         arg.SetRequestHeader(self._header)
+        arg.SetUserName(self._user)
         arg.SetWSId(number)
         arg.SetPostData(data)
         return self._run(handler, arg)
