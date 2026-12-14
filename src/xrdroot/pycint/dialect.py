@@ -583,6 +583,7 @@ ROOT = Dialect(
     guards=frozenset({"TFile", "TMemFile", "FileRaii", "ROOT::TestSupport::FileRaii",
                      "TIter", "RNTupleWriter", "RFile",
                      "TServerSocket", "TTaskGroup", "TThread", "ROOT::Experimental::TTaskGroup",
+                     "TList", "THashList", "TObjArray",  # which delete what they own
                      "ofstream", "std::ofstream"}),  # TIter deletes the iterator it holds
     value_readers=frozenset({"TTreeReaderValue"}),
     array_readers=frozenset({"TTreeReaderArray"}),

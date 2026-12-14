@@ -13,6 +13,7 @@ import pytest
 import xrdroot.pyroot as ROOT
 from pyrootsupport import expect
 from xrdroot.pycint import translate
+from xrdroot.pycint.execute import run_source
 
 
 def body(source: str) -> str:
@@ -175,3 +176,32 @@ def test_a_run_of_destructible_locals_shares_one_guard_whatever_its_length():
     expect((text.count("finally:"), 1), (text.count("try:"), 1))
     first, last = text.index("o00._destruct()"), text.index("o29._destruct()")
     expect((first > last, True))  # reverse construction order, as C++ destroys them
+
+
+OWNING = """
+void fill(bool own, bool array) {
+   TList l; TObjArray a;
+   l.SetOwner(own); a.SetOwner(own);
+   TH1F *h = new TH1F("owned_h", "h", 10, 0, 1);
+   if (array) a.Add(h); else l.Add(h);
+   if (own) return;
+   printf("%d %d ", l.GetSize(), a.GetEntries());
+}
+void t() {
+   for (int i = 0; i < 4; i++) {
+      fill(i % 2 == 0, i / 2);
+      printf("%d %s\\n", i, gDirectory->FindObject("owned_h") ? "kept" : "gone");
+      delete gDirectory->FindObject("owned_h");
+   }
+   TList *l = new TList; l->SetOwner(); l->Add(new TH1F("owned_k", "k", 1, 0, 1)); delete l;
+   printf("%s\\n", gDirectory->FindObject("owned_k") ? "kept" : "gone");
+}
+"""
+
+
+def test_a_collection_that_owns_its_objects_takes_them_with_it(capfd):
+    """Where a local one's scope ends, however it ends, and where one is deleted - as ROOT
+    6.40.04 printed: a histogram a collection does not own is still in its directory."""
+    run_source(OWNING, "t.C", root=ROOT)
+    lines = capfd.readouterr().out.splitlines()
+    assert lines == ["0 gone", "1 0 1 kept", "2 gone", "0 1 3 kept", "gone"]

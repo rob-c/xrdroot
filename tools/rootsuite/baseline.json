@@ -1034,7 +1034,7 @@
   "roottest/root/hist/operator/run": "PASS",
   "roottest/root/hist/operator/runProjections": "PASS",
   "roottest/root/hist/operator/runcopy": "PASS",
-  "roottest/root/hist/operator/runsparse": "UNSUPPORTED",
+  "roottest/root/hist/operator/runsparse": "PASS",
   "roottest/root/hist/profile/runcopy": "PASS",
   "roottest/root/hist/unit/unittests": "PASS",
   "roottest/root/io/ForeignCArray/TestForeignCArray-build": "PASS",

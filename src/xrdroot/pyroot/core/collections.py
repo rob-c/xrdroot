@@ -364,6 +364,12 @@ class TCollection(TObject):
         self._by_name.clear()
         self._stamp += 1
 
+    def _destruct(self) -> None:
+        """``delete list``, and the end of a local one's scope: the objects go with a collection
+        that owns them, as ``~TList`` deletes them, and are left by one that does not."""
+        if self._owner:
+            self.Delete()
+
     def SetOwner(self, enable: bool = True) -> None:
         self._owner = bool(enable)
 
