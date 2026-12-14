@@ -212,3 +212,14 @@ def test_an_ntuple_takes_a_column_for_each_variable_at_once() -> None:
     assert (list(nt.GetV1()), list(nt.GetV2())) == ([1.0, 2.0, 5.0], [3.0, 4.0, 6.0])
     with pytest.raises(ValueError, match="different lengths"):
         nt.Fill(np.array([1.0]), np.array([1.0, 2.0]))
+
+
+def test_a_cloned_ntuple_accepts_rows_before_and_after_a_column_fill() -> None:
+    source = ROOT.TNtupleD("cloned_columns", "cloned_columns", "x:y")
+    clone = source.CloneTree(0)
+    assert clone.Fill(1.0, 2.0) == 16
+    assert clone.Fill(np.array([3.0, 5.0]), np.array([4.0, 6.0])) == 32
+    assert clone.Fill(7.0, 8.0) == 16
+    assert clone.Draw("x:y", "", "goff") == 4
+    assert list(clone.GetV1()) == [1, 3, 5, 7]
+    assert list(clone.GetV2()) == [2, 4, 6, 8]

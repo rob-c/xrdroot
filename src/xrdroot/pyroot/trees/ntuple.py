@@ -48,7 +48,7 @@ class TNtuple(TTree):
         store = self._writable("Fill")
         if not values:  # TTree::Fill: the values already at the variables' addresses
             return super().Fill()
-        if len(values) == len(self._values) and all(isinstance(v, np.ndarray) for v in values):
+        if len(values) == len(store.slots) and all(isinstance(v, np.ndarray) for v in values):
             return self._fill_columns(values)
         given = values[0] if len(values) == 1 and np.ndim(values[0]) == 1 else values
         return self._fill_row(given, len(self._values) or len(store.slots))
@@ -76,8 +76,9 @@ class TNtuple(TTree):
         names = list(self._store.slots)
         self._store.extend(dict(zip(names, arrays, strict=True)), count)
         self._changed()
-        if count:
-            self._values = np.array([array[-1] for array in arrays], dtype=self._code)
+        # Branch views retain this buffer. Clones use the source branches' addresses.
+        if count and len(self._values):
+            self._values[:] = [array[-1] for array in arrays]
         return int(count * len(arrays) * self._values.itemsize)
 
     def GetArgs(self) -> np.ndarray[Any, Any]:
