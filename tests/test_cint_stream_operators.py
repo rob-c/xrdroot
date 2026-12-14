@@ -61,11 +61,16 @@ def test_a_writer_of_a_pointer_or_another_operator_is_a_function_of_its_own(
     assert output(capsys, source) == "T at 4 7 6\n"
 
 
-def test_an_operator_with_no_python_function_is_still_refused() -> None:
+def test_a_free_prefix_increment_can_be_called_as_an_expression() -> None:
+    original = "struct T {}; T &operator++(T &t) { return t; }"
+    assert "def operator_preinc(t):" in translate(original, "t.C")
+
+
+def test_a_free_postfix_increment_with_a_non_integer_dummy_is_refused() -> None:
     from xrdroot.pycint import Refusal
 
     with pytest.raises(Refusal, match="the operator \\+\\+ defined outside a class"):
-        translate("struct T {}; T &operator++(T &t) { return t; }", "t.C")
+        translate("struct T {}; T &operator++(T &t, double) { return t; }", "t.C")
 
 
 def test_the_runtime_writer_is_found_through_the_class_a_value_derives_from(

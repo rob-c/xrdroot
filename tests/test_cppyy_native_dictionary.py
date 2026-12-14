@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import shutil
 from pathlib import Path
 
@@ -123,3 +124,46 @@ def test_a_native_class_is_constructed_from_its_dictionary_and_accepts_python_ov
 def test_python_and_cpp_agree_on_scoped_interpreter_status_codes() -> None:
     assert ROOT.TInterpreter.EErrorCode.kProcessing == 99
     assert ROOT.gInterpreter.Calc("TInterpreter::EErrorCode::kProcessing") == 99
+
+
+def test_a_shared_session_can_extend_only_its_own_namespace(monkeypatch) -> None:
+    from pycxx.native import Session
+
+    def parse(header, **flags):
+        source = header.read_text()
+        entries = [Declaration("Reopened", "namespace", "", "invalid", 1)]
+        if "twice" in source:
+            entry = Declaration("Reopened::twice", "function_decl", "int (int)", "public", 2)
+            entries.append(entry)
+        if "TFile" in source:
+            entries.append(Declaration("TFile", "struct_decl", "", "public", 3))
+        digest = hashlib.sha256(header.read_bytes()).hexdigest()
+        return Dictionary(header, None, tuple(entries), digest)
+
+    monkeypatch.setattr(Dictionary, "generate", parse)
+    session = Session()
+    assert cppyy.cppdef("namespace Reopened {}", native=session)
+    old = ROOT.Reopened
+    assert cppyy.cppdef("namespace Reopened { int twice(int); }", native=session)
+    assert "twice" in dir(old)
+    assert ROOT.Reopened.twice.cpp_name == "Reopened::twice"
+    with pytest.raises(ValueError, match="TFile"):
+        cppyy.cppdef("struct TFile {};", native=session)
+    assert not session.describe("TFile")
+    with pytest.raises(ValueError, match="Reopened"):
+        cppyy.cppdef("namespace Reopened {}", native=Session())
+
+
+def test_a_namespace_exports_the_entire_overload_set_with_the_most_derived_type() -> None:
+    cppyy.cppdef("""
+        namespace OverloadedRecords {
+            struct Base {};
+            struct Derived : Base {};
+            int score(const Base&) { return 1; }
+            int score(const Derived&) { return 2; }
+        }
+    """)
+    ns = ROOT.OverloadedRecords
+    assert ns.score(ns.Base()) == 1
+    assert ns.score(ns.Derived()) == 2
+    assert ns.score.__overload__("const Base&")(ns.Derived()) == 1

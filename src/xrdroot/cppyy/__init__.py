@@ -22,7 +22,7 @@ import re
 import sys
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import ll, py
 from .interop import (
@@ -37,6 +37,9 @@ from .interop import (
 )
 from .pointers import addressof, bind_object, nullptr
 from .py import add_pythonization, remove_pythonization
+
+if TYPE_CHECKING:
+    from ..pycint.library.native import Session as _NativeSession
 
 
 def binding() -> Any:
@@ -124,12 +127,12 @@ _backend = Backend(_root)
 install_namespace_finder(_root, py.pythonized)
 
 
-def cppdef(code: str, *, native: bool = False) -> bool:
+def cppdef(code: str, *, native: bool | _NativeSession = False) -> bool:
     """``cppyy.cppdef``: C++ declarations, translated and run; ``SyntaxError`` if they will not."""
     if native:
         from ..pycint.library.native import declare
 
-        declare(str(code))
+        declare(str(code), None if native is True else native)
         return True
     try:
         _root().gInterpreter.Declare(str(code))

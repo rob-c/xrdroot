@@ -5,7 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from pycxx.native import Declaration, Dictionary, Session
+from pycxx.native import Declaration, Dictionary, Symbol
+from pycxx.native import Session as Session
 
 from ... import pyroot
 from ...errors import UnsupportedFeatureError
@@ -38,18 +39,31 @@ def compiled(path: str | Path) -> Session:
     return publish(Dictionary.from_library(path))
 
 
-def declare(code: str) -> None:
-    """Retain the temporary header through the symbols that refer to this session."""
-    session = Session()
-    _publish(session, session.declare(code))
+def declare(code: str, session: Session | None = None) -> None:
+    """A caller-owned session can reopen its own namespaces across successive declarations."""
+    if session is None:
+        session = Session()
+        item = session.declare(code)
+    else:
+        item = session.declare(code, validate=lambda api: _check(session, api))
+    _publish(session, item)
+
+
+def _check(session: Session, item: Dictionary) -> set[str]:
+    """Reject collisions before an existing session can change an already visible namespace."""
+    names = {d.name for d in item.declarations if d.kind in _SYMBOLS and "::" not in d.name}
+    for name in sorted(names):
+        existing = DECLARED.get(name)
+        if isinstance(existing, Symbol) and existing._session is session:
+            continue
+        if hasattr(pyroot, name):
+            raise ValueError(f"Cannot hide the existing declaration of {name}.")
+    return names
 
 
 def _publish(session: Session, source: Dictionary | str | Path) -> Session:
     item = session.register(source)
-    names = {d.name for d in item.declarations if d.kind in _SYMBOLS and "::" not in d.name}
-    for name in sorted(names):
-        if hasattr(pyroot, name):
-            raise ValueError(f"Cannot hide the existing declaration of {name}.")
+    names = _check(session, item)
     records = {
         d.name: _record(session, item, d)
         for d in item.declarations if d.size is not None
