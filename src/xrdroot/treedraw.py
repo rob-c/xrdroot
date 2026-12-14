@@ -15,7 +15,7 @@ A draw not told its binning books ROOT's ``htemp``: the first
 ``estimate`` fills - ``TTree::GetEstimate()``, a million unless changed - are
 held back, :mod:`~xrdroot.limits` finds the axis they need, and after them
 every value is filled as it is read, the axis doubling to take in any that
-falls off it, as :mod:`~xrdroot.extending` has it. So a draw of a hundred
+falls off it where ROOT's does, as :mod:`~xrdroot.extending` has it. So a draw of a hundred
 entries and one of a hundred million end up with exactly the axes, the bins
 and the moments ROOT would give them.
 """
@@ -29,7 +29,7 @@ import numpy as np
 
 from . import drawspec
 from .booking import histogram_members, profile_members
-from .extending import _cell_bins, fill_in_order
+from .extending import Extending, _cell_bins
 from .filling import running
 from .formula import Formula, compile_formula
 from .formula.nodes import Alt, Node, Reduce, Ref, Size, Special
@@ -58,14 +58,14 @@ PART_LABELLED = (
     "others, or is a profile that names none; let the draw book it, and it labels a bin for "
     "each string"
 )
-#: ``gEnv``'s ``Hist.Binning`` defaults: the bins of each axis of what a draw
+#: ``Hist.Binning`` as ROOT's ``system.rootrc`` has it: the bins of each axis of what a draw
 #: books, by what it books and how many axes it bins along.
 DEFAULT_BINS = {
     ("hist", 1): (100,),
     ("hist", 2): (40, 40),
     ("hist", 3): (20, 20, 20),
     ("prof", 1): (100,),
-    ("prof", 2): (20, 20),
+    ("prof", 2): (100, 100),
 }
 
 
@@ -73,27 +73,25 @@ class DrawnHistogram(Histogram):
     """A :class:`~.hist.Histogram` a draw booked, with the count of what it selected.
 
     ``selected`` is the number of fills the draw made - ``TTree::Draw``'s
-    return value - and ``extendable`` whether its axes still double to take
-    in a value off their ends, as ROOT's ``htemp`` does.
+    return value. Its axes are fixed when the draw is over, as ROOT's are: what
+    another draw adds off their ends is in the flow bins.
     """
 
-    __slots__ = ("selected", "extendable")
+    __slots__ = ("selected",)
 
     def __init__(self, classname: str, members: dict[str, Any]) -> None:
         super().__init__(classname, members)
         self.selected = 0
-        self.extendable = False
 
 
 class DrawnProfile(Profile):
-    """A :class:`~.profile.Profile` a draw booked, with ``selected`` and ``extendable`` too."""
+    """A :class:`~.profile.Profile` a draw booked, with ``selected`` too."""
 
-    __slots__ = ("selected", "extendable")
+    __slots__ = ("selected",)
 
     def __init__(self, classname: str, members: dict[str, Any]) -> None:
         super().__init__(classname, members)
         self.selected = 0
-        self.extendable = False
 
 
 class DrawnGraph(Graph):
@@ -456,7 +454,8 @@ class Filling:
     ) -> None:
         self.book, self.axes, self.integers, self.estimate = book, axes, integers, estimate
         self.histogram = histogram
-        self.extendable = getattr(histogram, "extendable", False)
+        #: What fills a histogram whose axes the draw found, and may still move.
+        self.extending: Extending | None = None
         if histogram is None and axes.fixed is not None:
             self.histogram = book(None)
         self.held: list[list[Array]] = []
@@ -502,11 +501,10 @@ class Filling:
 
     def _fill(self, columns: list[Array], weights: Array) -> None:
         assert self.histogram is not None
-        binned = len(self.histogram.axes)
-        values = columns[binned] if len(columns) > binned else None
-        self.extendable = fill_in_order(
-            self.histogram, columns[:binned], values, weights, self.extendable
-        )
+        if self.extending is None:
+            self.histogram.fill(*columns, weight=weights)
+        else:
+            self.extending.fill([*columns, weights])
 
     def _booked(self) -> None:
         """``TakeEstimate``: the axes from what was held back, filled a batch at a time.
@@ -526,7 +524,8 @@ class Filling:
         self.histogram = self.book(limits)
         for at, labels in self.labels.items():
             labelled_axis(self.histogram, at, labels)
-        self.extendable = not self.labels  # ROOT deflates a labelled axis and stops extending it
+        if not self.labels:  # ROOT deflates a labelled axis and stops extending it
+            self.extending = Extending(self.histogram)
         self._poured(held)
 
     def _held(self) -> list[Any]:
@@ -539,7 +538,6 @@ class Filling:
         """The strings of a histogram booked beforehand: its axes made to fit, then filled."""
         for at, labels in self.labels.items():
             labelled_axis(booked, at, labels)
-        self.extendable = False
         self._poured(self._held())
 
     def _poured(self, held: list[Any]) -> None:
@@ -553,8 +551,8 @@ class Filling:
         elif self.labels:
             self._relabelled(self.histogram)
         assert self.histogram is not None
-        if isinstance(self.histogram, (DrawnHistogram, DrawnProfile)):
-            self.histogram.extendable = self.extendable
+        if self.extending is not None:
+            self.extending.finish()
         return self.histogram
 
 

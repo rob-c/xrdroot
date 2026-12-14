@@ -3515,7 +3515,7 @@ bins, the entries and the moments are ROOT's.
 
 Given no binning, a draw books what ROOT books: a `TH1F` of 100 bins, a
 `TH2F` of 40 a side, a `TH3F` of 20, a `TProfile` of 100 or a `TProfile2D`
-of 20 by 20, named `htemp`, titled with the expression and `{selection}`,
+of 100 by 100, named `htemp`, titled with the expression and `{selection}`,
 its axes titled with their expressions. The first `estimate` fills — ROOT's
 `TTree::GetEstimate()`, a million — are held back to find the axes with
 `THLimitsFinder`, ported statement by statement: the range widened by a
@@ -3523,8 +3523,11 @@ tenth, a bin width rounded to 1, 2 or 5 times a power of ten, and bins a
 whole number wide when the expression is a lone integer branch, `Entry$`,
 `Length$` or `Iteration$`. After those, a value off an end doubles the axis
 until it is on it, as `TH1::ExtendAxis` does for ROOT's own `htemp`, and a
-NaN stops a histogram extending at all. So a draw of a billion entries ends
-up with the axes ROOT would give it too.
+NaN stops a histogram extending at all. ROOT's histograms buffer their first
+thousand fills (`TH1::SetDefaultBufferSize`), so a draw of no more than that
+moves no axis, and what is off its ends is in the flow bins; nor does an axis
+move once its draw is over, whatever `>>+h` adds. So a draw of a billion
+entries ends up with the axes ROOT would give it too.
 
 | ROOT | xrdroot |
 | --- | --- |
@@ -3553,7 +3556,7 @@ up with the axes ROOT would give it too.
 
 The result is a `Histogram`, `Profile` or `Graph` like any other — to fill
 more, compute with, plot, or write to a file — carrying `selected`, the
-number of fills made, and (for a histogram) `extendable`. `>>name` names what
+number of fills made. `>>name` names what
 is filled; with `histograms=` — a dict standing for `gDirectory` — the result
 is put in it under its name, `>>name` refills a histogram already there
 from nothing, as ROOT resets it, and `>>+name` adds to it: to a histogram of

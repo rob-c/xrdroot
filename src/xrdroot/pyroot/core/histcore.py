@@ -184,7 +184,8 @@ class Booked:
         if auto:
             self.__dict__["_auto_axes"] = auto
             if auto == {0} and self.DIM == 1:  # buffered, as ROOT's own axis of no range is
-                from .histgrowth import DEFAULT_BUFFER, growing
+                from ...extending import DEFAULT_BUFFER
+                from .histgrowth import growing
 
                 growing(self, DEFAULT_BUFFER[0], unranged=True)
         return [

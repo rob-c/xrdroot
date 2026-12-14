@@ -13,6 +13,7 @@ import pytest
 
 import xrdroot.pyroot as ROOT
 from pyrootsupport import fresh
+from xrdroot import extending
 from xrdroot.pyroot.core import histgrowth
 
 
@@ -151,8 +152,8 @@ def test_a_ranged_axis_that_may_grow_takes_its_squares_of_weights_along():
 
 
 def test_a_full_buffer_read_just_before_is_binned_from_what_it_holds(monkeypatch):
-    monkeypatch.setattr(histgrowth, "DEFAULT_BUFFER", [3])
-    monkeypatch.setattr(histgrowth, "MIN_BUFFER", 3)  # ROOT makes a smaller buffer a hundred
+    monkeypatch.setattr(extending, "DEFAULT_BUFFER", [3])
+    monkeypatch.setattr(extending, "MIN_BUFFER", 3)  # ROOT makes a smaller buffer a hundred
     h = ROOT.TH1D("h", "h", 10, 0, 0)
     for x in (1.0, 2.0, 3.0):
         h.Fill(x)

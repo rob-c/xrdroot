@@ -29,17 +29,12 @@ from typing import Any
 import numpy as np
 
 from ...errors import UnsupportedFeatureError
+from ...extending import DEFAULT_BUFFER, buffer_size
 from ...limits import AUTO_SIDE, auto_p2_limits, find_good_limits
 from .environ import gEnv
 from .messages import message
 
 __all__: list[str] = []
-
-#: ``TH1::fgBufferSize``: how many entries a histogram with no range keeps before binning them.
-DEFAULT_BUFFER = [1000]
-
-#: ``TH1::kMinBufferSize``: ``SetBuffer`` makes a smaller buffer this many entries.
-MIN_BUFFER = 100
 
 #: Where the histogram's xrdroot object waits while the buffer holds entries.
 ASIDE = "_unbuffered"
@@ -166,16 +161,11 @@ def buffered(histogram: Any) -> Any:
     return histogram.__dict__["_xrd"]
 
 
-def _bounded(size: int) -> int:
-    """``TH1::SetBuffer``'s size: none for a size of zero or less, a hundred for anything less."""
-    return 0 if size <= 0 else max(MIN_BUFFER, int(size))
-
-
 def growing(histogram: Any, size: int, unranged: bool = False) -> None:
     """Make ``histogram`` buffer its first ``size`` entries, or - ``0`` - only grow, and see
     whether its axis is still to learn its range from those entries."""
     if histogram.DIM == 1 and "_growth" not in histogram.__dict__:
-        histogram.__dict__["_growth"] = Growth(_bounded(size), unranged)
+        histogram.__dict__["_growth"] = Growth(buffer_size(size), unranged)
 
 
 def set_default_buffer(size: Any = 1000) -> None:
@@ -204,7 +194,7 @@ def set_buffer(histogram: Any, bufsize: Any, option: str = "") -> None:
     growth = histogram.__dict__.get("_growth")
     if growth is not None and growth.buffer is not None:
         growth.empty(histogram)  # ROOT empties, and keeps, the buffer that was there
-    size = _bounded(int(bufsize))
+    size = buffer_size(int(bufsize))
     unranged = 0 in histogram.__dict__.get("_auto_axes", ())
     if not size and not unranged:
         histogram.__dict__.pop("_growth", None)

@@ -17,6 +17,13 @@ bin and leaves the axis as it was.
 Which value arrives first decides how far each end moves, so the fills are
 made in order: every value up to the next that would move an axis is filled
 as an array, the axis is moved, and the filling carries on from there.
+
+ROOT's histogram has a buffer besides, of a thousand fills unless
+``TH1::SetDefaultBufferSize`` says otherwise, and :class:`Extending` fills
+through it. A draw that makes no more fills than that empties it when the draw
+is over, by when the axes are fixed, and what is off them is in the flow bins.
+One that makes more empties it on the way: the axes are moved to the smallest
+value in it and then to the largest, and only what follows moves them in turn.
 """
 
 from __future__ import annotations
@@ -30,12 +37,23 @@ from .filling import global_bins
 from .hist import Axis, Histogram
 from .profile import Profile
 
-__all__ = ["fill_in_order", "new_limits"]
+__all__ = ["DEFAULT_BUFFER", "Extending", "buffer_size", "fill_in_order", "new_limits"]
 
 Array = Any
 
 #: How many doublings ``FindNewAxisLimits`` tries before it gives up.
 DOUBLINGS = 64
+
+#: ``TH1::fgBufferSize``: how many fills a histogram keeps in its buffer before it bins them.
+DEFAULT_BUFFER = [1000]
+
+#: ``TH1::kMinBufferSize``: ``SetBuffer`` makes a smaller buffer this many fills.
+MIN_BUFFER = 100
+
+
+def buffer_size(size: int) -> int:
+    """``TH1::SetBuffer``'s size: none for a size of zero or less, a hundred for anything less."""
+    return 0 if size <= 0 else max(MIN_BUFFER, int(size))
 
 
 def new_limits(low: float, high: float, point: float) -> tuple[float, float] | None:
@@ -181,3 +199,58 @@ def _fill_part(
         None if values is None else values[part],
         weights[part],
     )
+
+
+class Extending:
+    """A histogram whose axes a draw found, filled through the buffer ROOT fills it through."""
+
+    def __init__(self, histogram: Histogram) -> None:
+        self.histogram = histogram
+        self.binned = len(histogram.axes)
+        self.extendable = True
+        size = buffer_size(DEFAULT_BUFFER[0])
+        #: How many fills the buffer takes: ``TProfile`` keeps three numbers of each in the room
+        #: ``TH1`` has for two.
+        self.room = 2 * size // 3 if isinstance(histogram, Profile) and self.binned == 1 else size
+        #: The fills in the buffer, and ``None`` once it has been full and is let go of.
+        self.held: list[list[Array]] | None = [] if self.room else None
+        self.count = 0
+
+    def fill(self, columns: list[Array]) -> None:
+        """Take a batch of fills: a column for each axis, for a profile's values, of weights."""
+        if self.held is None:
+            self._in_order(columns)
+            return
+        self.held.append(columns)
+        self.count += len(columns[-1])
+        if self.count > self.room:
+            columns = self._taken(self.held)
+            self._reach([column[: self.room] for column in columns[: self.binned]])
+            self._in_order(columns)
+            self.held = None
+
+    def finish(self) -> None:
+        """The draw is over, and so is the extending: what is still buffered is filled as it is."""
+        self.extendable = False
+        if self.held:
+            self._in_order(self._taken(self.held))
+
+    @staticmethod
+    def _taken(held: list[list[Array]]) -> list[Array]:
+        return [np.concatenate(column) for column in zip(*held, strict=True)]
+
+    def _reach(self, buffered: list[Array]) -> None:
+        """``BufferEmpty``: each axis moved to the smallest value buffered, then the largest."""
+        for index, values in enumerate(buffered):
+            known = values[~np.isnan(values)]
+            for point in (known.min(), known.max()) if len(known) else ():
+                axis = self.histogram.axes[index]
+                if not axis.low <= point < axis.high:
+                    extend_axis(self.histogram, index, float(point))
+
+    def _in_order(self, columns: list[Array]) -> None:
+        *given, weights = columns
+        values = given[self.binned] if len(given) > self.binned else None
+        self.extendable = fill_in_order(
+            self.histogram, given[: self.binned], values, weights, self.extendable
+        )

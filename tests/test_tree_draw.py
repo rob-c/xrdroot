@@ -320,7 +320,7 @@ def test_values_past_the_estimate_double_the_axis_until_it_holds_them(long):
     fresh = Histogram.book("fresh", (100, axis.low, axis.high), kind="F")
     fresh.fill(np.arange(2000.0))
     assert h.values().tolist() == fresh.values().tolist()
-    assert h.mean() == pytest.approx(999.5) and h.extendable
+    assert h.mean() == pytest.approx(999.5)
 
 
 def test_a_value_below_the_axis_doubles_it_downwards(long):
@@ -329,31 +329,54 @@ def test_a_value_below_the_axis_doubles_it_downwards(long):
 
 
 def test_a_nan_stops_a_histogram_extending_and_goes_to_the_overflow(long):
-    h = long.draw("w", "x >= 1998 || x < 10", estimate=10)
-    assert not h.extendable and h.values(flow=True)[-1] == 1  # the NaN
+    h = long.draw("w", estimate=10)
+    assert h.values(flow=True)[-1] == 1  # the NaN
     assert h.axes[0].high > 1998  # 1998 came first and was taken in
-    after = long.draw("x < 1998 ? x : (x == 1998 ? TMath::Sqrt(-1) : 5000)", "x < 10 || x >= 1998",
-                      estimate=10)
-    assert after.axes[0].high == 9.9 and after.values(flow=True)[-1] == 2  # NaN, then 5000
+    after = long.draw("x < 1998 ? x : (x == 1998 ? TMath::Sqrt(-1) : 5000)", estimate=10)
+    assert after.axes[0].high == pytest.approx(2557.35)
+    assert after.values(flow=True)[-1] == 2  # NaN, then 5000
 
 
 def test_an_infinity_is_never_reached_and_goes_to_the_flow_bin(long):
     h = long.draw("x < 10 ? x : pow(x - x, -1)", "x < 12", estimate=10)
-    assert h.values(flow=True)[-1] == 2 and h.extendable
+    assert h.values(flow=True)[-1] == 2 and h.axes[0].high == 9.9
 
 
 def test_a_profile_extends_too_and_a_nan_does_not_stop_it(long):
-    p = long.draw("x:w", "x < 10 || x > 1990", "prof", estimate=10)
-    assert isinstance(p, Profile) and p.extendable
-    assert p.axes[0].high > 1990 and p.entries == 19
+    p = long.draw("x:(x == 1000 ? TMath::Sqrt(-1) : x)", "", "prof", estimate=10)
+    assert isinstance(p, Profile)
+    assert p.axes[0].high > 1999 and p.entries == 2000
 
 
-def test_a_histogram_that_extended_can_be_drawn_into_and_extends_again(long):
+def test_a_draw_of_no_more_fills_than_the_buffer_holds_moves_no_axis(long):
+    h = long.draw("x", "x < 1000", estimate=10)
+    assert h.axes[0].high == 9.9 and h.values(flow=True)[-1] == 990
+    assert long.draw("x", "x <= 1000", estimate=10).axes[0].high > 1000
+
+
+def test_a_buffer_of_nans_moves_no_axis(long):
+    h = long.draw("TMath::Sqrt(-1 - x)", estimate=10)
+    assert h.entries == 2000 and h.values(flow=True)[-1] == 2000
+
+
+def test_a_histogram_a_draw_is_over_for_keeps_its_axes_whatever_is_added(long):
     kept = {}
-    long.draw("x>>h", "x < 100", histograms=kept, estimate=10)
-    first = kept["h"].axes[0].high
+    long.draw("x>>h", "x < 100", histograms=kept)
     again = long.draw("x>>+h", "x >= 100", histograms=kept)
-    assert again is kept["h"] and again.axes[0].high > first and again.entries == 2000
+    assert again is kept["h"] and again.entries == 2000
+    assert again.axes[0].high == 108 and again.values(flow=True)[-1] == 1892
+
+
+def test_draws_past_the_estimate_have_the_axes_and_the_flow_root_gives_them(
+    tmp_path, monkeypatch, capsys
+):
+    from xrdroot import cint, extending
+
+    monkeypatch.chdir(tmp_path)
+    cint.run(str(DATA / "draw_buffer.C"))
+    assert extending.DEFAULT_BUFFER == [1000]
+    printed = capsys.readouterr().out.splitlines()
+    assert printed == (DATA / "draw_buffer-6.40.txt").read_text().splitlines()
 
 
 def test_flow_on_an_extending_axis_is_lost_as_root_warns(long):
@@ -414,7 +437,7 @@ def test_three_parts_and_prof_make_a_tprofile2d(flat):
     assert np.diag(means).tolist() == [10 * k + 4.5 for k in range(10)]
     assert p.bin_entries().sum() == np.trace(p.bin_entries())
     auto = flat.draw("Float64:Float64:Float64", "", "prof")
-    assert [a.nbins for a in auto.axes] == [20, 20]
+    assert [a.nbins for a in auto.axes] == [100, 100]  # Hist.Binning.3D.Profx and Profy
 
 
 # -- graphs ------------------------------------------------------------------------
@@ -447,7 +470,6 @@ def test_brackets_after_the_name_bin_every_axis(simple):
     assert h.name == "h2" and h.title == "y:x"
     assert [(a.nbins, a.low, a.high) for a in h.axes] == [(10, 0, 100), (20, -100, 0)]
     assert [a.title for a in h.axes] == ["", ""]  # a named histogram keeps no axis titles
-    assert not h.extendable
 
 
 def test_brackets_leave_out_what_they_do_not_give(simple):
@@ -723,7 +745,7 @@ def test_strings_are_binned_by_label_in_the_order_they_are_first_seen(staff):
     assert (h.classname, len(h.axes[0]), h.axes[0].low, h.axes[0].high) == ("TH1F", 3, 0.0, 3.0)
     assert _labelled(h) == ["FR", "CH", "DE"]
     assert h.values().tolist() == [3, 2, 1]
-    assert not h.extendable  # ROOT deflates a labelled axis and stops extending it
+    assert staff.draw("nation", estimate=2).axes[0].high == 3.0  # labels, not doublings
     picked = staff.draw("nation", "age>45")
     assert (_labelled(picked), picked.values().tolist()) == (["FR", "DE", "CH"], [2, 1, 1])
 

@@ -150,7 +150,7 @@ class TH1(
     @staticmethod
     def GetDefaultBufferSize() -> int:
         """``TH1::GetDefaultBufferSize``: that number of entries - a thousand unless set."""
-        from .histgrowth import DEFAULT_BUFFER
+        from ...extending import DEFAULT_BUFFER
 
         return int(DEFAULT_BUFFER[0])
 
