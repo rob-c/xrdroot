@@ -747,13 +747,17 @@ def _named_processes(rows: list[Any]) -> None:
     records, not the process's name, so the records have to be there for a reader to
     resolve one - ROOT writes them as its ``TRef::Streamer`` meets the process, through
     ``TFile::WriteProcessID``. Every other path to a ``TRef`` goes through the writer's
-    own record of it, which writes the record; a collection in a tree does not.
+    own record of it, which writes the record; a collection in a tree does not. The index
+    is left on the process for the references' own records, which are written next.
     """
     from ..core.directories import current_file
 
     file = current_file()
     for ref in rows if file is not None else ():
-        file.WriteProcessID(getattr(ref, "_pid", None))
+        process = getattr(ref, "_pid", None)
+        index = int(file.WriteProcessID(process))
+        if process is not None and index >= 0:
+            process._file_index = index
 
 
 def _carried_processes(

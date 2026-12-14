@@ -23,7 +23,7 @@ import uuid
 import weakref
 from collections.abc import Iterator
 from contextvars import ContextVar
-from typing import Any, ClassVar
+from typing import Any, ClassVar, cast
 
 import numpy as np
 
@@ -71,8 +71,9 @@ class TProcessID(TNamed):
 
     CLASS_TITLE = "Process Unique Identifier in time and space"
 
-    #: ``fgPIDs``: every process known in this session, by index.
-    _pids: ClassVar[list[TProcessID]] = []
+    #: ``fgPIDs``: every process known in this session, by index - ``None`` where one was that
+    #: no open file names any more.
+    _pids: ClassVar[list[TProcessID | None]] = []
     #: ``fgPID``: the process numbering objects now.
     _current: TProcessID | None = None
     #: ``fgNumber``: the number the current process gave last.
@@ -81,6 +82,8 @@ class TProcessID(TNamed):
     def __init__(self, name: Any = "", title: Any = "") -> None:
         super().__init__(name, title)
         self._objects: dict[int, Any] = {}
+        #: ``fCount``: how many open files have read this process's record.
+        self._files = 0
 
     def __repr__(self) -> str:
         return f"<TProcessID {self.GetName()!r} {self.GetTitle()!r}>"
@@ -103,7 +106,7 @@ class TProcessID(TNamed):
         """The process this session started as: the first one."""
         if not TProcessID._pids:
             TProcessID.AddProcessID()
-        return TProcessID._pids[0]
+        return cast("TProcessID", TProcessID._pids[0])
 
     @staticmethod
     def GetPID() -> TProcessID:
@@ -113,7 +116,7 @@ class TProcessID(TNamed):
         return TProcessID._current
 
     @staticmethod
-    def GetPIDs() -> list[TProcessID]:
+    def GetPIDs() -> list[TProcessID | None]:
         return list(TProcessID._pids)
 
     @staticmethod
@@ -128,7 +131,7 @@ class TProcessID(TNamed):
     @staticmethod
     def IsValid(pid: Any) -> bool:
         """Is ``pid`` one of the session's processes?"""
-        return any(known is pid for known in TProcessID._pids)
+        return pid is not None and any(known is pid for known in TProcessID._pids)
 
     @staticmethod
     def GetObjectCount() -> int:
@@ -141,7 +144,19 @@ class TProcessID(TNamed):
     @staticmethod
     def _find(title: str) -> TProcessID | None:
         """The session's process of this UUID, if it has one."""
-        return next((pid for pid in TProcessID._pids if pid.GetTitle() == title), None)
+        known = (pid for pid in TProcessID._pids if pid is not None)
+        return next((pid for pid in known if pid.GetTitle() == title), None)
+
+    def _let_go(self) -> None:
+        """One file fewer names this process: the last to close takes it out of the session's,
+        ``TProcessID::DecrementCount``, and the next one read may have its index."""
+        self._files -= 1
+        known = TProcessID._pids
+        if self._files > 0 or self is known[0] or not TProcessID.IsValid(self):
+            return
+        TProcessID._pids[:] = [None if pid is self else pid for pid in known]
+        while TProcessID._pids[-1] is None:
+            TProcessID._pids.pop()
 
     @staticmethod
     def _adopt(name: str, title: str) -> TProcessID:
@@ -186,7 +201,8 @@ class TProcessID(TNamed):
         if index < FAR:
             return TProcessID.GetProcessID(index)
         holder = obj if obj is not None else uid
-        return next((pid for pid in TProcessID._pids[FAR:] if pid._holds(holder)), None)
+        far = (pid for pid in TProcessID._pids[FAR:] if pid is not None)
+        return next((pid for pid in far if pid._holds(holder)), None)
 
     def _holds(self, obj: Any) -> bool:
         return self.GetObjectWithID(_unique(obj)) is obj
@@ -252,7 +268,9 @@ class TRef(TObject):
             self._pid = None
             self.SetUniqueID(0)
             return self
-        number = TProcessID.AssignID(obj)
+        # One numbered before is named by its whole identifier, its process's byte included.
+        known = _unique(obj) if obj.TestBit(IS_REFERENCED) else 0
+        number = known or TProcessID.AssignID(obj)
         self._pid = TProcessID.GetProcessWithUID(_unique(obj), obj)
         self.ResetBit(HAS_UUID)
         self.SetUniqueID(number)
@@ -512,8 +530,16 @@ def file_process(file: Any, index: int) -> TProcessID | None:
         return None
     members = reader[name]
     named = members.get("TNamed", members)
-    held[index] = TProcessID._adopt(str(named.get("fName", name)), str(named.get("fTitle", "")))
-    return held[index]  # type: ignore[no-any-return]
+    found = TProcessID._adopt(str(named.get("fName", name)), str(named.get("fTitle", "")))
+    found._files += 1
+    held[index] = found
+    return found
+
+
+def release_processes(file: Any) -> None:
+    """``file`` closed: the processes its records name are let go of."""
+    for pid in file.__dict__.pop("_processes", {}).values():
+        pid._let_go()
 
 
 def settle(found: Any, members: Any, file: Any) -> None:

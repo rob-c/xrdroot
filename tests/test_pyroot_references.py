@@ -439,3 +439,42 @@ def test_a_clones_array_is_cleared_and_deleted_past_the_slots_it_has_empty():
     again = array.ConstructedAt(2)
     array.Delete()
     assert array.GetEntriesFast() == 0 and array.ConstructedAt(2) is not again
+
+
+def test_a_process_is_forgotten_with_the_last_file_that_names_it(tmp_path):
+    """``TFile``'s destructor lets go of each process it read (``TProcessID::DecrementCount``),
+    so the next one read has its index: ``roottest/root/io/tree/test-rcr2`` opens one file twice
+    and reads its two processes in another order."""
+    path = tmp_path / "ref.root"
+    with ROOT.TFile(str(path), "RECREATE") as file:
+        target = ROOT.TNamed("t", "")
+        ref = ROOT.TRef(target)
+        file.WriteObject(target, "t")
+        file.WriteObject(ref, "r")
+    TProcessID._pids[0].SetTitle("another session")
+    first, second = ROOT.TFile(str(path)), ROOT.TFile(str(path))
+    pid = references.file_process(first, 0)
+    assert references.file_process(second, 0) is pid is TProcessID.GetProcessID(1)
+    later = TProcessID._adopt("ProcessID1", "a third")
+    first.Close()
+    assert TProcessID.IsValid(pid)  # the second file still names it
+    second.Close()
+    assert not TProcessID.IsValid(pid) and TProcessID.GetPIDs()[1:] == [None, later]
+    assert not TProcessID.IsValid(None)
+    later._let_go()
+    assert TProcessID.GetNProcessIDs() == 1  # the empty places at the end go too
+    later._let_go()
+    TProcessID.GetSessionProcessID()._let_go()  # the session's own is never let go of
+    assert TProcessID.GetNProcessIDs() == 1
+
+
+def test_a_reference_to_an_object_numbered_before_keeps_its_process_s_byte():
+    """``TRef::operator=`` takes ``fUniqueID`` whole from an object already referenced: ROOT has
+    ``0x1000001`` for the first object of the session's second process."""
+    target = ROOT.TNamed("t", "")
+    other = TProcessID._adopt("ProcessID1", "another process")
+    target.SetBit(REFERENCED)
+    target.SetUniqueID(0x1000001)
+    other.PutObjectWithID(target)
+    ref = ROOT.TRef(target)
+    assert (ref.GetUniqueID(), ref.GetPID(), ref.GetObject()) == (0x1000001, other, target)

@@ -54,7 +54,7 @@ from .messages import from_script, message
 from .objects import Indent, TNamed, TObject, templated
 from .paths import expanded
 from .records import recorded
-from .references import file_process, settle
+from .references import file_process, release_processes, settle
 from .wrapping import from_members, wrap
 
 __all__ = ["TFile", "TFileOpenHandle", "TMemFile", "TDirectoryFile", "TKey", "TWebFile"]
@@ -1376,6 +1376,7 @@ class TFile(TDirectoryFile):
         if self in _OPEN:
             _OPEN.remove(self)
         forget_file(self)
+        release_processes(self)
 
     def _destruct(self) -> None:
         """A file on a macro's stack, as its scope ends: closed, as ROOT's destructor does."""
