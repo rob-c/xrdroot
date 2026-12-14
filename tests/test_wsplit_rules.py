@@ -19,6 +19,7 @@ import pytest
 from xrdroot import UnsupportedFeatureError
 from xrdroot.interp import _bit_words
 from xrdroot.pyroot.trees.printing import _arrays
+from xrdroot.wbranch import Described
 from xrdroot.wcolumns import HeldCount
 from xrdroot.wdeclared import Catalogue, Declaration, Field
 from xrdroot.wdobjects import Clones, Instance
@@ -131,6 +132,25 @@ def test_a_pointer_to_an_object_is_one_branch_and_an_array_counted_in_clones_ano
     found = _nodes([COUNTED, _class("Y", ("fQ", "TClonesArray*"))], {"fQ": Clones("Q", "qs", [])})
     assert found[-5:] == [("fQ", 3, 98), *((f"fQ.{one}", 31, 0) for one in
                                           ("fUniqueID", "fBits", "fN", "fX"))]  # fmt: skip
+
+
+@pytest.mark.parametrize(("split", "title"), [(1, "tracks"), (2, "tracks (Q)"), (99, "tracks (Q)")])
+def test_a_split_array_of_objects_is_described_with_the_class_it_holds(split, title) -> None:
+    """``->array with all tracks (Track)``, as ROOT's ``Event.root`` says it: without it ROOT,
+    reading with no dictionary, makes an array of no class and crashes on the first entry."""
+    classes = [_class("Q", ("fX", "float")),
+               _class("Y", ("fQ", "TClonesArray*"), comment="tracks"),
+               _class("Z", ("fQ", "TClonesArray*"), comment="holds (Q) already")]  # fmt: skip
+    catalogue = Catalogue({one.name: one for one in classes})
+    described = []
+    for name in ("Y", "Z"):
+        checksum, version, elements = catalogue.info(name)
+        sample = Instance(name, {"TObject": TOBJECT, "fQ": Clones("Q", "qs", [])})
+        nodes = unrolled(catalogue, sample, "e", split)
+        one = Described(name, version, checksum, elements)
+        described += SplitDeclared(name, checksum, version, nodes, catalogue, (one,)).declared()
+    assert [one.described[1][2] for one in described] == [title, "holds (Q) already"]
+    assert [one.described[0][2] for one in described] == ["Basic ROOT object"] * 2
 
 
 def test_a_record_of_roots_streams_its_tobject_without_the_memory_bits() -> None:

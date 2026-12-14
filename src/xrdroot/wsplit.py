@@ -650,7 +650,12 @@ class SplitDeclared(Spec):
         return tuple(dict.fromkeys((*super().classes(), *self.used, *held)))
 
     def declared(self) -> tuple[Any, ...]:
-        return self.described
+        """The program's classes, each ``TClonesArray`` split here titled with what it holds."""
+        held: dict[tuple[str, int], str] = {
+            (node.owner, node.fid): node.clones for node in _walk(self.nodes)
+            if node.btype == CLONES
+        }  # fmt: skip
+        return tuple(_holding(one, held) for one in self.described)
 
     def _info(self, node: Node, count: Any = None, inner: Any = None) -> ElementInfo:
         checksum, version, _elements = self.catalogue.info(node.owner)
@@ -764,6 +769,26 @@ class SplitDeclared(Spec):
         unique = int(members.get("fUniqueID", 0))
         process = self.processes(unique) if self.processes is not None else 0
         return struct.pack(">IH", bits, process)
+
+
+def _holding(described: Described, held: Mapping[tuple[str, int], str]) -> Described:
+    """A class's description as ``TBranchElement::Init`` leaves it once it has split the
+    ``TClonesArray`` members ``held`` names: ``tracks (Track)``, the class on the end of the
+    title. Nothing else in the file says it to a reader that has no dictionary, whose
+    ``TStreamerInfo::New`` makes the array from it - and which, told nothing, makes an array
+    of no class and crashes on the first entry."""
+    elements = tuple(
+        _titled(element, held.get((described.name, fid), ""))
+        for fid, element in enumerate(described.described)
+    )
+    return described._replace(described=elements)
+
+
+def _titled(element: Element, held: str) -> Element:
+    title = str(element[2])
+    if not held or f"({held})" in title:
+        return element
+    return (*element[:2], f"{title} ({held})", *element[3:])
 
 
 def _walk(nodes: tuple[Node, ...]) -> list[Node]:
