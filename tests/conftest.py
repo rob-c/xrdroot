@@ -66,6 +66,21 @@ def _no_fitted_standard_functions():
 
 
 @pytest.fixture(autouse=True)
+def _no_macro_variables():
+    """Never let one test's macro leave its variables to the next.
+
+    A line ``gROOT->ProcessLine`` is given finds the variables of every macro run before it, as
+    in one session of ROOT's, and there a name the next test means not to exist would be one.
+    """
+    yield
+    import sys
+
+    variables = sys.modules.get("xrdroot.pycxx.variables")
+    if variables is not None:
+        variables.VARIABLES.clear()
+
+
+@pytest.fixture(autouse=True)
 def _no_pooled_connections():
     """Never let one test's connection be handed to the next.
 

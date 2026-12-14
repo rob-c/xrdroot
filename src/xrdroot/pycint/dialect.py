@@ -20,6 +20,7 @@ from typing import Any
 from ..pycxx import gtest_macros
 from ..pycxx.ctype import CType
 from ..pycxx.dialect import Dialect, Prelude
+from ..pycxx.variables import keep_variables
 from . import emit, returned
 from .layouts import LAYOUTS
 from .runtime import ROOT as HOST
@@ -474,14 +475,19 @@ VECTOR_ALIASES = {"RVecC": "char", "RVecD": "double", "RVecF": "float", "RVecI":
 
 
 def _loaded(module: dict[str, Any], made: Any) -> None:
-    """A macro's names from a header a loaded library was built from are the library's."""
+    """A macro's names from a header a loaded library was built from are the library's; its own
+    variables are there for the lines run later. Text of no file's is no macro: what it
+    declares, given to ``ProcessLine`` or to ``Declare``, is the session's."""
     from .library.loading import rebind
 
     rebind(module, made)
+    if not made.file.startswith("<") and HOST.in_session():
+        keep_variables(module, (made.notes or {}).get("variables", {}))
 
 
-def _parsed(unit: Any) -> list[dict[str, Any]]:
-    """The enumerations a program declares, as the interpreter knows them once it has read it.
+def _parsed(unit: Any) -> dict[str, Any]:
+    """The enumerations and the variables a program declares, as the interpreter knows them
+    once it has read it.
 
     ROOT's interpreter declares an enumeration as it parses the declaration, so a line
     looking one up - ``TEnum::GetEnum("a::b::en")`` - finds it whether or not the line that
@@ -489,9 +495,10 @@ def _parsed(unit: Any) -> list[dict[str, Any]]:
     the cache - which parses nothing - tells the interpreter the same as the run that
     translated it.
     """
-    from .library.translate import enums_of
+    from .library.translate import enums_of, variables_of
 
-    return [note.as_stored() for note in enums_of(unit)]
+    return {"enums": [note.as_stored() for note in enums_of(unit)],
+            "variables": variables_of(unit)}  # fmt: skip
 
 
 def _noted(notes: Any) -> None:
@@ -503,7 +510,7 @@ def _noted(notes: Any) -> None:
     from ..pyroot.core.troot import note_enum
     from .library.translate import EnumNote
 
-    for stored in notes or ():
+    for stored in (notes or {}).get("enums", ()):
         note = EnumNote.of_stored(stored)
         note_enum(note.qualified, note.items, "", note.underlying, note.scoped)
 
@@ -558,9 +565,9 @@ ROOT = Dialect(
     layouts=LAYOUTS,
     string_classes=frozenset({"TString"}),
     buffer_methods=frozenset(
-        # ``Recv`` and ``ReadString`` write a C string into the ``char`` array a macro hands
+        # ``Recv``, ``RecvRaw`` and ``ReadString`` write into the ``char`` array a macro hands
         # them, which is memory to fill rather than text: ``char str[32]`` is a buffer here.
-        {"Branch", "SetBranchAddress", "DecodeNameCycle", "Recv", "ReadString"}
+        {"Branch", "SetBranchAddress", "DecodeNameCycle", "Recv", "RecvRaw", "ReadString"}
     ),
     buffer_functions=frozenset({"memset", "memcpy"}),
     string_methods={"Data": _data},

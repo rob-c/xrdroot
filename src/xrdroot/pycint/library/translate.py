@@ -36,6 +36,7 @@ from ...pycxx.nodes import (
     Typedef,
     Unary,
     Unit,
+    VarDecl,
 )
 from ...pycxx.parse_decl import parse
 from ...pycxx.preprocessor import preprocess
@@ -369,6 +370,14 @@ def enums_of(unit: Unit) -> list[EnumNote]:
     found = Declared()
     _enums(unit.decls, [], found, {})
     return found.enums
+
+
+def variables_of(unit: Unit) -> dict[str, str]:
+    """The variables ``unit`` declares outside any function, class or namespace, each with its
+    arithmetic type - or with nothing, where what it holds is no number."""
+    return {decl.name: decl.ctype.name if decl.ctype.scalar else ""
+            for stmt in unit.decls if isinstance(stmt, DeclStmt)
+            for decl in stmt.decls if isinstance(decl, VarDecl)}  # fmt: skip
 
 
 def _enums(decls: list[Any], scope: list[str], found: Declared, known: dict[str, int]) -> None:

@@ -20,6 +20,7 @@ from functools import partial
 from typing import Any
 
 from ...pycxx.runtime.namespace import DECLARED, HostNamespace
+from ...pycxx.variables import VARIABLES
 from ..typedefs import TYPEDEFS
 
 __all__ = ["RootProxy", "ROOT", "DECLARED", "DEFAULT", "USED"]
@@ -92,6 +93,19 @@ class RootProxy(HostNamespace):
         #: it is looked in before anything provided.
         provided = {**casts, **state, "TestSupport": _test_support, "gCling": _no_cling}
         super().__init__(_pyroot, USED, provided, _std)
+
+    def in_session(self) -> bool:
+        """Are names looked up in the session's own ROOT, and not in one a test has bound?"""
+        return not self._bound or self._bound[-1] is sys.modules.get(DEFAULT)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        """``n = 2`` of a macro's own variable, which pyroot hands out where it has none of the
+        name itself, or of one of ROOT's."""
+        held = VARIABLES.get(name)
+        if held is None or not self.in_session() or name in vars(self.namespace()):
+            super().__setattr__(name, value)
+        else:
+            held.write(value)
 
 
 #: The Python a value of each kind of C++ arithmetic type is, by the type's name.

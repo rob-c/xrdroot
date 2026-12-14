@@ -28,6 +28,8 @@ import importlib
 import importlib.util
 import typing as _typing  # not ``Any``: ``ROOT.Any`` is ``ROOT::VecOps::Any``
 
+from ..pycxx.variables import VARIABLES as _VARIABLES
+
 #: The modules gathered when the namespace is imported: what a macro that reads a tree,
 #: fills a histogram or draws a canvas reaches - nearly every macro ROOT's own tests run.
 EAGER = (
@@ -215,10 +217,12 @@ def _session_member(name: str) -> _typing.Any:
 
 
 def __getattr__(name: str) -> _typing.Any:
-    """A name one of the modules the namespace has not gathered yet exports; what C++ run so
-    far declared by that name; an object ``gROOT`` finds by it, as PyROOT falls back to -
-    ``ROOT.h1``, a geometry's ``ROOT.YK01`` - or else a name ROOT has and this namespace
-    does not yet."""
+    """A variable a macro declared; a name one of the modules the namespace has not gathered
+    yet exports; what C++ run so far declared by that name; an object ``gROOT`` finds by it, as
+    PyROOT falls back to - ``ROOT.h1``, a geometry's ``ROOT.YK01`` - or else a name ROOT has
+    and this namespace does not yet."""
+    if name in _VARIABLES:
+        return _VARIABLES[name].read()  # a macro's own, whatever ROOT has by that name
     if name in _LAZY:
         return _interpreter()
     if name in ("TRint", "TApplication", "gApplication", "CPyCppyy"):

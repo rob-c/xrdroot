@@ -5,6 +5,7 @@ read off ROOT 6.40 with that server running."""
 from __future__ import annotations
 
 import socket
+import threading
 from collections.abc import Iterator
 
 import pytest
@@ -12,6 +13,7 @@ from pycxx.std.buffers import CharBuffer
 
 import xrdroot.pyroot as ROOT
 from pyrootsupport import expect
+from xrdroot import cint
 from xrdroot.errors import UnsupportedFeatureError
 
 
@@ -90,3 +92,20 @@ def test_a_closed_socket_and_one_no_one_is_at_read_nothing(ends):
     nobody.SetOption(ROOT.kNoBlock, 1)
     expect((nobody.RecvRaw(buffer, 4), -1))
     nobody.Close()
+
+
+def test_a_macro_reads_a_datagram_into_an_array_of_characters(ends, tmp_path, capsys):
+    """As ``tutorials/legacy/net/testTUDPSocket.C`` does, against the server beside it."""
+    _, plain = ends
+    echo = threading.Thread(target=lambda: plain.sendto(*plain.recvfrom(100)))
+    echo.start()
+    macro = tmp_path / "echoed.C"
+    macro.write_text(
+        f'int echoed() {{\n  TUDPSocket s("localhost", {plain.getsockname()[1]});\n'
+        '  TString msg = "over UDP";\n  s.SendRaw(msg.Data(), msg.Length());\n'
+        "  char raw[64] = {0};\n  s.SetOption(kNoBlock, 1);\n  s.Select();\n"
+        '  Int_t n = s.RecvRaw(raw, 64);\n  printf("%d %s", n, raw);\n  return 0;\n}\n'
+    )
+    cint.run(str(macro))
+    echo.join()
+    assert capsys.readouterr().out == "-4 over UDP"
