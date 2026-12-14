@@ -115,9 +115,13 @@ class TGeoManager(Makers, OpticalTables, Aligning):
     # -- what it lists ------------------------------------------------------------
 
     def _add(self, kind: str, obj: Any) -> int:
+        """``obj`` at the end of a list, and its place there - the last, as ROOT's
+        ``GetEntriesFast`` has it. Counting the filled slots for each matrix added takes a
+        time that grows as their number squared, which ``roottest``'s ``alice.root`` was
+        still waiting for after five minutes."""
         listed = self._lists[kind]
         listed.Add(obj)
-        return int(listed.GetEntries()) - 1
+        return len(listed) - 1
 
     def AddMaterial(self, material: Any) -> int:
         return self._add("materials", material)

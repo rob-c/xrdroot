@@ -231,3 +231,13 @@ def test_drawing_clears_the_pad_unless_told_same_and_makes_a_view(tmp_path: Any)
     made["leaf"].Raytrace()
     pad.SaveAs(str(tmp_path / "drawn.png"))
     assert (tmp_path / "drawn.png").stat().st_size > 0
+
+
+def test_a_matrix_added_is_told_its_place_whatever_was_taken_out_before_it() -> None:
+    """ROOT 6.40.04 answers 1, 2 and - the first of them removed - 3, of four places."""
+    geometry = ROOT.TGeoManager("places", "places")
+    first, second, third = (ROOT.TGeoTranslation(name, 1, 0, 0) for name in "abc")
+    assert [geometry.AddTransformation(one) for one in (first, second)] == [1, 2]
+    geometry.GetListOfMatrices().Remove(first)
+    assert geometry.AddTransformation(third) == 3
+    assert geometry.GetListOfMatrices().GetEntriesFast() == 4
