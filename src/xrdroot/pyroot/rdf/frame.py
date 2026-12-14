@@ -33,7 +33,7 @@ from ..trees import hooks
 from . import naming
 from .asnumpy import AsNumpyResult, column
 from .datasources import RCsvDS, csv_source, lazy_source, sqlite_source
-from .entrywise import per_entry
+from .entrywise import overloaded, per_entry
 from .experimental import Experimental
 from .helpers import Not, PassAsVec
 from .histmodels import MODELLED, of_histogram, weighted_by_type
@@ -389,15 +389,16 @@ class _Method:
     def __call__(self, *arguments: Any, **options: Any) -> Any:
         arguments = _bound_extra(arguments, options.pop("extra_args", None))
         given = weighted_by_type(self.name, _given(self.name, arguments), self.types)
-        _check_script_signature(self.name, getattr(self.found, "__self__", None), given)
-        given = per_entry(self.name, given)
+        frame = getattr(self.found, "__self__", None)
+        _check_script_signature(self.name, frame, given)
+        given = per_entry(self.name, overloaded(self.name, frame, given))
         renamed = KEYWORDS.get(self.name, {})
         keywords = {renamed.get(key, key): _unwrapped(value) for key, value in options.items()}
         try:
             return self._result(self.found(*given, **keywords))
         except Exception as why:  # C++ the batch evaluator refuses: translated, if it can be
             naming.refused(why)
-            again = retried(self.name, getattr(self.found, "__self__", None), given, why)
+            again = retried(self.name, frame, given, why)
             if again is None:
                 raise
         return self._result(self.found(*again, **keywords))

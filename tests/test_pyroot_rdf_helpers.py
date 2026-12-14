@@ -8,12 +8,14 @@ print as ``TStatistic`` (df031), ``Describe().Print()`` (df033), and
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
 import pytest
 
 import xrdroot.pyroot as ROOT
+from xrdroot.pyroot.rdf.entrywise import overloaded
 from xrdroot.rdf.types import Description
 
 
@@ -132,3 +134,38 @@ def test_a_macros_vector_merger_is_given_the_partials_two_at_a_time() -> None:
 
     assert _vector_merger(merger)(1.5, 2.0) == 3.5
     assert _vector_merger(merger)(1, 2) == 3
+
+
+def test_an_overloaded_function_is_the_one_for_its_columns_types() -> None:
+    """``myfun(ULong64_t)`` for the entry number, as PyROOT picks it, though both take a Python
+    ``int``, and by how many it reads; none of a type no parameter is, which ROOT refuses."""
+    ROOT.gInterpreter.Declare(
+        "bool over_f(ULong64_t l) { return l == 0; }\n"
+        "bool over_f(const int &l) { return true; }\n"
+        "bool over_f(int l, int m) { return l + m == 2; }\n"
+        "bool over_f(const ROOT::RVec<int> &v) { return v.size() == 2; }\n"
+    )
+    frame = ROOT.RDataFrame(5).Define("x", "int(rdfentry_)").Define("s", "short(rdfentry_)")
+    counts = [frame.Filter(ROOT.over_f, reads).Count().GetValue()
+              for reads in (["rdfentry_"], ["x"], ["x", "x"])]  # fmt: skip
+    assert counts == [1, 5, 1]
+    with pytest.raises(ValueError, match="No matching overload found for types"):
+        frame.Filter(ROOT.over_f, ["s"])
+    held = frame.Define("v", "ROOT::RVec<int>(x, 1)")
+    assert held.Filter(ROOT.over_f, ["v"]).Count().GetValue() == 1
+    vectors = SimpleNamespace(GetColumnType=lambda column: "ROOT::VecOps::RVec<int>")
+    given = [ROOT.over_f, ["v"]]  # ``ROOT::RVec<int>`` by its other name: the values' to choose
+    assert overloaded("Filter", vectors, given) is given
+
+
+def test_a_functor_is_defined_by_what_it_returns() -> None:
+    """``Define("c", Functor())``: an object called as a function has no code of its own to read
+    the type it returns out of, so the column has the type of its values."""
+
+    ROOT.gInterpreter.Declare(
+        "struct CountsUp { int n = 0; int operator()() { return n += 2; } };\n"
+        "struct Doubles { int operator()(int x) { return 2 * x; } };\n"
+    )
+    frame = ROOT.RDataFrame(3).Define("c", ROOT.CountsUp()).Define("x", "int(rdfentry_)")
+    frame = frame.Define("d", ROOT.Doubles(), ["x"])
+    assert [list(column) for column in frame.AsNumpy(["c", "d"]).values()] == [[2, 4, 6], [0, 2, 4]]

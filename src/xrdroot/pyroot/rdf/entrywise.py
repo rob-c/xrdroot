@@ -20,12 +20,13 @@ import numpy as np
 
 from ...cppstd.containers import string as StdString
 from ...cppstd.objects import Pair
+from ...pycxx.ctype import CType, canonical
 from ...rdf.graph import ByEntry
 from ...tree import Jagged
 from ..stl import _Vector
 from .rvec import _made
 
-__all__ = ["ENTRYWISE", "entrywise", "per_entry"]
+__all__ = ["ENTRYWISE", "entrywise", "overloaded", "per_entry"]
 
 #: The frame's methods ROOT calls a function of once per entry: where the function is among
 #: their arguments, and whether it is given the slot first.
@@ -125,6 +126,50 @@ def _arity(function: Callable[..., Any]) -> int:
     return sum(each.default is inspect.Parameter.empty for each in found)
 
 
+def overloaded(name: str, frame: Any, arguments: list[Any]) -> list[Any]:
+    """The arguments of frame method ``name``, a C++ function of several overloads among them
+    the one for the columns it is given, as PyROOT picks it: by their C++ types.
+
+    ``myfun(ULong64_t)`` and ``myfun(int)`` are one to the numbers of an entry, which are
+    Python's ``int`` either way. A column's type need only be in the parameter's, as ROOT asks
+    - ``int`` is in ``const int &``. Where no overload has them all ROOT refuses, and so does
+    this of columns of numbers; other types are spelled in more ways than one, and theirs is
+    chosen by the values. So is a ``double``'s: it is also what a frame calls a column whose
+    type only an entry would tell, an ``RVec`` a ``Define`` makes among them."""
+    at, _slot = ENTRYWISE.get(name, (-1, False))
+    types = _types_read(frame, arguments, at)
+    if not types:
+        return arguments
+    spellings = [spelling for spelling, _const in arguments[at].signatures]
+    fit = next((spelling for spelling in spellings if _takes(spelling, types)), None)
+    if fit is not None:
+        return [*arguments[:at], arguments[at].__overload__(fit), *arguments[at + 1 :]]
+    if all(CType(canonical(each)).arithmetic for each in types):
+        raise ValueError(
+            f"No matching overload found for types: {types} in signatures: {spellings}. "
+            f"Please check the function overloads."
+        )
+    return arguments
+
+
+def _types_read(frame: Any, arguments: list[Any], at: int) -> list[str]:
+    """The types of the columns that the function at ``at`` reads, if it has several overloads
+    to choose one of by them and no type may be a guess, and else none."""
+    reads = arguments[at + 1] if 0 <= at < len(arguments) - 1 else None
+    if not isinstance(reads, (list, tuple)) or len(getattr(arguments[at], "signatures", ())) < 2:
+        return []
+    types = [str(frame.GetColumnType(column)) for column in reads]
+    return [] if "double" in types else types
+
+
+def _takes(spelling: str, types: list[str]) -> bool:
+    """Is each of ``types`` in the parameter it is given to, of those ``spelling`` lists?"""
+    takes = [each for each in spelling.split(",") if each.strip()]
+    return len(takes) == len(types) and all(
+        each in taken or canonical(each) in taken for each, taken in zip(types, takes, strict=True)
+    )
+
+
 def per_entry(name: str, arguments: list[Any]) -> list[Any]:
     """The arguments of frame method ``name``, a macro's function among them made entrywise -
     given the entry number to be counted by, when it reads no column."""
@@ -207,7 +252,10 @@ def _is_ord_load(ins: dis.Instruction) -> bool:
 
 
 def _inferred_return_type(function: Callable[..., Any]) -> str | None:
-    """Infer the C++ return type of a simple translated macro lambda from its bytecode."""
+    """Infer the C++ return type of a simple translated macro lambda from its bytecode: an
+    object called as one, ``Define("c", FunctorBranch())``, has none of its own to read."""
+    if not hasattr(function, "__code__"):
+        return None
     ops = [ins for ins in dis.get_instructions(function) if ins.opname != "CACHE"]
     if any(map(_is_ord_load, ops)):
         return "char"
