@@ -283,6 +283,28 @@ def test_a_members_offset_type_is_declared_so_the_sum_is_no_string() -> None:
     assert "cstr(m.GetOffset())" not in text
 
 
+def test_a_members_true_type_name_is_text_to_print(capsys) -> None:
+    """``out << member->GetTrueTypeName()`` writes the name whether or not there is one: ROOT's
+    is a ``const char *``, and of text that may be changed no more than of any other."""
+    from xrdroot.pycint.execute import run_source
+    from xrdroot.pycxx.runtime.namespace import DECLARED
+
+    run_source(
+        """
+    struct TrueNamed { int m_a; ClassDef(TrueNamed, 1) };
+    void true_names(std::ostream &out) {
+      TIter next(TClass::GetClass("TrueNamed")->GetListOfDataMembers());
+      TDataMember *member = (TDataMember *)next();
+      out << member->GetTrueTypeName() << " " << member->GetName() << endl;
+    }
+    void true_names_told() { true_names(cout); }
+    """,
+        "t.C",
+    )
+    DECLARED["true_names_told"]()
+    assert capsys.readouterr().out == "int m_a\n"
+
+
 def test_an_address_stepped_twice_names_the_members_member() -> None:
     """``(char *)&obj.nest + 8`` is ``&obj.nest.y``: a macro walks into a class-typed member's own
     layout, which is how roottest's generator fills ``ClassAIns m_d`` inside ``ClassA``."""

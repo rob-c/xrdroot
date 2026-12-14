@@ -357,7 +357,7 @@ RETURNED = {
     #: A member's own type, which a filler switches on: ``member->GetDataType()->GetType()``, and
     #: ``GetDataType`` is null for a member that is no basic type.
     ("TDataMember", "GetDataType"): "TDataType*",
-    ("TDataMember", "GetTrueTypeName"): "const char*",
+    ("TDataMember", "GetTrueTypeName"): "char*",
     #: A graph's points and bars are pointers into storage the graph owns, so a program hands one
     #: to an algorithm: ``std::is_sorted(graph.GetX(), graph.GetX() + n)`` is a range of the
     #: points, and every kind of bar the family has answers with its own array.
