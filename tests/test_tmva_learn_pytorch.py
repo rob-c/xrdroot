@@ -471,11 +471,13 @@ def test_the_real_pytorch_trains_the_users_model_to_tell_signal_from_background(
 def test_the_real_pytorchs_regression_learns_a_target_that_is_linear_in_two_variables(
     session, tmp_path
 ):
-    """The target is normalised, so that a plain loop of ROOT's own learning rate learns it."""
+    """The target is normalised, so that a plain loop of ROOT's own learning rate learns it.
+    One start in a hundred or so learns it too slowly for twenty epochs, so the start is given."""
     pytest.importorskip("torch")
     import torch as real
 
     real.set_num_threads(1)
+    real.manual_seed(1)
     real_user(tmp_path, 2, 1, last="nn.Identity()")
     options = (
         "!H:!V:VarTransform=N:FilenameModel=model.pt:FilenameTrainedModel=trained.pt:"
