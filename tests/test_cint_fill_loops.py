@@ -136,10 +136,10 @@ void t() {
 def test_the_arrays_fill_what_the_loop_would_to_the_last_bit(
     capsys: pytest.CaptureFixture[str], turns: int
 ) -> None:
-    """The same macro with the counter in the weight (``1.5 + 0 * j`` is 1.5) stays a loop:
-    the bins, the entries and the moments are its, printed to the digit."""
+    """The same macro with the histogram's own entries in the weight (``1.5 + 0 * n`` is 1.5)
+    stays a loop: the bins, the entries and the moments are its, printed to the digit."""
     run_source(MACRO % (turns, "1.5"), "t.C", root=ROOT)
-    run_source(MACRO % (turns, "1.5 + 0 * j"), "t.C", root=ROOT)
+    run_source(MACRO % (turns, "1.5 + 0 * h.GetEntries()"), "t.C", root=ROOT)
     arrays, loop = capsys.readouterr().out.splitlines()
     assert arrays == loop
     assert arrays.startswith(f"{3 * turns} ")

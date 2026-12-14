@@ -16,8 +16,21 @@ from typing import Any
 
 from ..pycxx.base import Out, P
 from ..pycxx.ctype import CType
-from ..pycxx.nodes import Binary, Block, Call, DoWhile, Expr, For, Name, RangeFor, VarDecl, While
+from ..pycxx.nodes import (
+    Binary,
+    Block,
+    Call,
+    DoWhile,
+    Expr,
+    For,
+    Member,
+    Name,
+    RangeFor,
+    VarDecl,
+    While,
+)
 from .fill_loops import LastDraw, VectorDraw, last_draw, vector_fill
+from .gathering import gathered_fills
 from .rejection import JOINED, Rejection, drawn_as, rejection
 from .tree_loops import ArrayFill, NtupleFill, array_fill, ntuple_fill, reader_fill
 
@@ -66,16 +79,39 @@ def changing(emitter: Any, owner: CType, target: str, name: str, args: list[str]
 
 def counted_loop(emitter: Any, node: For, decl: VarDecl, turns: str) -> bool:
     """A counted loop filling histograms from a random draw, or keeping the last of its draws,
-    written all at once if it is one."""
+    written all at once if it is one - or with its fills kept until it is done, if they can be."""
     last = last_draw(node.body, decl.name, emitter.typeof)
     if last is not None:
         _last_drawn(emitter, node, last, turns)
         return True
     draw = vector_fill(node.body, decl.name, emitter.typeof)
-    if draw is None:
+    if draw is not None:
+        _all_at_once(emitter, node, draw, turns)
+        return True
+    fills = gathered_fills(node.body, decl, emitter.program, emitter.typeof)
+    if not fills:
         return False
-    _all_at_once(emitter, node, draw, turns)
+    _gathered(emitter, node, decl, turns, fills)
     return True
+
+
+def _gathered(emitter: Any, node: For, decl: VarDecl, turns: str, fills: list[Member]) -> None:
+    """A loop as it is written, but for its fills of one histogram: they are kept by something
+    that stands for it in the loop, and added to it once the loop is done."""
+    held = fills[0].obj
+    assert isinstance(held, Name)
+    with emitter.scoped():
+        symbol = emitter.declare(f"{held.last}_fills", "local", emitter.typeof(held))
+        emitter.out.line(f"with gathered({emitter.value(held)}) as {symbol.py}:", node.where)
+        kept = [fill.obj for fill in fills]
+        for fill in fills:
+            fill.obj = Name(held.where, [f"{held.last}_fills"])
+        try:
+            with emitter.out.indented():
+                emitter.turn_by_turn(node, decl, turns)
+        finally:
+            for fill, obj in zip(fills, kept, strict=True):
+                fill.obj = obj
 
 
 def _last_drawn(emitter: Any, node: For, last: LastDraw, turns: str) -> None:

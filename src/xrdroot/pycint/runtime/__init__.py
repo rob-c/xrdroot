@@ -5,7 +5,8 @@ everything plain C++'s runtime has (:mod:`xrdroot.pycxx.runtime`) - cells,
 ``printf``, ``cout``, ``<cmath>``, C's arithmetic - with ROOT's meanings of
 the helpers where ROOT's objects mean more (:mod:`.adapters`), ``ROOT`` (ROOT's
 names, looked up in :mod:`xrdroot.pyroot`), ROOT's ``Printf`` family, the draws of a loop
-that keeps the last of them, or the first it likes (:mod:`.drawing`), the
+that keeps the last of them, or the first it likes (:mod:`.drawing`), the fills of a loop
+that can wait until it is done (:mod:`.gathered`), the
 ``std::atomic`` whose reads share the interpreter with the thread being waited
 for (:mod:`.spinning`), and the batch fill of an ntuple's column a translated
 loop tries first. Loading it also readies GoogleTest for ROOT's unit tests
@@ -24,6 +25,7 @@ from . import diags as _diags  # noqa: F401  - ROOT's unit tests' GoogleTest, re
 from .adapters import *  # type: ignore[assignment]  # noqa: F403
 from .adapters import __all__ as _adapters
 from .drawing import last_drawn, redrawn
+from .gathered import gathered
 from .root import ROOT, RootProxy
 from .spinning import atomic  # over the runtime's: a spin on one must share the GIL
 
@@ -53,6 +55,7 @@ __all__ = [
     "fill_ntuple_histogram",  # noqa: F405 - defined by __getattr__ above, not imported here
     "fill_reader_histogram",  # noqa: F405 - defined by __getattr__ above, not imported here
     "fill_reader_array_histograms",  # noqa: F405 - defined by __getattr__ above, not imported
+    "gathered",
     "last_drawn",
     "redrawn",
     "RootProxy",
