@@ -327,7 +327,7 @@ class Runner:
         steps += list(zip(invocation.after, post, strict=True))
         verdict = self._judged(test, invocation, result, post[0] if post else None)
         if test.store_out:
-            _store_output(test, invocation, result)
+            _store_output(test, invocation, result, self.settings.root)
         write_log(logs, invocation, result, verdict, steps)
         self._record(test, verdict, result, logs)
 
@@ -411,17 +411,19 @@ def write_log(logs: Path, invocation: plan.Invocation, result: Result, verdict: 
         (logs / "output.diff").write_text(verdict.diff, encoding="utf-8")
 
 
-def _store_output(test: Test, invocation: plan.Invocation, result: Result) -> None:
+def _store_output(test: Test, invocation: plan.Invocation, result: Result, root: Path) -> None:
     """``STOREOUT``: the run's output in ``<build dir>/<name>.log``, where the next test reads it.
 
     ROOT's own macro passes ``OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${testname}.log`` to the test
     driver, so a test that follows it - ``schemaRun1``'s ``.log`` read by ``schemaRun2check``'s
-    ``sed`` - finds the file its sibling wrote.
+    ``sed`` - finds the file its sibling wrote. Output an ``OUTCNVCMD`` or an ``OUTCNV``
+    converts is written back converted: ``schemaRun2``'s without the lines holding addresses.
     """
     name = test.id.rsplit("/", 1)[-1]
-    (invocation.cwd / f"{name}.log").write_text(
-        result.stdout + result.stderr, encoding="utf-8", errors="surrogateescape"
-    )
+    text = judge.captured(result.stdout + result.stderr)
+    if test.outcnvcmd or test.outcnv:
+        text, _ = judge.streams(test, result, root, invocation.cwd)
+    (invocation.cwd / f"{name}.log").write_text(text, encoding="utf-8", errors="surrogateescape")
 
 
 def _copy_to_build(files: Iterable[Path], directory: Path) -> None:

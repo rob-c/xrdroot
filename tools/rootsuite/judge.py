@@ -246,7 +246,7 @@ def _references(test: Test, result: Result, root: Path, cwd: Path,
     that does not check its standard output - an ``assert*`` macro - has the
     driver write nothing to the file its ``OUTREF`` is compared with.
     """
-    output, errors = _streams(test, result, root, cwd)
+    output, errors = streams(test, result, root, cwd)
     if post is not None and post.exit_code != 0:
         return Verdict("FAIL", f"the post-command {_exit(post, 0)}")
     for reference, text, stream in ((test.outref, output, "output"),
@@ -273,15 +273,22 @@ def _expected(root: Path, reference: str, cwd: Path) -> str:
     return source.read_text(errors="replace")
 
 
-def _streams(test: Test, result: Result, root: Path, cwd: Path) -> tuple[str, str]:
+def streams(test: Test, result: Result, root: Path, cwd: Path) -> tuple[str, str]:
     """The output and error streams as compared: converted by ``OUTCNVCMD`` and ``OUTCNV``."""
-    output, errors = (result.stdout if test.check_out else ""), result.stderr
+    output, errors = captured(result.stdout if test.check_out else ""), captured(result.stderr)
     if test.outcnvcmd:
         output = _converted_by(test.outcnvcmd, output, cwd)
     if test.outcnv:
         output = _converted(root / test.outcnv, output, cwd)
         errors = _converted(root / test.outcnv, errors, cwd) if test.errref else errors
     return output, errors
+
+
+def captured(text: str) -> str:
+    """A stream as CMake's ``execute_process`` hands it to the driver: with no ``\\0``, and with
+    ``\\n`` for ``\\r\\n``. ``T->Show()`` writes the ``\\0`` bytes that fill up a ``char[20]``, and
+    ``grep`` would take a file holding them for a binary one."""
+    return text.replace("\0", "").replace("\r\n", "\n")
 
 
 def _compare(test: Test, reference: str, output: str) -> str:

@@ -590,5 +590,24 @@ def test_a_roottest_stores_its_output_where_the_next_test_reads_it(tmp_path):
     invocation = Invocation(argv=("true",), cwd=tmp_path, env={}, copy=(), before=(), after=(),
                             merge="", stdin=None)
     _store_output(test, invocation, Result(stdout="633554432\n", stderr="", exit_code=0,
-                                           runtime=0.0, timed_out=False, command="true"))
+                                           runtime=0.0, timed_out=False, command="true"), tmp_path)
     assert (tmp_path / "schemaRun1.log").read_text() == "633554432\n"
+
+
+def test_a_stored_output_is_the_converted_one(tmp_path):
+    """The driver writes what ``OUTCNVCMD`` leaves back to the file, so ``schemaRun2check``
+    compares two logs with no address in either. What the driver captured has no ``\\0``, for
+    which ``grep`` would say only that a binary file matches."""
+    from tools.rootsuite.model import Test
+    from tools.rootsuite.plan import Invocation
+    from tools.rootsuite.runner import Result, _store_output
+
+    test = Test(id="roottest/root/a/schemaRun2", ctest="x", kind="roottest", directory="a",
+                runner="root", store_out=True, outcnvcmd=("grep", "-v", "-e", "TRefArray"))
+    invocation = Invocation(argv=("true",), cwd=tmp_path, env={}, copy=(), before=(), after=(),
+                            merge="", stdin=None)
+    printed = " fHighPt = (TRefArray*)133f66160\r\n fType[2] = t , \0 \n fTemperature = 20\n"
+    _store_output(test, invocation, Result(stdout=printed, stderr="", exit_code=0, runtime=0.0,
+                                           timed_out=False, command="true"), tmp_path)
+    kept = " fType[2] = t ,  \n fTemperature = 20\n"
+    assert (tmp_path / "schemaRun2.log").read_text() == kept
