@@ -348,8 +348,21 @@ class _Player(_Friends):
 
         adding = name.startswith("+")
         name = name.lstrip("+").strip()
+        kept = self._kept(selection, nentries, firstentry)
+        if self._entry_list is not None:
+            listed = self._listed()
+            kept = [int(listed[entry]) for entry in kept]
+        registry = hooks.registry()
+        found = registry.get(name) if adding else None
+        made = found if isinstance(found, TEntryList) else TEntryList(name, selection)
+        self._enter_in(made, kept)
+        registry[name] = made
+        return len(kept)
+
+    def _kept(self, selection: str, nentries: int, firstentry: int) -> list[int]:
+        """The entries ``selection`` keeps, of ``nentries`` from ``firstentry``."""
         stop = None if _count(nentries) is None else firstentry + int(nentries)
-        kept = [
+        return [
             int(entry)
             for batch in self._view().iterate(
                 ["Entry$"],
@@ -360,15 +373,6 @@ class _Player(_Friends):
             )
             for entry in batch["Entry$"]
         ]
-        if self._entry_list is not None:
-            listed = self._listed()
-            kept = [int(listed[entry]) for entry in kept]
-        registry = hooks.registry()
-        found = registry.get(name) if adding else None
-        made = found if isinstance(found, TEntryList) else TEntryList(name, selection)
-        self._enter_in(made, kept)
-        registry[name] = made
-        return len(kept)
 
     def Project(
         self,

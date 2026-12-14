@@ -302,3 +302,11 @@ def test_a_profile_the_constructor_gave_a_range_registers_no_bin_and_reads_zero(
         (ranged.GetBinContent(1), 0.0),
         (ranged[(ROOT.uhi.loc(1), ROOT.uhi.loc(1))], 0.0),
     )
+
+
+def test_a_histogram_of_polygons_is_a_histogram_of_two_dimensions_to_root() -> None:
+    poly = ROOT.TH2Poly()
+    assert [poly.InheritsFrom(name) for name in ("TH2", "TH1", "TAttLine", "TH3")] == [
+        True, True, True, False,
+    ]  # fmt: skip
+    assert [base.GetName() for base in ROOT.TH2Poly.Class().GetListOfBases()] == ["TH2"]

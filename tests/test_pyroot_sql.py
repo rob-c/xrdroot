@@ -7,6 +7,7 @@ import pytest
 from xrdroot.errors import UnsupportedFeatureError
 from xrdroot.pyroot.sql import (
     TSQLColumnInfo,
+    TSQLFile,
     TSQLiteServer,
     TSQLResult,
     TSQLRow,
@@ -160,6 +161,11 @@ def test_connect_gives_nothing_for_a_file_it_cannot_open_or_a_kind_there_is_not(
 def test_connect_to_a_server_there_is_no_client_for_says_so():
     with pytest.raises(UnsupportedFeatureError, match="has no mysql client; it opens SQLite"):
         TSQLServer.Connect("mysql://localhost/test", "nobody", "")
+
+
+def test_a_file_kept_in_a_databases_tables_is_refused_in_a_sentence():
+    with pytest.raises(UnsupportedFeatureError, match="MySQL or an Oracle server"):
+        TSQLFile("mysql://localhost/test", "recreate", "name", "word")
 
 
 def test_a_statement_sqlite_refuses_is_an_error_message_and_no_result(server, capfd):

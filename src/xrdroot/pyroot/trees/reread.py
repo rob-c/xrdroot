@@ -82,7 +82,9 @@ def _baskets(record: Any) -> Any:
     return SimpleNamespace(
         seeks=record.basket_seek,
         sizes=record.basket_bytes,
-        starts=record.basket_entry,
+        # With a basket kept in the tree itself, the column ends where that one does: ROOT's
+        # table has where it starts, and no more.
+        starts=record.basket_entry[: len(record.basket_seek) + 1],
         tot_bytes=record.tot_bytes,
         zip_bytes=record.zip_bytes,
         basket_size=record.basket_size,

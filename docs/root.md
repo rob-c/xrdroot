@@ -4239,6 +4239,8 @@ Python's own `sqlite3`: `Query` gives a `TSQLResult` whose rows are `TSQLRow`s, 
 kind - `mysql://`, `pgsql://`, `oracle://` - is refused by name, as xrdroot has no client
 for one.
 
+`TSQLFile`, which keeps objects in a MySQL or an Oracle server's tables, is refused.
+
 ### Distributed RDataFrame
 
 Given a Dask client as its `executor`, `ROOT.RDataFrame` records the graph
@@ -4569,6 +4571,10 @@ under a name ending in `()` - `TTreeFormula("myfunc()", "(i>5)", tree)` - may
 be called by that name from another formula. `EvalObject`, `EvalClass`,
 `EvalStringInstance` and `Print` name the C++ objects and the compiled
 expression ROOT keeps; they are refused with a sentence saying what to use.
+
+`TTreeTableInterface(tree, "px:py:px*py", "pz > 0")` gives a tree's entries as
+the rows of a table - `GetNRows`, `GetColumnHeader(c)`, `GetValue(r, c)`,
+`GetValueAsString(r, c)` - to a `TGTable` or to a program that writes one itself.
 
 `Print`'s byte counts are this writer's baskets', and a tree not yet written
 prints its branches as ROOT's "One basket in memory".

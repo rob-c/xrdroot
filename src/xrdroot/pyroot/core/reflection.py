@@ -1361,6 +1361,17 @@ def _reset_after_merge(obj: Any, info: Any = None) -> None:
         obj.Reset()
 
 
+def _python_bases(python: Any) -> list[str]:
+    """The bases of a class ROOT describes to no file: those of the Python one, but for one made
+    here of others than ROOT makes it of, which says what ROOT's are."""
+    if python is None:
+        return []
+    named = vars(python).get("_root_bases_")
+    return list(named) if named else [
+        base.__name__ for base in python.__bases__ if issubclass(base, TObject)
+    ]
+
+
 class TClass(TNamed):
     """``TClass``: what ``IsA`` answers - a class's name, version, bases, members and layout."""
 
@@ -1985,9 +1996,7 @@ class TClass(TNamed):
         info = INFOS.get(self._name)
         if info is not None:
             return [e[1] for e in info[2] if e[0] == "TStreamerBase"]
-        python = self._class()
-        bases = python.__bases__ if python is not None else ()
-        return [b.__name__ for b in bases if issubclass(b, TObject) and b is not python]
+        return _python_bases(self._class())
 
     def _base_classes(self) -> list[TClass]:
         return [TClass(name) for name in self._base_names()]

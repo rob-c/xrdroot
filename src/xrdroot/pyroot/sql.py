@@ -19,6 +19,7 @@ from .core.messages import message
 
 __all__ = [
     "TSQLColumnInfo",
+    "TSQLFile",
     "TSQLResult",
     "TSQLRow",
     "TSQLServer",
@@ -288,6 +289,18 @@ class TSQLServer:
 
     def Close(self) -> None:
         """Close the connection."""
+
+
+class TSQLFile:
+    """``TSQLFile``: a file whose objects are rows of a database's tables, which is refused."""
+
+    def __init__(self, dbname: _typing.Any, *_given: _typing.Any) -> None:
+        raise UnsupportedFeatureError(
+            f"TSQLFile cannot keep objects in {str(dbname)!r}: ROOT keeps them in the tables of a "
+            "MySQL or an Oracle server, and xrdroot has a client of neither. Write them to a ROOT "
+            "file with TFile, or put their numbers in a table of your own with "
+            'TSQLServer::Connect("sqlite://file.db", "", "").'
+        )
 
 
 class TSQLiteServer(TSQLServer):

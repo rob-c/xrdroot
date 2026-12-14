@@ -86,6 +86,9 @@ def _spread(sums: list[float]) -> float:
 class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker, Contoured):
     """``TH2Poly()``, or ``TH2Poly(name, title, xlow, xup, ylow, yup)``: bins of any shape."""
 
+    #: What it is to ROOT: a ``TH2`` whose cells are never used, which is not how it is made here.
+    _root_bases_ = ("TH2",)
+
     #: The cells of the fixed grid ROOT gives a ``TH2Poly``'s x and y axes.
     GRID = 100
 
