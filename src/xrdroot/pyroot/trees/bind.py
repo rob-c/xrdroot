@@ -273,23 +273,69 @@ class _Whole(Address):
         return getattr(self.get(), name)
 
 
+class _Gathered(Address):
+    """One column of an object of ROOT's own - a ``TNamed``'s title - split by member.
+
+    The kit makes such an object of all its members at once, as it makes one of a key in a
+    file, so each column goes into a row they share, and the object is made anew when an entry
+    has put the last of them. A base is the row too: what it names is among the same columns.
+    """
+
+    def __init__(self, whole: _Whole, row: dict[str, Any], name: str, last: bool) -> None:
+        self.whole, self.row, self.name, self.last = whole, row, name, last
+
+    def get(self, count: int | None = None) -> Any:
+        return self.row.get(self.name)
+
+    def put(self, value: Any) -> None:
+        self.row[self.name] = value
+        if self.last:
+            self.whole.put(self.row)
+
+
+def _gathered(branch: Any, address: Any) -> dict[str, Address] | None:
+    """The addresses of an object of ROOT's own that a branch holds split by member, or
+    ``None`` for one of another class."""
+    from ...writer import _closure
+    from ..core.wrapping import FROM_MEMBERS
+
+    classname = _requested(address, branch.classname)
+    if classname not in FROM_MEMBERS:
+        return None
+    whole = _Whole(address, classname)
+    row: dict[str, Any] = {}
+    row.update(dict.fromkeys(_closure({classname: None}), row))
+    columns = [leaf.column for child in branch.children for b in child.walk() for leaf in b.leaves]
+    return {
+        column: _Gathered(whole, row, column.rpartition(".")[2].partition("[")[0],
+                          column == columns[-1])
+        for column in columns
+    }  # fmt: skip
+
+
 def bind_object(branch: Any, address: Any) -> dict[str, Address]:
     """What each column of a branch of objects is read into, given the pointer to read into."""
     if branch.fid == -2 and branch.children:  # split: a member at a time, into one object
-        classname = _requested(address, branch.classname)
-        obj = _object(address, classname)
-        members = _members_of(classname)
-        bases = _bases_of(classname)
-        held = [b for child in branch.children for b in child.walk()]
-        return {
-            leaf.column: _BaseMember(obj, bases[b.fid]) if b.name == branch.name and bases
-            else _member(obj, leaf.column, members, branch.name, bases)
-            for b in held for leaf in b.leaves
-        }  # fmt: skip
+        gathered = _gathered(branch, address)
+        return _by_member(branch, address) if gathered is None else gathered
     # A whole object's branch is read into the class the pointer asked for where the session
     # declares it - the same law the split read keeps above - and the branch's own otherwise.
     whole = _Whole(address, _requested(address, branch.classname), branch.clones)
     return {branch.leaves[0].column: whole}
+
+
+def _by_member(branch: Any, address: Any) -> dict[str, Address]:
+    """Each column of a split object of a class C++ declared, into that member of the object."""
+    classname = _requested(address, branch.classname)
+    obj = _object(address, classname)
+    members = _members_of(classname)
+    bases = _bases_of(classname)
+    held = [b for child in branch.children for b in child.walk()]
+    return {
+        leaf.column: _BaseMember(obj, bases[b.fid]) if b.name == branch.name and bases
+        else _member(obj, leaf.column, members, branch.name, bases)
+        for b in held for leaf in b.leaves
+    }  # fmt: skip
 
 
 def _requested(address: Any, classname: str) -> str:

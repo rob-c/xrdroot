@@ -220,6 +220,13 @@ class Drawn:
         """Add this to the current pad, drawn with ``option``."""
         draw_hook(self, option)
 
+    def Write(self, name: Any = None, option: int = 0, bufsize: int = 0) -> int:
+        """``Write``: this drawing to the current directory, under ``name`` or its own - or,
+        for one that has none, its class's."""
+        from ..core.directories import current_directory
+
+        return int(current_directory().WriteTObject(self, name, option))
+
     def Clone(self, newname: str = "") -> Any:
         made = copy.copy(self)
         made.members = copy.deepcopy(self.members)

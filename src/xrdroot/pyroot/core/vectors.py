@@ -10,6 +10,7 @@ Python's operators standing for C++'s: ``+``, ``-``, ``*`` by a number, and
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from typing import Any
 
 from ...cppstd.contraction import fmuladd
@@ -17,6 +18,8 @@ from ...cppstd.sincos import sincos
 from .cformat import c_format
 from .messages import message
 from .objects import TObject
+from .records import MEMBERS, tobject_members
+from .wrapping import register_members
 
 __all__ = ["TVector2", "TVector3", "TLorentzVector", "TRotation"]
 
@@ -455,6 +458,11 @@ class TVector3(TObject):
         return iter((self._x, self._y, self._z))
 
 
+def _element(row: int, column: int) -> Callable[[Any], float]:
+    """``TRotation::XY()`` and its eight like: one element of the matrix."""
+    return lambda rotation: float(rotation._m[row][column])
+
+
 class TRotation(TObject):
     """``TRotation``: a rotation of space, as the three-by-three matrix it is."""
 
@@ -463,6 +471,10 @@ class TRotation(TObject):
     def __init__(self) -> None:
         super().__init__()
         self._m = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+
+    XX, XY, XZ = (_element(0, column) for column in range(3))
+    YX, YY, YZ = (_element(1, column) for column in range(3))
+    ZX, ZY, ZZ = (_element(2, column) for column in range(3))
 
     def _after(self, other: list[list[float]]) -> TRotation:
         """This rotation followed by ``other``: ``other * self``, in place."""
@@ -796,3 +808,36 @@ class TLorentzVector(TObject):
 
     def __iter__(self) -> Any:
         return iter((self.X(), self.Y(), self.Z(), self._e))
+
+
+def _vector_from(members: Any) -> TVector3:
+    """A ``TVector3`` from the members a record of one has."""
+    return TVector3(*(float(members[name]) for name in ("fX", "fY", "fZ")))
+
+
+def _lorentz_from(members: Any) -> TLorentzVector:
+    """A ``TLorentzVector`` likewise: the vector in space, then the time."""
+    return TLorentzVector(_vector_from(members["fP"]), float(members["fE"]))
+
+
+#: The members of a ``TRotation``, a row of its matrix after another.
+ROTATION = tuple(f"f{row}{column}" for row in "xyz" for column in "xyz")
+
+
+def _rotation(obj: Any, writer: Any) -> dict[str, Any]:
+    """A ``TRotation``'s members: its matrix, an element each."""
+    elements = (float(element) for row in obj._m for element in row)
+    return {"TObject": tobject_members(obj, writer), **dict(zip(ROTATION, elements, strict=True))}
+
+
+def _rotation_from(members: Any) -> TRotation:
+    """A ``TRotation`` from the members a record of one has."""
+    made, elements = TRotation(), [float(members[name]) for name in ROTATION]
+    made._m = [elements[:3], elements[3:6], elements[6:]]
+    return made
+
+
+MEMBERS["TRotation"] = _rotation
+register_members("TRotation", _rotation_from)
+register_members("TVector3", _vector_from)
+register_members("TLorentzVector", _lorentz_from)

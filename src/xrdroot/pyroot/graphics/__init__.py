@@ -20,8 +20,10 @@ from typing import Any
 
 from ...image import Image
 from ..core.wrapping import register
+from . import alone as alone  # teaches the kit a drawing in a file of its own
 from . import hook
 from . import padfile as padfile  # teaches the writer what a pad is written as
+from . import padread as padread  # and the reader what a canvas read is
 from .canvas import TCanvas
 from .colors import PALETTE_NUMBERS, TColor
 from .compare import compare_images

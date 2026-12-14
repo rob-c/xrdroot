@@ -267,10 +267,20 @@ def test_a_run_longer_than_the_array_says_nothing_about_the_array_s_rest():
     assert list(read('{"$arr":"Int16","len":3,"p":1}')) == [0, 0, 0]
 
 
+def test_a_drawing_is_the_json_root_makes_of_its_members():
+    """What ``TBufferJSON::ToJSON`` of ROOT 6.40.04 prints of the same ``TLatex``."""
+    assert str(_json(ROOT.TLatex(0.1, 0.2, "a text"), 3)) == (
+        '{"_typename":"TLatex","fUniqueID":0,"fBits":0,"fName":"","fTitle":"a text",'
+        '"fTextAngle":0,"fTextSize":0.05,"fTextAlign":11,"fTextColor":1,"fTextFont":62,'
+        '"fX":0.1,"fY":0.2,"fLineColor":1,"fLineStyle":1,"fLineWidth":2,'
+        '"fLimitFactorSize":3,"fOriginSize":0.04}'
+    )
+
+
 def test_an_object_root_does_not_write_as_an_array_is_refused_by_its_name():
     with pytest.raises(UnsupportedFeatureError) as refused:
-        _json(ROOT.TLatex(0.1, 0.2, "a text"))
-    assert "does not yet write the JSON of a TLatex" in str(refused.value)
+        _json(ROOT.TStopwatch())
+    assert "does not yet write the JSON of a TStopwatch" in str(refused.value)
     assert "TArrayI" in str(refused.value)
 
 

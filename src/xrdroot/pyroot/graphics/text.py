@@ -102,6 +102,7 @@ class TMathText(TText):
     """A string at ``(x, y)`` in LaTeX's own mathematics, ``\\alpha`` and all."""
 
     classname = "TMathText"
+    defaults: ClassVar[dict[str, Any]] = {"fFillColor": 0, "fFillStyle": 1001}
 
     def PaintMathText(self, x: float, y: float, angle: float, size: float, text: str) -> None:
         """``PaintMathText``: ``text`` painted at ``(x, y)``, turned by ``angle``, at ``size``."""
@@ -201,7 +202,6 @@ class TAnnotation(TLatex):
     """
 
     classname = "TAnnotation"
-    groups: ClassVar[tuple[str, ...]] = ("text",)
     fields: ClassVar[dict[str, type]] = {"X": float, "Y": float, "Z": float}
 
     def __init__(self, x: float = 0.0, y: float = 0.0, z: float = 0.0, text: str = "") -> None:

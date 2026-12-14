@@ -61,6 +61,14 @@ def _axis_setter(member: str) -> Any:
     return setter
 
 
+#: The ``TAttAxis`` of an axis that stands alone, which no style is asked for.
+UNSTYLED = {
+    "fNdivisions": 0, "fAxisColor": 0, "fLabelColor": 0, "fLabelFont": 0, "fLabelOffset": 0.0,
+    "fLabelSize": 0.0, "fTickLength": 0.0, "fTitleOffset": 0.0, "fTitleSize": 0.05,
+    "fTitleColor": 1, "fTitleFont": 42,
+}  # fmt: skip
+
+
 def _axis_getter(member: str) -> Any:
     def getter(self: Any) -> Any:
         return self._att()[member]
@@ -155,7 +163,8 @@ class TAxis(ChangedLabels, TNamed, TAttAxis):
         elif spec is None:
             spec = list(args[1])[: int(args[0]) + 1] if len(args) == 2 else (1, 0.0, 1.0)
         made = binning(_checked(spec))
-        self._row = axis_members("xaxis", made.nbins, made.low, made.high, made.stored)
+        self._row = axis_members("", made.nbins, made.low, made.high, made.stored)
+        self._row["TAttAxis"] = dict(UNSTYLED)  # ``gStyle``'s are given to a histogram's
         self._owner: Any = None
 
     @classmethod

@@ -39,9 +39,10 @@ def rebuilt(classname: str, value: Any, current: Any, clones: str = "") -> Any:
     if declared is not None:
         return declared
     from ...kinds import dress
-    from ..core.wrapping import wrap
+    from ..core.wrapping import from_members, wrap
 
-    return wrap(dress(classname, value))
+    made = from_members(classname, value)  # a ``TNamed``, a ``TList``: as a key of one is read
+    return wrap(dress(classname, value)) if made is None else made
 
 
 def _pair(classname: str, value: Any, current: Any) -> Any:
@@ -103,8 +104,9 @@ def clones_of_columns(value: Any, current: Any, clones: str = "") -> Any:
     of the array empty. A class ROOT or the kit describes instead is made by name, as before.
     """
     from ..core.collections import TClonesArray
+    from ..core.files import TOther
     from ..core.references import filed_object
-    from ..core.wrapping import from_members
+    from ..core.wrapping import flat_members, from_members
 
     classname = str(getattr(value, "classname", None) or getattr(current, "_class", clones))
     made = current if isinstance(current, TClonesArray) else TClonesArray(classname)
@@ -113,10 +115,10 @@ def clones_of_columns(value: Any, current: Any, clones: str = "") -> Any:
     for at, members in enumerate(_objects(value)):
         obj = rows.made(members)
         if obj is None:
-            flat = _flat(members)
+            flat = flat_members(members)
             obj = from_members(classname, flat)
             if obj is None:
-                obj = _drawn(classname, flat)
+                obj = TOther(classname, flat)  # it says what it was, and no more
         filed_object(obj)
         made.AddAt(obj, at)
     return made
@@ -265,24 +267,3 @@ def _width(name: str) -> int:
     """How many numbers of a column one object's value of it takes: a fixed array's length."""
     _, _, rest = name.partition("[")
     return int(rest.rstrip("]")) if rest else 1
-
-
-def _drawn(classname: str, members: dict[str, Any]) -> Any:
-    """A drawing object - a ``TLine``, a ``TMarker`` - made and given the members it keeps."""
-    import importlib
-
-    obj = getattr(importlib.import_module("xrdroot.pyroot"), classname)()
-    kept = getattr(obj, "members", {})
-    kept.update({name: value for name, value in members.items() if name in kept})
-    return obj
-
-
-def _flat(members: dict[str, Any]) -> dict[str, Any]:
-    """An object's members with its bases' members beside its own, as ROOT names them."""
-    flat: dict[str, Any] = {}
-    for name, value in members.items():
-        if isinstance(value, dict):
-            flat.update(_flat(value))
-        else:
-            flat[name] = value
-    return flat

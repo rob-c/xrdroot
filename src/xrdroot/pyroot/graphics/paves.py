@@ -109,6 +109,13 @@ class TPave(Drawn):
         when ROOT works out the corners a pave placed in fractions has in those units."""
         self.__dict__["_painted_in"] = reach
 
+    def placed_as_made(self) -> None:
+        """One read from a file that was written before it was painted: ROOT leaves the corners
+        in fractions at nought until then, and takes them from the ones it was made with."""
+        if self.is_ndc() and not self.members.get("fInit"):
+            for name in ("X1", "Y1", "X2", "Y2"):
+                self.members[f"f{name}NDC"] = self.members[f"f{name}"]
+
     def written_members(self) -> dict[str, float]:
         """What painting left in the members a file keeps: ``ConvertNDCtoPad``'s corners, for
         a pave placed in fractions that has been painted - and nothing for any other."""

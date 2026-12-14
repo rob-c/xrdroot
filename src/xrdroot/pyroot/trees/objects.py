@@ -68,8 +68,6 @@ __all__ = ["ObjectSlot", "object_slot", "row_object"]
 
 #: GenVector's Cartesian four-vector, the one class of it this writer splits.
 LORENTZ = "ROOT::Math::LorentzVector<ROOT::Math::PxPyPzE4D<double> >"
-#: Histogram classes ROOT streams by their description, and so writes as a TBranchElement.
-DESCRIBED = ("TH1C", "TH1S", "TH1I", "TH1F", "TH1D")
 #: ``TObjString``: a ``TObject`` and the string it wraps, the one class here a branch of holds
 #: whole - a collection of them, as ``TTree::Branch(TCollection*)`` writes, is a branch each.
 OBJSTRING = "TObjString"
@@ -307,14 +305,14 @@ def _spaced(cpp_name: str) -> str:
     return cpp_name[:-1] + " >" if cpp_name.endswith(">>") else cpp_name
 
 
-class _Whole(Kind):
+class WholeKind(Kind):
     """Objects streamed whole, one entry the bytes of one."""
 
     def columns(self, keys: list[str], entries: list[Any]) -> dict[str, Any]:
         return {keys[0]: list(entries)}
 
 
-class PairWhole(_Whole):
+class PairWhole(WholeKind):
     """A ``std::pair`` a branch holds at a split level below one: the whole branch ROOT writes
     there - measured on the 6.40 oracle, ``Branch("TestPairNS", &pr, 32000, 0)`` is one
     ``TBranchElement`` of ``fID`` -1 with a single leaf typed the pair, each entry the pair
@@ -360,7 +358,7 @@ class PairWhole(_Whole):
         return bytes(buf.data)
 
 
-class MacroWhole(_Whole):
+class MacroWhole(WholeKind):
     """An object of a class a macro declared that this writer does not split - one given split
     level 0, or with bases, strings, containers or objects among its members - streamed whole
     each entry by its class's description, as ROOT streams an object it does not split."""
@@ -427,31 +425,32 @@ class MacroSplit(Kind):
         """Give each branch the room of the one of its name that it is a copy of."""
         self._split = replace(self._split, rooms=rooms)
 
+    def instance(self, obj: Any, writer: Any = None) -> Any:
+        """``obj`` as the plain data its columns are taken out of."""
+        from ..core.declared import payload_of
+
+        payload = payload_of(obj, writer)
+        assert payload is not None  # a macro's class is what made this kind
+        return payload.instance
+
     def untouched(self, made: Callable[[], Any]) -> dict[str, Any]:
         """What each branch filled with a base or an object whole holds of the object ``made``
         makes, one nothing was read into."""
-        from ..core.declared import payload_of
-
-        payload = payload_of(made(), NOWHERE)
-        assert payload is not None  # a macro's class is what made this kind
-        return self._split.whole(payload.instance)  # type: ignore[no-any-return]
+        return self._split.whole(self.instance(made(), NOWHERE))  # type: ignore[no-any-return]
 
     def without(self, off: set[str]) -> None:
         """Leave out the branches named ``off``, as a clone of a tree with them off does."""
         self._split = replace(self._split, nodes=kept(self._split.nodes, off))
 
     def entry(self, obj: Any) -> Any:
-        from ..core.declared import payload_of
-
-        made = payload_of(obj)
-        assert made is not None  # a macro's class is what made this kind
+        made = self.instance(obj)
         self.placed.append(
             {
                 name: [bool(item.__dict__.get("_placed")) for item in _live(obj, path)]
                 for name, path in self._split.placed_bits()
             }
         )
-        return self._split.taken(made.instance)
+        return self._split.taken(made)
 
     def columns(self, keys: list[str], entries: list[Any]) -> dict[str, Any]:
         """A column per key: each entry's value for it, as its column packs them."""
@@ -522,11 +521,11 @@ def _split_macro(name: str, obj: Any, split: int, bufsize: int | None) -> MacroS
                       for name, info in catalogue.entries().items())  # fmt: skip
     return MacroSplit(SplitDeclared(
         made.classname, checksum, version if own else -1, nodes, catalogue, described,
-        tuple(catalogue.used), _process_index, split=split, basket_size=bufsize,
+        tuple(catalogue.used), process_index, split=split, basket_size=bufsize,
     ))  # fmt: skip
 
 
-def _process_index(unique: int) -> int:
+def process_index(unique: int) -> int:
     """The index the file being written gives the process that numbered the object ``unique``
     identifies - what ``TBufferFile::WriteProcessID`` answers - or 0 with no file to ask."""
     from ..core.directories import current_file
@@ -594,7 +593,7 @@ def _splittable(obj: Any, split: int) -> bool:
     return all(_number(member.stype) for member in layout.members)
 
 
-class Lorentz4(_Whole):
+class Lorentz4(WholeKind):
     """A ``TLorentzVector``, which streams itself and so is never split."""
 
     def spec(self, obj: Any, split: int, bufsize: int | None) -> Spec:
@@ -615,49 +614,7 @@ class Lorentz4(_Whole):
         return bytes(buf.data)
 
 
-class Named(_Whole):
-    """A ``TObjString``, unsplit: the one ROOT writes as a ``TBranchElement``.
-
-    ROOT splits a ``TObjString``'s own branch member by member - ``fUniqueID``, ``fBits`` and the
-    ``TString`` it wraps - because the class has a description ROOT can split by. This writer
-    carries no split for a class with a base, so the object is written whole, which is what
-    ``splitlevel`` 0 asks ROOT for: one entry the members the class's description names, without
-    the byte count and version its own streamer puts round them (``TTree::Branch(TCollection*)``
-    of a ``TList`` of them, roottest's ``pyz_ttree_branch``).
-    """
-
-    def spec(self, obj: Any, split: int, bufsize: int | None) -> Spec:
-        return Whole(OBJSTRING, split=0, basket_size=bufsize)
-
-    def entry(self, obj: Any) -> bytes:
-        from ...writer import _record
-
-        buf = WBuffer()
-        _record(buf, OBJSTRING, {"fString": str(obj.GetString())}, {})
-        return bytes(buf.data)[RECORD_HEAD:]
-
-
-class Histogram(_Whole):
-    """A histogram, unsplit: as its key's payload would be, its class named for a TBranchObject."""
-
-    def spec(self, obj: Any, split: int, bufsize: int | None) -> Spec:
-        classname = obj.ClassName()
-        own = classname not in DESCRIBED
-        return Whole(classname, object=own, split=0, basket_size=bufsize)
-
-    def entry(self, obj: Any) -> bytes:
-        from ...writer import _payload
-        from ..core.wrapping import unwrap
-
-        classname, payload, _used = _payload(unwrap(obj))
-        if classname in DESCRIBED:
-            # A TBranchElement streams its object's members by the class's description,
-            # without the byte count and version the class's own streamer puts round them.
-            return payload[RECORD_HEAD:]
-        return named(classname, payload)
-
-
-class Clones(_Whole):
+class Clones(WholeKind):
     """A ``TClonesArray``, unsplit: its objects whole, or member by member when bypassing."""
 
     def spec(self, obj: Any, split: int, bufsize: int | None) -> Spec:
@@ -869,7 +826,7 @@ def _bits_word(bits: int, unique: int) -> bytes:
     byte = int(unique) >> 24
     if byte:
         return struct.pack(">IH", bits, byte - PID_OFFSET)
-    return struct.pack(">IH", bits, _process_index(unique))
+    return struct.pack(">IH", bits, process_index(unique))
 
 
 def _member(obj: Any, name: str) -> Any:
@@ -935,67 +892,12 @@ def _held_kind(obj: Any) -> Kind | None:
     """The kind of a container object, which says its class by what it holds rather than by
     what it is: a histogram of the file, four-vectors, a collection of collections, or a
     collection of the objects of a class a program declared."""
-    if _histogram(obj):
-        return Histogram()
-    if _named(obj):
-        return Named()
     if _of_lorentz(obj):
         return Lorentzes()
     nested = _nested(obj)
     if nested is not None:
         return Nested(nested)
-    records = _declared_collection(obj)
-    if records is not None:
-        return records
-    layout = _root_layout(obj)
-    return None if layout is None else Root(layout)
-
-
-class Root(Kind):
-    """An object of a class ROOT itself describes - a bare ``TObject`` - split member by member.
-
-    ``TTree::Branch("Abc", "TObject", &obj, 4000, 99)`` gives a branch per member of the
-    class at a split level above 0, as ROOT splits an object it holds a description for: the
-    6.40 oracle's ``tref_test.root`` keeps ``Abc.fUniqueID`` and ``Abc.fBits`` under a branch
-    named for the object. A class whose members are not numbers - a ``TRef`` - has no layout
-    to split here, and :func:`_undeclared` is asked for its address instead.
-    """
-
-    def __init__(self, layout: Layout) -> None:
-        self.layout = layout
-
-    def spec(self, obj: Any, split: int, bufsize: int | None) -> Spec:
-        return Split(self.layout, split=max(split, 1), basket_size=bufsize)
-
-    def entry(self, obj: Any) -> Any:
-        return tuple(_whole_member(obj, member.name) for member in self.layout.members)
-
-
-def _whole_member(obj: Any, name: str) -> Any:
-    """One member of such an object as its own split branch reads it.
-
-    ``fBits`` is the object's whole bit word here - the heap's bits included, as ROOT writes
-    them for a branch of an object - where a split ``TClonesArray`` leaves those out.
-    """
-    if name == "fBits":
-        return int(obj._bitword())
-    return _member(obj, name)
-
-
-def _root_layout(obj: Any) -> Layout | None:
-    """The layout of the class this object is, if ROOT describes that class by numbers alone."""
-    name = obj.ClassName() if hasattr(obj, "ClassName") else ""
-    return harvested(name) if name else None
-
-
-def _histogram(obj: Any) -> bool:
-    name = obj.ClassName() if hasattr(obj, "ClassName") else ""
-    return getattr(obj, "_xrd", None) is not None and name.startswith(("TH1", "TH2", "TH3", "TPr"))
-
-
-def _named(obj: Any) -> bool:
-    """Is this the ``TObjString`` a branch or a ``TCollection`` of them hands over?"""
-    return getattr(obj, "ClassName", lambda: "")() == OBJSTRING
+    return _declared_collection(obj)
 
 
 def _of_lorentz(obj: Any) -> bool:
@@ -1029,7 +931,7 @@ def _nested(obj: Any) -> str | None:
     return root_spelled(str(obj.__cpp_name__)) if nested_members(kind) is None else None
 
 
-class Nested(_Whole):
+class Nested(WholeKind):
     """A collection of containers, written whole each entry as its class streams it.
 
     ROOT gives such a branch the collection's own class name - ``vector<vector<double> >``,
@@ -1073,7 +975,7 @@ class WholeCollection(Spec):
         return Branch(name, name, self.split, column, [leaf], info)
 
 
-class DeclaredRecords(_Whole):
+class DeclaredRecords(WholeKind):
     """A container of the objects of a class a program declared, each entry written whole
     as ROOT writes a collection of them.
 
@@ -1576,6 +1478,10 @@ def object_slot(name: str, address: Any, split: int, bufsize: int | None) -> Obj
     if kind is None:
         kind = _pair_kind(address, obj, split)  # a std::pair: ROOT's own branch, not a leaf list
     if kind is None:
+        from .rootobjects import root_kind
+
+        kind = root_kind(name, obj, split, bufsize)
+    if kind is None:
         _no_layout(obj, name)
         return None
     if isinstance(kind, Macro) and not _splittable(obj, split):
@@ -1583,7 +1489,7 @@ def object_slot(name: str, address: Any, split: int, bufsize: int | None) -> Obj
     return ObjectSlot(name, address, kind, kind.spec(obj, split, bufsize))
 
 
-def row_object(row: dict[str, Any], classname: str) -> Any:
+def row_object(row: Any, classname: str) -> Any:
     """``row`` as an instance of the class ``classname`` names, if it can be made into one.
 
     ``TTree``'s attribute pythonization hands back the object a branch points at. ROOT's is a
@@ -1600,7 +1506,7 @@ def row_object(row: dict[str, Any], classname: str) -> Any:
         return kept(row)
     cls = find_class(classname)
     if cls is None:
-        return None
+        return _of_roots(classname, row)
     try:
         made = cls()
     except TypeError:
@@ -1609,6 +1515,15 @@ def row_object(row: dict[str, Any], classname: str) -> Any:
         if not member.startswith("_"):
             setattr(made, member, value)
     return made
+
+
+def _of_roots(classname: str, row: Any) -> Any:
+    """The object of one of ROOT's own classes a row describes, or ``None`` where the kit has
+    no such class and the row stands for itself."""
+    from .rebuild import rebuilt
+
+    made = rebuilt(classname, row, None)
+    return None if isinstance(made, dict) else made
 
 
 def _objstring(row: Any) -> Any:

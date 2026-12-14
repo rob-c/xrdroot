@@ -35,6 +35,7 @@ from ..core.objects import attribute_home
 from ..core.records import MEMBERS, recorded
 from .decorations import TFrame
 from .drawn import HEAP, Drawn
+from .legend import TLegend
 from .pads import TPad
 from .parallel import TParallelCoord, TParallelCoordRange, TParallelCoordSelect
 from .parallelcandle import quartiles
@@ -42,7 +43,7 @@ from .paves import TPave, TPaveStats
 from .snapshot import around
 from .text import TGaxis
 
-__all__ = ["canvas_members", "drawn_entry", "pad_members"]
+__all__ = ["canvas_members", "drawn_entry", "drawn_record", "pad_members"]
 
 #: ``TAttPad``'s place for the file name and the statistics, as ``ResetAttPad`` leaves them.
 ATT_PAD = {"fXfile": 2.0, "fYfile": 2.0, "fAfile": 1.0, "fXstat": 0.99, "fYstat": 0.99,
@@ -171,9 +172,22 @@ def _entry(obj: Any, writer: Any, memo: dict[int, Any]) -> Any:
         return Record("TPad", pad_members(obj, writer, memo), obj.GetTitle())
     if isinstance(obj, TParallelCoord):
         return _parallel(obj, memo)
+    if isinstance(obj, TLegend):
+        return _legend(obj, writer, memo)
     if isinstance(obj, Drawn):
-        return _drawn(obj)
+        return drawn_record(obj)
     return _boxed(obj, recorded(obj, writer), memo)
+
+
+def _legend(obj: TLegend, writer: Any, memo: dict[int, Any]) -> Record:
+    """A legend, and its entries: each points at what it stands for, which is the object the
+    pad draws, written there or here and pointed back to from the other."""
+    entries = [
+        drawn_record(one, fObject=None if one.GetObject() is None else
+                     _entry(one.GetObject(), writer, memo))
+        for one in obj.GetListOfPrimitives()
+    ]  # fmt: skip
+    return drawn_record(obj, fPrimitives=BookedList(entries))
 
 
 def _boxed(obj: Any, made: Any, memo: dict[int, Any]) -> Any:
@@ -187,14 +201,14 @@ def _boxed(obj: Any, made: Any, memo: dict[int, Any]) -> Any:
     held = memo.get(id(made))
     if held is None:
         held = memo[id(made)] = made.copy()
-        held.functions.extend(_drawn(box, fParent=held) for box in boxes)
+        held.functions.extend(drawn_record(box, fParent=held) for box in boxes)
     return held
 
 
-def drawn_entry(obj: Any) -> Any:
+def drawn_entry(obj: Any, writer: Any = None) -> Any:
     """One thing drawn, as the writer is handed it to put inside some other object - a frame
-    of RooFit's, say - than a pad."""
-    return _entry(obj, None, {})
+    of RooFit's, say - than a pad, or in a file by itself."""
+    return _entry(obj, writer, {})
 
 
 def listed_record(held: Any, writer: Any) -> Record:
@@ -206,7 +220,7 @@ def listed_record(held: Any, writer: Any) -> Record:
     return Record("TList", Listed(entries, [held.option_of(obj) for obj in items]))
 
 
-def _drawn(obj: Drawn, **pointed: Any) -> Record:
+def drawn_record(obj: Drawn, **pointed: Any) -> Record:
     """A drawing class's record, from its members - its lines of text too, for a pave - and
     what its constructor would have set that is no member here - and what it points at."""
     members = {**DRAWN_DEFAULTS, **obj.members, **pointed}
@@ -216,7 +230,7 @@ def _drawn(obj: Drawn, **pointed: Any) -> Record:
         members = {**PLAIN_AXIS, **members}
     lines = members.get("fLines")
     if lines is not None:
-        members["fLines"] = BookedList(_drawn(line) for line in lines)
+        members["fLines"] = BookedList(drawn_record(line) for line in lines)
         members["fLongest"] = max((len(line.GetTitle()) for line in lines), default=0)
     _complete(obj.classname, members)
     return Record(obj.classname, members, obj.GetTitle())

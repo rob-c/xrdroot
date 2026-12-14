@@ -27,7 +27,8 @@ class TLegendEntry(Drawn):
     classname = "TLegendEntry"
     groups: ClassVar[tuple[str, ...]] = ("text", "line", "fill", "marker")
     defaults: ClassVar[dict[str, Any]] = {"fTextAlign": 0, "fTextColor": 0, "fTextFont": 0,
-                                          "fTextSize": 0.0}  # fmt: skip
+                                          "fTextSize": 0.0, "fFillColor": 0, "fFillStyle": 0,
+                                          "fMarkerStyle": 21}  # fmt: skip
 
     def __init__(self, obj: Any = None, label: str = "", option: str = "") -> None:
         super().__init__(fObject=obj, fLabel=str(label), fOption=str(option))

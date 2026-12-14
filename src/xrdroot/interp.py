@@ -2539,12 +2539,12 @@ def _members(
 
 def _special_whole(name: str, source: Source, named: bool) -> Column | None:
     """A whole object of a class that is not its members: a ``TDatime``, whose word is the
-    whole entry, and a ``TClonesArray``, which names its class once and then each object -
-    or each field of every object."""
+    whole entry, a ``TClonesArray``, which names its class once and then each object - or each
+    field of every object - and a ``TList`` or ``TObjArray``, whose objects each name theirs."""
     if name == "TDatime":
         read: Callable[[Buffer], Any] = _datime
         kind = "datetime"
-    elif name in CLONES:
+    elif name in CLONES + LISTS + OBJECT_ARRAYS:
         read, kind = _embedded(name, source, ()), "object"
     else:
         return None

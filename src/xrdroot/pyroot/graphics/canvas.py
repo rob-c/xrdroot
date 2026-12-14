@@ -65,6 +65,15 @@ class TCanvas(CanvasSignals, TPad):
         self.__python_owns__ = False
         set_current(self)
 
+    def Draw(self, option: str = "") -> None:
+        """``Draw``: a canvas read from a file is listed among the canvases, and current, from
+        here on; one made here is already."""
+        if self in CANVASES:
+            super().Draw(option)
+            return
+        CANVASES.append(self)
+        set_current(self)
+
     def ToggleEventStatus(self) -> None:
         """``ToggleEventStatus``: the window's status bar, which a canvas with no window lacks."""
 

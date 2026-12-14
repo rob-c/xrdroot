@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import suppress
+from functools import partial
 from typing import Any
 
 import numpy as np
@@ -31,6 +32,7 @@ from ...errors import UnsupportedFeatureError
 from ...stdio import unflushed_call
 from ..core.messages import message
 from ..core.objects import TObject
+from ..core.wrapping import register_members
 from ..products import multiplied
 
 __all__ = ["TMatrix", "TMatrixT", "TMatrixTSym", "TMatrixD", "TMatrixF", "TMatrixDSym",
@@ -702,3 +704,15 @@ class THilbertMatrixDSym(TMatrixTSym):
 
     def __init__(self, n: Any) -> None:
         super().__init__(_hilbert(int(n), int(n)))
+
+
+def _matrix_from(kind: type[TMatrixT], members: Any) -> TMatrixT:
+    """A matrix from the members a record of one has: its base's shape, then its elements."""
+    shape = members[kind.CPP.replace("TMatrixT", "TMatrixTBase")]
+    made = kind(int(shape["fNrows"]), int(shape["fNcols"]), members["fElements"])
+    made.rowlwb, made.collwb = int(shape["fRowLwb"]), int(shape["fColLwb"])
+    return made
+
+
+for _kind in (TMatrixT, TMatrixTF):
+    register_members(_kind.CPP, partial(_matrix_from, _kind))

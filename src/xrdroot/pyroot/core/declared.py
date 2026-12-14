@@ -412,7 +412,7 @@ def payload_of(obj: Any, writer: Any = None) -> DeclaredObject | None:
     catalogue = catalogue_of(cls)
     name = declaration_of(cls).name
     title = obj.GetTitle() if isinstance(obj, TObject) else ""
-    token = WRITER.set(writer if writer is not None else _current_writer())
+    token = WRITER.set(writer if writer is not None else current_writer())
     try:
         return DeclaredObject(instance_of(obj, name, catalogue), catalogue, str(title))
     finally:
@@ -423,7 +423,7 @@ def payload_of(obj: Any, writer: Any = None) -> DeclaredObject | None:
 WRITER: ContextVar[Any] = ContextVar("WRITER", default=None)
 
 
-def _current_writer() -> Any:
+def current_writer() -> Any:
     """The writable directory of the current file, if it is one being written."""
     from .directories import current_directory
 
@@ -1269,13 +1269,11 @@ def _pointed(value: Any, found: Spelled, current: Any) -> Any:
     made = made_from(named, value)
     if made is not None:
         return made
-    known = _dressed(named, value)
-    if known is not None:
-        return known
     held = _collection(named, value, current)
     if held is not None:
         return held
-    return value
+    known = None if named in COLLECTIONS else _dressed(named, value)
+    return value if known is None else known
 
 
 def _clones_member(named: str, value: Any, current: Any) -> Any:

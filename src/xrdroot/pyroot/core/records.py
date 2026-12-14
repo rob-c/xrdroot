@@ -66,6 +66,11 @@ def _held(obj: Any, writer: Any) -> list[Any]:
     return [recorded(item, writer) for item in obj]
 
 
+def _slots(obj: Any, writer: Any) -> list[Any]:
+    """What each slot of a ``TObjArray`` holds, as ROOT writes them: an empty one too."""
+    return [None if item is None else recorded(item, writer) for item in obj._items]
+
+
 def _tref(obj: Any, writer: Any) -> dict[str, Any]:
     plain = {"fUniqueID": obj.GetUniqueID(), "fBits": HEAP_BITS | obj._bitword()}
     return {"TObject": plain, "pidf": process_index(obj.GetPID(), writer)}
@@ -102,6 +107,15 @@ def _macro(obj: Any, writer: Any) -> dict[str, Any]:
     }
 
 
+def _vector3(obj: Any, writer: Any) -> dict[str, Any]:
+    return {"TObject": tobject_members(obj, writer), "fX": obj.X(), "fY": obj.Y(), "fZ": obj.Z()}
+
+
+def _lorentz(obj: Any, writer: Any) -> dict[str, Any]:
+    space = _vector3(obj.Vect(), writer)
+    return {"TObject": tobject_members(obj, writer), "fP": space, "fE": obj.E()}
+
+
 #: How each class is made into members, by the name ROOT gives it.
 MEMBERS: dict[str, Callable[[Any, Any], Any]] = {
     "TObject": tobject_members,
@@ -109,11 +123,13 @@ MEMBERS: dict[str, Callable[[Any, Any], Any]] = {
     "TObjString": _objstring,
     "TList": _held,
     "THashList": _held,
-    "TObjArray": _held,
+    "TObjArray": _slots,
     "TRef": _tref,
     "TRefArray": _trefarray,
     "TBits": _tbits,
     "TMacro": _macro,
+    "TVector3": _vector3,
+    "TLorentzVector": _lorentz,
 }
 #: The classes that, written, need a file to say which of its processes they name.
 PROCESSED = ("TRef", "TRefArray", "TFoam")
@@ -133,7 +149,8 @@ def recorded(obj: Any, writer: Any = None) -> Any:
     members = MEMBERS.get(classname)
     if members is None or (writer is None and classname in PROCESSED):
         return obj
-    name = obj.GetName() if classname in NAMED_COLLECTIONS else ""
+    # The name it was given, and not the class's that ``GetName`` answers for one given none.
+    name = obj._name if classname in NAMED_COLLECTIONS else ""
     return Record(classname, members(obj, writer), obj.GetTitle(), name)
 
 
@@ -225,15 +242,39 @@ def _folder_from(members: Any) -> Any:
     return made
 
 
+def _entries(items: Any) -> list[Any]:
+    """What a collection read holds, as the namespace has it, an empty slot as ``None``."""
+    named = getattr(items, "classes", None) or [""] * len(items)
+    return [None if item is None else _entry(item, classname)
+            for item, classname in zip(items, named, strict=True)]  # fmt: skip
+
+
+def _called(held: Any, items: Any) -> Any:
+    """The collection ``held`` under the name it was written with, if it was given one."""
+    if getattr(items, "name", ""):
+        held.SetName(items.name)
+    return held
+
+
 def _list_from(cls: Any) -> Any:
     def made(items: Any) -> Any:
-        held = cls()
-        named = getattr(items, "classes", None) or [""] * len(items)
-        for item, classname in zip(items, named, strict=True):
-            held.Add(_entry(item, classname))
+        held = _called(cls(), items)
+        for entry in _entries(items):
+            held.Add(entry)
         return held
 
     return made
+
+
+def _array_from(items: Any) -> Any:
+    """A ``TObjArray``, each object in the slot it had: one that held nothing holds nothing."""
+    from .collections import TObjArray
+
+    held = _called(TObjArray(), items)
+    for at, entry in enumerate(_entries(items)):
+        if entry is not None:
+            held.AddAt(entry, at)
+    return held
 
 
 def user_list(items: Any) -> Any:
@@ -278,6 +319,7 @@ def _extract_from(members: Any) -> Any:
 def _register() -> None:
     from .collections import THashList, TList
 
+    register_members("TObjArray", _array_from)
     register_members("TGeoManager", _geometry_from)
     register_members("ROOT::Experimental::REveGeoShapeExtract", _extract_from)
     register_members("TH2Poly", _poly_from)

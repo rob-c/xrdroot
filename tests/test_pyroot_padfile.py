@@ -158,12 +158,12 @@ def test_an_entry_list_is_a_block_of_bits_for_each_64000_entries_as_root_keeps_t
 def test_a_pad_holding_what_has_no_description_is_refused_by_name():
     out = ROOT.TFile("refused.root", "RECREATE")
     canvas = ROOT.TCanvas("c", "c")
-    ROOT.TCrown(0.5, 0.5, 0.1, 0.2).Draw()
-    with pytest.raises(UnsupportedFeatureError, match="a pad holding a TCrown is not written"):
+    ROOT.TCurlyLine(0.1, 0.1, 0.9, 0.9).Draw()
+    with pytest.raises(UnsupportedFeatureError, match="a pad holding a TPolyLine is not written"):
         canvas.Write()
     canvas.Clear()
-    ROOT.TArc(0.5, 0.5, 0.2).Draw()
-    refused = "a pad holding a TArc is not written: there is no description of that class to write"
+    ROOT.TPaletteAxis().Draw()
+    refused = "a pad holding a TPaletteAxis is not written: there is no description of that class"
     with pytest.raises(UnsupportedFeatureError, match=refused):
         canvas.Write()
     canvas.Clear()

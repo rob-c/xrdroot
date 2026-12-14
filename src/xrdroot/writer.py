@@ -1872,11 +1872,11 @@ def _matrix_payload(value: Any) -> tuple[str, bytes, tuple[str, ...]]:
     row = {
         "fNrows": rows,
         "fNcols": cols,
-        "fRowLwb": 0,
-        "fColLwb": 0,
+        "fRowLwb": int(value.GetRowLwb()),
+        "fColLwb": int(value.GetColLwb()),
         "fNelems": len(values),
-        "fNrowIndex": rows + 1,
-        "fTol": 0.0,
+        "fNrowIndex": 0,  # the row index of a sparse matrix, which this is not
+        "fTol": float(np.finfo(np.float32 if single else np.float64).eps),
         "fElements": values,
     }
     buf = WBuffer()

@@ -16,9 +16,11 @@ from typing import Any
 
 import numpy as np
 
+from ...winfo import INFOS
 from ..core.cformat import printf
 from ..core.messages import Warning
 from ..core.objects import TObject
+from ..core.records import MEMBERS, tobject_members
 from ..core.vectors import TLorentzVector, TVector3
 from ..core.wrapping import register_members
 from .database import TDatabasePDG, TParticlePDG
@@ -446,3 +448,15 @@ def _array_of(current: list[int], value: Any, rest: str) -> list[int]:
 
 
 register_members("TParticle", _from_members)
+
+
+def _members(obj: TParticle, writer: Any) -> dict[str, Any]:
+    """A ``TParticle``'s members, which it keeps under ROOT's own names for them."""
+    _checksum, _version, elements = INFOS["TParticle"]
+    line = {name: getattr(obj, name) for name in ("fLineColor", "fLineStyle", "fLineWidth")}
+    own = {element[1]: getattr(obj, element[1]) for element in elements
+           if element[0] != "TStreamerBase"}  # fmt: skip
+    return {"TObject": tobject_members(obj, writer), "TAttLine": line, "TAtt3D": {}, **own}
+
+
+MEMBERS["TParticle"] = _members

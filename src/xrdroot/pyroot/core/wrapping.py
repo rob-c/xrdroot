@@ -16,7 +16,9 @@ import weakref
 from collections.abc import Callable
 from typing import Any
 
-__all__ = ["register", "register_members", "from_members", "wrap", "unwrap", "adopt"]
+__all__ = [
+    "adopt", "flat_members", "from_members", "register", "register_members", "unwrap", "wrap",
+]  # fmt: skip
 
 #: Wrappers by ROOT class name.
 BY_CLASSNAME: dict[str, Callable[[Any], Any]] = {}
@@ -55,7 +57,8 @@ def wrap(obj: Any) -> Any:
     if factory is None:
         return obj
     made = factory(obj)
-    remember(obj, made)
+    if hasattr(made, "_xrd"):  # a canvas is made anew of what was read, and stands for nothing
+        remember(obj, made)
     return made
 
 
@@ -88,6 +91,21 @@ def register_members(classname: str, factory: Callable[[Any], Any]) -> None:
 
 
 def from_members(classname: str, members: Any) -> Any:
-    """The object ``factory`` makes of a record's members, or ``None`` if none is registered."""
+    """The object ``factory`` makes of a record's members, or ``None`` if none is registered.
+    A drawing is read as an object that keeps them, :mod:`xrdroot.canvas`'s own."""
     factory = FROM_MEMBERS.get(classname)
-    return factory(members) if factory is not None and isinstance(members, (dict, list)) else None
+    if factory is None:
+        return None
+    held = members if isinstance(members, (dict, list)) else getattr(members, "members", None)
+    return factory(held) if isinstance(held, (dict, list)) else None
+
+
+def flat_members(members: Any) -> dict[str, Any]:
+    """An object's members with its bases' members beside its own, as ROOT names them."""
+    flat: dict[str, Any] = {}
+    for name, value in members.items():
+        if isinstance(value, dict):
+            flat.update(flat_members(value))
+        else:
+            flat[name] = value
+    return flat

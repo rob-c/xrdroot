@@ -216,7 +216,7 @@ class TCrown(TEllipse):
         phimin: float = 0.0, phimax: float = 360.0,
     ) -> None:  # fmt: skip
         super().__init__(x1, y1, radin, radout, phimin, phimax)
-        self.members["fR2"] = float(radout)
+        self.members.update(fR2=float(radout), fYXRatio=1.0)
 
     def IsInside(self, x: float, y: float) -> bool:
         """``TCrown::IsInside``: between the two circles, and after the first angle up to the

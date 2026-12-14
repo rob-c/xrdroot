@@ -17,6 +17,7 @@ import numpy as np
 from ..errors import UnsupportedFeatureError
 from ..stdio import unflushed_call
 from .core.objects import TObject
+from .core.wrapping import register_members
 from .products import multiplied
 
 __all__ = [
@@ -358,3 +359,12 @@ class _TVectorT:
 TVectorF = TVectorD
 
 TVectorT = _TVectorT()
+
+
+def _vector_from(members: Any) -> TVectorD:
+    """A ``TVectorD`` from the members a record of one has, counted from its lower bound."""
+    low, values = int(members["fRowLwb"]), np.asarray(members["fElements"])
+    return TVectorD(low, low + len(values) - 1, values)
+
+
+register_members(TVectorD.classname, _vector_from)

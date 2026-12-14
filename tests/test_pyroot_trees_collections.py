@@ -93,10 +93,20 @@ def test_a_collection_given_no_buffer_size_or_split_level_takes_roots_own():
     assert _names(tree) == ["myobjarray_one", "myobjarray_two"]
 
 
-def test_a_collection_at_split_level_one_is_branched_whole_and_refused_by_name():
+def test_a_collection_at_split_level_one_is_branched_whole(tmp_path, monkeypatch):
+    """A ``TBranchObject`` of a ``TObjArray``, which is what ROOT 6.40.04 makes of it."""
+    monkeypatch.chdir(tmp_path)
+    out = ROOT.TFile("whole.root", "RECREATE")
     tree = TTree("t", "t")
-    with pytest.raises(UnsupportedFeatureError, match="holds a TObjArray"):
-        tree.Branch(_two_names(), 32000, 1)
+    assert tree.Branch(_two_names(), 32000, 1) == 1
+    tree.Fill()
+    tree.Write()
+    out.Close()
+    back = ROOT.TFile("whole.root").Get("t")
+    back.GetEntry(0)
+    held = back.myobjarray
+    assert (held.ClassName(), held.GetName()) == ("TObjArray", "myobjarray")
+    assert [each.GetName() for each in held] == ["one", "two"]
 
 
 def test_branch_of_a_tclones_array_is_refused_as_root_refuses_it():

@@ -18,6 +18,7 @@ from typing import Any
 
 import numpy as np
 
+from ...buffer import Listed, Written
 from ..core.references import read_from
 from ._base import ListOf
 from .addresses import address_of, members_of
@@ -414,9 +415,13 @@ class _Reading(_TreeCore):
         if len(branch.leaves) != 1:
             return None
         row = self._current(branch.leaves[0].column)
+        if isinstance(row, (Listed, Written)):  # a ``TList`` or a ``TObjArray``, held whole
+            return row_object(row, branch.classname)
         if not isinstance(row, dict):
             return None
-        return row_object(row, branch.classname)
+        own = f"{branch.name.rstrip('.')}."  # in front of each member of a branch named ``p.``
+        members = {name.removeprefix(own): value for name, value in row.items()}
+        return row_object(members, branch.classname)
 
     def GetBranch(self, name: str) -> TBranch | None:
         """The branch ``name``, at the top of the tree, under a branch of objects, or in a

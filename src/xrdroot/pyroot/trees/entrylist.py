@@ -23,6 +23,8 @@ from typing import Any
 import numpy as np
 
 from ..core.paths import expanded
+from ..core.records import MEMBERS, tobject_members
+from ..core.wrapping import register_members
 from ._base import _TObjectLike
 
 __all__ = ["TEntryList", "TEntryListArray", "TEventList"]
@@ -415,3 +417,36 @@ class TEventList(_TObjectLike):
         else:
             self._directory = None
             SetOwnership(self, True)
+
+
+#: How many entries ROOT's ``TEventList`` has room for at first, which doubles as it fills.
+ROOM = 100
+
+
+def _room(count: int) -> int:
+    """``fSize`` of a list that was given ``count`` entries one after another."""
+    size = ROOM
+    while size < count:
+        size *= 2
+    return size
+
+
+def _event_list(obj: TEventList, writer: Any) -> dict[str, Any]:
+    """A ``TEventList``'s members: its entries, and the room ROOT would have for them."""
+    count = obj.GetN()
+    named = {"TObject": tobject_members(obj, writer), "fName": obj.GetName(),
+             "fTitle": obj.GetTitle()}  # fmt: skip
+    return {"TNamed": named, "fN": count, "fSize": _room(count), "fDelta": ROOM,
+            "fReapply": obj.GetReapplyCut(), "fList": list(obj)}  # fmt: skip
+
+
+def _event_list_from(members: Any) -> TEventList:
+    """A ``TEventList`` from the members a record of one has."""
+    made = TEventList(members["TNamed"]["fName"], members["TNamed"]["fTitle"])
+    made._list = [int(entry) for entry in members["fList"]]
+    made.SetReapplyCut(bool(members["fReapply"]))
+    return made
+
+
+MEMBERS["TEventList"] = _event_list
+register_members("TEventList", _event_list_from)

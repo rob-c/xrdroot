@@ -1372,7 +1372,8 @@ def test_roots_objects_among_members_are_handed_to_the_writer_as_it_takes_them()
 
     catalogue = Catalogue({})
     line = _root_object(ROOT.TLine(0, 0, 1, 1), "TLine", catalogue)
-    assert line["fX2"] == 1.0 and _root_object(ROOT.TObject(), "TNoSuch", catalogue) is not None
+    assert (line.classname, line.members["fX2"]) == ("TLine", 1.0)
+    assert _root_object(ROOT.TObject(), "TNoSuch", catalogue) is not None
     named = ROOT.TClonesArray("TNamed")
     assert _clones(named, catalogue) == Clones("TNamed", "TNameds", [], bypass=True)
     assert _clones(named, catalogue).classname == "TNamed"

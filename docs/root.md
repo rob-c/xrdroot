@@ -4548,6 +4548,15 @@ will not split further. A `TClonesArray` is refused in ROOT's words, since it is
 branched as the array it is. A collection's objects (`TObjString`) are written whole - one `TBranchElement` per object, what split level 0
 asks ROOT for - and ROOT reads such a branch back into the object.
 
+A branch may hold an object of one of ROOT's own classes - a `TNamed`, a `TVector3`, a
+`TList`, a `TLine`, a `TParticle`, a histogram - and is laid out as ROOT lays out that class.
+One with a `Streamer` of its own is never split: at split level 0 the branch is a
+`TBranchObject`, above it an unsplit `TBranchElement`, with ROOT's warning that it *cannot be
+split*. One without is a branch per member above level 0. Either is read back into a pointer of
+the class, or as `tree.name`. A `TRef`, a `TArrayD` and its like, and a class whose members this
+kit does not keep are refused by name. A drawing can be written by itself too - `line.Write()`,
+a `TLegend` with what its entries stand for - and `f.Get` gives the same class back.
+
 Reading is `SetBranchAddress` and `GetEntry`, served a thousand entries at a
 time so that the entry-by-entry loop costs a read per branch per thousand;
 `tree.px` after `GetEntry`, `for event in tree`, `TTreeReader` with
