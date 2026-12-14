@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from ...eve.algebra import single
@@ -11,7 +12,7 @@ from .aunts import REveAuntAsList
 from .base import accessors
 from .element import REveElement
 
-__all__ = ["REveRGBAPalette", "rgba_of"]
+__all__ = ["REveRGBAPalette", "colored", "rgba_of"]
 
 #: Red, green, blue and how opaque, each up to 255.
 RGBA = tuple[int, int, int, int]
@@ -30,8 +31,9 @@ def rgba_of(color: int, transparency: int = 0) -> RGBA:
     return red, green, blue, 255 * (100 - int(transparency)) // 100
 
 
-def _colored(which: str) -> tuple[Any, Any, Any, Any]:
-    """The getters and the setters of one of the colours beside the palette's own."""
+def colored(which: str, changed: Callable[[Any], None]) -> tuple[Any, Any, Any, Any]:
+    """The getters and the setters of a colour that is kept as one of ROOT's and as four bytes:
+    ``GetX``, ``GetXRGBA``, ``SetX`` and ``SetXRGBA``; ``changed`` is told of what was set."""
     member, bytes_member = f"f{which}Color", f"f{which}RGBA"
 
     def get(self: Any) -> int:
@@ -44,16 +46,21 @@ def _colored(which: str) -> tuple[Any, Any, Any, Any]:
     def put(self: Any, color: Any) -> None:
         setattr(self, member, int(color))
         setattr(self, bytes_member, rgba_of(color))
-        self.StampNieces()
+        changed(self)
 
     def put_bytes(self: Any, red: int, green: int, blue: int, alpha: int = 255) -> None:
         from ..graphics.colors import TColor
 
         setattr(self, member, TColor.GetColor(int(red), int(green), int(blue)))
         setattr(self, bytes_member, (int(red), int(green), int(blue), int(alpha)))
-        self.StampNieces()
+        changed(self)
 
     return get, get_bytes, put, put_bytes
+
+
+def _colored(which: str) -> tuple[Any, Any, Any, Any]:
+    """One of the colours beside the palette's own, which those that use the palette show."""
+    return colored(which, lambda palette: palette.StampNieces())
 
 
 @accessors(ShowDefValue=bool)

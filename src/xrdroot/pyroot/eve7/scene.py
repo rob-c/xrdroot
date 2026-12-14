@@ -6,9 +6,9 @@ change while there are none, as in batch mode; only what was taken out of it is 
 
 from __future__ import annotations
 
+from enum import IntEnum
 from typing import Any
 
-from ...errors import UnsupportedFeatureError
 from .base import accessors
 from .element import REveElement, live_manager
 from .vectors import REveVector
@@ -134,6 +134,7 @@ class REveViewer(REveElement):
     (kCameraPerspXOZ, kCameraPerspYOZ, kCameraPerspXOY, kCameraOrthoXOY, kCameraOrthoXOZ,
      kCameraOrthoZOY, kCameraOrthoZOX, kCameraOrthoXnOY, kCameraOrthoXnOZ, kCameraOrthoZnOY,
      kCameraOrthoZnOX) = range(11)  # fmt: skip
+    EAxesType = IntEnum("EAxesType", ["kAxesNone", "kAxesOrigin", "kAxesEdge"], start=0)
     kAxesNone, kAxesOrigin, kAxesEdge = range(3)
 
     def __init__(self, name: Any = "REveViewer", title: Any = "") -> None:
@@ -154,13 +155,8 @@ class REveViewer(REveElement):
         return self.fCamera
 
     def SetAxesType(self, kind: int) -> None:
-        """``SetAxesType``: axes at the edges, or none; those at the origin are refused."""
-        if int(kind) == self.kAxesOrigin:
-            raise UnsupportedFeatureError(
-                "REveViewer::SetAxesType(kAxesOrigin) draws the axes' labels from a font rendered "
-                "to a texture by ROOT's OpenGL library, which xrdroot does not make; kAxesEdge "
-                "draws the axes at the edges of the scene"
-            )
+        """``SetAxesType``: axes at the edges, or at the origin, or none. ROOT renders the font
+        of those at the origin here; see :mod:`.texts`."""
         self.fAxesType = int(kind)
 
     def SetBlackBackground(self, on: Any) -> None:

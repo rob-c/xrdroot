@@ -15,8 +15,8 @@ from xrdroot.pyroot.eve7.element import MANAGER
 
 #: The macros that build a scene, whose elements are compared one by one.
 SCENES = (
-    "collections", "cuts", "digits", "elements", "geotop", "oddments", "textures", "towers",
-    "tracks",
+    "collections", "cuts", "digits", "elements", "geotop", "oddments", "texts", "textures",
+    "towers", "tracks",
 )  # fmt: skip
 #: Those that print what they ask.
 PRINTED = (

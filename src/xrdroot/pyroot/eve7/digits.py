@@ -17,7 +17,7 @@ from ...eve.buffers import texture_size
 from .aunts import REveSecondarySelectable
 from .base import Rooted, accessors
 from .element import REveElement
-from .palette import REveRGBAPalette, rgba_of
+from .palette import REveRGBAPalette, colored, rgba_of
 from .vectors import triple
 
 __all__ = ["REveBoxSet", "REveDigitSet", "REveFrameBox"]
@@ -38,8 +38,11 @@ class DigitBase_t(Rooted):
 Digit: TypeAlias = DigitBase_t
 
 
-@accessors(FrameWidth=float, FrameFill=bool, DrawBack=bool, FrameColor=int,
-           BackColor=int)  # fmt: skip
+def _unannounced(box: Any) -> None:
+    """A frame tells no one that its colour has changed: a page is told of it with the set."""
+
+
+@accessors(FrameWidth=float, FrameFill=bool, DrawBack=bool)
 class REveFrameBox(Rooted):
     """``REveFrameBox``: the frame round a set of digits: four corners or eight."""
 
@@ -49,7 +52,11 @@ class REveFrameBox(Rooted):
         self.fFrameType = self.kFT_None
         self.fFramePoints: list[float] = []
         self.fFrameWidth, self.fFrameColor, self.fBackColor = 1.0, 1, 0
+        self.fFrameRGBA, self.fBackRGBA = (0, 0, 0, 255), (255, 255, 255, 255)
         self.fFrameFill = self.fDrawBack = False
+
+    GetFrameColor, GetFrameRGBA, SetFrameColor, SetFrameColorRGBA = colored("Frame", _unannounced)
+    GetBackColor, GetBackRGBA, SetBackColor, SetBackColorRGBA = colored("Back", _unannounced)
 
     def _framed(self, kind: int, points: Any) -> None:
         self.fFrameType = kind

@@ -35,6 +35,7 @@ from . import (
     selection,
     solids,
     tables,
+    texts,
     tracks,
     trans,
     vectors,
@@ -43,7 +44,7 @@ from . import (
 #: The modules whose classes are ROOT's, each with its own list of them.
 _PARTS = (aunts, calo, calodata, collections, compound, digits, element, extracts, geoshape,
           geotop, linesets, manager, palette, points, polyshape, projected, projections,
-          propagator, proxies, scene, selection, solids, tables, tracks, trans,
+          propagator, proxies, scene, selection, solids, tables, texts, tracks, trans,
           vectors)  # fmt: skip
 
 #: Every class of the display, by the name it has in ``ROOT::Experimental``.

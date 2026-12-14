@@ -102,14 +102,30 @@ def test_a_scene_that_goes_is_taken_from_the_viewers(display):
     assert display.GetScenes().NumChildren() == viewer.NumChildren() == 0
 
 
-def test_the_axes_are_drawn_at_the_edges_and_refused_at_the_origin(display):
+@pytest.mark.parametrize(("kind", "number"), [("kAxesEdge", 2), ("kAxesOrigin", 1)])
+def test_the_axes_are_drawn_at_the_edges_or_at_the_origin(display, kind, number):
     viewer = display.GetDefaultViewer()
-    viewer.SetAxesType(viewer.kAxesEdge)
+    viewer.SetAxesType(getattr(viewer, kind))
     core = {}
     viewer.WriteCoreJson(core)
-    assert core["AxesType"] == 2
-    with pytest.raises(UnsupportedFeatureError, match="kAxesEdge draws the axes at the edges"):
-        viewer.SetAxesType(viewer.kAxesOrigin)
+    assert core["AxesType"] == number == viewer.EAxesType[kind]
+
+
+def test_the_picture_of_a_font_is_one_there_is_and_none_is_made(display, tmp_path, capsys):
+    """ROOT renders one with OpenGL where there is none, and stops where it has no OpenGL."""
+    text = ROOT.ROOT.Experimental.REveText
+    assert text.SetSdfFontDir(tmp_path / "fonts")
+    assert not text.AssertSdfFont("Sans", "/fonts/Sans.ttf")
+    assert "no picture of the letters of 'Sans' is made" in capsys.readouterr().err
+    (tmp_path / "fonts" / "Sans.js.gz").touch()
+    assert text.AssertSdfFont("Sans", "/fonts/Sans.ttf")
+    assert text.SetSdfFontDir(tmp_path / "other", False)
+    assert not (tmp_path / "other").exists()
+
+
+def test_a_directory_of_fonts_is_set_after_there_is_a_display(capsys):
+    assert not ROOT.ROOT.Experimental.REveText.SetSdfFontDir("anywhere")
+    assert "needs to be initialized before" in capsys.readouterr().err
 
 
 # -- elements
