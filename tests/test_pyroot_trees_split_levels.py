@@ -25,6 +25,7 @@ three shapes, and each file reads in the other's reader with the same values.
 from __future__ import annotations
 
 import struct
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -515,3 +516,57 @@ void aliaswrite() {}
         value = ROOT.TTreeReaderValue[DECLARED["Outer"]](reader, "whole")
         assert reader.Next()
         assert value.Get().m_h.m_v == 5, "the member read by the instance's own description"
+
+
+def test_a_std_array_of_numbers_is_a_leaf_of_that_many(tmp_path) -> None:
+    """``roottest/root/tree/array/execStdArray.C``: ROOT has ``arr[3]/D`` of a
+    ``std::array<double,3>``, a branch of numbers and no object, with a leaf list or without."""
+    path = tmp_path / "arrays.root"
+    with ROOT.TFile(str(path), "RECREATE"):
+        tree, held = ROOT.TTree("t", "t"), std.array["double", 3]([1.5, 2.5, 3.5])
+        tree.Branch("listed", held, "listed[3]/D")
+        pointed = tree.Branch("pointed", SimpleNamespace(value=held))
+        plain = tree.Branch("plain", held)
+        assert [type(one).__name__ for one in (pointed, plain)] == ["TBranch", "TBranch"]
+        tree.Fill()
+        held[1] = 7
+        tree.Fill()
+        tree.Write()
+    read, into = ROOT.TFile(str(path)).Get("t"), std.array["double", 3]()
+    read.SetBranchAddress("plain", into)
+    read.GetEntry(1)
+    assert [one.GetTitle() for one in read.GetListOfBranches()] == [
+        "listed[3]/D", "pointed[3]/D", "plain[3]/D"]  # fmt: skip
+    assert list(into) == [1.5, 7, 3.5] == list(read.listed) == list(read.pointed)
+
+
+def test_a_split_object_s_vector_of_pointers_is_filled_and_read_back(tmp_path, capsys) -> None:
+    """``roottest/root/tree/stl/execVecPtr.cxx``: the member's branch holds its vector whole,
+    each object the class it is of and not the one the vector is declared with."""
+    run_source(
+        r"""
+#include <vector>
+class VpTop { public: int t; VpTop(int s=-1) : t(s) {} virtual int tell() { return t; }
+  virtual ~VpTop() {} };
+class VpOne : public VpTop { public: int o; VpOne(int s=-1) : VpTop(s), o(s+1) {}
+  int tell() override { return -o; } };
+class VpHolder { public: std::vector<VpTop*> fValues; };
+void vp_write(const char *name) {
+  TFile f(name, "RECREATE"); TTree *t = new TTree("T","T"); VpHolder out;
+  t->Branch("holder.", &out, 32000, 25599);
+  for (int i = 0; i < 3; ++i) { out.fValues.clear();
+    if (i) out.fValues.push_back(new VpTop(i)); if (i > 1) out.fValues.push_back(new VpOne(i));
+    printf("%d ", t->Fill() > 0); }
+  t->Write(); }
+void vp_read(const char *name) {
+  TFile f(name); TTree *t; f.GetObject("T", t); VpHolder *out = 0;
+  t->SetBranchAddress("holder.", &out);
+  for (int i = 0; i < t->GetEntries(); ++i) { t->GetEntry(i);
+    printf("| "); for (auto *v : out->fValues) printf("%d ", v->tell()); } }
+""",
+        "vecptr.C",
+    )
+    path = str(tmp_path / "vecptr.root")
+    DECLARED["vp_write"](path)
+    DECLARED["vp_read"](path)
+    assert capsys.readouterr().out == "1 1 1 | | 1 | 2 -3 "

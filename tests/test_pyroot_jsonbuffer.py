@@ -1516,3 +1516,58 @@ def test_a_member_that_is_a_collection_reads_back_as_the_objects_it_holds(monkey
     assert isinstance(read.fArr, ROOT.TObjArray)
     assert [each.GetName() for each in read.fArr] == ["A0"]
     assert _json(read) == COLLECTION_MEMBER_JSON
+
+
+def test_a_std_array_is_written_as_the_plain_array_it_is_and_read_back() -> None:
+    """Each line as ROOT 6.40.04 has it of the same class: ``std::array<std::array<int,3>,2>``
+    is the JSON of ``int[2][3]``."""
+    from xrdroot.pycint.execute import run_source
+    from xrdroot.pycxx.runtime.namespace import DECLARED
+
+    run_source(
+        """
+#include <array>
+#include <string>
+#include <vector>
+class JsonB { public: int q = 4; };
+class JsonA { public:
+  std::array<int,3> a0 {{3,6,9}};
+  std::array<std::array<int,3>,2> a2 {{ {{1,2,3}},{{4,5,6}} }};
+  std::array<JsonB,2> a4;
+  std::array<float,3> a6 {{3,6,9.5}};
+  std::array<std::string,2> a7 {{"x","y"}};
+  std::array<bool,2> b {{true,false}};
+  std::array<int,30> z {{0}};
+  std::array<char,4> c {{'a','b',0,0}};
+  std::array<std::vector<int>,2> v {{ {1,2},{3} }};
+};
+""",
+        "json_arrays.C",
+    )
+    made = DECLARED["JsonA"]()
+    text = str(ROOT.TBufferJSON.ConvertToJSON(made, None, 23))
+    assert text == (
+        '{"_typename":"JsonA","a0":[3,6,9],"a2":[[1,2,3],[4,5,6]],'
+        '"a4":[{"_typename":"JsonB","q":4},{"_typename":"JsonB","q":4}],"a6":[3,6,9.5],'
+        '"a7":["x","y"],"b":[true,false],"z":{"$arr":"Int32","len":30},"c":"ab",'
+        '"v":[[1,2],[3]]}'
+    )
+    made.a0[1], made.a2[1][0], made.a4[1].q, made.a7[0] = 7, 8, 5, "other"
+    back = ROOT.TBufferJSON.ConvertFromJSON(str(ROOT.TBufferJSON.ConvertToJSON(made)))
+    assert (list(back.a0), [list(row) for row in back.a2]) == ([3, 7, 9], [[1, 2, 3], [8, 5, 6]])
+    assert (back.a4[1].q, str(back.a7[0]), list(back.v[0])) == (5, "other", [1, 2])
+
+
+def test_an_object_of_a_class_with_no_members_is_its_type_s_name() -> None:
+    """``class B {};``, of which ROOT writes ``{"_typename":"B"}`` wherever one is held."""
+    from xrdroot.pycint.execute import run_source
+    from xrdroot.pycxx.runtime.namespace import DECLARED
+
+    run_source(
+        "class JsonNone {};\nclass JsonHolds { public: JsonNone a[2]; JsonNone b; int i = 1; };",
+        "json_empty.C",
+    )
+    none = '{"_typename":"JsonNone"}'
+    text = str(ROOT.TBufferJSON.ConvertToJSON(DECLARED["JsonHolds"](), None, 3))
+    assert text == f'{{"_typename":"JsonHolds","a":[{none},{none}],"b":{none},"i":1}}'
+    assert str(ROOT.TBufferJSON.ConvertToJSON(DECLARED["JsonNone"](), None, 3)) == none

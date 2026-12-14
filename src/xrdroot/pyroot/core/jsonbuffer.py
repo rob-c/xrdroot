@@ -43,7 +43,7 @@ import json
 import math
 import re
 from collections.abc import Callable, Container
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
@@ -165,6 +165,8 @@ class _Member:
     #: The C++ type the declaration spells, which is what a pointer to a container the
     #: constructor left empty is made of when JSON turns out to hold values for it.
     decl: str = ""
+    #: Is it a ``std::array``, which is written as the array its template arguments declare?
+    boxed: bool = False
 
 
 #: Each class this writes, its members in the order ROOT's streamer writes them, with the
@@ -377,7 +379,7 @@ def _read_layout(cls: type[Any]) -> tuple[str, tuple[_Member, ...]] | None:
         return None
     name, bases, writable = layout
     made = tuple(member for base in bases for member in _base_members(cls, str(base)))
-    made += tuple(_declared_member(str(name), entry) for entry in writable)
+    made += tuple(_unboxed_member(str(name), entry) for entry in writable)
     return str(name), made
 
 
@@ -413,6 +415,15 @@ def _writable(obj: Any) -> tuple[_Member, ...]:
 LENGTH = re.compile(r"\[\s*\w+\s*\]")
 
 
+def _unboxed_member(classname: str, entry: tuple[str, str, str, tuple[int, ...]]) -> _Member:
+    """One member of a declared class, a ``std::array`` as the plain array it is written as."""
+    name, kind, comment, dims = entry
+    if dims or not kind.startswith("std::array<"):
+        return _declared_member(classname, entry)
+    kind, dims = _unboxed_type(kind)
+    return replace(_declared_member(classname, (name, kind, comment, dims)), boxed=True)
+
+
 def _declared_member(classname: str, entry: tuple[str, str, str, tuple[int, ...]]) -> _Member:
     """One member of a declared class, as the type it goes out as: a scalar, a piece of text,
     or the refusal that names the member and what it is declared as.
@@ -439,6 +450,30 @@ def _declared_member(classname: str, entry: tuple[str, str, str, tuple[int, ...]
         f"container, and of the classes in its table ({', '.join(sorted(MEMBERS))}); any "
         "other member type needs a writer of its own first"
     )
+
+
+def _unboxed_type(kind: str) -> tuple[str, tuple[int, ...]]:
+    """What a ``std::array`` holds and its lengths, the outermost first: ROOT's streamer takes
+    ``std::array<std::array<int,3>,2>`` for the ``int[2][3]`` it lies in memory as."""
+    dims: tuple[int, ...] = ()
+    while kind.startswith("std::array<") and kind.endswith(">"):
+        kind, length = _split_arguments(kind[len("std::array<") : -1])
+        kind, dims = kind.strip(), (*dims, int(length))
+    return kind, dims
+
+
+def _unboxed(value: Any, depth: int) -> Any:
+    """A ``std::array`` nested ``depth`` deep as the lists a plain array is held in."""
+    return [_unboxed(each, depth - 1) for each in value] if depth else value
+
+
+def _boxed(held: Any, value: Any, depth: int) -> None:
+    """The elements of a ``std::array`` nested ``depth`` deep given the ones read for it."""
+    for at, each in enumerate(value):
+        if depth > 1:
+            _boxed(held[at], each, depth - 1)
+        else:
+            held[at] = each
 
 
 def _length_style(kind: str, comment: str) -> Any:
@@ -783,7 +818,8 @@ class _Writer:
             return self._collection(obj, depth)
         if isinstance(obj, TMap):
             return self._map_collection(obj, depth)
-        if _writable(obj):  # a class of its own, even one that derives from a container
+        if _writable(obj) or _declared(obj):
+            # A class of its own: one that derives from a container, or has no members at all.
             return self._object(obj, depth, by_value)
         if isinstance(obj, _Container):
             return self._nested_container(obj, depth)
@@ -926,6 +962,8 @@ class _Writer:
 
     def _member(self, member: _Member, obj: Any, depth: int) -> str:
         value = _held(obj, member)
+        if member.boxed:
+            value = _unboxed(value, len(member.dims))
         if isinstance(member.kind, str):
             return self._text_member(member, value, depth)
         return self._number_member(member, value, depth)
@@ -1477,7 +1515,11 @@ def _restore(obj: Any, member: _Member, value: Any) -> None:
     if member.kind in CONTAINER_KINDS:
         _refilled(obj, member, value)
         return
-    _stored(obj, member, _converted(member, value))
+    found = _converted(member, value)
+    if member.boxed:
+        _boxed(_recorded(obj, member), found, len(member.dims))
+        return
+    _stored(obj, member, found)
 
 
 def _refilled(obj: Any, member: _Member, value: Any) -> None:

@@ -491,12 +491,24 @@ def _memory(given: Any, what: str) -> Address | None:
         return View(np.frombuffer(given, dtype=np.dtype(given.typecode)))
     if isinstance(given, (ctypes._SimpleCData, ctypes.Array)):
         return View(_ctypes_view(given))
-    return None
+    return _array_view(given)
+
+
+def _array_view(given: Any) -> Address | None:
+    """The numbers of a ``std::array``, which ROOT branches as the plain array it lies in memory
+    as - ``arr[3]/D``, no vector - or ``None`` for anything else, one of objects included."""
+    if not getattr(given, "_is_std_array", False):
+        return None
+    numbers = np.asarray(given)
+    return View(numbers) if numbers.dtype.kind in "biuf" and numbers.ndim == 1 else None
 
 
 def _held(given: Any) -> Address | None:
     """What a cell holds: a container it points at, or the value it is - if it is a cell."""
     held = getattr(given, "value", None)
+    numbers = _array_view(held)
+    if numbers is not None:
+        return numbers  # &array: the array it points at
     if _is_vector(held):
         return Vector(held)  # &pointer to a vector: the vector it points at
     if _is_map(held):
