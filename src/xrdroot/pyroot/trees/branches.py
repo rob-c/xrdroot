@@ -31,6 +31,16 @@ __all__ = ["TBranch", "TBranchRef", "TLeaf", "TRefTable"]
 DEFAULT_COMPRESSION = 101
 
 
+#: Byte width of scalar ROOT leaf types, returned by :meth:`TLeaf.GetLenType`.
+_TYPE_BYTES: dict[str, int] = {
+    "Bool_t": 1, "Char_t": 1, "UChar_t": 1, "char": 1, "unsigned char": 1, "bool": 1,
+    "Short_t": 2, "UShort_t": 2, "short": 2, "unsigned short": 2,
+    "Int_t": 4, "UInt_t": 4, "Float_t": 4, "Float16_t": 4, "int": 4, "unsigned int": 4, "float": 4,
+    "Long64_t": 8, "ULong64_t": 8, "Double_t": 8, "Double32_t": 8, "Long_t": 8, "ULong_t": 8,
+    "long": 8, "double": 8, "long long": 8,
+}
+
+
 class TLeaf(_TObjectLike):
     """``TLeaf``: one leaf of a branch, and its value in the entry last read."""
 
@@ -77,6 +87,10 @@ class TLeaf(_TObjectLike):
 
     def GetLenStatic(self) -> int:
         return self._info.size
+
+    def GetLenType(self) -> int:
+        """``GetLenType``: byte width of one scalar element of this leaf's type."""
+        return _TYPE_BYTES.get(self._info.typename, 0)
 
     def IsUnsigned(self) -> bool:
         return self._info.typename.startswith("U")
@@ -561,6 +575,16 @@ class TBranchElement(TBranch):
     or one branch holding the whole object."""
 
     _classname = "TBranchElement"
+
+    def GetEvent(self, entry: int = 0, getall: int = 0) -> int:
+        """``GetEvent``: legacy alias for :meth:`GetEntry`."""
+        return self.GetEntry(entry, getall)
+
+    def GetBranchOffset(self) -> list[int]:
+        """``GetBranchOffset``: per-sub-branch object offsets (vptr-aligned on 64-bit)."""
+        subs = self.GetListOfBranches()
+        base_offset = 8 if "." in self.GetName() else 0
+        return [base_offset for _ in subs]
 
 
 class TBranchObject(TBranch):

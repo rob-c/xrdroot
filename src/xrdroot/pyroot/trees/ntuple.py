@@ -45,17 +45,23 @@ class TNtuple(TTree):
 
     def Fill(self, *values: Any) -> int:
         """One entry: a value for every variable, in order, or one sequence of them."""
-        self._writable("Fill")
+        store = self._writable("Fill")
         if not values:  # TTree::Fill: the values already at the variables' addresses
             return super().Fill()
         if len(values) == len(self._values) and all(isinstance(v, np.ndarray) for v in values):
             return self._fill_columns(values)
         given = values[0] if len(values) == 1 and np.ndim(values[0]) == 1 else values
-        if len(given) != len(self._values):
+        return self._fill_row(given, len(self._values) or len(store.slots))
+
+    def _fill_row(self, given: Any, expected: int) -> int:
+        """Validate and append one scalar row (including on a cloned ``TNtuple``)."""
+        if len(given) != expected:
             raise ValueError(
-                f"{self._name!r} has {len(self._values)} variables, and Fill was given "
+                f"{self._name!r} has {expected} variables, and Fill was given "
                 f"{len(given)} values"
             )
+        if not len(self._values):
+            return self._fill_columns(tuple(np.array([v], dtype=self._code) for v in given))
         self._values[:] = given
         return super().Fill()
 
@@ -70,7 +76,8 @@ class TNtuple(TTree):
         names = list(self._store.slots)
         self._store.extend(dict(zip(names, arrays, strict=True)), count)
         self._changed()
-        self._values[:] = [array[-1] for array in arrays] if count else self._values
+        if count:
+            self._values = np.array([array[-1] for array in arrays], dtype=self._code)
         return int(count * len(arrays) * self._values.itemsize)
 
     def GetArgs(self) -> np.ndarray[Any, Any]:

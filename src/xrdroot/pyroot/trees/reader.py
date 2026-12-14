@@ -141,6 +141,33 @@ def _tree_of(tree: Any, where: Any) -> Any:
     return found if hasattr(found, "_batch") else wrap(found)
 
 
+class _ReaderIterator:
+    """Random-access iterator returned by ``TTreeReader::begin`` / ``end``."""
+
+    def __init__(self, reader: TTreeReader, entry: int) -> None:
+        self._reader = reader
+        self._entry = int(entry)
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _ReaderIterator) and self._entry == other._entry
+
+    def __ne__(self, other: object) -> bool:
+        return not self.__eq__(other)
+
+    def __sub__(self, other: _ReaderIterator) -> int:
+        return self._entry - other._entry
+
+    def __add__(self, delta: int) -> _ReaderIterator:
+        return _ReaderIterator(self._reader, self._entry + int(delta))
+
+    def __iadd__(self, delta: int) -> _ReaderIterator:
+        self._entry += int(delta)
+        return self
+
+    def _deref(self) -> int:
+        return self._entry
+
+
 class TTreeReader(_TObjectLike):
     """``TTreeReader``: see the module's docstring."""
 
@@ -156,6 +183,14 @@ class TTreeReader(_TObjectLike):
     def __iter__(self) -> Iterator[int]:
         while self.Next():
             yield self._entry
+
+    def begin(self) -> _ReaderIterator:
+        """``TTreeReader::begin``: iterator at the first entry of the reader's range."""
+        return _ReaderIterator(self, self._begin)
+
+    def end(self) -> _ReaderIterator:
+        """``TTreeReader::end``: past-the-end iterator for the reader's entry range."""
+        return _ReaderIterator(self, self._stop())
 
     def _stop(self) -> int:
         total = self.GetEntries()
@@ -262,11 +297,19 @@ class _Read:
         self._leaf = leaf
         self._resolved = True
 
+    def _direct_matches(self, tree: Any) -> list[Any]:
+        """Leaves matching ``self._name`` by column, leaf name, or ``branch.leaf`` spelling."""
+        return [
+            one for one in tree._leaves()
+            if self._name in (one.column, one.name, f"{one.branch.rstrip('.')}.{one.name}")
+        ]
+
     def _found(self, tree: Any) -> Any:
         """The leaf this name reads, warning when several branches hold one of that name."""
         leaf = tree._leaf_info(self._name)
-        matches = [one for one in tree._leaves()
-                   if self._name in (one.column, one.name)]
+        matches = self._direct_matches(tree)
+        if leaf is None and matches:
+            leaf = matches[0]
         if leaf is None:
             # A name of the leaf alone, which a split branch of objects names twice: ROOT
             # reads the first branch that holds one of that name.

@@ -1197,6 +1197,11 @@ class TFile(TDirectoryFile):
     def GetCompressionAlgorithm(self) -> int:
         return self.GetCompressionSettings() // 100
 
+    def SetCompressionAlgorithm(self, algorithm: int = 0) -> None:
+        """``SetCompressionAlgorithm``: change the compression algorithm, keeping the level."""
+        level = self.GetCompressionLevel()
+        self.SetCompressionSettings(max(0, int(algorithm)) * 100 + level)
+
     def SetCompressionLevel(self, level: int = 1) -> None:
         """``SetCompressionLevel``: what is written from now on, at this level."""
         algorithm = self.GetCompressionAlgorithm()

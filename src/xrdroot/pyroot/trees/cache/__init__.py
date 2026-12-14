@@ -577,7 +577,10 @@ class TTreeCache(_TObjectLike):
         ROOT ends it from ``TTree::GetEntry``, which knows the entry even when every basket
         of it is home already and the file is not asked for anything at all.
         """
-        self._stop_watching(int(entry))
+        idx = int(entry)
+        self._stop_watching(idx)
+        if not self._installed and self._enabled and not self._entry_min <= idx < self._entry_max:
+            self._miss += 1
 
     def _stop_watching(self, entry: int) -> None:
         """Stop the learning phase once an entry past the ones it watches is read, as ROOT does."""

@@ -286,6 +286,20 @@ def declares_namespaces(source: str) -> bool:
     return "namespace" in source or "#include" in source
 
 
+@contextmanager
+def _doxygen_reads() -> Iterator[None]:
+    """Normalise single-line Doxygen block comments while ``pycxx`` reads included headers."""
+    from ..pycxx import preprocessor as _pp
+    from .library.translate import normalise_doxygen_blocks
+
+    orig = _pp._read
+    _pp._read = lambda path: normalise_doxygen_blocks(orig(path))
+    try:
+        yield
+    finally:
+        _pp._read = orig
+
+
 def run_source(
     source: str,
     file: str = "<macro>",
@@ -305,12 +319,16 @@ def run_source(
     macro's own ``#define`` lines were kept for it. With ``kept`` false, what the
     text declares is no macro's, and lines run later do not find it.
     """
-    preload(source)
-    before = dict(DECLARED) if declares_namespaces(source) else None
-    done = _cxx.run_source(
-        source, file, args, dialect=dialect or session_dialect(), namespace=root,
-        use_cache=use_cache, call=call, kept=kept,
-    )
+    from .library.translate import normalise_doxygen_blocks
+
+    prepared = normalise_doxygen_blocks(source)
+    preload(prepared)
+    before = dict(DECLARED) if declares_namespaces(prepared) else None
+    with _doxygen_reads():
+        done = _cxx.run_source(
+            prepared, file, args, dialect=dialect or session_dialect(), namespace=root,
+            use_cache=use_cache, call=call, kept=kept,
+        )
     if before is None:
         return done
     spaces, hidden = libraries.declare_namespaces(source, before)
@@ -386,7 +404,7 @@ def run_program(
             return _compiled(str(paths[0]), tuple(args))
     # The files are loaded and then started from the first one, and it is that macro which runs:
     # a ``.x`` inside it pushes its own name and finds this one again when it returns.
-    with named(session), running(paths[0]):
+    with named(session), running(paths[0]), _doxygen_reads():
         try:
             return _cxx.run_program(
                 wheres, args, argv, dialect=dialect, use_cache=use_cache, compiled=compiled
