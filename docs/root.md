@@ -249,6 +249,7 @@ hs.GetAxis(1).SetRange(2, 4)  # what a projection and an integral keep
 h3 = hs.Projection(0, 1, 2)  # a TH3D; Projection(y, x) is a TH2D, y first
 hn = hs.ProjectionND(2, dims)  # a THnSparseD of two of the axes
 THnIter(hs, True).Next(coord)  # the bins in range, one at a time
+hs.Divide(passed, every, 1.0, 1.0, "B")  # also Add, RebinnedAdd, Multiply, Merge and Scale
 ```
 
 A `TH2Poly` and a `TKDTreeBinning` are there too, for bins that are not a

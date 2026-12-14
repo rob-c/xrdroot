@@ -16,7 +16,8 @@ from typing import Any
 import numpy as np
 
 from ...errors import UnsupportedFeatureError
-from ...ndhist import DENSE, DenseHistogram, NDHistogram, Projected, booked_axis
+from ...ndhist import DENSE, DenseHistogram, Projected, booked_axis
+from . import ndarithmetic
 from .axes import TAxis
 from .messages import Error, Warning
 from .objects import TNamed, TObject
@@ -331,23 +332,62 @@ class THnBase(TNamed):
 
     def Add(self, h: Any, c: float = 1.0) -> None:
         """``Add(h, c)``: ``h`` scaled by ``c`` added bin by bin - their axes the same - and
-        its sums with it."""
-        if self._consistent(h, "Add"):
-            _add(self, h, float(c))
+        its sums with it. A ``TH1``'s bins are set rather than added, as ROOT's are."""
+        if not isinstance(h, THnBase):
+            ndarithmetic.add_histogram(self, h, float(c))
+        elif self._consistent(h, "Add"):
+            ndarithmetic.add(self, h, float(c))
+
+    def RebinnedAdd(self, h: Any, c: float = 1.0) -> None:
+        """``RebinnedAdd(h, c)``: ``h`` of other bins added, each where its centre falls."""
+        if self._as_many_axes(h, "RebinnedAdd"):
+            ndarithmetic.add(self, h, float(c), rebinned=True)
+
+    def Merge(self, others: Any) -> int:
+        """``Merge(list)``: each of the list's histograms added; the entries, then."""
+        return ndarithmetic.merge(self, others)
+
+    def Multiply(self, h: Any, c: float = 1.0) -> None:
+        """``Multiply(h)``, bin by bin - or ``Multiply(f, c)`` by a function and a number."""
+        if not isinstance(h, THnBase):
+            ndarithmetic.multiply_function(self, h, float(c))
+        elif self._consistent(h, "Multiply"):
+            ndarithmetic.multiply(self, h)
+
+    def Divide(
+        self, h1: Any, h2: Any = None, c1: float = 1.0, c2: float = 1.0, option: str = ""
+    ) -> None:
+        """``Divide(h)``: this over ``h`` - or ``Divide(h1, h2, c1, c2, option)``: this made of
+        ``c1 h1 / c2 h2``, whose errors are binomial for an option of ``B``."""
+        if not self._consistent(h1, "Divide"):
+            return
+        if h2 is None:
+            ndarithmetic.divide(self, h1)
+        elif self._consistent(h2, "Divide"):
+            if c2:
+                ndarithmetic.divided(self, h1, h2, (float(c1), float(c2)), str(option))
+            else:
+                Error(f"{self.ClassName()}::Divide",
+                      "Coefficient of dividing histogram cannot be zero")  # fmt: skip
 
     def _consistent(self, h: Any, tag: str) -> bool:
         """``CheckConsistency``: as many axes, each of as many bins - else ROOT's warning."""
-        where = f"{self.ClassName()}::{tag}"
-        if self.GetNdimensions() != h.GetNdimensions():
-            Warning(where, "Different number of dimensions, cannot carry out operation on the "
-                           "histograms")  # fmt: skip
+        if not self._as_many_axes(h, tag):
             return False
+        where = f"{self.ClassName()}::{tag}"
         for d in range(self.GetNdimensions()):
             if self.GetAxis(d).GetNbins() != h.GetAxis(d).GetNbins():
                 Warning(where, "Different number of bins on axis %i, cannot carry out operation "
                                "on the histograms", d)  # fmt: skip
                 return False
         return True
+
+    def _as_many_axes(self, h: Any, tag: str) -> bool:
+        if self.GetNdimensions() == h.GetNdimensions():
+            return True
+        Warning(f"{self.ClassName()}::{tag}", "Different number of dimensions, cannot carry out "
+                                              "operation on the histograms")  # fmt: skip
+        return False
 
     def Reset(self, option: str = "") -> None:
         self._xrd.reset()
@@ -389,36 +429,6 @@ class THnBase(TNamed):
 def _g(value: float) -> str:
     """A number as ``printf``'s ``%g`` writes it."""
     return f"{value:g}"
-
-
-def _add(target: THnBase, other: THnBase, c: float) -> None:
-    """``AddInternal`` with the same binning: each of ``other``'s bins added at the same
-    coordinates, a sparse target skipping the empty ones, and then the sums."""
-    if not target.GetCalculateErrors() and other.GetCalculateErrors():
-        target.Sumw2()
-    errors = target.GetCalculateErrors()
-    sparse = hasattr(target._xrd, "chunks")
-    engine, theirs = target._xrd, other._xrd
-    coordinates, values, _ = theirs.filled()
-    for bin, (where, value) in enumerate(zip(coordinates.tolist(), values.tolist(), strict=True)):
-        err2 = theirs.error2(bin) * c * c if errors else 0.0
-        if sparse and value == 0 and err2 == 0:
-            continue
-        mine = engine.bin(where, allocate=True)
-        if errors:
-            engine.add_error2(mine, err2)
-        engine.add_content(mine, c * value)
-    _add_sums(engine, theirs, c, errors)
-
-
-def _add_sums(engine: NDHistogram, theirs: NDHistogram, c: float, errors: bool) -> None:
-    engine.tsumw += c * theirs.tsumw
-    if errors:
-        engine.tsumw2 += c * c * theirs.tsumw2
-        for d in range(engine.dimensions):
-            engine.tsumwx[d] += c * theirs.tsumwx[d]
-            engine.tsumwx2[d] += c * theirs.tsumwx2[d]
-    engine.entries += c * theirs.entries
 
 
 def _histogram(

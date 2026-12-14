@@ -528,6 +528,11 @@ class TF1(TFormula, TAttLine, TAttFill, TAttMarker):
     def GetXmax(self) -> float:
         return self.GetRange()[self.GetNdim()]
 
+    def IsInside(self, x: Any) -> bool:
+        """``IsInside(x)``: is this point - an array - in the range, its edges with it?"""
+        limits, count = self.GetRange(), self.GetNdim()
+        return not any(x[d] < limits[d] or x[d] > limits[d + count] for d in range(count))
+
     def SetNpx(self, npx: int = NPX) -> None:
         self._xrd._f1["fNpx"] = int(npx)
 
