@@ -200,6 +200,7 @@ cround = _engine.cround
 cstr = _engine.cstr
 dec = _engine.dec
 default_filled = _engine.default_filled
+moved_in = _engine.moved_in
 defaultfloat = _engine.defaultfloat
 delete = _engine.delete
 deref = _engine.deref
@@ -517,6 +518,7 @@ __all__ = [
     "cstr",
     "dec",
     "default_filled",
+    "moved_in",
     "defaultfloat",
     "delete",
     "deref",

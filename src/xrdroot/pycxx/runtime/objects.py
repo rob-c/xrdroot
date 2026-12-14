@@ -150,6 +150,9 @@ from pycxx.runtime.objects import (
     moved_at_once as moved_at_once,
 )
 from pycxx.runtime.objects import (
+    moved_in as moved_in,
+)
+from pycxx.runtime.objects import (
     pointee as pointee,
 )
 from pycxx.runtime.objects import (
@@ -230,6 +233,7 @@ __all__ = [
     "convertible",
     "count_if_range",
     "default_filled",
+    "moved_in",
     "delete",
     "deref",
     "dynamic_cast",
