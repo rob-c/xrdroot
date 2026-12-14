@@ -1838,12 +1838,14 @@ class TClass(TNamed):
         so does a class with a **dictionary of its own**: ROOT lays the class out from that
         dictionary and keeps the emulation it built beside it. A class spelled one way already - a
         declaration's, a member's dictionary's - treats a file's copy of that spelling as that
-        layout.
+        layout. A class met in a file before anything declared it keeps the file's too - but
+        for a pair, which ROOT emulates from its name whether a file describes it or not.
         """
         file_first = (
             not self._versioned()
             and self._name in FILE_INFOS
             and DESCRIBED.get(self._name) is None
+            and not _synthetic_pair(self._name)
         )
         return self._reemulated() or self._own_dictionary() or file_first
 
