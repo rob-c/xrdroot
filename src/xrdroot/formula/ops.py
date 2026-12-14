@@ -5,6 +5,8 @@ and an ``int`` branch divided by another gives a fraction, not C's truncated
 quotient. The operators that only mean something on integers - ``%``, the
 bitwise ``&``, ``|``, ``<<``, ``>>`` and ``~`` - convert their operands to
 64-bit integers first, truncating toward zero as C's conversion does.
+What divides by nought gives nought, and ``x % 0`` is ``x``, so a ratio with
+nothing under it fails ``1/n > 0`` rather than passing it as C's infinity would.
 Comparisons and ``&&``, ``||`` and ``!`` give booleans, which count as ``1``
 and ``0`` in arithmetic after them.
 
@@ -82,6 +84,20 @@ def _integral(ufunc: Callable[..., Array], op: str) -> Callable[[Array, Array], 
     return lambda left, right: ufunc(integer(left, op), integer(right, op))
 
 
+def _quotient(left: Array, right: Array) -> Array:
+    """``/``: nought where the divisor is, which ROOT's formulas give in place of infinity."""
+    nought = right == 0
+    if not np.any(nought):
+        return np.true_divide(left, right)
+    return np.where(nought, 0.0, np.true_divide(left, np.where(nought, 1.0, right)))
+
+
+def _remainder(left: Array, right: Array) -> Array:
+    """``%``: C's, and the number itself where there is nothing to divide it by."""
+    nought = right == 0
+    return np.where(nought, left, np.fmod(left, np.where(nought, 1, right)))
+
+
 def _logical(ufunc: Callable[..., Array], op: str) -> Callable[[Array, Array], Array]:
     return lambda left, right: ufunc(truth(left, op), truth(right, op))
 
@@ -102,9 +118,9 @@ BINARY: dict[str, Callable[[Array, Array], Array]] = {
     "+": _arithmetic(np.add, "+"),
     "-": _arithmetic(np.subtract, "-"),
     "*": _arithmetic(np.multiply, "*"),
-    "/": _arithmetic(np.true_divide, "/"),
+    "/": _arithmetic(_quotient, "/"),
     "^": _arithmetic(libm.power, "^"),
-    "%": _integral(np.fmod, "%"),
+    "%": _integral(_remainder, "%"),
     "&": _integral(np.bitwise_and, "&"),
     "|": _integral(np.bitwise_or, "|"),
     "<<": _shift(np.left_shift),

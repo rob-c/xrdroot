@@ -332,13 +332,13 @@ def test_a_nan_stops_a_histogram_extending_and_goes_to_the_overflow(long):
     h = long.draw("w", "x >= 1998 || x < 10", estimate=10)
     assert not h.extendable and h.values(flow=True)[-1] == 1  # the NaN
     assert h.axes[0].high > 1998  # 1998 came first and was taken in
-    after = long.draw("x < 1998 ? x : (x == 1998 ? sqrt(-1) : 5000)", "x < 10 || x >= 1998",
+    after = long.draw("x < 1998 ? x : (x == 1998 ? TMath::Sqrt(-1) : 5000)", "x < 10 || x >= 1998",
                       estimate=10)
     assert after.axes[0].high == 9.9 and after.values(flow=True)[-1] == 2  # NaN, then 5000
 
 
 def test_an_infinity_is_never_reached_and_goes_to_the_flow_bin(long):
-    h = long.draw("x < 10 ? x : 1/(x - x)", "x < 12", estimate=10)
+    h = long.draw("x < 10 ? x : pow(x - x, -1)", "x < 12", estimate=10)
     assert h.values(flow=True)[-1] == 2 and h.extendable
 
 

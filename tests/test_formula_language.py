@@ -119,7 +119,7 @@ def test_arithmetic_is_what_root_s_formulas_make_of_it(text, want):
         ("TMath::Gaus(0, 0, 0)", 1e30),
         ("TMath::BreitWigner(0)", 2 / math.pi),
         ("TMath::BreitWigner(5, 5, 2)", 1 / math.pi),
-        ("TMath::IsNaN(0/0.) + TMath::Finite(1/0.)", 1),
+        ("TMath::IsNaN(TMath::Sqrt(-1)) + TMath::Finite(pow(0, -1))", 1),
         ("TMath::Even(4) + TMath::Odd(4) + TMath::Odd(3)", 2),
         ("TMath::TwoPi() - 2*TMath::Pi()", 0),
         ("TMath::PiOver2() + TMath::PiOver4() - 0.75*TMath::Pi()", 0),
@@ -138,7 +138,7 @@ def test_arithmetic_is_what_root_s_formulas_make_of_it(text, want):
         ("floor(1.5) + ceil(1.5) + trunc(-1.5) + rint(2.5)", 4),
         ("fmin(1, 2) + fmax(1, 2)", 3),
         ("erf(0) + erfc(0) + tgamma(4) + lgamma(1)", 7),
-        ("isnan(0/0.) + isinf(1/0.) + isfinite(1)", 3),
+        ("isnan(TMath::Sqrt(-1)) + isinf(pow(0, -1)) + isfinite(1)", 3),
         ("std::sqrt(9) + std::pow(2, 2)", 7),
     ],
 )

@@ -27,7 +27,7 @@ import numpy as np
 
 from ..random import libm
 
-__all__ = ["Function", "FUNCTIONS", "STRING_FUNCTIONS", "CASTS"]
+__all__ = ["Function", "FUNCTIONS", "OWN", "STRING_FUNCTIONS", "CASTS"]
 
 Array = Any
 
@@ -222,6 +222,41 @@ CMATH: dict[str, Function] = {
     "isinf": _ufunc(np.isinf),
     "isfinite": _ufunc(np.isfinite),
     "sq": Function(1, 1, lambda x: x * x),
+}
+
+
+
+def _guarded(name: str, meant: Callable[[Array], Array], otherwise: float = 0.0) -> Function:
+    """C's function ``name`` where ``meant`` says it has a value, and ``otherwise`` elsewhere."""
+    function = CMATH[name].apply
+
+    def apply(values: Array) -> Array:
+        inside = meant(values)
+        if np.all(inside):
+            return function(values)
+        return np.where(inside, function(np.where(inside, values, 1.0)), otherwise)
+
+    return Function(1, 1, apply)
+
+
+def _exp(values: Array) -> Array:
+    """``exp``: never infinite, and nought rather than the little that is left below -700."""
+    return np.where(values < -700, 0.0, libm.exp(np.minimum(values, 700.0)))
+
+
+#: The functions ``TTree::Draw``'s language has of its own under C's names, which have a value
+#: for every number: ``log(0)`` is 0, ``sqrt(-4)`` 2 and ``exp(800)`` what ``exp(700)`` is. C's
+#: own are to be had as ``TMath::Log`` or ``std::log``, and are what :data:`FUNCTIONS` has by
+#: these names, for RooFit's formulas and a data frame's, which are C++.
+OWN: dict[str, Function] = {
+    "sqrt": _ufunc(lambda values: np.sqrt(np.abs(values))),
+    "log": _guarded("log", lambda values: values > 0),
+    "log10": _guarded("log10", lambda values: values > 0),
+    "asin": _guarded("asin", lambda values: ~(np.abs(values) > 1)),
+    "acos": _guarded("acos", lambda values: ~(np.abs(values) > 1)),
+    "acosh": _guarded("acosh", lambda values: ~(values < 1)),
+    "atanh": _guarded("atanh", lambda values: ~(np.abs(values) > 1)),
+    "exp": _ufunc(_exp),
 }
 
 #: Every spelling a function can be called by, against its implementation.

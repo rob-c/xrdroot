@@ -4572,6 +4572,13 @@ be called by that name from another formula. `EvalObject`, `EvalClass`,
 `EvalStringInstance` and `Print` name the C++ objects and the compiled
 expression ROOT keeps; they are refused with a sentence saying what to use.
 
+Its arithmetic, in `Draw`, `Scan` and `GetEntries` too, is ROOT's where a
+function has no value: `x/0` is 0 and `x%0` is `x`; `log` and `log10` of
+nothing or less are 0, `sqrt(x)` is that of `|x|`, `asin`, `acos` and `acosh`
+outside their domains are 0, and `exp` is held at 700 and is 0 below -700.
+`TMath::Log`, `TMath::Sqrt`, `pow` and the rest answer as C does, and so do a
+`RooFormulaVar`'s and a data frame's expressions, which are C++.
+
 `TTreeTableInterface(tree, "px:py:px*py", "pz > 0")` gives a tree's entries as
 the rows of a table - `GetNRows`, `GetColumnHeader(c)`, `GetValue(r, c)`,
 `GetValueAsString(r, c)` - to a `TGTable` or to a program that writes one itself.

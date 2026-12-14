@@ -29,7 +29,7 @@ import numpy as np
 from ..errors import UnsupportedFeatureError
 from .binding import Specs, column, explicit, levels, varies
 from .columns import Layout
-from .functions import CASTS, FUNCTIONS, STRING_FUNCTIONS
+from .functions import CASTS, FUNCTIONS, OWN, STRING_FUNCTIONS
 from .loops import Cursor, Scope, Space, both
 from .nodes import (
     Alt,
@@ -325,7 +325,8 @@ class Evaluator:
         if node.name in STRING_FUNCTIONS:
             data = STRING_FUNCTIONS[node.name].apply(*(self._text(node, arg) for arg in args))
         else:
-            data = FUNCTIONS[node.name].apply(*(real(arg.data, node.name) for arg in args))
+            function = OWN.get(node.name) or FUNCTIONS[node.name]
+            data = function.apply(*(real(arg.data, node.name) for arg in args))
         return Value(np.asarray(data), valid, any(arg.items for arg in args))
 
     def _text(self, node: Call, arg: Value) -> Array:
