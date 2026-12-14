@@ -374,10 +374,16 @@ def enums_of(unit: Unit) -> list[EnumNote]:
 
 def variables_of(unit: Unit) -> dict[str, str]:
     """The variables ``unit`` declares outside any function, class or namespace, each with its
-    arithmetic type - or with nothing, where what it holds is no number."""
-    return {decl.name: decl.ctype.name if decl.ctype.scalar else ""
+    arithmetic type or the pointer it is, ``TH1F*`` - or with nothing, where it is neither."""
+    return {decl.name: _kept_type(decl.ctype)
             for stmt in unit.decls if isinstance(stmt, DeclStmt)
             for decl in stmt.decls if isinstance(decl, VarDecl)}  # fmt: skip
+
+
+def _kept_type(ctype: CType) -> str:
+    if ctype.scalar:
+        return ctype.name
+    return f"{ctype.name}*" if ctype.pointer == 1 and not ctype.dims else ""
 
 
 def _enums(decls: list[Any], scope: list[str], found: Declared, known: dict[str, int]) -> None:

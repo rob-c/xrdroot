@@ -20,10 +20,10 @@ from functools import partial
 from typing import Any
 
 from ...pycxx.runtime.namespace import DECLARED, HostNamespace
-from ...pycxx.variables import VARIABLES
+from ...pycxx.variables import SESSION, VARIABLES
 from ..typedefs import TYPEDEFS
 
-__all__ = ["RootProxy", "ROOT", "DECLARED", "DEFAULT", "USED"]
+__all__ = ["RootProxy", "ROOT", "DECLARED", "DEFAULT", "USED", "variable_address"]
 
 #: The module ROOT's names come from when nothing else was bound.
 DEFAULT = "xrdroot.pyroot"
@@ -123,3 +123,12 @@ def _cast(target: str) -> Any:
 
 
 ROOT = RootProxy()
+
+
+def variable_address(name: str, value: Any) -> Any:
+    """``&n`` of a line run by itself: where the number or pointer ``n`` of an earlier line or
+    macro is kept - or ``value``, which is what the name means, for an object or a name of
+    ROOT's: an object stands for its own address."""
+    ours = name in vars(ROOT.namespace())
+    held = (SESSION if ours else VARIABLES).get(name)
+    return held if held is not None and held.ctype and ROOT.in_session() else value

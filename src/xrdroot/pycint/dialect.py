@@ -20,7 +20,7 @@ from typing import Any
 from ..pycxx import gtest_macros
 from ..pycxx.ctype import CType
 from ..pycxx.dialect import Dialect, Prelude
-from ..pycxx.variables import keep_variables
+from ..pycxx.variables import SESSION, VARIABLES, keep_variables
 from . import emit, returned
 from .layouts import LAYOUTS
 from .runtime import ROOT as HOST
@@ -489,8 +489,9 @@ def _loaded(module: dict[str, Any], made: Any) -> None:
     from .library.loading import rebind
 
     rebind(module, made)
-    if not made.file.startswith("<") and HOST.in_session():
-        keep_variables(module, (made.notes or {}).get("variables", {}))
+    if HOST.in_session():
+        declared = (made.notes or {}).get("variables", {})
+        keep_variables(module, declared, SESSION if made.file.startswith("<") else VARIABLES)
 
 
 def _parsed(unit: Any) -> dict[str, Any]:
@@ -597,6 +598,7 @@ ROOT = Dialect(
     vector_bool="ROOT::RVecB",
     vector_namespaces=frozenset({"ROOT", "ROOT::VecOps", "VecOps"}),
     vector_spellings=frozenset({"RVec", "ROOT::RVec", "ROOT::VecOps::RVec"}),
+    undeclared_address=emit.undeclared_address,
     counted_loop=emit.counted_loop,
     range_loop=emit.range_loop,
     while_loop=emit.while_loop,

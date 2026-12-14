@@ -26,7 +26,7 @@ from .adapters import *  # type: ignore[assignment]  # noqa: F403
 from .adapters import __all__ as _adapters
 from .drawing import last_drawn, redrawn
 from .gathered import gathered
-from .root import ROOT, RootProxy
+from .root import ROOT, RootProxy, variable_address
 from .spinning import atomic  # over the runtime's: a spin on one must share the GIL
 
 
@@ -59,5 +59,6 @@ __all__ = [
     "last_drawn",
     "redrawn",
     "RootProxy",
+    "variable_address",
     *dict.fromkeys([*_LIBRARY, *_adapters]),
 ]

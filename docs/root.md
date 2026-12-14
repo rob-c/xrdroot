@@ -5650,8 +5650,10 @@ Loading is ROOT's:
 - A line given to `gROOT->ProcessLine` reads and writes the variables a macro
   declares outside its functions, so `ProcessLine("bRun = kFALSE;")` - the
   command of a page's button, say - ends a macro's `while (bRun)`. What is
-  written becomes the variable's type; the address of one (`&n`) and the
-  variables of a macro's namespace are not to be had there.
+  written becomes the variable's type. The address of a number or a pointer
+  an earlier line or a macro declared (`&n`) is where that variable is, so
+  `ProcessLine("T->SetBranchAddress(\"event\", &e);")` fills the `e` later lines
+  read. The variables of a macro's namespace are not to be had there.
 - A macro that `#include`s a header a library was built from translates it
   again - the translator needs its types - and then uses the library's own
   classes and functions, loaded before or after: there is one `Shape`, with

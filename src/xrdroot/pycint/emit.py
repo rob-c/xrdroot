@@ -34,12 +34,15 @@ from .gathering import gathered_fills
 from .rejection import JOINED, Rejection, drawn_as, rejection
 from .tree_loops import ArrayFill, NtupleFill, array_fill, ntuple_fill, reader_fill
 
-__all__ = ["formatted", "class_version", "changing", "counted_loop", "range_loop",
-            "while_loop", "do_loop", "SEQUENCES", "CLASS_VERSION"]
+__all__ = ["formatted", "class_version", "undeclared_address", "changing", "counted_loop",
+            "range_loop", "while_loop", "do_loop", "LINES", "SEQUENCES", "CLASS_VERSION"]
 
 #: The function ``RootClassVersion`` is written as: not one a program calls, so that the
 #: class it names keeps the version as a class of the translation rather than as a call.
 CLASS_VERSION = "R__ROOT_CLASS_VERSION"
+
+#: What a line run by itself is translated as: ``ProcessLine``'s, and the prompt's.
+LINES = frozenset({"<ProcessLine>", "ROOT_prompt"})
 
 #: ``ROOT::TSeq``'s names, whose ``for`` walks integers as ``range`` does.
 SEQUENCES = frozenset({"TSeq", "TSeqI", "TSeqU", "TSeqL", "TSeqUL"})
@@ -68,6 +71,14 @@ def class_version(emitter: Any, func: Name, node: Call) -> Out | None:
     declared, version = (emitter.value(arg) for arg in node.args)
     return (f'setattr({declared}, "Class_Version", staticmethod(lambda: {version}))',
             P.POSTFIX)  # fmt: skip
+
+
+def undeclared_address(emitter: Any, operand: Name) -> str | None:
+    """``&n`` in a line ``ProcessLine`` is given, or one typed at the prompt: the address of the
+    variable an earlier line or macro declared by that name, where there is one when it runs."""
+    if emitter.file not in LINES or len(operand.parts) != 1:
+        return None
+    return f"variable_address({operand.last!r}, {emitter.value(operand)})"
 
 
 def changing(emitter: Any, owner: CType, target: str, name: str, args: list[str]) -> str | None:

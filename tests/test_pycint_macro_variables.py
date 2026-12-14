@@ -49,6 +49,29 @@ def test_python_is_given_the_variable_too_and_what_it_holds_now(tmp_path):
     assert ROOT.kept_h.GetName() == "other_name"
 
 
+def test_a_line_takes_the_address_of_what_an_earlier_line_or_a_macro_declared(capfd):
+    cint.run(str(DATA / "line_addresses.C"))
+    assert capfd.readouterr().out == (DATA / "line_addresses-6.40.txt").read_text()
+
+
+def test_a_line_in_a_block_is_given_the_address_of_a_name_of_roots_as_the_object_it_is():
+    """``gRandom`` is no variable of the session's: its address is the object's own, as is that
+    of a name in a namespace, and of an object a line declared."""
+    assert ROOT.gROOT.ProcessLine("&gRandom;") is ROOT.gRandom
+    assert ROOT.gROOT.ProcessLine("&ROOT::RDataFrame;") is ROOT.RDataFrame
+    ROOT.gROOT.ProcessLine('TNamed line_named("n", "t");')
+    assert ROOT.gROOT.ProcessLine("&line_named;") is ROOT.line_named
+
+
+def test_an_address_is_read_through_as_a_cell_is_and_shows_what_it_holds():
+    module = {"n": 1}
+    where = Variable(module, "n", "int")
+    where.value += 2
+    where[0] *= 2
+    assert (module["n"], where.value, where[0], repr(where), where.ctype) == (
+        6, 6, 6, "Cell(6)", "int")  # fmt: skip
+
+
 def test_a_variable_whose_address_is_taken_is_written_where_it_is():
     module = {"n": Cell(1, "int")}
     keep_variables(module, {"n": "int", "not_there": "int"})

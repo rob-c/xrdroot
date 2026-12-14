@@ -78,6 +78,7 @@ def _no_macro_variables():
     variables = sys.modules.get("xrdroot.pycxx.variables")
     if variables is not None:
         variables.VARIABLES.clear()
+        variables.SESSION.clear()
 
 
 @pytest.fixture(autouse=True)

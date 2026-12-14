@@ -10,23 +10,37 @@ reads next.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Any
 
 from .ctype import FLOATING, INTEGRAL
 from .runtime.arith import f32, wrap
 from .runtime.cells import Cell
 
-__all__ = ["VARIABLES", "Variable", "keep_variables"]
+__all__ = ["SESSION", "VARIABLES", "Variable", "keep_variables"]
 
 
-@dataclass
-class Variable:
-    """One variable of a program: the module it is in, its name, and the number it is, if one."""
+class Variable(Cell):
+    """One variable of a program: the module it is in, its name, and its type, if it is a number
+    or a pointer.
 
-    module: dict[str, Any]
-    name: str
-    ctype: str = ""
+    It is the variable's address too, as a :class:`Cell` is: what is written to its ``value``
+    is what the program reads next.
+    """
+
+    __slots__ = ("module", "name")
+    #: ``*p`` of it is what it holds, as it is of a cell.
+    _cint_cell = True
+
+    def __init__(self, module: dict[str, Any], name: str, ctype: str = "") -> None:
+        self.module, self.name, self.ctype = module, name, ctype
+
+    @property
+    def value(self) -> Any:
+        return self.read()
+
+    @value.setter
+    def value(self, value: Any) -> None:
+        self.write(value)
 
     def read(self) -> Any:
         held = self.module[self.name]
@@ -34,7 +48,7 @@ class Variable:
 
     def write(self, value: Any) -> None:
         """``n = 7.9``: the variable is an ``int`` whoever writes to it, and takes 7."""
-        held, value = self.module[self.name], stored(value, self.ctype)
+        held, value = self.module[self.name], stored(value, self.ctype or "")
         if isinstance(held, Cell):
             held.value = value
         else:
@@ -44,10 +58,15 @@ class Variable:
 #: The variables of the programs run so far, by name: the last to declare a name has it.
 VARIABLES: dict[str, Variable] = {}
 
+#: The variables the session itself declares, a line at a time, which go before any program's.
+SESSION: dict[str, Variable] = {}
 
-def keep_variables(module: dict[str, Any], declared: dict[str, str]) -> None:
+
+def keep_variables(
+    module: dict[str, Any], declared: dict[str, str], kept: dict[str, Variable] = VARIABLES
+) -> None:
     """Note where the variables a program ``declared``, each with its type, are found."""
-    VARIABLES.update({name: Variable(module, name, ctype) for name, ctype in declared.items()
+    kept.update({name: Variable(module, name, ctype) for name, ctype in declared.items()
                       if name in module})  # fmt: skip
 
 
