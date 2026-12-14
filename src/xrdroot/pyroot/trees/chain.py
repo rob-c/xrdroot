@@ -397,6 +397,18 @@ class TChain(TTree):
         """``~TChain``: the file the chain opened is closed, as ROOT's destructor closes it."""
         self._let_go()
 
+    def _model(self) -> Any:
+        """A chain is copied from its first tree, which ROOT loads to copy it."""
+        if not self._files:
+            return self
+        self.LoadTree(0)
+        return self.GetTree()
+
+    def _known_aliases(self) -> dict[str, str]:
+        """The chain's own names for expressions, and those of the tree it is reading."""
+        theirs = self.GetTree()._aliases if self._files else {}
+        return {**theirs, **self._aliases}
+
     def GetTree(self) -> Any:
         """The tree of the file the entry last read is in, as a cached ``TTree`` wrapper."""
         from . import wrap

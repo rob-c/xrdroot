@@ -949,6 +949,23 @@ def _tree_friends(buf: WBuffer, friends: Sequence[Friendship], origin: int) -> N
     buf.end(at)
 
 
+def _tree_list(
+    buf: WBuffer, name: str, entries: Sequence[Any], used: dict[str, None], origin: int
+) -> None:
+    """``fAliases`` or ``fUserInfo``: none, or the ``TList`` of what the tree keeps there."""
+    from .writer import _list
+
+    if not entries:
+        buf.u32(0)
+        return
+    at = buf.tag("TList")
+    held = buf.origin, buf.backrefs
+    buf.origin, buf.backrefs = origin, True
+    _list(buf, "TList", entries, used, 0, name)
+    buf.origin, buf.backrefs = held
+    buf.end(at)
+
+
 def _tree_index(buf: WBuffer, index: Any) -> None:
     """``fTreeIndex``: none, or the ``TTreeIndex`` as its own ``Streamer`` writes it - its
     ``TVirtualIndex`` base, the two names, how many entries, and three arrays of that many:
@@ -1257,6 +1274,10 @@ class WritableTree:
         self.index: Any = None
         #: The trees read beside this one, which ``fFriends`` says.
         self.friends: list[Friendship] = []
+        #: The names expressions have, as ``TNamed`` records, and what the program keeps with
+        #: the tree: what ``fAliases`` and ``fUserInfo`` hold.
+        self.aliases: list[Any] = []
+        self.user_info: list[Any] = []
         #: Each cycle's key this tree has written, where it went and how much of it there is.
         self._keys_written: list[tuple[int, int, int, int]] = []
         #: The files :meth:`divert` sends baskets to, by the name each was given.
@@ -1931,12 +1952,13 @@ class WritableTree:
         for place in every:
             buf.u32(place)  # the leaf itself is in its branch
         buf.end(leaves)
-        buf.u32(0)  # fAliases: none
+        used = self._file._file._used
+        _tree_list(buf, "", self.aliases, used, origin)
         buf.i32(0)  # fIndexValues: an empty TArrayD
         buf.i32(0)  # fIndex: an empty TArrayI
         _tree_index(buf, self.index)
         _tree_friends(buf, self.friends, origin)
-        buf.u32(0)  # fUserInfo: none
+        _tree_list(buf, "UserInfo", self.user_info, used, origin)
         buf.u32(0)  # fBranchRef: none
         buf.end(index)
 
@@ -1952,6 +1974,14 @@ class WritableTree:
         file then describes ``TFriendElement`` too, which a tree does not say it can hold."""
         self.friends = list(friends)
         self._file._file._used["TFriendElement"] = None
+
+    def set_aliases(self, aliases: Mapping[str, str]) -> None:
+        """Write the names ``aliases`` gives expressions with the tree, as ``SetAlias`` does."""
+        from .writer import Record
+
+        self.aliases = [
+            Record("TNamed", {"fName": name, "fTitle": text}) for name, text in aliases.items()
+        ]
 
     def _cluster_ranges(self) -> list[int]:
         """``fClusterRangeEnd``: the last entry of each cluster :meth:`flush` closed - none when

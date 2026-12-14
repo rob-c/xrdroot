@@ -24,7 +24,7 @@ from crafted import Out
 from xrdroot import create, open_root
 from xrdroot.buffer import Buffer
 from xrdroot.friends import friend_target
-from xrdroot.objects import FriendRecord, _tree_friends
+from xrdroot.objects import FriendRecord, _tree_tail
 
 DATA = pathlib.Path(__file__).parent / "data"
 
@@ -240,15 +240,15 @@ def test_a_friend_of_a_remote_file_is_looked_for_beside_it_on_the_same_server():
 
 
 def test_a_tree_older_than_the_friend_layout_or_not_in_it_has_no_friends():
-    assert _tree_friends(Buffer(b""), 15) == []
-    assert _tree_friends(Buffer(b"\x00\x01"), 20) == []  # a tail that does not read
+    assert _tree_tail(Buffer(b""), 15, None).friends == []
+    assert _tree_tail(Buffer(b"\x00\x01"), 20, None).friends == []  # a tail that does not read
     empty = Out()
     at = empty.start(3)
     empty.end(at)
     tail = bytes(empty.data) + struct.pack(">IiiI", 0, 0, 0, 0) + b"\x00\x00\x00\x00"
-    assert _tree_friends(Buffer(tail), 20) == []  # a null fFriends
+    assert _tree_tail(Buffer(tail), 20, None).friends == []  # a null fFriends
     listed = Buffer(bytes(empty.data) + struct.pack(">IiiI", 0, 0, 0, 0) + friend_list())
-    assert _tree_friends(listed, 20) == []
+    assert _tree_tail(listed, 20, None).friends == []
 
 
 def test_a_friend_list_holding_something_else_keeps_only_the_friends():
@@ -267,7 +267,7 @@ def test_a_friend_list_holding_something_else_keeps_only_the_friends():
     out.string("")
     out.end(listed)
     tail = bytes(empty.data) + struct.pack(">IiiI", 0, 0, 0, 0) + bytes(out.data)
-    assert _tree_friends(Buffer(tail), 20) == []
+    assert _tree_tail(Buffer(tail), 20, None).friends == []
 
 
 def test_a_tree_file_copied_with_its_friend_finds_it_in_the_new_place(tmp_path):

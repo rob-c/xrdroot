@@ -105,6 +105,7 @@ FAMILIES = (
     "compressions",
     "references",
     "bits",
+    "parameters",
     "macros",
     "merging",
     "buffermerger",

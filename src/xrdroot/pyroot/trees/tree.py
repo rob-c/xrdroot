@@ -21,6 +21,7 @@ from typing import Any, NoReturn
 
 from ...objects import DEFAULT_CACHE
 from ...wtree import Friendship
+from ..core.records import recorded
 from .addresses import Collection, Map, Vector, address_of, members_of
 from .branches import TBranch, TBranchRef
 from .cache import TTreeCache
@@ -467,6 +468,8 @@ class TTree(_Player):
             self._wrote.set_index(self._index.record())
         if self._friends:
             self._wrote.set_friends(self._friend_records())
+        self._wrote.set_aliases(self._aliases)
+        self._wrote.user_info = [recorded(held, directory) for held in self._user_info or ()]
         if self._ref_branch is not None:
             self._wrote._ref_table = self._ref_branch._described()
 

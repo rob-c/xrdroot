@@ -655,6 +655,8 @@ class TTree(Drawable):
         "records",
         "clustering",
         "index",
+        "aliases",
+        "user_info",
         "regrown",
         "_own_names",
         # What formulas learn of the objects the tree holds whole is kept against the
@@ -698,6 +700,12 @@ class TTree(Drawable):
         self.clustering = Clustering(num_entries)
         #: The ``TTreeIndex`` the file keeps with the tree, if ``BuildIndex`` made one.
         self.index: Any = None
+        #: The names the file keeps for expressions - ROOT's ``SetAlias`` - which
+        #: :meth:`arrays` takes as its ``aliases``.
+        self.aliases: dict[str, str] = {}
+        #: The objects the file keeps with the tree, in ROOT's ``GetUserInfo`` list; ``None``
+        #: where it has no list.
+        self.user_info: Any = None
         #: How many bytes more than its record in the file ROOT 6.40 would write the tree in.
         self.regrown = 0
         #: The name each branch has of its own, by the name it is kept under where the two

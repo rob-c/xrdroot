@@ -498,7 +498,29 @@ class _Player(_Friends):
         return True
 
     def GetAlias(self, alias: str) -> str | None:
-        return self._aliases.get(alias)
+        return self._known_aliases().get(alias)
+
+    def GetListOfAliases(self) -> Any:
+        """``GetListOfAliases``: a ``TNamed`` of each, titled with what it stands for, and no
+        list at all of a tree that was given none."""
+        from ..core.collections import TList
+        from ..core.objects import TNamed
+
+        if not self._aliases:
+            return None
+        found = TList()
+        for name, expression in self._aliases.items():
+            found.Add(TNamed(name, expression))
+        return found
+
+    def GetUserInfo(self) -> Any:
+        """``GetUserInfo``: the list, made when first asked for, of whatever a program keeps
+        with the tree. It is written with it, read with it and copied with it."""
+        from ..core.records import user_list
+
+        if self._user_info is None:
+            self._user_info = user_list(getattr(self._source, "user_info", None) or ())
+        return self._user_info
 
     def SetWeight(self, weight: float = 1.0, option: str = "") -> None:
         self._weight = float(weight)

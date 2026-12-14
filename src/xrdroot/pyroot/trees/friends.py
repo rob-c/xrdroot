@@ -345,7 +345,7 @@ class _Friends(_Reading):
 
     def BuildIndex(self, major: str, minor: str = "0") -> int:
         """Index the entries by ``major`` and ``minor``; how many were indexed comes back."""
-        read = self._backing().arrays([major, minor], aliases=self._aliases)
+        read = self._backing().arrays([major, minor], aliases=self._known_aliases())
         keys = list(zip(_integers(read[major]), _integers(read[minor]), strict=False))
         cls = TChainIndex if getattr(self, "_classname", "") == "TChain" else TTreeIndex
         self._index = cls(major, minor, keys, tree=self)

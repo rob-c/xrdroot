@@ -772,6 +772,10 @@ def clone(tree: Any, made: Any, start: int, stop: int, selection: str | None,
         wanted = [leaf for leaf in leaves if leaf.column not in grouped]
         _taken(made, slots, _read(backing, wanted, start, stop, selection, aliases),
                _rows(backing, start, stop, selection, aliases))  # fmt: skip
+    model = tree._model()
+    made._aliases = dict(model._aliases)
+    for held in model.GetUserInfo():
+        made.GetUserInfo().Add(held.Clone())
     made._changed()
     return made
 

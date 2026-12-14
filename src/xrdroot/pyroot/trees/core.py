@@ -134,6 +134,7 @@ class _TreeCore(_TObjectLike):
         self._friends: list[tuple[str, Any]] = []
         self._entry_list: Any = None
         self._aliases: dict[str, str] = {}
+        self._user_info: Any = None
         self._index: Any = None
         self._make_class = 0
         self._weight = 1.0
@@ -166,6 +167,7 @@ class _TreeCore(_TObjectLike):
         from .friends import index_of
 
         made._index = index_of(source)
+        made._aliases = dict(getattr(source, "aliases", {}))
         return made
 
     def __repr__(self) -> str:
@@ -343,10 +345,18 @@ class _TreeCore(_TObjectLike):
         handlers("TVirtualTreePlayer")  # which is what counts them
         kept = 0
         source = self._backing()
-        aliases = selection_aliases(source, self._aliases)
+        aliases = selection_aliases(source, self._known_aliases())
         for batch in source.iterate(["Entry$"], cut=selection, aliases=aliases):
             kept += len(batch["Entry$"])
         return kept
+
+    def _model(self) -> Any:
+        """The tree a copy of this one has the aliases and the ``UserInfo`` of."""
+        return self
+
+    def _known_aliases(self) -> dict[str, str]:
+        """The names ``SetAlias`` gave expressions, here or in the file the tree is from."""
+        return dict(self._aliases)
 
     def _selection_aliases(self) -> dict[str, str] | None:
         """What a selection is compiled with: ROOT's ``SetAlias`` names, this tree's own
@@ -356,7 +366,7 @@ class _TreeCore(_TObjectLike):
         arrives the way an alias does; see :mod:`~xrdroot.pyroot.trees.cuts`.
         """
         backing = self._backing()
-        combined = dict(self._aliases)
+        combined = self._known_aliases()
         if self._name:
             for column in backing.keys():
                 combined.setdefault(f"{self._name}.{column}", column)

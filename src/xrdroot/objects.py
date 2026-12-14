@@ -10,7 +10,8 @@ byte count the record started with and never has to know the rest.
 from __future__ import annotations
 
 import itertools
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
@@ -505,11 +506,11 @@ def read_tree(buf: Buffer, source: Source, name: str, classname: str = "TTree") 
         clustering = _tree_fields(buf, version, version > 5)
 
     branches = [b for b in buf.objarray(CLASSES) if isinstance(b, BranchRecord)]
-    friends, index = _tree_tail(buf, version)
+    tail = _tree_tail(buf, version, source)
     buf.resume(end)
-    tree = TTree(name, title, clustering.entries, branches, source, friends)
+    tree = TTree(name, title, clustering.entries, branches, source, tail.friends)
     tree.clustering = clustering
-    tree.index = index
+    tree.index, tree.aliases, tree.user_info = tail.order, dict(tail.aliases), tail.user_info
     tree.regrown = sum(below.regrown for top in branches for below in top.walk())
     tree.regrown += FEATURES_BYTES if version < 20 else 0
     return tree
@@ -769,33 +770,70 @@ def read_tree_index(buf: Buffer) -> IndexRecord:
 TREE_INDEX: dict[str, Any] = {"TTreeIndex": read_tree_index}
 
 
-def _tree_friends(buf: Buffer, version: int) -> list[FriendRecord]:
-    """The friends a tree keeps, from the members written after its branches."""
-    return _tree_tail(buf, version)[0]
+class TreeTail(NamedTuple):
+    """What a tree's record holds after its branches: the trees read beside it, the index it
+    was sorted by, the names ``SetAlias`` gave expressions, and the objects of its ``UserInfo``,
+    which are a list of :class:`~.buffer.Listed` or ``None`` where it has none."""
+
+    friends: list[FriendRecord]
+    order: IndexRecord | None = None
+    aliases: Mapping[str, str] = MappingProxyType({})
+    user_info: Any = None
 
 
-def _tree_tail(buf: Buffer, version: int) -> tuple[list[FriendRecord], IndexRecord | None]:
-    """The friends a tree keeps, and its index, from the members written after its branches.
+def _alias_list(buf: Buffer) -> list[Any]:
+    return buf.tlist({"TNamed": _alias})
 
-    Between the branches and the friends are the leaves, the aliases, and
-    the index a tree may have been sorted by - the leaves and aliases stepped
-    over. That layout holds from ``TTree`` version 16 on; an older tree has
+
+def _alias(buf: Buffer) -> tuple[str, str]:
+    """A ``TNamed`` of the aliases: the name, and the expression it is titled with."""
+    name, expression = buf.named()
+    return name, expression
+
+
+#: What the pointer to a tree's aliases can point at.
+ALIASES: dict[str, Any] = {"TList": _alias_list}
+
+
+def _tree_tail(buf: Buffer, version: int, source: Source) -> TreeTail:
+    """What a tree keeps in the members written after its branches.
+
+    The leaves are stepped over. That layout holds from ``TTree`` version 16 on; an older tree has
     no friends read, and neither does one whose tail does not read the way
     the layout says, since the columns are there either way and a friend list
     is not worth refusing them for.
     """
     if version < 16:
-        return [], None
+        return TreeTail([])
     try:
         buf.skip_record()  # fLeaves, which the branches already hold
-        buf.any({})  # fAliases
+        aliases = buf.any(ALIASES)
         buf.take(8 * buf.i32())  # fIndexValues
         buf.take(4 * buf.i32())  # fIndex
         index = buf.any(TREE_INDEX)
         friends = buf.any(FRIENDS)
     except FormatError:
-        return [], None
-    index = index if isinstance(index, IndexRecord) else None
-    if not isinstance(friends, list):
-        return [], index
-    return [friend for friend in friends if isinstance(friend, FriendRecord)], index
+        return TreeTail([])
+    return TreeTail(
+        [friend for friend in _listed(friends) if isinstance(friend, FriendRecord)],
+        index if isinstance(index, IndexRecord) else None,
+        dict(alias for alias in _listed(aliases) if isinstance(alias, tuple)),
+        _user_info(buf, source),
+    )
+
+
+def _listed(found: Any) -> list[Any]:
+    """What a pointer to a list read as: nothing, where it points nowhere or at no list."""
+    return found if isinstance(found, list) else []
+
+
+def _user_info(buf: Buffer, source: Source) -> Any:
+    """``fUserInfo``: the objects a program keeps with a tree, each of any class the file
+    describes - and none where one does not read, the columns being there either way."""
+    from .interp import described
+
+    try:
+        found = buf.any(described(source))
+    except FormatError:
+        return None
+    return found if isinstance(found, list) else None

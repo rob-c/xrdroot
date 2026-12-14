@@ -28,12 +28,14 @@ can, and a tree whose branches are not those of the first is refused.
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ..compression import CODES
 from ..errors import UnsupportedFeatureError
 from ..tree import Group
+from ..writer import Record, _streamable
 from ..wtree import _Counter, _Text, _Variable, spec_of
 from .baskets import Moved, move_baskets
 
@@ -205,6 +207,25 @@ def _mask(maximum: int, code: str) -> int:
     return maximum
 
 
+def _kept(user_info: Any, where: str) -> list[Any]:
+    """The objects of a tree's ``UserInfo``, as they are written again - without any of a class
+    there is no layout for here, which a merge of the tree is not worth refusing for."""
+    kept = []
+    for held, classname in zip(user_info or (), getattr(user_info, "classes", ()), strict=True):
+        try:
+            kept.append(held if _streamable(held) else Record(classname, held))
+        except UnsupportedFeatureError:
+            from .files import MergeWarning
+
+            warnings.warn(
+                f"the tree {where} keeps a {classname} in its UserInfo, which is left out: "
+                f"this writer has no layout for the class",
+                MergeWarning,
+                stacklevel=2,
+            )
+    return kept
+
+
 class TreeMerge:
     """One tree being written from one or more trees read, each the fast way or the slow.
 
@@ -244,6 +265,8 @@ class TreeMerge:
         self.fast = fast and cut is None and not self.expressions and not self.plan.inexact
         self.first_types = first.typenames()
         self.title = first.title
+        #: What is kept with the first tree is kept with the one written, as ROOT's copy of it is.
+        self.aliases, self.user_info = first.aliases, _kept(first.user_info, where)
         self.tree: WritableTree | None = None
         self.moved = Moved(0, 0, 0)
         self.slow_entries = 0
@@ -266,6 +289,8 @@ class TreeMerge:
                 raise UnsupportedFeatureError(
                     f"the tree {self.where} cannot be written again here: {why}"
                 ) from None
+            self.tree.set_aliases(self.aliases)
+            self.tree.user_info = self.user_info
         return self.tree
 
     def add(self, tree: TTree, where: str, *, verbatim: bool, in_place: bool = False) -> None:

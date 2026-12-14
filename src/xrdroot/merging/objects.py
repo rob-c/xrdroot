@@ -8,7 +8,8 @@ An efficiency is ``TEfficiency::Merge``: what passed added to what passed,
 and what was tried to what was tried. A graph is ``TGraph::Merge``: the
 points of each after the points of the one before, with their error bars -
 bars of the kind the first graph keeps, zero for a graph that kept none -
-and a multigraph is ``TMultiGraph::Merge``, each one's graphs after the last's.
+and a multigraph is ``TMultiGraph::Merge``, each one's graphs after the last's. A
+``TParameter`` says itself how it is merged (see :mod:`xrdroot.parameters`).
 
 Anything else is not added up here, and :mod:`.files` says what becomes of
 it: what ROOT does with an object it has no ``Merge`` for, which is to carry
@@ -25,10 +26,12 @@ import numpy as np
 from ..efficiency import Efficiency
 from ..graph import Graph, _core
 from ..hist import Histogram
+from ..parameters import merge_parameters, number_of
 from ..stacks import MultiGraph
 from ..winfo import INFOS
+from ..writer import Record
 
-__all__ = ["MERGERS", "mergeable"]
+__all__ = ["MERGERS", "mergeable", "read_for_merging"]
 
 
 def merge_histograms(first: Histogram, other: Histogram) -> Histogram:
@@ -107,6 +110,7 @@ MERGERS: dict[type, Any] = {
     Efficiency: merge_efficiencies,
     Graph: merge_graphs,
     MultiGraph: merge_multigraphs,
+    Record: merge_parameters,
 }
 
 #: The graphs this kit does not merge even though it can write them again: a
@@ -114,6 +118,12 @@ MERGERS: dict[type, Any] = {
 #: they add up by, and ``merge_graphs`` joins points and one pair of bars - so merging two
 #: of them would keep half of what they are. They are carried over as they were written.
 LAYERED = "TGraphMultiErrors"
+
+
+def read_for_merging(value: Any, classname: str) -> Any:
+    """What was read of a ``classname``, saying its own class: a ``TParameter`` is read as its
+    members alone."""
+    return Record(classname, value) if number_of(classname) is not None else value
 
 
 def mergeable(value: Any) -> Any:

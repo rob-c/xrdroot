@@ -97,7 +97,7 @@ class TTreeFormula(TNamed):
             self._expression = compile_formula(
                 str(formula),
                 self._names,
-                aliases=selection_aliases(tree._backing(), getattr(tree, "_aliases", None)),
+                aliases=selection_aliases(tree._backing(), getattr(tree, "_known_aliases", dict)()),
             )
         except FormulaError as refused:
             # ROOT's own: Compile reports the expression and leaves the formula invalid,

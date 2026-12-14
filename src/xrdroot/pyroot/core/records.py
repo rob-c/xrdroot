@@ -24,7 +24,7 @@ from typing import Any
 from ...writer import Record
 from .wrapping import from_members, register_members, unwrap, wrap
 
-__all__ = ["process_index", "recorded", "tobject_members"]
+__all__ = ["process_index", "recorded", "tobject_members", "user_list"]
 
 #: ``TObject::kIsOnHeap | kNotDeleted``, the bits every object made with ``new`` carries.
 HEAP_BITS = 0x03000000
@@ -220,6 +220,15 @@ def _list_from(cls: Any) -> Any:
             held.Add(_entry(item, classname))
         return held
 
+    return made
+
+
+def user_list(items: Any) -> Any:
+    """A tree's ``UserInfo``: the ``TList`` of that name, of the ``items`` a file had for it."""
+    from .collections import TList
+
+    made = _list_from(TList)(items)
+    made.SetName("UserInfo")
     return made
 
 

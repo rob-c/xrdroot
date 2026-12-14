@@ -1,0 +1,72 @@
+empty: TList 'UserInfo' 0
+  aliases -1 r=none
+filled: TList 'UserInfo' 4
+  TNamed run '12'
+  TObjString hello 'Collectable string class'
+  TParameter<double> lumi ''
+  TH1F hh 'in info'
+  aliases 2 r=n*2
+read: TList 'UserInfo' 4
+  TNamed run '12'
+  TObjString hello 'Collectable string class'
+  TParameter<double> lumi ''
+  TH1F hh 'in info'
+  aliases 2 r=n*2
+TParameter<double>	lumi = 3.5
+OBJ: TParameter<Long64_t>	big = 1099511627776
+OBJ: TParameter<bool>	ok = 1
+OBJ: TParameter<long>	far = -7
+************************************************
+*    Row   *         n *         r *         s *
+************************************************
+*        2 *         2 *         4 *         5 *
+*        3 *         3 *         6 *         7 *
+*        4 *         4 *         8 *         9 *
+************************************************
+==> 3 selected entries
+clone: TList 'UserInfo' 4
+  TNamed run '12'
+  TObjString hello 'Collectable string class'
+  TParameter<double> lumi ''
+  TH1F hh 'in info'
+  aliases 2 r=n*2
+copy: TList 'UserInfo' 4
+  TNamed run '12'
+  TObjString hello 'Collectable string class'
+  TParameter<double> lumi ''
+  TH1F hh 'in info'
+  aliases 2 r=n*2
+clone read: TList 'UserInfo' 4
+  TNamed run '12'
+  TObjString hello 'Collectable string class'
+  TParameter<double> lumi ''
+  TH1F hh 'in info'
+  aliases 2 r=n*2
+cleared: TList 'UserInfo' 0
+  aliases 2 r=n*2
+chain: TList 'UserInfo' 0
+  aliases -1 r=n*2
+************************************
+*    Row   *         n *         q *
+************************************
+*        0 *         0 *         0 *
+*        1 *         1 *         4 *
+*        2 *         2 *        16 *
+************************************
+==> 3 selected entries
+chain's clone: TList 'UserInfo' 4
+  TNamed run '12'
+  TObjString hello 'Collectable string class'
+  TParameter<double> lumi ''
+  TH1F hh 'in info'
+  aliases 2 r=n*2
+p+ of 2, 10 1 3.75 const 0 1 0
+p* of 2, 30 0 3.375 const 0 1 10000
+pM of 2, 5 1 2.25 const 0 1 20000
+pm of 2, 2 0 1.5 const 0 1 40000
+pf of 2, 3 1 1.5 const 0 1 80000
+pl of 2, 2 0 2.25 const 0 1 100000
+px of 2, 10 1 3.75 const 0 1 0
+TParameter<float>	f = 3.3
+OBJ: TParameter<float>	f = 3.3
+1 0 1 TParameter<float>

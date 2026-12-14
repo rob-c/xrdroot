@@ -39,7 +39,7 @@ from ..writer import WritableDirectory, WritableFile, create
 from ..wupdate import AS_FILED, _setting, update
 from .baskets import Moved
 from .infos import carry
-from .objects import mergeable
+from .objects import mergeable, read_for_merging
 from .records import copy_record
 from .trees import TreeMerge, normal_codes
 
@@ -252,7 +252,8 @@ class _Merger:
             self._replace(path, newest, in_place)
             self._take_ntuple(directory, path, newest, label)
             return
-        value = directory._read(newest) if newest.classname in INFOS else None
+        known = newest.classname in INFOS
+        value = read_for_merging(directory._read(newest), newest.classname) if known else None
         merger = mergeable(value)
         if merger is None:
             self._carry(directory, path, keys, in_place)

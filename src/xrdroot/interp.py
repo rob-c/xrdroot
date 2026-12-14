@@ -1038,6 +1038,11 @@ class _Described(dict[str, Any]):
         return self[name]
 
 
+def described(source: Source) -> dict[str, Any]:
+    """The classes ``source`` describes, for reading an object that names its own."""
+    return _Described(source, ())
+
+
 def _shown(name: str, read: Callable[[Buffer], Any]) -> Callable[[Buffer], Any]:
     """The face a class shows when it stands on its own.
 
