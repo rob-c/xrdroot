@@ -59,6 +59,8 @@ __all__ = [
     "load_library",
     "load_native_dictionary",
     "load_compiled_dictionary",
+    "load_rootcling_dictionary",
+    "load_clang_module",
     "load_reflection_info",
     "add_include_path",
     "add_library_path",
@@ -182,17 +184,40 @@ def load_compiled_dictionary(path: str | Path) -> Any:
     return compiled(path)
 
 
+def load_rootcling_dictionary(
+    path: str | Path, *, header: str | Path | None = None,
+    library: str | Path | None = None, compiled: str | Path | None = None,
+) -> _NativeSession:
+    """Opt into executable bindings for a trusted rootcling dictionary and matching header."""
+    from ..pycint.library.native import rootcling
+
+    return rootcling(Path(path), header, library, compiled)
+
+
+def load_clang_module(path: str | Path, *, library: str | Path | None = None) -> _NativeSession:
+    """Import a trusted binary Clang header module built with a compatible toolchain."""
+    from ..pycint.library.native import index, publish
+
+    return publish(index(path, library))
+
+
 def load_library(name: str, *, header: str | Path | None = None) -> bool:
     """Supply a trusted header to opt into native code for this particular library."""
+    if str(name).endswith("_rdict.pcm"):
+        from ..pycint.library.pcm import read_layouts
+
+        if header is None:
+            read_layouts(name)
+        else:
+            load_rootcling_dictionary(name, header=header)
+        return True
     if header is not None:
         from ..pycint.library.native import index
 
         load_native_dictionary(index(header, name))
         return True
-    if str(name).endswith("_rdict.pcm"):
-        from ..pycint.library.pcm import read_layouts
-
-        read_layouts(name)
+    if str(name).endswith(".pcm"):
+        load_clang_module(name)
         return True
     if _root().gSystem.Load(str(name)) < 0:
         raise RuntimeError(

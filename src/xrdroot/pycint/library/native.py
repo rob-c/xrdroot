@@ -12,15 +12,18 @@ from ... import pyroot
 from ...errors import UnsupportedFeatureError
 from ...pycxx.runtime.namespace import DECLARED
 from ...pyroot.core.reflection import NATIVE_CLASSES
+from . import pcm
 
 #: Only types, functions and namespaces can be published without evaluating native code.
 _SYMBOLS = {"namespace", "function_decl", "function_template", "struct_decl", "class_decl",
             "class_template", "union_decl", "enum_decl"}
 
 
-def index(header: str | Path, library: str) -> Dictionary:
+def index(header: str | Path, library: str | Path | None) -> Dictionary:
     """Only generation needs Clang's Python bindings."""
     try:
+        if Path(header).suffix == ".pcm":
+            return Dictionary.from_module(header, library)
         return Dictionary.generate(header, library)
     except ImportError as why:
         raise UnsupportedFeatureError(
@@ -37,6 +40,20 @@ def publish(source: Dictionary | str | Path) -> Session:
 def compiled(path: str | Path) -> Session:
     """Resolve the native entry point only on the explicit binary loading path."""
     return publish(Dictionary.from_library(path))
+
+
+def rootcling(
+    path: Path, header: str | Path | None, library: str | Path | None, compiled: str | Path | None
+) -> Session:
+    """Pair stored layouts with executable declarations before publishing either."""
+    saved = pcm.layouts(path)
+    if compiled is not None:
+        if header is not None or library is not None:
+            raise ValueError("Choose a compiled dictionary or a header and optional library.")
+        item = Dictionary.from_library(compiled)
+    else:
+        item = index(header or pcm.companion(path), library)
+    return _publish(Session(), item, saved)
 
 
 def declare(code: str, session: Session | None = None) -> None:
@@ -61,13 +78,17 @@ def _check(session: Session, item: Dictionary) -> set[str]:
     return names
 
 
-def _publish(session: Session, source: Dictionary | str | Path) -> Session:
+def _publish(
+    session: Session, source: Dictionary | str | Path, saved: dict[str, type] | None = None
+) -> Session:
     item = session.register(source)
     names = _check(session, item)
     records = {
         d.name: _record(session, item, d)
         for d in item.declarations if d.size is not None
     }
+    if saved is not None:
+        pcm.check(records, saved)
     DECLARED.update({name: getattr(session.gbl, name) for name in names})
     NATIVE_CLASSES.update(records)
     return session

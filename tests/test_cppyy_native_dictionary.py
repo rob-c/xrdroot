@@ -167,3 +167,12 @@ def test_a_namespace_exports_the_entire_overload_set_with_the_most_derived_type(
     assert ns.score(ns.Base()) == 1
     assert ns.score(ns.Derived()) == 2
     assert ns.score.__overload__("const Base&")(ns.Derived()) == 1
+
+
+def test_reopening_a_namespace_keeps_overloads_separate_from_unrelated_namespaces() -> None:
+    cppyy.cppdef("namespace TypesA { int pick(int i) {return i + 3;} }")
+    cppyy.cppdef("namespace TypesB { int pick(int i) {return i + 6;} }")
+    cppyy.cppdef("namespace TypesA { bool pick(bool b) {return b;} }")
+    assert ROOT.TypesA.pick(2) == 5 and ROOT.TypesB.pick(2) == 8
+    assert ROOT.TypesA.pick(True) is True
+    assert ROOT.TypesA.pick.__overload__("int")(True) == 4

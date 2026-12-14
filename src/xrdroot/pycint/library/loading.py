@@ -43,6 +43,7 @@ from ...pycxx.apart import as_written
 from ...pycxx.execute import MODULE, label, placed
 from ...pycxx.runtime.linkage import completed, same_class
 from ...pycxx.runtime.namespace import DECLARED
+from ...pycxx.runtime.objects import Overloaded
 from ...pycxx.runtime.overloads import declare_functions
 from ...pycxx.translation import Translation
 from ..dialect import ROOT as DIALECT
@@ -400,7 +401,8 @@ def _fill(space: Any, members: dict[str, Any], module: dict[str, Any], qualified
             within = vars(space).get(member)
             setattr(space, member, _namespace(within, member, inner, module, qualified))
         elif (inner or member) in module:  # two namespaces' names are kept apart in it
-            setattr(space, member, module[inner or member])
+            value = Overloaded.extend(vars(space).get(member), module[inner or member])
+            setattr(space, member, value)
 
 
 #: Names a program's ``namespace`` block may add to but never makes an object of its own.

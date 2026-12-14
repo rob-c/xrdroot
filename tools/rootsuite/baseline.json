@@ -485,7 +485,7 @@
   "pyunittest/bindings/pyroot/cppyy/cppyy/test_lowlevel": "FAIL",
   "pyunittest/bindings/pyroot/cppyy/cppyy/test_numba": "FAIL",
   "pyunittest/bindings/pyroot/cppyy/cppyy/test_operators": "FAIL",
-  "pyunittest/bindings/pyroot/cppyy/cppyy/test_overloads": "FAIL",
+  "pyunittest/bindings/pyroot/cppyy/cppyy/test_overloads": "PASS",
   "pyunittest/bindings/pyroot/cppyy/cppyy/test_pythonify": "FAIL",
   "pyunittest/bindings/pyroot/cppyy/cppyy/test_pythonization": "FAIL",
   "pyunittest/bindings/pyroot/cppyy/cppyy/test_regression": "FAIL",
