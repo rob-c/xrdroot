@@ -262,10 +262,13 @@ class _Reading(_TreeCore):
             self._setting_status = False
 
     def GetBranchStatus(self, name: str) -> bool:
-        return any(
-            name in (leaf.branch, leaf.column) and leaf.column not in self._disabled
-            for leaf in self._leaves()
-        )
+        leaves = self._leaves()
+        if any(name in (leaf.branch, leaf.column) for leaf in leaves):
+            return any(
+                name in (leaf.branch, leaf.column) and leaf.column not in self._disabled
+                for leaf in leaves
+            )
+        return any(friend.GetBranchStatus(name) for _, friend in self._friends)
 
     def _active(self, column: str) -> bool:
         return column not in self._disabled

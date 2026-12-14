@@ -1210,3 +1210,137 @@ def test_aclic_load_warns_when_script_was_already_loaded_interpreted(
     capsys.readouterr()
     execute.load(f"{macro}+")
     assert "script has already been loaded in interpreted mode" in capsys.readouterr().err
+
+
+def test_doxygen_block_transient_force_write_info_and_branch_element_offsets(
+    tmp_path: Path,
+) -> None:
+    from xrdroot.pycint import execute
+    from xrdroot.pyroot.trees.branches import TBranchElement
+    from xrdroot.pyroot.trees.core import BranchInfo
+
+    hdr = tmp_path / "doxy_hdr.h"
+    hdr.write_text(
+        "class DoxyBlk {\npublic:\n  Int_t a; /*!<! tr1 */\n  Int_t b; /**<! tr2 */\n};\n",
+        encoding="utf-8",
+    )
+    main_c = tmp_path / "run_doxy.C"
+    main_c.write_text('#include "doxy_hdr.h"\nint run_doxy() { return 0; }\n', encoding="utf-8")
+    assert execute.run_program([main_c]) == 0
+    cls = ROOT.TClass.GetClass("DoxyBlk")
+    members = {m.GetName(): m.IsPersistent() for m in cls.GetListOfDataMembers()}
+    assert members == {"a": False, "b": False}
+
+    out_path = tmp_path / "comp_info.root"
+    f = ROOT.TFile.Open(str(out_path), "RECREATE")
+    f.SetCompressionAlgorithm(4)
+    assert f.GetCompressionAlgorithm() == 4
+    sinfo = cls.GetStreamerInfo()
+    sinfo.ForceWriteInfo(f)
+    sinfo.ForceWriteInfo(None)
+    t = ROOT.TTree("t", "t")
+    val = array.array("i", [42])
+    t.Branch("x", val, "x/I")
+    t.Fill()
+    leaf = t.GetLeaf("x")
+    assert leaf.GetLenType() == 4
+    be_top = TBranchElement(t, BranchInfo("top", "top", "TBranchElement", [], 1, 0, 0, 1, 32000, 1))
+    be_sub = TBranchElement(t, BranchInfo("a.b", "a.b", "TBranchElement", [], 1, 0, 0, 1, 32000, 1))
+    assert (be_top.GetEvent(0) >= 0, be_top.GetBranchOffset(), be_sub.GetBranchOffset()) == (
+        True, [], [],
+    )
+    f.Write()
+    f.Close()
+
+
+def test_ttreecache_on_written_tree_and_ntuple_clone_fill(tmp_path: Path) -> None:
+    p = tmp_path / "cache_nt.root"
+    f = ROOT.TFile.Open(str(p), "RECREATE")
+    nt = ROOT.TNtuple("nt", "nt", "a:b:c")
+    for i in range(6):
+        nt.Fill(float(i), float(2 * i), float(3 * i))
+    f.Write()
+    nt.AddBranchToCache("*")
+    nt.StopCacheLearningPhase()
+    nt.SetCacheEntryRange(2, 4)
+    nt.GetEntry(0)
+    nt.GetEntry(3)
+    nt.GetEntry(5)
+    cache = f.GetCacheRead(nt)
+    got = (cache is not None, cache.GetNoCacheReadCalls(), nt.GetZipBytes() >= 0)
+    assert got == (True, 2, True)
+    f.Close()
+
+    fr = ROOT.TFile.Open(str(p))
+    nt_r = fr.Get("nt")
+    f_out = ROOT.TFile.Open(str(tmp_path / "cloned_nt.root"), "RECREATE")
+    cloned = nt_r.CloneTree(0)
+    cloned.SetDirectory(f_out)
+    cloned.Fill(-1.0, -2.0, -3.0)
+    empty = np.array([], dtype="f")
+    cloned._fill_columns((empty, empty, empty))
+    assert cloned.GetEntries() == 1
+    f_out.Close()
+    fr.Close()
+
+    mem_only = ROOT.TTree("mem_only", "mem_only")
+    mem_only.SetDirectory(None)
+    assert mem_only._read_cache() is None
+
+
+def test_tchain_write_subdir_split_and_friend_status_and_print(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sub = tmp_path / "subdir.root"
+    sub.mkdir()
+    p1 = sub / "data1.root"
+    p2 = sub / "data2.root"
+    ROOT.RDataFrame(2).Define("a", "rdfentry_ + 1").Snapshot("t", str(p1))
+    ROOT.RDataFrame(2).Define("b", "rdfentry_ + 10").Snapshot("t2", str(p2))
+
+    ch1 = ROOT.TChain("t")
+    ch2 = ROOT.TChain("t2_mem")
+    assert ch1.Add(str(p1)) == 1
+    assert ch2.Add(str(p2) + "/t2") == 1
+    assert ROOT.TChain.kBigNumber == ROOT.TTree.kMaxEntries
+
+    ch1.GetListOfFriends().Print()
+    empty_out = capsys.readouterr().out
+    assert "size=0" in empty_out
+    assert ch1.AddFriend("t2_mem", "t2_mem") is ch2
+    ch1.GetListOfFriends().Print()
+    nonempty_out = capsys.readouterr().out
+    assert ("size=1" in nonempty_out, "OBJ: TFriendElement\tt2_mem" in nonempty_out) == (True, True)
+    assert ch1.AddFriend("no_such_same", "no_such_same").IsZombie()
+
+    ch1.SetBranchStatus("b", 0)
+    off_st = ch1.GetBranchStatus("b")
+    ch1.SetBranchStatus("b", 1)
+    on_st = ch1.GetBranchStatus("b")
+    assert (off_st, on_st) == (False, True)
+    assert (ch1.Write(), ROOT.TChain("").Write()) == (1, 0)
+
+
+def test_ttree_reader_iterators_and_branch_dot_leaf_lookup(tmp_path: Path) -> None:
+    p = tmp_path / "reader_it.root"
+    f = ROOT.TFile.Open(str(p), "RECREATE")
+    t = ROOT.TTree("t", "t")
+    buf = array.array("i", [0])
+    t.Branch("Tag", buf, "fTag/I")
+    for val in (11, 22, 33):
+        buf[0] = val
+        t.Fill()
+    f.Write()
+    f.Close()
+
+    fr = ROOT.TFile.Open(str(p))
+    r = ROOT.TTreeReader("t", fr)
+    it = r.begin()
+    end = r.end()
+    it2 = it + 1
+    it2 += 1
+    checks = (it == r.begin(), it != end, end - it, it._deref(), it2._deref())
+    v = ROOT.TTreeReaderValue["int"](r, "Tag.fTag")
+    assert r.Next()
+    assert (checks, int(v.Get()[0])) == ((True, True, 3, 0, 2), 11)
+    fr.Close()

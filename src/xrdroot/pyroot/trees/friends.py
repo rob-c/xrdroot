@@ -176,6 +176,13 @@ class _FriendsList(ListOf):
             fname = getattr(friend, "_friend_file", "") or ""
             print(f" Friend Tree: {friend.GetName()} in file: {fname}")
 
+    def Print(self, option: Any = "") -> None:
+        """``TList::Print`` over friend elements: ROOT's ``OBJ: TFriendElement`` lines."""
+        del option
+        print(f"Collection name='TList', class='TList', size={len(self)}")
+        for friend in self:
+            print(f" OBJ: TFriendElement\t{friend.GetName()}\t")
+
 
 def _has_friend(start: Any, target: Any) -> bool:
     """Whether ``target`` is already reachable in ``start``'s friend graph."""
@@ -395,6 +402,8 @@ def _find_in_memory(tree_name: str) -> Any:
     from .chain import _CHAINS
 
     found = current_directory().FindObject(tree_name)
+    if found is None and hasattr(current_directory(), "Get"):
+        found = current_directory().Get(tree_name)
     return found if found is not None else _CHAINS.get(tree_name)
 
 
@@ -427,6 +436,13 @@ def _open_from_source(tree_name: str, filename: Any, named: bool) -> Any:
         return None
 
 
+def _memory_fallback(tree_name: str, filename: Any, named: bool, alias: str) -> Any:
+    """Resolve ``AddFriend("t", "t")`` to an in-memory tree/chain when no file exists."""
+    if named and not alias and str(filename) == tree_name:
+        return _find_in_memory(tree_name)
+    return None
+
+
 def _opened(name: str, filename: Any) -> tuple[Any, str]:
     """The tree ``AddFriend("alias=name", "file.root")`` names, and the alias it is under."""
     raw_alias, _, raw_tree = name.rpartition("=")
@@ -438,6 +454,9 @@ def _opened(name: str, filename: Any) -> tuple[Any, str]:
     named = isinstance(filename, (str, os.PathLike))
     found = _open_from_source(tree_name, filename, named)
     if found is None:
+        in_mem = _memory_fallback(tree_name, filename, named, alias)
+        if in_mem is not None:
+            return in_mem, tree_name
         return _missing_friend(alias, tree_name, filename)
     if named:
         found._friend_file = os.fspath(filename)

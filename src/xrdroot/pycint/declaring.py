@@ -22,6 +22,7 @@ from ..pycxx.program import Program
 from ..pycxx.runtime.overloads import forget_functions
 from ..pycxx.translation import Translation
 from .dialect import ROOT as DIALECT
+from .library.translate import normalise_doxygen_blocks
 
 __all__ = ["translate_declaring", "forget"]
 
@@ -42,7 +43,7 @@ def translate_declaring(
     more overloads of, whose calls return what only the call says.
     """
     with using(dialect or DIALECT):
-        tokens, included = preprocess(source, file, directories)
+        tokens, included = preprocess(normalise_doxygen_blocks(source), file, directories)
         unit = parse(tokens)
         program = Program(unit)
         translator = Translator(program, file, Path(file).stem)

@@ -240,6 +240,8 @@ class TTree(_Player):
     kEntriesReshuffled = 1 << 19
     #: ``kSplitCollectionOfPointers``: the split level that splits a collection of pointers.
     kSplitCollectionOfPointers = 100
+    #: ``TTree::kMaxEntries``: sentinel maximum entry count used by ROOT APIs.
+    kMaxEntries = MAX_ENTRIES
 
     #: ``fCache``: the ``TTreeCache`` reads go through, made by ``SetCacheSize``.
     _cache: Any = None
@@ -574,8 +576,14 @@ class TTree(_Player):
     def _copy_to_fill(self) -> TTree:
         """The empty tree a copy is filled into: of this one's class, as ROOT's ``Clone`` is,
         so that a ``TNtuple`` copied is written as a ``TNtuple``."""
+        kind = self._cloned_class()
+        if kind in ("TNtuple", "TNtupleD"):
+            from .ntuple import TNtuple, TNtupleD
+
+            cls = TNtupleD if kind == "TNtupleD" else TNtuple
+            return cls(self._name, self._title)
         made = TTree(self._name, self._title)
-        made._classname = self._cloned_class()
+        made._classname = kind
         return made
 
     def _cloned_class(self) -> str:
@@ -782,6 +790,13 @@ class TTree(_Player):
         """``GetCacheSize``: the size of the cache this tree reads through, 0 for none."""
         return int(self._cache_size)
 
+    def _cacheable(self) -> bool:
+        """Whether this tree can attach a ``TTreeCache`` (backed by a file or chain)."""
+        current_file = self.GetCurrentFile()
+        if current_file is not None:
+            return True
+        return self._store is None and hasattr(self._backing(), "spans")
+
     def _read_cache(self, create: bool = True) -> Any:
         """The cache this tree reads through - made, if asked for, for a tree with a file.
 
@@ -790,9 +805,7 @@ class TTree(_Player):
         """
         if self._cache is not None:
             return self._cache
-        if not create or self._cache_off or self._store is not None:
-            return None
-        if not hasattr(self._backing(), "spans") and self.GetCurrentFile() is None:
+        if not create or self._cache_off or not self._cacheable():
             return None
         self._cache_size = self._cache_size or DEFAULT_CACHE
         self._cache = TTreeCache(self, self._cache_size)

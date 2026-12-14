@@ -148,6 +148,16 @@ READ_PRAGMA = re.compile(
 RULE_FIELD = re.compile(r"(\w+)[ \t]*=[ \t]*\"([^\"]*)\"")
 
 
+#: Single-line trailing Doxygen block comments (``/*!<! ... */``, ``/**<! ... */``) rewritten
+#: to ``//`` form before lexing so the comment extractor sees ROOT's transient ``!`` marker.
+_DOXYGEN_BLOCK = re.compile(r"(;[ \t]*)/\*([!*]<[^\n]*?)\*/(?=[ \t]*(?:\r?\n|$))")
+
+
+def normalise_doxygen_blocks(source: str) -> str:
+    """Turn trailing Doxygen block comments into ``//`` comments so member notes keep them."""
+    return _DOXYGEN_BLOCK.sub(r"\1//\2", source)
+
+
 def with_extra_includes(source: str) -> str:
     """``source`` with every header a ``#pragma extra_include`` names included before it.
 
@@ -220,7 +230,7 @@ def _renamed_of(fields: dict[str, str]) -> RenameNote | None:
         return None
     source = _one_member(spelled[2])
     target = spelled[3].strip()
-    if source is None or not target or "." in target:
+    if source is None or not target or "." in target or source == target:
         return None
     if not _moves(fields.get("code", ""), target, source):
         return None
@@ -263,7 +273,8 @@ def translated_unit(
     """``source``, as the file ``file``, translated in ROOT's dialect; and what it declares,
     read before the translator settles each name in its class."""
     with using(DIALECT):
-        tokens, included = preprocess(with_extra_includes(source), file, directories)
+        prepared = normalise_doxygen_blocks(with_extra_includes(source))
+        tokens, included = preprocess(prepared, file, directories)
         unit = parse(tokens)
         found = declared(unit)
         translator = Translator(Program(unit), file, Path(file).stem)

@@ -2822,6 +2822,14 @@ class TStreamerInfo(TNamed):
         self._built = True
         return not self._unmatched()
 
+    def ForceWriteInfo(self, file: Any = None, force: bool = False) -> None:
+        """``ForceWriteInfo``: record this class on ``file`` so its ``StreamerInfo`` is written."""
+        del force
+        self._built = True
+        writer = getattr(file, "_writing", None)
+        if writer is not None:
+            writer._used[self._name] = None
+
     def CompareContent(
         self,
         cl: Any,

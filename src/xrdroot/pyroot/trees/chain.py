@@ -41,6 +41,11 @@ def _normalise_remote(path: str) -> str:
     return f"{prefix}{slash}{_MULTI_SLASH.sub('/', rest)}"
 
 
+def _is_root_file_split(head: str, rest: str) -> bool:
+    """Whether ``head.root/rest`` names a tree inside a ROOT file rather than a ``*.root`` dir."""
+    return bool(rest) and not rest.endswith(".root") and not os.path.isdir(head + ".root")
+
+
 def _split(name: str, tree: str) -> tuple[str, str]:
     """A file and the tree in it, from ``file?#tree``, ``file?q&#tree``, ``file.root/tree``."""
     text = str(name)
@@ -49,7 +54,7 @@ def _split(name: str, tree: str) -> tuple[str, str]:
         path = before[:-1] if before.endswith("?") else before
         return (_normalise_remote(path) if "://" in path else path), frag
     head, dot_root, rest = text.rpartition(".root/")
-    if dot_root and rest:
+    if dot_root and _is_root_file_split(head, rest):
         path = head + ".root"
         if "://" in path:
             return _normalise_remote(path), rest.lstrip("/")
@@ -128,6 +133,8 @@ class TChain(TTree):
     """``TChain``: see the module's docstring."""
 
     _classname = "TChain"
+    #: ``TChain::kBigNumber``: sentinel entry count matching ``TTree::kMaxEntries``.
+    kBigNumber = TTree.kMaxEntries
 
     #: The ``TFile`` of the entry read last, while ``gROOT`` still lists it: ROOT's chain
     #: opens the file it reads, and holds no file at all once that one is deleted.
@@ -403,6 +410,14 @@ class TChain(TTree):
 
     def GetTreeOffset(self) -> list[int]:
         return list(self._backing().starts())
+
+    def Write(self, name: str | None = None, option: int = 0, bufsize: int = 0) -> int:
+        """``TChain::Write``: write this chain's descriptor to the current directory."""
+        del option, bufsize
+        from ..core.directories import current_directory
+
+        current_directory().Add(self)
+        return 1 if (name or self._name) else 0
 
     def _cloned_class(self) -> str:
         """A copy of a chain is of the class of its first file's tree, as ROOT clones that."""
