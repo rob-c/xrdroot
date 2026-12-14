@@ -1124,7 +1124,7 @@
  "visualisation/rcanvas/symlog.cxx": "PASS",
  "visualisation/rcanvas/th1_twoscales.cxx": "PASS",
  "visualisation/rcanvas/tobject.cxx": "PASS",
- "visualisation/webcanv/fonts_ttf.cxx": "FAIL",
+ "visualisation/webcanv/fonts_ttf.cxx": "PASS",
  "visualisation/webcanv/haxis.cxx": "PASS",
  "visualisation/webcanv/inframe.cxx": "PASS",
  "visualisation/webcanv/latex_url.cxx": "PASS",

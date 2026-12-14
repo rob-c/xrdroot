@@ -51,6 +51,7 @@ from ...core.jsonbuffer import (
 from ...core.messages import message
 from ...core.strings import TString
 from ..output import produce, produce_pages
+from .shipped import installed
 
 __all__ = ["TWebCanvas", "BATCH", "CUSTOM_CLASSES", "CUSTOM_SCRIPTS", "QUEUED", "READ_ONLY",
            "flush_images"]  # fmt: skip
@@ -298,8 +299,10 @@ class TWebCanvas:
         precision asked for - and every ``fTextFont`` of it is drawn from the file, as ROOT
         draws one. A file that is not there, or is not a font a browser can be given, is
         ROOT's error on the standard error and ``-1``, and a name loaded before keeps the id
-        it was given. A precision outside 1 to 9 is refused: ROOT answers it with the bare
-        font index, which is no font id, and a canvas here would draw the wrong face.
+        it was given. A file of ROOT's own ``fonts`` directory is the same face installed here,
+        where there is no ROOT to have it. A precision outside 1 to 9 is refused: ROOT answers
+        it with the bare font index, which is no font id, and a canvas here would draw the
+        wrong face.
         """
         known = FONT_IDS.get(str(name))
         if known is not None:
@@ -311,7 +314,7 @@ class TWebCanvas:
                 "and the canvases here are drawn from font ids; load the font at a precision "
                 "of 1 to 9, as TWebCanvas::AddFont(name, file) does with 2."
             )
-        path = Path(str(ttffile)).expanduser()
+        path = installed(Path(str(ttffile)).expanduser())
         if path.suffix.lower() not in WEB_FONTS:
             message("Error", "TWebCanvas::AddFont", "Unsupported font file extension %s",
                     path.suffix.lstrip(".").lower())  # fmt: skip

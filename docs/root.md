@@ -1780,7 +1780,8 @@ at each of ROOT's four compact levels.
 `SetCustomScripts`, `AddCustomClass`, `AddFont` and `IsReadOnly` keep what a
 browser would be told and let in, and `AddFont`'s id is ROOT's own — the tens
 digit the next of its TrueType range, the units the precision, so the first font
-loaded is 232 — its text then drawn from the TrueType file, with ROOT's errors
+loaded is 232 — its text then drawn from the TrueType file (one of ROOT's own
+`fonts` directory from the same face installed here, if there is no ROOT), with ROOT's errors
 for a file that is not there, is empty or is not a `.ttf` or `.woff2`, and a
 refusal in a sentence for the precision 0 ROOT answers with a bare index. A
 font is read from wherever the name points, so the ROOT data `GetDataDir`

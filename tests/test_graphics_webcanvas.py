@@ -389,6 +389,64 @@ def test_a_file_a_browser_cannot_be_given_a_font_in_is_refused_as_root_refuses_i
     assert webcanvas.FONT_IDS == {}, "a font that was not read takes no id"
 
 
+def _faces(monkeypatch, *faces: tuple[str, str, str, Any]) -> None:
+    """The fonts installed, whatever this machine has: each one's file, family, style, weight."""
+    monkeypatch.setattr(
+        font_manager.fontManager, "ttflist",
+        [font_manager.FontEntry(fname=file, name=name, style=style, weight=weight)
+         for file, name, style, weight in faces],
+    )  # fmt: skip
+
+
+def test_a_font_root_ships_is_the_same_face_installed_here(tmp_path, monkeypatch, capsys):
+    """ROOT's ``fonts/trebucbi.ttf`` is Trebuchet's bold italic, which a Mac has by another
+    name; no other style of it will do, nor a collection a browser could not be given."""
+    monkeypatch.setenv("ROOTSYS", str(tmp_path))
+    face = font_manager.findfont(font_manager.FontProperties(family="DejaVu Sans"))
+    _faces(
+        monkeypatch,
+        ("/a/Trebuchet MS.ttf", "Trebuchet MS", "normal", 400),
+        ("/a/Trebuchet MS Bold.ttf", "Trebuchet MS", "normal", 700),
+        ("/a/Trebuchet.ttc", "Trebuchet MS", "italic", 700),
+        (face, "Trebuchet MS", "italic", "bold"),
+    )
+    assert TWebCanvas.AddFont("Bold", tmp_path / "fonts" / "trebucbi.ttf") == 232
+    assert capsys.readouterr().err == ""
+
+    from xrdroot.canvas import fonts
+
+    assert fonts.face(232) == face
+
+
+def test_a_font_root_ships_that_is_not_installed_is_still_root_s_error(
+    tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setenv("ROOTSYS", str(tmp_path))
+    _faces(monkeypatch, ("/a/Trebuchet MS.ttf", "Trebuchet MS", "normal", 400))
+    italic = tmp_path / "fonts" / "trebucit.ttf"
+    assert TWebCanvas.AddFont("Italic", italic) == -1
+    assert f"Not possible to read font file {italic}" in capsys.readouterr().err
+
+
+def test_only_root_s_own_font_directory_is_looked_for_elsewhere(tmp_path, monkeypatch, capsys):
+    """A macro's own ``trebuc.ttf`` that is missing is missing, and a file that ROOT's
+    directory does have is that file."""
+    monkeypatch.setenv("ROOTSYS", str(tmp_path / "root"))
+    face = font_manager.findfont(font_manager.FontProperties(family="DejaVu Sans"))
+    _faces(monkeypatch, (face, "Trebuchet MS", "normal", 400))
+    assert TWebCanvas.AddFont("Mine", tmp_path / "trebuc.ttf") == -1
+    assert f"Not possible to read font file {tmp_path / 'trebuc.ttf'}" in capsys.readouterr().err
+
+    shipped = tmp_path / "root" / "fonts" / "trebuc.ttf"
+    shipped.parent.mkdir(parents=True)
+    shipped.write_bytes(Path(face).read_bytes())
+    assert TWebCanvas.AddFont("Root", shipped) == 232
+
+    from xrdroot.canvas import fonts
+
+    assert fonts.face(232) == str(shipped)
+
+
 def test_a_font_named_with_a_tilde_is_read_from_the_home_directory(tmp_path, monkeypatch):
     face = font_manager.findfont(font_manager.FontProperties(family="DejaVu Sans"))
     monkeypatch.setenv("HOME", str(tmp_path))
