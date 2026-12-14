@@ -293,3 +293,27 @@ void axes_read(const char *name) {
     DECLARED["axes_write"](path)
     DECLARED["axes_read"](path)
     assert capsys.readouterr().out == "4 8 1\nuneven 3.5 0.5 2\n1 7\n"
+
+
+def test_a_container_of_pointers_to_const_objects_holds_the_objects(
+    tmp_path: Path, capsys: Any
+) -> None:
+    """``vector<const Normal*>`` of ``roottest/root/io/const``, whose class is ``Normal``."""
+    run_source(
+        """
+#include <vector>
+class NormalOne { public: int n; NormalOne(int a=0) : n(a) {} };
+class ConstHolder : public TObject { public: std::vector<const NormalOne*> v1;
+  ClassDef(ConstHolder, 1) };
+void const_write(const char *name) { ConstHolder h; h.v1.push_back(new NormalOne(5));
+  TFile f(name, "RECREATE"); h.Write("h"); }
+void const_read(const char *name) { TFile f(name); auto h = (ConstHolder*)f.Get("h");
+  printf("%d %d\\n", (int)h->v1.size(), h->v1[0]->n); }
+""",
+        "const_holder.C",
+    )
+    path = str(tmp_path / "const.root")
+    DECLARED["const_write"](path)
+    DECLARED["const_read"](path)
+    assert capsys.readouterr().out == "1 5\n"
+    assert open_root(path)["h"]["v1"] == [{"n": 5}]

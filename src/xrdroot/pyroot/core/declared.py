@@ -385,8 +385,10 @@ def _reach_type(found: Spelled, into: dict[str, Declaration]) -> None:
         _reach_type(arg, into)
     if found.name not in TYPES:
         # The name with its arguments and without the stars: a pointer to a class reads
-        # the class, and a template instance is a class of its own.
-        _reach(Spelled(found.name, found.args, 0).text(), into)
+        # the class, and a template instance is a class of its own. What ``vector<const T*>``
+        # points at is a ``T``.
+        plain = " ".join(word for word in found.name.split() if word != "const")
+        _reach(Spelled(plain, found.args, 0).text(), into)
 
 
 def _reach(name: str, into: dict[str, Declaration]) -> None:
