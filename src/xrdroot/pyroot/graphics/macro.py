@@ -118,8 +118,11 @@ HOLDS: dict[str, str] = {"TMultiGraph": "GetListOfGraphs"}
 PAD = "TPad"
 #: The classes that write ROOT's own ``SavePrimitive`` text, so the macro asks the object for
 #: its statements rather than writing them from the tables above: every TH1, TH2 and TH3 kind, a
-#: profile, a ``TH2Poly`` and a plain ``TGraph``. Each of those writes its own ``Draw`` too.
-ROOT_PRIMITIVES = frozenset({"TProfile", "TH2Poly", "TGraph"})
+#: profile, a ``TH2Poly``, a plain ``TGraph`` and a ``TGraphStruct`` with what it holds. Each
+#: of those writes its own ``Draw`` too.
+ROOT_PRIMITIVES = frozenset(
+    {"TProfile", "TH2Poly", "TGraph", "TGraphStruct", "TGraphNode", "TGraphEdge"}
+)
 #: A canvas this cannot measure is written at ROOT's default window, 700 by 500.
 DEFAULT_WINDOW = (700, 500)
 
@@ -381,7 +384,7 @@ def _contents(pad: Any, counted: list[int], canvas: str = "canvas") -> list[str]
 
 def _writes_itself(classname: str) -> bool:
     """Whether ``classname``'s own ``SavePrimitive`` is ROOT's: a histogram's, a profile's, a
-    ``TH2Poly``'s or a ``TGraph``'s."""
+    ``TH2Poly``'s, a ``TGraph``'s or a ``TGraphStruct``'s."""
     kind = classname[:3]
     return classname in ROOT_PRIMITIVES or (len(classname) == 4 and kind in ("TH1", "TH2", "TH3"))
 

@@ -2009,7 +2009,11 @@ scale with its box plot - quartiles, median, whiskers to the extremes, a circle 
 the mean - in place of the lines. The horizontal layout and logarithmic axes are
 refused. `TSpider(tree, "a:b:c", selection, "average")`
 divides its canvas a pad an entry, a polygon across a spoke a variable over the
-average's, or arcs with `segment`. `Draw("a:b:c:d:e", "", "gl5d")` keeps the
+average's, or arcs with `segment`.
+`TGraphStruct` lays its `TGraphNode`s and `TGraphEdge`s out in layers as graphviz does, which
+ROOT asks for it and is not needed here: the layers, and the order along each, are graphviz's,
+and so is every place but where another is as good. `DumpAsDotFile` writes the graph for
+graphviz itself. `Draw("a:b:c:d:e", "", "gl5d")` keeps the
 five variables in a `TGL5DDataSet`, which only OpenGL draws: its pad is empty,
 as ROOT's is in batch. A colour made see-through with `TColor::SetAlpha` darkens
 where its lines cross as `TASImage` lays one over another.

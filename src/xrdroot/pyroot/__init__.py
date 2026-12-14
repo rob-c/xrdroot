@@ -58,6 +58,7 @@ LATER = (
     "graphics.parallel",
     "graphics.gl5d",
     "graphics.spider",
+    "graphics.graphstruct",
     "graphics.texec",
     "graphics.cutg",
     "roofit",

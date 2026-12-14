@@ -965,8 +965,9 @@ def test_arrows_and_boxes_are_drawn_in_their_style_and_place():
 def test_an_ellipse_is_drawn_whole_or_as_the_slice_it_is_limited_to():
     ax = _shapes()
     whole, slice_ = [p for p in ax.patches if isinstance(p, Polygon)][-2:]
-    assert len(whole.get_xy()) < len(slice_.get_xy()) + 2
-    assert slice_.get_xy()[-2] == pytest.approx((0.5, 0.5))  # a slice closes on its centre
+    centre = [350.5, 250.5]
+    assert slice_.get_xy()[-2].tolist() == centre  # a slice closes on its centre
+    assert centre not in whole.get_xy().tolist()
 
 
 # -- paves and legends -------------------------------------------------------------
@@ -1313,7 +1314,8 @@ def test_a_crown_is_the_ring_between_its_radii_and_an_arc_an_ellipse_of_one_radi
     ring, arc = [p for p in ax.patches if isinstance(p, Polygon)]
     radii = np.hypot(*(ring.get_xy() - 0.5).T)
     assert radii.min() == pytest.approx(0.1) and radii.max() == pytest.approx(0.2)
-    assert np.hypot(*(arc.get_xy() - 0.5).T).max() == pytest.approx(0.3)
+    out = (arc.get_xy() - (350.5, 250.5)) / (700, 500)  # in whole pixels, from their middles
+    assert np.hypot(*out.T) == pytest.approx(0.3, abs=1 / 500)
 
 
 def _axis(**members):

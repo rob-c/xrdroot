@@ -456,6 +456,14 @@ def _deep_net_members(args: list[CType]) -> dict[str, CType]:
     }
 
 
+def _has_header(header: str) -> bool:
+    """``__has_include("TUnuran.h")``: ROOT has a class's header where it was built with the
+    class, which here is where the namespace has one."""
+    from .. import pyroot
+
+    return hasattr(pyroot, Path(header).stem)
+
+
 #: ROOT's matrices and vectors, whose ``m = 1.0`` sets every element: ``operator=(Element)``.
 NUMBER_FILLED = frozenset(
     {"TMatrixT", "TMatrixTSym", "TMatrixTSparse", "TVectorT"}
@@ -530,6 +538,7 @@ ROOT = Dialect(
     typedef_pattern=TYPEDEF,
     type_namespaces=TYPE_NAMESPACES,
     templates=TEMPLATES,
+    has_header=_has_header,
     literal_suffixes=frozenset({"_normal", "_px", "_user"}),
     predefined=PREDEFINED,
     preludes=dict.fromkeys(TEST_HEADERS, TESTS),

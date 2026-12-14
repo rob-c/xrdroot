@@ -1,0 +1,25 @@
+node 62 0.05 11 1 0, 19 1001, 1 1 1 ''
+edge 1 1 1 'TGraphEdge' 'Graph edge class'
+struct 'TGraphStruct' 'Graph structure class'
+again 1 
+ends b 3
+held 4 2
+angle 0
+layout 0
+range -20 -20 153.879 200
+TGraphStruct TGraphStruct
+TGraphNode a b
+TGraphNode b
+TGraphNode 3
+TGraphNode alone
+TGraphEdge TGraphEdge
+TGraphEdge TGraphEdge
+digraph GVGraph {
+	graph [bb="0 0 134 180"];
+	node [label="\N"];
+	"a b" -> b;
+	b -> 3;
+	alone;
+}
+none 1
+empty 0

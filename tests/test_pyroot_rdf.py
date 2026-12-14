@@ -14,6 +14,7 @@ import pytest
 
 import xrdroot
 import xrdroot.pyroot as ROOT
+from xrdroot import cint
 from xrdroot.pyroot.rdf.frame import RResultPtr
 from xrdroot.pyroot.trees import hooks
 
@@ -190,6 +191,17 @@ def test_an_rvec_prints_as_roots_stream_writes_it_and_a_macro_names_its_function
     v = ROOT.RVecD([3.0, 1.0, 2.0])
     v[0:2] = [5.0, 4.0]
     assert list(v) == [5.0, 4.0, 2.0]
+
+
+def test_a_macro_using_root_7s_namespace_still_finds_what_another_it_uses_has(tmp_path, capsys):
+    """``ROOT::Experimental`` refuses by name what it has not; ``ROOT::VecOps`` has it."""
+    macro = tmp_path / "both.C"
+    macro.write_text(
+        "using namespace ROOT::VecOps;\nusing namespace ROOT::Experimental;\n"
+        'void both() { RVec<int> v{0, 1}; printf("%d %g\\n", Any(v), Mean(v)); }\n'
+    )
+    cint.run(str(macro))
+    assert capsys.readouterr().out == "1 0.5\n"
 
 
 def _listed(value):
