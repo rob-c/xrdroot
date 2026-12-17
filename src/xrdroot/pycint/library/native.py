@@ -12,6 +12,7 @@ from ... import pyroot
 from ...errors import UnsupportedFeatureError
 from ...pycxx.runtime.namespace import DECLARED
 from ...pyroot.core.reflection import NATIVE_CLASSES
+from ...wclasses import TYPES
 from . import pcm
 
 #: Only types, functions and namespaces can be published without evaluating native code.
@@ -118,6 +119,18 @@ def _symbol(session: Session, name: str) -> Any:
     return symbol
 
 
+def _streamable(entry: Declaration, parts: list[Declaration]) -> bool:
+    """Only complete public scalar records can use member access for both directions."""
+    if entry.kind not in {"struct_decl", "class_decl"}:
+        return False
+    fields = [d for d in parts if d.kind in {"field_decl", "cxx_base_specifier"}]
+    return bool(fields) and all(
+        d.kind == "field_decl" and d.spelling in TYPES and d.access == "public"
+        and not _leaf(d).startswith("_") and _leaf(d) not in {"address", "cpp_type"}
+        for d in fields
+    )
+
+
 def _record(session: Session, item: Dictionary, entry: Declaration) -> type:
     """Only reflection sees this descriptor. Native storage belongs to the compiler."""
     parts = [d for d in item.describe(entry.name) if d.name.rpartition("::")[0] == entry.name]
@@ -126,6 +139,7 @@ def _record(session: Session, item: Dictionary, entry: Declaration) -> type:
     symbol = _symbol(session, entry.name)
     return type(_leaf(entry), (), {
         "__cpp_name__": entry.name,
+        "_stream_session": session if _streamable(entry, parts) else None,
         "__new__": lambda cls, *args: symbol(*args),
         "_cxx_decl_": (str(item.header), entry.line, entry.kind.removesuffix("_decl")),
         "_cxx_layout_": _layout(entry.name, parts),

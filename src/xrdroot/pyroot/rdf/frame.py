@@ -389,8 +389,9 @@ class _Method:
     def __call__(self, *arguments: Any, **options: Any) -> Any:
         arguments = _bound_extra(arguments, options.pop("extra_args", None))
         given = weighted_by_type(self.name, _given(self.name, arguments), self.types)
-        _check_script_signature(self.name, getattr(self.found, "__self__", None), given)
-        given = per_entry(self.name, given)
+        frame = getattr(self.found, "__self__", None)
+        _check_script_signature(self.name, frame, given)
+        given = per_entry(self.name, given, frame)
         renamed = KEYWORDS.get(self.name, {})
         keywords = {renamed.get(key, key): _unwrapped(value) for key, value in options.items()}
         try:

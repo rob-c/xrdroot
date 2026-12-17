@@ -2085,11 +2085,37 @@ Pages are compressed with the setting's own algorithm - ROOT's default 505 is
 zstd, byte for byte ROOT's pages, where the zstd extra or Python 3.14 is there -
 and a cluster's pages are written end to end, as ROOT commits them. The
 metrics count what ROOT's page source reads for the same fields; the times
-are this reading's own. `ROOT.Experimental.RNTupleImporter.Create(file, tree, out)`
+are this reading's own.
+
+`ROOT.Experimental.RNTupleImporter.Create(file, tree, out)`
 copies a tree into an RNTuple as ROOT's importer lays it out: each branch of
 one number a field, and the arrays a leaf counts gathered into untyped
 collections, projected back to their names as `RVec`s, the count leaf as an
-`RNTupleCardinality`. A model's `SetDescription` is what the RNTuple says it is. Attribute
+`RNTupleCardinality`. Use `Create(chain, out)` to import a live `TChain`.
+For ordinary chain traversal,
+inspect each element of `chain.GetListOfFiles()` after `LoadTree` or `Draw`.
+`GetEntries()` reports its entry count and `GetLoadResult()` returns 0 for
+success, -3 for a missing file or -4 for a missing tree. Missing inputs
+contribute zero rows and traversal continues with the next tree.
+
+The importer checks every input, including empty trees. It also handles strings, numeric
+vectors and split or unsplit records with scalar numeric members. Record fields
+retain the stored class version and checksum. Both `LoadEntry` and record views
+apply matching LinkDef read assignments for the stored version.
+
+```python
+chain = ROOT.TChain("events")
+chain.Add("run*.root")
+ROOT.Experimental.RNTupleImporter.Create(chain, "combined.root").Import()
+df = ROOT.RDF.FromRNTuple("events", "combined.root")
+total = df.Sum("track.pt").GetValue()
+```
+
+The dotted name reads just that member. For overloaded translated functions,
+RDataFrame uses column types to select a unique exact scalar prototype before
+converting values to Python.
+
+A model's `SetDescription` is what the RNTuple says it is. Attribute
 sets keep values that hold for ranges of entries: a writer's
 `CreateAttributeSet(model, name)`, then `BeginRange()` and
 `CommitRange(range)` around the fills; a reader's `OpenAttributeSet(name)`,
@@ -5186,6 +5212,13 @@ For a compatible Clang header module use `cppyy.load_clang_module("Lab.pcm")`.
 Only load trusted modules, headers, rootmaps and libraries. A dictionary binary
 requiring the ROOT runtime, Cling initialisation or a custom compiled streamer
 still requires a standalone adapter.
+
+A native class with public scalar numeric fields and no bases can be written
+as a file key or a split or unsplit tree branch. Load its dictionary in the
+same session as the object. Reading into a native object requires a default
+constructor and writable fields. A `TClassRef(name)` resolves the current
+class on each `GetClass()`, including after an emulated layout is replaced
+by a loaded dictionary.
 
 ### Python overrides and native reflection
 

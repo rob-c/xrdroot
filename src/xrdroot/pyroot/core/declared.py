@@ -26,6 +26,7 @@ from typing import Any, NamedTuple, cast
 from weakref import WeakKeyDictionary
 
 import numpy as np
+from pycxx.native import Object as NativeObject
 
 from ...cppstd.containers import std
 from ...cppstd.objects import Pair
@@ -51,6 +52,8 @@ from .objects import HEAP_BITS, TNamed, TObject
 
 __all__ = [
     "declared_class",
+    "storage_class",
+    "NativeObject",
     "declaration_of",
     "find_class",
     "catalogue_of",
@@ -93,6 +96,21 @@ SLOTTED = ("TObjArray",)
 HELD_OBJECTS = ("TStreamerObject", "TStreamerObjectAny")
 
 
+def storage_class(obj: Any) -> type:
+    """Use only the published dictionary from the session owning this native allocation."""
+    if isinstance(obj, NativeObject):
+        cls = find_class(obj.cpp_type.removeprefix("const "))
+        if cls is None or getattr(cls, "_stream_session", None) is not obj._session:
+            from ...errors import UnsupportedFeatureError
+
+            raise UnsupportedFeatureError(
+                f"Cannot stream {obj.cpp_type}. Publish its native dictionary with public "
+                "numeric fields in the same session, or write the fields individually."
+            )
+        return cls
+    return type(obj)
+
+
 def declared_class(cls: Any) -> bool:
     """Was ``cls`` declared in C++ - does its translation describe its members?"""
     return isinstance(cls, type) and "_cxx_layout_" in cls.__dict__
@@ -110,6 +128,11 @@ def find_class(name: str) -> type | None:
     before they are compared - the bigevent roottest's ``Event::fTemplateMember``
     is reached only by the first and asked for only by the second.
     """
+    from .reflection import NATIVE_CLASSES
+
+    native = NATIVE_CLASSES.get(name)
+    if getattr(native, "_stream_session", None) is not None:
+        return native
     held = DECLARED.get(name)
     known = _FOUND.get(name)
     if known is not None and known[0] is held:
@@ -403,7 +426,7 @@ def payload_of(obj: Any, writer: Any = None) -> DeclaredObject | None:
     """What a file writes for ``obj``, if its class was declared in C++ - else ``None``.
     ``writer`` is the file being written into, which a ``TRef`` among the object's members
     names its process in - the current file's when not given."""
-    cls = type(obj)
+    cls = storage_class(obj)
     if not declared_class(cls):
         return None
     catalogue = catalogue_of(cls)
@@ -1370,6 +1393,13 @@ def _become(current: Any, made: Any) -> Any:
     return current
 
 
+def _read_target(cls: type, current: Any) -> Any:
+    """Reading into a bound native allocation must preserve the caller's address."""
+    if isinstance(current, cls) or storage_class(current) is cls:
+        return current
+    return _new(cls)
+
+
 def _object(value: Any, found: Spelled, current: Any) -> Any:
     if found.name == "pair":
         first, second = found.args
@@ -1386,7 +1416,7 @@ def _object(value: Any, found: Spelled, current: Any) -> Any:
         return value
     if cls is None:  # one of ROOT's classes, held by value
         return _root_held(found.name, value, current)
-    target = current if isinstance(current, cls) else _new(cls)
+    target = _read_target(cls, current)
     _fill(target, cls, value)
     return target
 

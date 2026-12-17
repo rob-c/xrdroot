@@ -58,6 +58,7 @@ from ...wcolumns import StreamedColumn
 from ...winfo import INFOS
 from ...wobjects import named, stream, stream_clones
 from ...writer import WBuffer
+from ..core.declared import NativeObject, storage_class
 from .store import OBJECT
 
 __all__ = ["ObjectSlot", "object_slot", "row_object"]
@@ -75,6 +76,8 @@ RECORD_HEAD = 6
 
 def _held(address: Any) -> Any:
     """The object a branch was given: through a pointer's cell, or the object itself."""
+    if isinstance(address, NativeObject):
+        return address
     inner = getattr(address, "value", address)
     return address if isinstance(inner, (int, float)) and inner == 0 else inner
 
@@ -103,10 +106,11 @@ class Macro(Kind):
     """An object of a class a macro declared, split member by member."""
 
     def spec(self, obj: Any, split: int, bufsize: int | None) -> Spec:
-        return Split(declared(type(obj)), own=True, split=split, basket_size=bufsize)
+        return Split(declared(storage_class(obj)), own=True, split=split, basket_size=bufsize)
 
     def entry(self, obj: Any) -> Any:
-        return tuple(getattr(obj, _attribute(name)) for name, *_ in obj._cxx_layout_[2])
+        fields = vars(storage_class(obj))["_cxx_layout_"][2]
+        return tuple(getattr(obj, _attribute(name)) for name, *_ in fields)
 
 
 def _attribute(name: str) -> str:
@@ -551,7 +555,7 @@ def _splittable(obj: Any, split: int) -> bool:
     if split < 1:
         return False
     try:
-        layout = declared(type(obj))
+        layout = declared(storage_class(obj))
     except UnsupportedFeatureError:
         return False
     if layout.bases:  # a base is a branch of its own, which :class:`MacroSplit` makes
@@ -874,7 +878,7 @@ def _kind(obj: Any, split: int = 0) -> Kind | None:
     from ..core.genvector import LorentzVector
     from ..core.vectors import TLorentzVector
 
-    if hasattr(type(obj), "_cxx_layout_"):
+    if hasattr(storage_class(obj), "_cxx_layout_"):
         return Macro()
     if isinstance(obj, LorentzVector) and obj.SYSTEM == "PxPyPzE4D":
         return Lorentz()

@@ -204,6 +204,10 @@ def _finish_dictionary(
     library.kind, library.rootmap = "dictionary", rootmap
     library.selected = [item for item in selected(linkdef, selection) if item not in excluded]
     library.attributes = attrs
+    if linkdef is not None:
+        for rule in rename_rules(linkdef.read_text(encoding="utf-8")):
+            if rule not in library.rules:
+                library.rules.append(rule)
     written = write(library, place)
     if rootmap_file is not None:
         write_rootmap(library, rootmap_file)

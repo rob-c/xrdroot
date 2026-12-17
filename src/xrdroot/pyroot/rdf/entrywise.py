@@ -22,6 +22,7 @@ from ...cppstd.containers import string as StdString
 from ...cppstd.objects import Pair
 from ...rdf.graph import ByEntry
 from ...tree import Jagged
+from ...wclasses import TYPES
 from ..stl import _Vector
 from .rvec import _made
 
@@ -125,7 +126,24 @@ def _arity(function: Callable[..., Any]) -> int:
     return sum(each.default is inspect.Parameter.empty for each in found)
 
 
-def per_entry(name: str, arguments: list[Any]) -> list[Any]:
+def _scalar(spelling: str) -> str:
+    """Preserve width and signedness before scalar columns become Python integers."""
+    name = spelling.strip().removeprefix("const ").rstrip("& ").removesuffix(" const")
+    return TYPES[name][1] if name in TYPES else name
+
+
+def _select(frame: Any, function: Any, columns: list[Any], slot: bool) -> Any:
+    """Prefer the unique exact prototype, leaving conversions to ordinary C++ dispatch."""
+    signatures = getattr(function, "signatures", ())
+    if not columns or len(signatures) < 2:
+        return function
+    types = ["unsigned int"] if slot else []
+    types.extend(_scalar(str(frame.GetColumnType(c))) for c in columns)
+    matches = [sig for sig, _ in signatures if list(map(_scalar, sig.split(","))) == types]
+    return function.__overload__(matches[0]) if len(matches) == 1 else function
+
+
+def per_entry(name: str, arguments: list[Any], frame: Any = None) -> list[Any]:
     """The arguments of frame method ``name``, a macro's function among them made entrywise -
     given the entry number to be counted by, when it reads no column."""
     if name == "Aggregate" and len(arguments) >= 2:
@@ -135,10 +153,10 @@ def per_entry(name: str, arguments: list[Any]) -> list[Any]:
     if name == "Book" and len(arguments) == BOOKED:
         # the helper's sample callback is a C++ function, and reads C++'s ``RSampleInfo``
         return [*arguments, _Told]
-    return _each_entry(name, arguments)
+    return _each_entry(name, arguments, frame)
 
 
-def _each_entry(name: str, arguments: list[Any]) -> list[Any]:
+def _each_entry(name: str, arguments: list[Any], frame: Any) -> list[Any]:
     """The arguments of a method ROOT calls a function of once an entry - ``Filter``,
     ``Define``, ``Foreach`` - with that function made to take whole batches."""
     at, slot = ENTRYWISE.get(name, (-1, False))
@@ -150,6 +168,9 @@ def _each_entry(name: str, arguments: list[Any]) -> list[Any]:
         given[at] = _in_columns(batched)
         return given
     if is_macros(given[at]):
+        columns = given[at + 1] if len(given) > at + 1 else None
+        if frame is not None and isinstance(columns, (list, tuple)):
+            given[at] = _select(frame, given[at], list(columns), slot)
         return _made_entrywise(name, given, at, slot)
     if is_scripts(given[at]):
         named = _named_columns(given, at, slot)
@@ -208,7 +229,17 @@ def _is_ord_load(ins: dis.Instruction) -> bool:
 
 def _inferred_return_type(function: Callable[..., Any]) -> str | None:
     """Infer the C++ return type of a simple translated macro lambda from its bytecode."""
-    ops = [ins for ins in dis.get_instructions(function) if ins.opname != "CACHE"]
+    # Callable C++ objects carry their bytecode on operator(), when available.
+    call = function if inspect.isroutine(function) else function.__call__  # type: ignore[operator]
+    code = getattr(call, "__code__", None)
+    if not inspect.iscode(code):
+        return None
+    return _literal_return(dis.get_instructions(code))
+
+
+def _literal_return(instructions: Any) -> str | None:
+    """The last constant may be a translated character, which Python spells with ord."""
+    ops = [ins for ins in instructions if ins.opname != "CACHE"]
     if any(map(_is_ord_load, ops)):
         return "char"
     tail = [ins for ins in ops[-2:] if ins.opname.endswith("CONST")]

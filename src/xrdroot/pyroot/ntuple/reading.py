@@ -384,7 +384,23 @@ class RNTupleReader(Guarded):
         """``LoadEntry(i)``: entry ``i``'s values put in the default entry, or in ``into``."""
         target = self._model.GetDefaultEntry() if into is None else into
         for name, held in target.values().items():
-            _load(held, self.column(name)[int(entry)], target.kind(name))
+            value = self.column(name)[int(entry)]
+            kind = target.kind(name)
+            _load(held, value, kind)
+            self._evolve(name, kind, value, held)
+
+    def _evolve(self, name: str, kind: FieldType | None, value: Any, held: Any) -> None:
+        """Match dictionary rules against the stored class version before running assignments."""
+        from ..core.schemarules import rules_for
+
+        if kind is None or not kind.record:
+            return
+        rules = rules_for(kind.cxx, create=False)
+        if rules is None:
+            return
+        field = self._ntuple[name].node.field
+        for rule in rules.FindRules(field.type, field.type_version):
+            rule.Apply(value, held)
 
     @typed
     def GetView(self, kind: Any, name: Any) -> RNTupleView:
@@ -476,7 +492,9 @@ class RNTupleView:
         if type(found) is self._plain:  # a number the file keeps as the view's type
             return found.item()
         if self._kind is not None:
-            found = self._kind.value(found)
+            raw = found
+            found = self._kind.value(raw)
+            self._reader._evolve(self._name, self._kind, raw, found)
         return found.item() if isinstance(found, np.generic) else found
 
     def GetFieldRange(self) -> range:

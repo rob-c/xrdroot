@@ -13,10 +13,13 @@ a line a field, as ROOT announces it, and the end with the entries written.
 from __future__ import annotations
 
 import os
-from typing import Any
+from typing import Any, NamedTuple
 
+from ...chain import Chain
 from ...errors import UnsupportedFeatureError
 from ...rntuple.writer import CXX, CollectionSpec, RecordSpec
+from ...wclasses import TYPES
+from .fields import field_type
 from .model import RException
 from .writing import RNTupleWriteOptions
 
@@ -28,24 +31,63 @@ CARDINALITY = "ROOT::RNTupleCardinality<std::uint32_t>"
 STEP = 1 << 16
 
 
+class _Record(NamedTuple):
+    """The on-file layout, independent of dictionaries loaded into this session."""
+
+    cxx: str
+    members: tuple[tuple[str, str], ...]
+    stamp: tuple[int, int]
+
+
+def _record(branch: Any) -> _Record:
+    record = branch.record
+    name = record.classname
+    members = branch._source.streamers().get(name)
+    if not members or not record.element:
+        raise UnsupportedFeatureError(
+            f"Cannot import {branch.name!r} without a class layout. Import its leaves separately."
+        )
+    fields = []
+    for member in members.values():
+        if member.typename not in TYPES or member.dims or member.count:
+            raise UnsupportedFeatureError(
+                f"Cannot import {name}::{member.name}. Only scalar numeric record members "
+                "are supported. Import the required leaves separately."
+            )
+        fields.append((member.name, field_type(member.typename).cxx))
+    checksum, version = record.element[2:4]
+    return _Record(name, tuple(fields), (version, checksum))
+
+
 class _Plan:
     """What a tree becomes: its plain fields, and its collections by count leaf."""
 
     def __init__(self, tree: Any, convert_dots: bool) -> None:
         self.plain: dict[str, tuple[str, str]] = {}
         self.collections: dict[str, dict[str, tuple[str, str]]] = {}
-        counters = {leaf.count.name for leaf in _leaves(tree) if leaf.count is not None}
-        for branch, leaf in _named_leaves(tree):
-            field = branch.replace(".", "_") if convert_dots else branch
-            if leaf.count is not None:
-                self.collections.setdefault(leaf.count.name, {})[field] = (branch, _cxx(leaf))
+        self.records: dict[str, _Record] = {}
+        leaves = _named_leaves(tree, self.records)
+        counters = {count for _, count, _ in leaves}
+        names: set[str] = set()
+        for branch, count, cxx in leaves:
+            field = _field_name(branch, convert_dots)
+            if field in names:
+                raise RException(f"More than one branch would produce the field '{field}'.")
+            names.add(field)
+            if count is not None:
+                key = _field_name(count, convert_dots)
+                self.collections.setdefault(key, {})[field] = (branch, cxx)
             elif branch not in counters:
-                self.plain[field] = (branch, _cxx(leaf))
+                self.plain[field] = (branch, cxx)
         self.collections = dict(sorted(self.collections.items()))
 
     def fields(self) -> dict[str, Any]:
         """Every field the RNTuple is declared with, projections apart."""
         declared: dict[str, Any] = {name: cxx for name, (_branch, cxx) in self.plain.items()}
+        for name, (source, _) in self.plain.items():
+            if source in self.records:
+                layout = self.records[source]
+                declared[name] = RecordSpec(layout.cxx, list(layout.members), layout.stamp)
         for at, members in enumerate(self.collections.values()):
             record = RecordSpec("", [(name, cxx) for name, (_branch, cxx) in members.items()])
             declared[f"_collection{at}"] = CollectionSpec("", record)
@@ -66,22 +108,40 @@ class _Plan:
         return named
 
 
-def _leaves(tree: Any) -> list[Any]:
-    return [branch.leaf for branch in tree.branches.values()]
+def _field_name(name: str, convert: bool) -> str:
+    return name.replace(".", "_") if convert else name
 
 
-def _named_leaves(tree: Any) -> list[tuple[str, Any]]:
-    """Each branch and its one leaf, refusing what the importer here does not lay out."""
-    found = []
+def _field_type(name: str, branch: Any) -> str:
+    """A TLeafC's length bounds the string buffer, not the number of strings."""
+    leaf = branch.leaf
+    if leaf is not None:
+        if leaf.typename == "str":
+            return "std::string"
+        if leaf.length == 1 and leaf.typename in CXX:
+            return str(CXX[leaf.typename])
+        if branch.is_jagged and branch.typename in CXX and leaf.count is None:
+            return f"std::vector<{CXX[branch.typename]}>"
+    raise UnsupportedFeatureError(
+        f"the branch {name!r} is not imported into an RNTuple. Supply a single numeric "
+        "leaf, a string, a numeric vector or a leaf-counted array."
+    )
+
+
+def _named_leaves(tree: Any, records: dict[str, _Record]) -> list[tuple[str, str | None, str]]:
+    """Keep the name of the source branch separate from the destination field."""
+    found: list[tuple[str, str | None, str]] = []
+    children = {id(child) for top in tree.records for child in top.branches}
     for name, branch in tree.branches.items():
-        leaf = branch.leaf
-        if leaf is None or leaf.length != 1 or leaf.typename not in CXX:
-            raise UnsupportedFeatureError(
-                f"the branch {name!r} is not imported into an RNTuple: xrdroot's importer "
-                f"takes branches of one number and the arrays a leaf counts; a fixed-size "
-                f"array, a string or an object would need fields this importer does not make."
-            )
-        found.append((name, leaf))
+        if id(branch.record) in children:
+            continue
+        if branch.typename == "dict":
+            records[name] = _record(branch)
+            found.append((name, None, records[name].cxx))
+            continue
+        cxx = _field_type(name, branch)
+        count = branch.leaf.count
+        found.append((name, count.name if count is not None else None, cxx))
     return found
 
 
@@ -91,10 +151,6 @@ def _destination(path: str, options: RNTupleWriteOptions) -> Any:
     from ...wupdate import update
 
     return update(path) if os.path.exists(path) else create(path, **options.file_options())
-
-
-def _cxx(leaf: Any) -> str:
-    return str(CXX[leaf.typename])
 
 
 class RNTupleImporter:
@@ -171,8 +227,21 @@ class RNTupleImporter:
                     f"destination file '{self._destination}' already contains '{self._ntuple_name}'"
                 )
 
+    def _plan(self, tree: Any) -> _Plan:
+        """Check a chain before opening the destination so a mismatched file cannot truncate it."""
+        if not isinstance(tree, Chain):
+            return _Plan(tree, self._convert_dots)
+        first = _Plan(tree.tree(0), self._convert_dots)
+        for index in range(1, len(tree.counts)):
+            other = _Plan(tree.tree(index), self._convert_dots)
+            if (first.plain, first.collections, first.records) != (
+                other.plain, other.collections, other.records
+            ):
+                raise RException(f"Tree {index} has a different schema from the first tree.")
+        return first
+
     def _import_tree(self, tree: Any) -> None:
-        plan = _Plan(tree, self._convert_dots)
+        plan = self._plan(tree)
         total = tree.num_entries if self._max_entries is None else min(
             tree.num_entries, self._max_entries)  # fmt: skip
         self._write(tree, plan, total)

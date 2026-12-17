@@ -81,7 +81,9 @@ def _class(classname: str) -> Any:
 
 def _object(address: Any, classname: str) -> Any:
     """The object a pointer points at, made of ``classname`` if it points at nothing yet."""
-    if not hasattr(address, "value"):
+    from ..core.declared import NativeObject
+
+    if isinstance(address, NativeObject) or not hasattr(address, "value"):
         return address
     held = address.value
     if held is None or (isinstance(held, int) and held == 0):
@@ -257,13 +259,17 @@ class _Whole(Address):
         self.address, self.classname, self.clones = address, classname, clones
 
     def get(self, count: int | None = None) -> Any:
+        from ..core.declared import NativeObject
+
+        if isinstance(self.address, NativeObject):
+            return self.address
         return getattr(self.address, "value", self.address)
 
     def put(self, value: Any) -> None:
         from .rebuild import rebuilt
 
         made = rebuilt(self.classname, value, self.get(), self.clones)
-        if hasattr(self.address, "value"):
+        if made is not self.address and hasattr(self.address, "value"):
             self.address.value = made
 
     def __getattr__(self, name: str) -> Any:

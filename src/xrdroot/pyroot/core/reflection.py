@@ -1109,7 +1109,7 @@ def _class_named(name: str) -> type | None:
     return None
 
 
-#: ABI metadata is kept separate from translated classes that can be streamed.
+#: A native dictionary may also provide a session for streaming public scalar records.
 NATIVE_CLASSES: dict[str, type] = {}
 
 #: Saved class layouts are a fallback when no executable declaration exists.
@@ -1368,6 +1368,8 @@ class TClass(TNamed):
     def __init__(self, name: Any = "", python: type | None = None) -> None:
         TNamed.__init__(self, str(name), "")
         self._python = python
+        # A dictionary loaded later replaces the emulated TClass, even under the same name.
+        self._file_only = self._name in FILE_INFOS and not self.HasDictionary()
 
     # -- what it is -----------------------------------------------------------------------
 
@@ -2394,7 +2396,9 @@ class TClass(TNamed):
         return self._name in IGNORED
 
     def __eq__(self, other: object) -> bool:
-        return isinstance(other, TClass) and other._name == self._name
+        return isinstance(other, TClass) and (self._name, self._file_only) == (
+            other._name, other._file_only
+        )
 
     def __hash__(self) -> int:
         return hash(self._name)

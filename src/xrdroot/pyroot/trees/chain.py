@@ -12,10 +12,12 @@ import glob
 import os
 import re
 import weakref
+from collections.abc import Iterator
 from typing import Any
 
 import numpy as np
 
+from ...chain import Chain
 from ..core.messages import message
 from ..core.paths import expanded
 from ._base import ListOf, _TObjectLike
@@ -81,6 +83,46 @@ class _Element(_TObjectLike):
     """``TChainElement``: one file of a chain; the tree's name, and the file's as its title."""
 
     _classname = "TChainElement"
+    _entries = TTree.kMaxEntries
+    _result = 0
+
+    def GetEntries(self) -> int:
+        return self._entries
+
+    def GetLoadResult(self) -> int:
+        return self._result
+
+    def loaded(self, count: int, result: int) -> None:
+        """ROOT reports a failed file once when traversal first reaches it."""
+        self._entries, self._result = count, result
+        path = self.GetTitle()
+        if result == -3:
+            message("Error", "TFile::TFile", f"file {path} does not exist")
+        elif result == -4:
+            message("Error", "TChain::LoadTree",
+                    f"Cannot find tree with name {self.GetName()} in file {path}")
+
+
+class _Source(Chain):
+    """Keep a zero-length slot for a missing file or tree, just as LoadTree does."""
+
+    failures: dict[int, int]
+
+    def _schema_indices(self) -> Iterator[int]:
+        for index in super()._schema_indices():
+            if self._counts is None:
+                self._count(index)
+            if index not in self.failures:
+                yield index
+
+    def _count(self, index: int) -> int:
+        try:
+            return super()._count(index)
+        except FileNotFoundError:
+            self.failures[index] = -3
+        except KeyError:
+            self.failures[index] = -4
+        return 0
 
 
 class _FilesList(ListOf):
@@ -160,6 +202,8 @@ class TChain(TTree):
         self._directory = None
         self._store = None
         self._files: list[tuple[str, str]] = []
+        self._elements: list[_Element] = []
+        self._visited = 0
         #: The entries of the entry list by their numbers here, and how many it had then.
         self._chosen: tuple[int, Any] | None = None
         if self._name:
@@ -173,12 +217,11 @@ class TChain(TTree):
         if self._source is None:
             if not self._files:
                 raise ValueError(f"the chain {self._name!r} has no files; Add some first")
-            from ...chain import Chain
-
             paths = [_located(path) for path, _ in self._files]
             tree_names = [tree for _, tree in self._files]
             first_name = self._name or tree_names[0]
-            self._source = Chain(first_name, paths, tree_names=tree_names)
+            self._source = _Source(first_name, paths, tree_names=tree_names)
+            self._source.failures = {}
             self._befriend(self._source)
         return self._source
 
@@ -195,17 +238,16 @@ class TChain(TTree):
 
     def Add(self, name: Any, nentries: int = -1) -> int:
         """Add a file, the files a wildcard matches, or another chain's; how many were added."""
+        before = len(self._files)
         if isinstance(name, TChain):
             self._files.extend(name._files)
-            self._changed()
-            return len(name._files)
-        path, tree = _split(str(name), self._name)
-        found = _matching(path)
-        self._files.extend((each, tree) for each in found)
+        else:
+            path, tree = _split(str(name), self._name)
+            self._files.extend((each, tree) for each in _matching(path))
         self._source = None
         self._changed()
         self._bind_pending()
-        return len(found)
+        return len(self._files) - before
 
     def _bind_pending(self) -> None:
         """Bind addresses deferred before files were added to this chain."""
@@ -264,7 +306,32 @@ class TChain(TTree):
         return len(self._files)
 
     def GetListOfFiles(self) -> ListOf:
-        return _FilesList(_Element(tree, path) for path, tree in self._files)
+        for path, tree in self._files[len(self._elements):]:
+            self._elements.append(_Element(tree, path))
+        return _FilesList(self._elements)
+
+    def _report_through(self, index: int) -> None:
+        """GetEntries can count ahead without changing the elements returned to the user."""
+        if index < self._visited:
+            return
+        source = self._backing()
+        counts = source.counts
+        failures = getattr(source, "failures", {})
+        elements = self.GetListOfFiles()
+        for at in range(self._visited, index + 1):
+            elements[at].loaded(counts[at], failures.get(at, 0))
+        self._visited = index + 1
+
+    def Draw(  # type: ignore[override]  # TTree::Draw has a different signature from TObject.
+        self, varexp: str, selection: str = "", option: str = "",
+        nentries: int = TTree.kMaxEntries, firstentry: int = 0,
+    ) -> int:
+        chosen = super().Draw(varexp, selection, option, nentries, firstentry)
+        if nentries:
+            last = int(firstentry) + int(nentries) - 1
+            all_files = nentries < 0 or last >= self.GetEntries()
+            self._report_through(len(self._files) - 1 if all_files else self._home(last)[0])
+        return chosen
 
     def GetTreeNumber(self) -> int:
         """Which file the entry last read is in, counting from zero."""
@@ -298,6 +365,7 @@ class TChain(TTree):
         total = self.GetEntries()
         if not 0 <= entry < total:
             if entry >= total and self._files:
+                self._report_through(len(self._files) - 1)
                 self._notify_empty(self._file_number + 1, len(self._files))
             return int(entry) if self._load_tree_friends(int(entry)) else -2
         number, local = self._home(int(entry))
@@ -353,6 +421,7 @@ class TChain(TTree):
         if not 0 <= entry < self.GetEntries():
             return
         number, local = self._home(entry)
+        self._report_through(number)
         if number == self._file_number and self.GetCurrentFile() is not None:
             return
         self._let_go()

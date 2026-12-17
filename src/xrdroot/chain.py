@@ -180,11 +180,22 @@ class Chain(Drawable):
         where = found[folder] if folder else found
         return str(where.key(name).classname)
 
+    def _schema_indices(self) -> Iterator[int]:
+        """Indices of files that can supply a branch layout."""
+        return iter(range(len(self._links)))
+
+    def _first(self) -> int:
+        return next(self._schema_indices(), 0)
+
+    def _count(self, index: int) -> int:
+        """A frontend can handle an unavailable file while preserving the chain's indices."""
+        return len(self.tree(index))
+
     @property
     def counts(self) -> list[int]:
         """How many entries each file holds, which opens every file the first time."""
         if self._counts is None:
-            self._counts = [len(self.tree(index)) for index in range(len(self._links))]
+            self._counts = [self._count(index) for index in range(len(self._links))]
         return list(self._counts)
 
     @property
@@ -220,37 +231,38 @@ class Chain(Drawable):
     @property
     def friends(self) -> dict[str, Any]:
         """Friends recorded on the first file's tree (e.g. persisted ``fFriends``)."""
-        return self.tree(0).friends
+        return self.tree(self._first()).friends
 
     def __contains__(self, name: object) -> bool:
-        first = self.tree(0)
+        first = self.tree(self._first())
         return name in first.branches or (
             isinstance(name, str) and first._befriended(name) is not None
         )
 
     def __getitem__(self, name: str) -> ChainedBranch:
         if name not in self:
+            first = self._first()
             raise KeyError(
-                f"{name!r} is not a branch of {self.tree_name!r} in {self._links[0].name}; "
-                f"there is " + ", ".join(self.tree(0).branches)
+                f"{name!r} is not a branch of {self.tree_name!r} in {self._links[first].name}; "
+                f"there is " + ", ".join(self.tree(first).branches)
             )
         return ChainedBranch(self, name)
 
     def keys(self) -> list[str]:
         """Every column of the first file's tree, which every file is taken to share."""
-        return self.tree(0).keys()
+        return self.tree(self._first()).keys()
 
     def readable(self) -> list[str]:
         """The columns ``arrays`` reads when given no names: the first file's readable ones."""
-        return self.tree(0).readable()
+        return self.tree(self._first()).readable()
 
     def typenames(self) -> dict[str, str]:
         """What each column of the first file's tree holds, in Python's words."""
-        return self.tree(0).typenames()
+        return self.tree(self._first()).typenames()
 
     def show(self) -> str:
         """The first file's one-line-per-column summary."""
-        return self.tree(0).show()
+        return self.tree(self._first()).show()
 
     def arrays(
         self,
@@ -381,7 +393,7 @@ class ChainedBranch:
         if found is None:
             raise KeyError(
                 f"{self.name!r} is a branch of {self.chain.tree_name!r} in "
-                f"{self.chain.files[0]} but not in {self.chain.files[index]}"
+                f"{self.chain.files[self.chain._first()]} but not in {self.chain.files[index]}"
             )
         return found
 
@@ -392,12 +404,14 @@ class ChainedBranch:
         Finding out opens every file, since a file that disagrees is a column
         that cannot be read as one thing, and that is refused by name.
         """
-        first: str | None = self._branch(0).typename
-        for index in range(1, len(self.chain.files)):
+        indices = self.chain._schema_indices()
+        initial = next(indices, 0)
+        first: str | None = self._branch(initial).typename
+        for index in indices:
             other = self._branch(index).typename
             if other != first:
                 raise UnsupportedFeatureError(
-                    f"{self.name!r} holds {first} in {self.chain.files[0]} and {other} in "
+                    f"{self.name!r} holds {first} in {self.chain.files[initial]} and {other} in "
                     f"{self.chain.files[index]}, and a chain reads a column as one type; "
                     f"read the files apart, or convert one of them"
                 )
@@ -406,12 +420,12 @@ class ChainedBranch:
     @property
     def leaf(self) -> Any:
         """The leaf of the first file's branch, which says what counts the column's elements."""
-        return self._branch(0).leaf
+        return self._branch(self.chain._first()).leaf
 
     @property
     def is_jagged(self) -> bool:
         """Whether each entry holds its own number of elements, as the first file has it."""
-        return bool(self._branch(0).is_jagged)
+        return bool(self._branch(self.chain._first()).is_jagged)
 
     def array(
         self, entry_start: int = 0, entry_stop: int | None = None, *, entries: Any = None
@@ -425,7 +439,7 @@ class ChainedBranch:
             self._branch(index).array(low, high)
             for index, low, high in self.chain.spans(start, stop)
         ]
-        return concatenate(pieces) if pieces else self._branch(0).array(0, 0)
+        return concatenate(pieces) if pieces else self._branch(self.chain._first()).array(0, 0)
 
     def objects(self, entry_start: int = 0, entry_stop: int | None = None) -> list[Any]:
         """The whole objects of a range of the chain's entries, as each file's branch keeps them."""
@@ -446,7 +460,7 @@ class ChainedBranch:
         def read(home: int, inside: np.ndarray[Any, Any]) -> Any:
             return self._branch(home).pick(inside - starts[home])
 
-        return scattered(rows, starts, read, lambda: self._branch(0).array(0, 0))
+        return scattered(rows, starts, read, lambda: self._branch(self.chain._first()).array(0, 0))
 
 
 def chain(tree_name: str, sources: Iterable[Any], *, config: Config | None = None) -> Chain:

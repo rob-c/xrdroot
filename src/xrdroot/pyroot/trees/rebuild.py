@@ -68,7 +68,7 @@ def _declared(classname: str, value: Any, current: Any) -> Any:
     cls = find_class(classname)
     if cls is None:
         return None
-    return converted(value, parse_type(classname), current if isinstance(current, cls) else None)
+    return converted(value, parse_type(classname), current)
 
 
 def _four_vectors(value: dict[str, Any], current: Any) -> Any:
