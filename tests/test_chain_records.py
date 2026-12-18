@@ -139,3 +139,41 @@ def test_autoparse_visits_even_nested_template_arguments(monkeypatch):
     assert ROOT.gInterpreter.AutoParse("map<int,vector<MyClass*> >") == 1
     assert names == ["map<int,vector<MyClass*> >", "int", "vector<MyClass*>", "MyClass"]
     assert ROOT.TClass.kLatestCheckSum == 8
+
+
+def test_typed_histogram_bookings_keep_weights_and_update_shared_targets_during_run_graphs():
+    axis = ROOT.Experimental.RRegularAxis(2, (0.0, 2.0))
+    frame = ROOT.RDataFrame(2).Define("x", "rdfentry_ + 0.5").Define("w", "2.0")
+    typed = frame.Hist["RBinWithError", "double", "double"]([axis], ["x"], "w")
+    weighted = frame.Hist(2, (0.0, 2.0), "x", "w")
+    target = ROOT.Experimental.RHist["double"](axis)
+    first = frame.Hist["double"](target, ["x"])
+    other = ROOT.RDataFrame(1).Define("x", "0.5")
+    second = other.Hist(target, ["x"])
+    with pytest.raises(ValueError, match="expected 1, got 2"):
+        frame.Hist(target, ["x", "w"])
+    assert target.GetNEntries() == 0
+    assert ROOT.RDF.RunGraphs([first, second]) == 2
+    assert target.GetNEntries() == 3
+    assert first.GetSharedPtr() is second.GetSharedPtr() is target
+    assert target.GetNEntries() == 3
+    for hist in (typed, weighted):
+        content = hist.GetBinContent(1)
+        assert (content.fSum, content.fSum2) == (2, 4)
+
+
+def test_a_frame_registers_each_input_trees_layouts_only_once(monkeypatch):
+    from xrdroot import rdf
+
+    with ROOT.TFile("source.root", "RECREATE"):
+        tree = ROOT.TTree("events", "")
+        tree.Branch("x", array("i", [1]), "x/I")
+        tree.Fill()
+        tree.Write()
+    seen = []
+    monkeypatch.setattr(rdf._plugins, "lookup_loaded", lambda point: seen.append)
+    with open_root("source.root") as file:
+        source = file["events"]
+        assert rdf._TreeColumns(source).names == ["x"]
+        assert rdf._TreeColumns(source).names == ["x"]
+        assert seen == [source]

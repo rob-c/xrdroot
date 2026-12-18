@@ -3663,6 +3663,17 @@ straight to a training loop.
 
 ## RDataFrame
 
+`frame.Hist["double"]([axis], ["x"])` books a ROOT 7 histogram. For a
+weighted booking with no explicit bin type, the result stores the sum of
+weights and the sum of squared weights in each bin. `GetSharedPtr()`
+returns the filled histogram. `RDF.RunGraphs` fills a shared histogram
+from all its booked frames before returning.
+
+When PyROOT reads a frame from a tree, it registers the file's streamer
+layouts for reflection. A frame can therefore reopen a snapshot of an
+interpreted class in a new session. If there is no dictionary, `TClass`
+uses the stored layout and reports the missing dictionary.
+
 `xrdroot.RDataFrame` is ROOT's declarative analysis: describe what to select,
 compute and fill, and one event loop does all of it, reading each column once.
 The interface is ROOT's, method for method, and the expressions are ROOT's

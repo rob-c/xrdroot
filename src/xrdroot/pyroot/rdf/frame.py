@@ -28,6 +28,7 @@ from ...rdf.types import Description as _Description
 from ...stdio import unflushed
 from ...tree import Jagged
 from ..binding import bind, bind_result
+from ..core.objects import typed
 from ..stl import is_vector
 from ..trees import hooks
 from . import naming
@@ -617,11 +618,12 @@ class RDataFrame:
 
         return _Method("HistoNSparseD", functools.partial(book, self._inner, "HistoNSparseD"))
 
-    def Hist(self, *arguments: Any) -> Any:
+    @typed
+    def Hist(self, kinds: Any, *arguments: Any) -> Any:
         """``Hist``: a ROOT 7 ``RHist`` of columns, booked (see :mod:`..histv7.frames`)."""
         from ..histv7.frames import book
 
-        return book(self, arguments)
+        return book(self, arguments, kinds)
 
     def AsNumpy(self, columns: Any = None, exclude: Any = None, lazy: bool = False) -> Any:
         """Every column asked for, as a dict of NumPy arrays: read now, or - ``lazy`` - an
@@ -757,7 +759,11 @@ def _run_graphs(results: Iterable[Any]) -> int:
 
         return RunGraphs(results)
     given = [_unwrapped(each) for each in results]
-    return int(_rdf.RunGraphs([part for each in given for part in _parts(each)]))
+    count = int(_rdf.RunGraphs([part for each in given for part in _parts(each)]))
+    for each in given:
+        if hasattr(type(each), "booked"):
+            each.GetValue()
+    return count
 
 
 def _parts(result: Any) -> list[Any]:

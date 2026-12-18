@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from weakref import WeakSet
 
 from pyrdf.engine import (
     CutFlowReport,
@@ -45,12 +46,21 @@ def _schema(table: Any) -> Any:
     return table.tree(table._first()) if isinstance(table, _Chain) else table
 
 
+#: A frame can request its column names repeatedly. Read each tree's streamers just once.
+_REGISTERED: WeakSet[_tree.TTree] = WeakSet()
+
+
 class _TreeColumns(_formula_select.TreeNames):
     """A frame can address split leaves by their full path as well as their stored name."""
 
     def __init__(self, source: Any) -> None:
         super().__init__(source)
-        paths = getattr(_schema(source), "qualified", {})
+        schema = _schema(source)
+        note = _plugins.lookup_loaded("rdf.streamers")
+        if note is not None and isinstance(schema, _tree.TTree) and schema not in _REGISTERED:
+            note(schema)
+            _REGISTERED.add(schema)
+        paths = getattr(schema, "qualified", {})
         seen = set(self.names)
         self.names.extend(name for name in paths if name not in seen)
 
