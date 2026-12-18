@@ -1374,6 +1374,8 @@ class TClass(TNamed):
     kForwardDeclared = 1
     kNoInfo = 0
     kLoaded = K_HAS_TCLASS_INIT
+    #: The checksum algorithm selected by ROOT 6.40.
+    kLatestCheckSum = 8
 
     #: What ``TClass::GetClass`` is handed back for a class nobody knows: nothing.
     _MISSING: ClassVar[None] = None

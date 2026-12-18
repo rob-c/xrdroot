@@ -1006,7 +1006,8 @@ def _fills_of(cls: type) -> tuple[tuple[str, str, Callable[[Any, Any], Any]], ..
     found = _FILLS.get(cls)
     if found is None:
         found = _FILLS[cls] = tuple(
-            (str(name), _attribute(str(name)), _member_maker(parse_type(str(spelled)), dims))
+            (str(name), _attribute(str(name)),
+             _member_maker(parse_type(_unwrap_unique_ptrs(str(spelled))), dims))
             for name, spelled, comment, dims in cls.__dict__["_cxx_layout_"][2]
             if not str(comment).startswith("!")
         )
@@ -1506,9 +1507,19 @@ def _c_name(typename: str) -> str:
     return {"Long64_t": "long long", "ULong64_t": "unsigned long long"}.get(typename, typename)
 
 
+def _new_collection(found: Spelled) -> Any:
+    """A nested collection has no member on the parent object to refill."""
+    from ...cppstd.containers import class_for
+
+    cls = class_for(found.text())
+    return cls() if cls is not None else None
+
+
 def _refilled(value: Any, found: Spelled, current: Any) -> Any:
     """A container member given the items read, each converted to what it holds now."""
-    if current is None or not hasattr(current, "clear"):
+    if current is None:
+        current = _new_collection(found)
+    if not hasattr(current, "clear"):
         return value
     current.clear()
     items = list(value.items()) if isinstance(value, Mapping) else list(value)

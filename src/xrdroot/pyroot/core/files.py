@@ -722,7 +722,7 @@ def _top() -> Any:
 
 
 #: The classes of tree a key may label, which the trees part of the kit reads.
-TREES = ("TTree", "TNtuple", "TNtupleD")
+TREES = ("TTree", "TNtuple", "TNtupleD", "TChain")
 
 
 def _tree(read: Any, key: TKey) -> Any:

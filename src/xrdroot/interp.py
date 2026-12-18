@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 
-from .buffer import Buffer, as_datetime, gather, numbers
+from .buffer import BYTE_COUNT_MASK, Buffer, as_datetime, gather, numbers
 from .cxx import SEQUENCES, Complex, Mapping, Pair, Prim, Seq, Str, parse, py_name
 from .errors import FormatError, UnsupportedFeatureError
 from .plugins import lookup, lookup_loaded
@@ -1062,6 +1062,16 @@ def _embedded(name: str, source: Source, seen: tuple[str, ...]) -> Callable[[Buf
     return _streamed(_members(name, source, seen))
 
 
+def _chain_element(buf: Buffer) -> dict[str, Any]:
+    """A chain element is a TNamed followed by its entry count, packet layout and status."""
+    _version, end = buf.header()
+    name, title = buf.named()
+    row = {"fName": name, "fTitle": title, "fEntries": buf.i64(),
+           "fNPackets": buf.i32(), "fPacketSize": buf.i32(), "fStatus": buf.i32()}
+    buf.resume(end)
+    return row
+
+
 def _by_hand(name: str, source: Source, seen: tuple[str, ...]) -> Callable[[Buffer], Any] | None:
     """How a class that streams itself by hand reads, or ``None`` for any other.
 
@@ -1074,6 +1084,8 @@ def _by_hand(name: str, source: Source, seen: tuple[str, ...]) -> Callable[[Buff
     from .image import IMAGES
     from .known import KNOWN, STREAMS_ITSELF
 
+    if name == "TChainElement":
+        return _chain_element
     streamed = lookup("canvas.streamer", name)
     if streamed is None:
         streamed = lookup_loaded("canvas.streamer.custom")
@@ -2435,7 +2447,38 @@ def _nested_containers(named: str, source: Source, seen: tuple[str, ...]) -> Ste
     # `_container_step` answers no step only for a member that is no container, and
     # `_inside_container` has just said this one is - a nesting of any depth one rule.
     inner = cast(Step, _container_step(Member("", "", STL, inside, 0), source, seen))
-    return _plainly(_objects(lambda buf: inner(buf, {})))
+    bare = _pointer_items(inside, source, seen)
+
+    def read(buf: Buffer) -> Any:
+        if bare is not None:
+            count = buf.u32()
+            if not count & BYTE_COUNT_MASK:
+                return bare(buf, count)
+            buf.pos -= 4
+        return inner(buf, {})
+
+    return _plainly(_objects(read))
+
+
+def _pointer_items(
+    name: str, source: Source, seen: tuple[str, ...]
+) -> Callable[[Buffer, int], list[Any]] | None:
+    """Nested pointer collections can start with a count alone, sharing the outer record.
+
+    All pointers must go through the enclosing buffer so class tags and repeated
+    references still refer to the same objects across the inner collections.
+    """
+    held = _class_held(name)
+    if held is not None and held[1]:
+        classes = _Described(source, seen)
+        return lambda buf, count: [buf.any(classes) for _ in range(count)]
+    nested = _inside_container(name)
+    if nested is None:
+        return None
+    items = _pointer_items(nested, source, seen)
+    if items is None:
+        return None
+    return lambda buf, count: [items(buf, buf.u32()) for _ in range(count)]
 
 
 def _inside_container(typename: str) -> str | None:

@@ -887,6 +887,95 @@ def _objarray(buf: WBuffer, count: int, bits: int = BITS) -> int:
     return index
 
 
+#: ROOT 6.40's TChain schema. TChainElement streams itself and needs no file dictionary.
+_CHAIN_LAYOUT = (
+    ("TStreamerBase", "TTree", "Tree descriptor (the main ROOT I/O class)",
+     0, 0, 0, 0, (0, 1919213695, 0, 0, 0), "BASE", (20,)),
+    ("TStreamerBasicType", "fTreeOffsetLen", "Current size of fTreeOffset array",
+     6, 4, 0, 0, (0,) * 5, "int", ()),
+    ("TStreamerBasicType", "fNtrees", "Number of trees", 3, 4, 0, 0, (0,) * 5, "int", ()),
+    ("TStreamerBasicPointer", "fTreeOffset", "[fTreeOffsetLen] Array of variables",
+     56, 8, 0, 0, (0,) * 5, "Long64_t*", (5, "fTreeOffsetLen", "TChain")),
+    ("TStreamerObjectPointer", "fFiles", "-> List of file names containing the trees "
+     "(TChainElement, owned)", 63, 8, 0, 0, (0,) * 5, "TObjArray*", ()),
+    ("TStreamerObjectPointer", "fStatus", "-> List of active/inactive branches "
+     "(TChainElement, owned)", 63, 8, 0, 0, (0,) * 5, "TList*", ()),
+)
+
+#: ROOT marks a deferred entry count and every offset after it with this sentinel.
+CHAIN_UNKNOWN = (1 << 63) - 1
+
+
+def _chain_element(buf: WBuffer, name: str, title: str, count: int, status: int) -> None:
+    tag = buf.tag("TChainElement")
+    start = buf.start(2)
+    buf.named(name, title)
+    buf.i64(count)
+    buf.i32(0)  # no processing packets assigned yet
+    buf.i32(0)
+    buf.i32(status)
+    buf.end(start)
+    buf.end(tag)
+
+
+class ChainRecord:
+    """A chain persists its ordered input descriptors without opening any input file."""
+
+    classname = "TChain"
+
+    def __init__(self, directory: WritableDirectory, name: str, title: str,
+                 files: list[tuple[str, str, int]], disabled: list[str]) -> None:
+        self.name, self.title = name, title
+        self._directory, self._files, self._disabled = directory, files, disabled
+
+    def _offsets(self) -> list[int]:
+        offsets = [0]
+        for _name, _path, count in self._files:
+            offsets.append(min(offsets[-1] + count, CHAIN_UNKNOWN))
+        return offsets
+
+    def root_payload(self, origin: int) -> tuple[bytes, list[str], dict[tuple[str, int], bytes]]:
+        from .writer import info_entry
+
+        buf = WBuffer(origin)
+        start = buf.start(5)
+        offsets = self._offsets()
+        tree = WritableTree(self._directory, self.name, self.title, {}, BASKET_BYTES, 1, empty=True)
+        tree._entries = offsets[-1]
+        tree._tree_record(buf, origin)
+        buf.i32(len(offsets))
+        buf.i32(len(self._files))
+        buf.u8(1)
+        buf.raw(np.asarray(offsets, dtype=">i8").tobytes())
+        self._elements(buf)
+        buf.end(start)
+        layout = info_entry("TChain", 0x3A9EC568, 5, _CHAIN_LAYOUT)
+        return bytes(buf.data), ["TTree"], {("TChain", 5): layout}
+
+    def _elements(self, buf: WBuffer) -> None:
+        start = _objarray(buf, len(self._files), BITS | OWNER_BIT)
+        for tree, path, count in self._files:
+            _chain_element(buf, tree, path, count, -1)
+        buf.end(start)
+        start = buf.start(5)
+        buf.tobject(BITS | OWNER_BIT)
+        buf.string("")
+        buf.i32(len(self._disabled))
+        for branch in self._disabled:
+            _chain_element(buf, branch, "", CHAIN_UNKNOWN, 0)
+            buf.string("")
+        buf.end(start)
+
+    def read(self) -> dict[str, Any]:
+        """A just-written key can be read while its directory is still open."""
+        return {
+            "TTree": {"TNamed": {"fName": self.name, "fTitle": self.title}},
+            "fFiles": [{"fName": tree, "fTitle": path, "fEntries": count}
+                       for tree, path, count in self._files],
+            "fStatus": [{"fName": name, "fStatus": 0} for name in self._disabled],
+        }
+
+
 class Friendship(NamedTuple):
     """A tree read beside another, as the ``TFriendElement`` written with that one says it."""
 

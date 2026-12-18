@@ -4448,6 +4448,12 @@ chain of them, is a `TNtuple`), `TChain.Add` with wildcards, `TChain.Merge`
 into a file, and
 `Draw`, `Scan`, `Show` and `Print` with ROOT's arguments, return values and
 text all work the same on a tree being filled and on one read from a file.
+Use `chain.Write("index")` to store a `TChain` in a ROOT file. Reopen it
+with `file.Get("index")`. The key preserves the ordered input paths,
+per-file tree names, known or deferred entry counts and disabled branches.
+The input trees stay in their original files, so the paths must remain
+accessible when the chain is read. Use `Merge` to copy the entries.
+
 Fixed numeric reader leaves share writable branch storage: `value.Get()[0]`,
 translated `*value`, and numeric reader-array elements write the same buffer
 observed by `TLeaf` and an existing branch fill address. Moving to a different
@@ -5260,6 +5266,11 @@ class on each `GetClass()`, including after an emulated layout is replaced
 by a loaded dictionary.
 
 ### Python overrides and native reflection
+
+`gInterpreter.AutoParse("std::vector<MyClass*>")` searches for dictionaries
+of the template and its argument types, including nested templates. A
+streamed record can hold nested sequences of pointers. The reader accepts
+raw pointers and `std::unique_ptr` declarations for the same stored layout.
 
 With the optional native toolchain, Python can derive from a C++ class. A call
 through a C++ base reference uses the Python override. A qualified call through

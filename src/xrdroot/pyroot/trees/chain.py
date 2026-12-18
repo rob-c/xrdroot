@@ -18,6 +18,7 @@ from typing import Any
 import numpy as np
 
 from ...chain import Chain
+from ...wtree import CHAIN_UNKNOWN, ChainRecord
 from ..core.messages import message
 from ..core.paths import expanded
 from ._base import ListOf, _TObjectLike
@@ -208,6 +209,27 @@ class TChain(TTree):
         self._chosen: tuple[int, Any] | None = None
         if self._name:
             _CHAINS[self._name] = self
+        from ..core.troot import gROOT
+
+        cleanups = gROOT.GetListOfCleanups()
+        self._cleanup_proxy = weakref.proxy(self)
+        cleanups.Add(self._cleanup_proxy)
+        self._unregister = weakref.finalize(self, cleanups.discard, self._cleanup_proxy)
+
+    @classmethod
+    def _from_record(cls, record: dict[str, Any]) -> TChain:
+        """Keep deferred inputs lazy, even when their paths contain wildcards."""
+        label = record["TTree"]["TNamed"]
+        made = cls(label["fName"], label["fTitle"])
+        for entry in record["fFiles"]:
+            name, path = entry["fName"], entry["fTitle"]
+            made._files.append((path, name))
+            element = _Element(name, path)
+            count = entry["fEntries"]
+            element._entries = cls.kMaxEntries if count == CHAIN_UNKNOWN else count
+            made._elements.append(element)
+        made._disabled.update(s["fName"] for s in record["fStatus"] if s["fStatus"] == 0)
+        return made
 
     def _changed(self) -> None:
         super()._changed()
@@ -244,7 +266,11 @@ class TChain(TTree):
         else:
             path, tree = _split(str(name), self._name)
             self._files.extend((each, tree) for each in _matching(path))
-        self._source = None
+        if nentries > 0:
+            self.GetListOfFiles()
+            for element in self._elements[before:]:
+                element._entries = nentries
+        self._release_source()
         self._changed()
         self._bind_pending()
         return len(self._files) - before
@@ -262,7 +288,7 @@ class TChain(TTree):
         self._pending_addresses = remaining
 
     def AddFile(self, name: str, nentries: int = -1, tname: str = "") -> int:
-        return self.Add(f"{name}/{tname}" if tname else name)
+        return self.Add(f"{name}/{tname}" if tname else name, nentries)
 
     def SetEntryList(self, entries: Any, option: str = "") -> None:
         """``SetEntryList(list[, "sync"])``: go through those entries; with ``"sync"`` the
@@ -465,6 +491,15 @@ class TChain(TTree):
     def _destruct(self) -> None:
         """``~TChain``: the file the chain opened is closed, as ROOT's destructor closes it."""
         self._let_go()
+        self._release_source()
+        self._unregister()
+        if _CHAINS.get(self._name) is self:
+            del _CHAINS[self._name]
+
+    def _release_source(self) -> None:
+        if isinstance(self._source, _Source):
+            self._source.close()
+        self._source = None
 
     def GetTree(self) -> Any:
         """The tree of the file the entry last read is in, as a cached ``TTree`` wrapper."""
@@ -485,8 +520,22 @@ class TChain(TTree):
         del option, bufsize
         from ..core.directories import current_directory
 
-        current_directory().Add(self)
+        directory = current_directory()
+        if hasattr(directory, "_writable"):
+            return int(directory.WriteTObject(self, name or self._name))
+        directory.Add(self)
         return 1 if (name or self._name) else 0
+
+    def _write_into(self, directory: Any, name: str) -> int:
+        writer = directory._writable()
+        files = [(str(e.GetName()), str(e.GetTitle()),
+                  CHAIN_UNKNOWN if e.GetEntries() == self.kMaxEntries else e.GetEntries())
+                 for e in self.GetListOfFiles()]
+        record = ChainRecord(writer, self._name, self._title, files, sorted(self._disabled))
+        writer.write(name, record, title=self._title)
+        key = directory._note_key(name, self._title, "TChain")
+        key._key = record
+        return 1
 
     def _cloned_class(self) -> str:
         """A copy of a chain is of the class of its first file's tree, as ROOT clones that."""
