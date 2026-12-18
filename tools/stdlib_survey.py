@@ -11,7 +11,9 @@ in this order: a scalar typedef it knows (``std::size_t``), a type trait
 (``std::unique_ptr``), a name the runtime has (``std::cout``, ``std::sqrt``),
 ``npos``, a namespace the runtime holds as an object (``std::chrono``,
 ``std::this_thread``), a free function the call emitter writes itself
-(``std::sort``, ``std::begin``), or - last - the ROOT host's own ``std``
+(``std::sort``, ``std::begin``), a free function either emitter writes - in an
+expression or on a statement line of its own (``std::swap``, ``std::copy``), or - last -
+the ROOT host's own ``std``
 (``ROOT.std.vector``). A name no layer answers is a gap: translated code would
 raise ``AttributeError`` the moment it ran. A name the call emitter answers with
 a refusal of its own is *refused*, an honest stop rather than a hole.
@@ -48,6 +50,7 @@ from xrdroot.pycxx.ctype import STD_TYPEDEFS
 from xrdroot.pycxx.emit_calls import FREE_ENDS_NAMES, SMART
 from xrdroot.pycxx.emit_calls import CallEmitter as _calls
 from xrdroot.pycxx.emit_names import STD, STD_NAMESPACES
+from xrdroot.pycxx.emit_stmt import StmtEmitter as _stmts
 from xrdroot.pycxx.traits import BINARY as _BINARY
 from xrdroot.pycxx.traits import UNARY as _UNARY
 
@@ -64,10 +67,12 @@ SUFFIXES = (".C", ".cxx", ".cpp", ".cc", ".h", ".hpp")
 #: (`pycxx.parse_decl`), so no run-time layer ever sees them.
 PATTERN_ONLY = frozenset({"enable_if", "enable_if_t"})
 
-#: The call emitter's cases that answer with a refusal of their own, so the
-#: name is covered by an honest stop rather than left a hole.
+#: The call emitter's expression-position cases that answer with a refusal of their own.
+#: A name the statement emitter also writes (``std::swap(a, b);`` is its writer, not
+#: this refusal) resolves, so only a name with no case but the refusal is counted here.
 REFUSED = frozenset(
-    name for name, case in _calls._LIBRARY.items() if case.__name__ == "_unsupported"
+    name for name, case in _calls._LIBRARY.items()
+    if case.__name__ == "_unsupported" and name not in _stmts._WRITERS
 )
 
 #: The standard library's public API, by the header that declares each name:
@@ -312,12 +317,14 @@ def _compile_time(name: str, parts: list[str], last: str) -> str | None:
 
 
 def _object_layer(name: str, parts: list[str], last: str) -> str | None:
-    """The namespaces the runtime holds as objects, then the call emitter's own
-    free functions - which answer some names with a refusal of their own."""
+    """The namespaces the runtime holds as objects, then the emitters' own free
+    functions - written by the call emitter in an expression or by the statement
+    emitter on a line of their own, either of which resolves the name."""
     del name
     if parts[0] in STD_NAMESPACES:
         return "resolved" if _reaches(runtime(), parts) else "missing"
-    if last in FREE_ENDS_NAMES or (len(parts) == 1 and last in _calls._LIBRARY):
+    written = last in FREE_ENDS_NAMES or last in _calls._LIBRARY or last in _stmts._WRITERS
+    if written:
         return "refused" if last in REFUSED else "resolved"
     return None
 

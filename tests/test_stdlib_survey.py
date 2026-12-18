@@ -25,6 +25,7 @@ def test_the_survey_classifies_each_kind_and_lists_it(
         "std::vector<int> v;\n"
         "std::min(1, 2);\n"
         "std::swap(1, 2);\n"
+        "std::strcat(1, 2);\n"
         "std::type_info t;\n"
         "std::ios_base::failbit;\n"
         "std::regexp r;\n"
@@ -32,12 +33,12 @@ def test_the_survey_classifies_each_kind_and_lists_it(
     _fake(monkeypatch, {"vector": object, "ios_base": SimpleNamespace()})
     assert stdlib_survey.main([str(tmp_path), "--list", "missing"]) == 0
     report = capsys.readouterr().out
-    assert report.startswith("8 std:: names, 7 of the standard library's public API\n")
-    assert "  resolved     4   57.1%" in report
-    assert "  refused      1   14.3%" in report
-    assert "  missing      1   14.3%" in report
-    assert "  member       1   14.3%" in report
-    assert "  unlisted     1   14.3%" in report
+    assert report.startswith("9 std:: names, 8 of the standard library's public API\n")
+    assert "  resolved     6   75.0%" in report
+    assert "  refused      0    0.0%" in report
+    assert "  missing      1   12.5%" in report
+    assert "  member       1   12.5%" in report
+    assert "  unlisted     1   12.5%" in report
     assert "<typeinfo> std::type_info (missing)" in report
     assert "missing:\n  std::type_info (1)" in report
 
