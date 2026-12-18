@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from array import array
 
 import pytest
@@ -162,3 +164,16 @@ def test_a_translated_counter_keeps_its_integer_width_in_a_snapshot():
         assert frame.Histo1D["int"]("counter").GetValue().GetMean() == 0.5
     finally:
         frame.close()
+
+
+def test_data_frame_and_reflection_import_without_the_plot_extra():
+    program = """
+import sys
+sys.modules["matplotlib"] = None
+from xrdroot import pyroot as ROOT
+
+assert ROOT.RDataFrame(5).Count().GetValue() == 5
+field = ROOT.RFieldBase.Create("v", "variant<int,float>").Unwrap()
+assert field.GetTypeName() == "std::variant<std::int32_t,float>"
+"""
+    subprocess.run([sys.executable, "-c", program], check=True, timeout=30)

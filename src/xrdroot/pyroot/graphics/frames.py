@@ -13,9 +13,9 @@ from __future__ import annotations
 import importlib
 from typing import Any
 
-from ...canvas.statbox import NO_STATS
 from ...hist import Histogram
 from ..core import draw_hook
+from ..core.histcore import NO_STATS
 
 __all__ = ["FrameHistogram", "frame_histogram"]
 

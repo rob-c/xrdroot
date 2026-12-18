@@ -19,7 +19,6 @@ from weakref import WeakSet
 from ...canvas.frame import NO_TITLE
 from ...canvas.model import lookup
 from ...canvas.options import histogram_option
-from ...canvas.statbox import fit_lines, line_count, shows_stats, stats_lines
 from ...graph import Graph
 from ...hist import Histogram
 from ..core.wrapping import unwrap, wrap
@@ -355,6 +354,8 @@ def _filled_box(obj: Any, kept: TPaveStats | None) -> TPaveStats | None:
 
 def _written(obj: Any, option: str) -> bool:
     """Whether drawing ``obj`` with ``option`` writes its stats box."""
+    from ...canvas.statbox import shows_stats
+
     if isinstance(obj, Histogram):
         return shows_stats(obj, option)
     return isinstance(obj, Graph) and "SAME" not in option.upper()
@@ -363,6 +364,8 @@ def _written(obj: Any, option: str) -> bool:
 def _lines(obj: Any, asked: tuple[int, int], box: Any) -> list[str]:
     """The lines of a stats box: a histogram's statistics and fit, or a graph's fit, in the
     formats the box has, or ``gStyle``'s."""
+    from ...canvas.statbox import fit_lines, stats_lines
+
     stat, fit = asked
     of_stat, of_fit = str(gStyle.GetStatFormat()), str(gStyle.GetFitFormat())
     if box is not None:
@@ -396,6 +399,8 @@ def _height(obj: Any, stat: int, fit: int) -> float:
     """How tall a new box is: as many lines of ``gStyle``'s size as its options ask for - or a
     quarter of its height of a box each, in a graph's or where the size is in pixels - and that
     height more for the fit of a histogram of more than one axis."""
+    from ...canvas.statbox import fit_lines, line_count
+
     axes = len(getattr(obj, "axes", ()))
     lines, whole = line_count(obj, stat, fit), float(gStyle.GetStatH())
     height = float(gStyle.GetStatFontSize()) * lines if axes else 0.0
@@ -406,6 +411,8 @@ def _height(obj: Any, stat: int, fit: int) -> float:
 
 def _new_box(obj: Any, stat: int, fit: int) -> TPaveStats:
     """A stats box at ``gStyle``'s corner, as tall as its lines and wider for a fit."""
+    from ...canvas.statbox import fit_lines
+
     if not isinstance(obj, Histogram):
         stat = 0  # a graph has no statistics: its box is as tall as its fit
     x2, y2 = gStyle.GetStatX(), gStyle.GetStatY()
