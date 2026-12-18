@@ -16,11 +16,14 @@ from xrdroot.pyroot.ntuple.fields import field_type
 from xrdroot.pyroot.ntuple.importer import _member_type, _stamp
 from xrdroot.pyroot.rdf.objects import kinds
 from xrdroot.pyroot.rdf.readers import UNBOUNDED
+from xrdroot.session import gROOT
 
 
 @pytest.fixture(autouse=True)
 def _session(tmp_path):
+    opened = set(gROOT.files)
     yield from fresh(tmp_path)
+    assert set(gROOT.files) <= opened
 
 
 def test_pairs_are_written_as_single_objects_and_restore_nested_values():
@@ -130,7 +133,8 @@ def test_whole_branch_members_are_addressable_through_trees_and_across_chain_bou
     chain = ROOT.TChain("events")
     chain.Add("tracks.root")
     chain.Add("tracks.root")
-    assert chain._backing()["v.pos"].array(2, 4).tolist() == [[0, 1, 2], [0]]
+    with chain._backing() as backing:
+        assert backing["v.pos"].array(2, 4).tolist() == [[0, 1, 2], [0]]
 
 
 def test_scalar_vector_and_nested_members_are_projected_from_unsplit_records():
@@ -172,6 +176,7 @@ def test_vectors_of_declared_objects_survive_snapshots_and_serialisation():
     snap = frame.Snapshot("copy", "copy.root", ["v"])
     assert snap.Count().GetValue() == 3
     assert snap.AsNumpy(["v.pos"])["v.pos"][2].tolist() == [0, 1, 2]
+    snap.close()
     frame.close()
 
 
@@ -180,7 +185,8 @@ def test_a_chain_imports_record_vectors_and_nested_split_records_once_per_entry(
     chain = ROOT.TChain("events")
     chain.Add("tracks.root")
     chain.Add("tracks.root")
-    ROOT.Experimental.RNTupleImporter.Create(chain, "out.root").Import()
+    with chain._backing():
+        ROOT.Experimental.RNTupleImporter.Create(chain, "out.root").Import()
     frame = ROOT.RDF.FromRNTuple("events", "out.root")
     assert frame.GetNFiles() == 1
     assert list(frame.GetDatasetTopLevelFieldNames()) == ["hit", "split", "v", "whole"]
@@ -228,7 +234,9 @@ def test_descriptions_count_files_without_counting_an_in_memory_tree():
     chain.AddFile("tracks.root")
     _records("other.root", "tree")
     chain.AddFile("other.root", -1, "tree")
-    assert ROOT.RDataFrame(chain).GetNFiles() == 2
+    frame = ROOT.RDataFrame(chain)
+    assert frame.GetNFiles() == 2
+    frame.close()
 
 
 def test_a_counter_source_uses_slot_local_rows_and_rejects_the_wrong_type():
