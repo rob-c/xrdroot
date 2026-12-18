@@ -10,5 +10,6 @@ from __future__ import annotations
 import sys
 
 from pyntuple import columns
+from pyntuple.columns import ENCODINGS as ENCODINGS
 
 sys.modules[__name__] = columns

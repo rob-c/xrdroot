@@ -20,7 +20,7 @@ from ...errors import UnsupportedFeatureError
 from ...rntuple.writer import CXX, CollectionSpec, RecordSpec
 from ...wclasses import TYPES
 from .fields import field_type
-from .model import RException
+from .model import RException, RField
 from .writing import RNTupleWriteOptions
 
 __all__ = ["RNTupleImporter", "RNTupleInspector", "RNTupleMergeOptions", "RNTupleMerger"]
@@ -208,6 +208,7 @@ class RNTupleImporter:
     ) -> None:
         self._source, self._tree, self._destination = source, tree, destination
         self._live_tree = live_tree
+        self._modifier: Any = None
         self._ntuple_name = tree
         self._options = RNTupleWriteOptions()
         self._quiet = False
@@ -219,7 +220,10 @@ class RNTupleImporter:
         """``Create(sourceFile, treeName, destFile)`` or ``Create(tree, destFile)``."""
         if len(args) == 2 and not isinstance(args[0], str):
             tree = args[0]
-            return RNTupleImporter("", str(tree.GetName()), str(args[1]), live_tree=tree)
+            name = str(tree.GetName())
+            if not name and getattr(tree, "_files", None):
+                name = tree._files[0][1]
+            return RNTupleImporter("", name, str(args[1]), live_tree=tree)
         if len(args) != 3:
             raise UnsupportedFeatureError(
                 "RNTupleImporter::Create is supported with the source file's name, the tree's "
@@ -235,6 +239,20 @@ class RNTupleImporter:
 
     def GetWriteOptions(self) -> RNTupleWriteOptions:
         return self._options
+
+    def SetFieldModifier(self, modifier: Any) -> None:
+        """Apply field customisation before opening the destination file."""
+        self._modifier = modifier
+
+    def _fields(self, plan: _Plan) -> dict[str, Any]:
+        specs = plan.fields()
+        if self._modifier is not None:
+            for name, spec in specs.items():
+                if isinstance(spec, str):
+                    field = RField(name, spec)
+                    self._modifier(field)
+                    specs[name] = field.kind().spec
+        return specs
 
     def SetIsQuiet(self, quiet: Any) -> None:
         self._quiet = bool(quiet)
@@ -296,8 +314,13 @@ class RNTupleImporter:
 
     def _write(self, tree: Any, plan: _Plan, total: int) -> None:
         """The RNTuple declared, announced, filled a batch at a time, and its file closed."""
+        fields = self._fields(plan)
         with _destination(self._destination, self._options) as out:
-            ntuple = out.rntuple(self._ntuple_name, plan.fields(), **self._sizes())
+            ntuple = out.rntuple(
+                self._ntuple_name, fields, allow_empty=True,
+                page_checksums=self._options.GetEnablePageChecksums(),
+                merge_pages=self._options.GetEnableSamePageMerging(), **self._sizes(),
+            )
             for name, (_branch, cxx) in plan.plain.items():
                 self._say(f"Importing '{name}' [{cxx}]")
             for at, (counter, members) in enumerate(plan.collections.items()):
@@ -307,11 +330,14 @@ class RNTupleImporter:
                     self._say(f"Importing (projected) '{name}' [{rvec}]")
                 ntuple.project(counter, CARDINALITY, f"_collection{at}")
                 self._say(f"Importing (projected) '{counter}' [{CARDINALITY}]")
-            if total > 0 and plan.branches():
-                for start in range(0, total, STEP):
-                    stop = min(start + STEP, total)
-                    arrays = tree.arrays(plan.branches(), entry_start=start, entry_stop=stop)
+            branches = plan.branches()
+            for start in range(0, total, STEP):
+                stop = min(start + STEP, total)
+                if branches:
+                    arrays = tree.arrays(branches, entry_start=start, entry_stop=stop)
                     ntuple.extend(plan.batch(arrays))
+                else:
+                    ntuple.extend([{}] * (stop - start))
 
     def _sizes(self) -> dict[str, int]:
         return {"cluster_size": max(self._options.GetApproxZippedClusterSize(), 1),

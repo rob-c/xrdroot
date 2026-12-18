@@ -24,7 +24,16 @@ from .context import Guarded
 from .details import print_details
 from .fields import FieldType, RFieldPtr, data_key, field_type
 from .metrics import ReaderMetrics, RNTupleMetrics
-from .model import REntry, RField, RNTupleModel, _fill, _location, _put_members
+from .model import (
+    ENTupleColumnType,
+    REntry,
+    RException,
+    RField,
+    RNTupleModel,
+    _fill,
+    _location,
+    _put_members,
+)
 from .printing import info_text, json_text
 
 __all__ = ["RNTupleReader", "RNTupleView", "ENTupleInfo", "RNTupleDescriptor", "RActiveEntryToken",
@@ -106,6 +115,19 @@ class RNTupleDescriptor:
 
     def GetNEntries(self) -> int:
         return len(self._ntuple)
+
+    class RCreateModelOptions:
+        """Choose whether a reconstructed schema allocates its own default entry."""
+
+        bare = False
+
+        def SetCreateBare(self, bare: bool) -> None:
+            self.bare = bool(bare)
+
+    def CreateModel(self, options: RCreateModelOptions | None = None) -> RNTupleModel:
+        model = _model_of(self._ntuple, bare=options is not None and options.bare)
+        model.Freeze()
+        return model
 
     def GetNClusters(self) -> int:
         return int(self._ntuple.num_clusters)
@@ -237,7 +259,7 @@ def _readable(ntuple: Any) -> dict[str, FieldType]:
     return found
 
 
-def _model_of(ntuple: Any) -> RNTupleModel:
+def _model_of(ntuple: Any, *, bare: bool = False) -> RNTupleModel:
     """A model of every field this layer can hold an entry's value of.
 
     A class type is held as an object of the class a macro or a script declared, as
@@ -245,12 +267,28 @@ def _model_of(ntuple: Any) -> RNTupleModel:
     ``Point2D`` entry by entry. A class nothing here declares with those members has
     no object to load into, and is left to the views of its members.
     """
-    model = RNTupleModel()
+    model = RNTupleModel(bare=bare)
     for name, kind in _readable(ntuple).items():
         if _undeclared(kind) or (kind.item is not None and _undeclared(kind.item)):
             continue
-        model.AddField(RField(name, kind))
+        field = RField(name, kind)
+        field._column_reps = _representations(ntuple, name)
+        model.AddField(field)
     return model
+
+
+def _representations(ntuple: Any, name: str) -> list[list[int]]:
+    """Column codes on disk are distinct from the public C++ enumeration."""
+    from ...rntuple.columns import ENCODINGS
+
+    if not hasattr(ntuple, "_store"):
+        return []
+    columns = ntuple._store.schema.columns
+    return [
+        [getattr(ENTupleColumnType, "k" + ENCODINGS[columns[index].type].name,
+                 ENTupleColumnType.kUnknown) for index in rep]
+        for rep in ntuple[name].node.reps
+    ]
 
 
 def _undeclared(kind: FieldType) -> bool:
@@ -378,7 +416,7 @@ class RNTupleReader(Guarded):
             if rest == "_0" and head:  # a vector's items, numbered on their own
                 self._columns[name] = self._read(head).flat
             else:
-                self._columns[name] = self._ntuple[name].array()
+                self._columns[name] = self._ntuple[name].array(tagged=True)
         return self._columns[name]
 
     def EnableMetrics(self) -> None:
@@ -448,6 +486,47 @@ class RNTupleReader(Guarded):
         stream = cout if output is None else output
         values = {name: self._read(name)[int(entry)] for name in _readable(self._ntuple)}
         stream.write(json_text(values, stream))
+
+
+class RPageSourceFile:
+    """Access a file's descriptor and restrict reads to an entry range."""
+
+    def __init__(self, name: str, path: str, options: Any = None) -> None:
+        self._name, self._path = name, path
+        self._reader: RNTupleReader | None = None
+        self._range = range(0)
+
+    def Attach(self) -> None:
+        if self._reader is None:
+            self._reader = RNTupleReader.Open(self._name, self._path)
+            self._range = self._reader.GetEntryRange()
+
+    def _attached(self) -> RNTupleReader:
+        if self._reader is None:
+            raise RException("Call Attach before using an RNTuple page source.")
+        return self._reader
+
+    def GetNEntries(self) -> int:
+        return self._attached().GetNEntries()
+
+    def SetEntryRange(self, bounds: Any) -> None:
+        start, count = bounds
+        if start < 0 or count < 0 or start + count > self.GetNEntries():
+            raise RException("invalid entry range for this page source")
+        self._range = range(start, start + count)
+
+    def GetEntryRange(self) -> range:
+        return self._range
+
+    def GetSharedDescriptorGuard(self) -> RNTupleDescriptor:
+        return self._attached().GetDescriptor()
+
+    def Close(self) -> None:
+        if self._reader is not None:
+            self._reader._close()
+            self._reader = None
+
+    _destruct = Close
 
 
 class RActiveEntryToken:

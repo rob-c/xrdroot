@@ -220,11 +220,23 @@ class RFieldBase:
     :func:`~.fields.field_type` refuses what is neither, in a sentence.
     """
 
+    class ColumnRepresentation_t(list[int]):
+        """Column codes, including a translated braced list of one element."""
+
+        def __init__(self, *codes: Any) -> None:
+            values = codes[0] if len(codes) == 1 and isinstance(codes[0], Iterable) else codes
+            super().__init__(values)
+
     @staticmethod
     def Create(name: Any, type_name: Any, description: Any = "") -> RResult:
         """``Create(name, typeName)``: the field of that type, in an ``RResult``."""
         _check_field_name(str(name))
-        return RResult(RField(name, type_name, description))
+        spelling = str(type_name).strip()
+        # Textual ROOT type declarations may include surplus closing angle brackets.
+        excess = spelling.count(">") - spelling.count("<")
+        if excess > 0 and spelling.endswith(">" * excess):
+            spelling = spelling[:-excess]
+        return RResult(RField(name, spelling, description))
 
 
 class _FieldClass(type):
@@ -298,7 +310,10 @@ class RField(RFieldBase, metaclass=_FieldClass):
 
     def SetColumnRepresentatives(self, reps: Any) -> None:
         """``SetColumnRepresentatives``: override on-disk column encoding representatives."""
-        self._column_reps = [[int(code) for code in group] for group in reps]
+        selected = [[int(code) for code in group] for group in reps]
+        if selected == [[ENTupleColumnType.kReal16]]:
+            self.SetHalfPrecision()
+        self._column_reps = selected
 
     def GetColumnRepresentatives(self) -> list[list[int]]:
         """``GetColumnRepresentatives``: the configured column encoding representatives."""
@@ -317,6 +332,9 @@ class RField(RFieldBase, metaclass=_FieldClass):
         if kind is not None and not untyped and field_type(kind).cxx != self._type.cxx:
             raise RException(f"Cannot create a {kind} from a field of type {self._type.cxx}.")
         return _FieldObject(self._type.holder(), untyped)
+
+    def CreateValue(self) -> RValue:
+        return RValue(self, self._type.holder())
 
     def AddReadCallback(self, callback: Any) -> None:
         """Run callbacks in registration order after loading the field's value."""
@@ -385,6 +403,8 @@ class RField(RFieldBase, metaclass=_FieldClass):
 
 def _column_count(kind: FieldType) -> int:
     """Count on-disk RNTuple columns required to store a field of type ``kind``."""
+    if kind.choices:
+        return 1 + sum(_column_count(choice) for choice in kind.choices)
     if kind.members is not None:
         return sum(_column_count(member) for _, member in kind.members)
     if kind.item is not None:
@@ -398,6 +418,8 @@ def _children(kind: FieldType) -> list[tuple[str, FieldType]]:
     """The fields right under a field of ``kind``: a record's members, a set's or a map's
     item, or a vector's items - whose type the vector keeps from then on, so that what
     they are told is what the vector is written with."""
+    if kind.choices:
+        return [(f"_{index}", choice) for index, choice in enumerate(kind.choices)]
     if kind.members is not None:
         return list(kind.members)
     if kind.item is not None:
@@ -632,6 +654,8 @@ def _stored(field: RField, value: Any) -> Any:
     """``value`` as the field's own type, or a ``TypeError`` naming both."""
     kind = field.kind()
     where = f"the RNTuple field {field.GetFieldName()!r} is a {field.GetTypeName()}"
+    if kind.choices or kind.nullable:
+        return kind.value(value)
     if kind.record:
         if not isinstance(value, Mapping):
             raise TypeError(f"{where}, so it holds a dict of its members, not a "
@@ -639,6 +663,10 @@ def _stored(field: RField, value: Any) -> Any:
         return dict(value)
     if kind.bits:
         return _bitset_value(kind.bits, value)
+    return _stored_scalar(kind, value, where)
+
+
+def _stored_scalar(kind: FieldType, value: Any, where: str) -> Any:
     if kind.dtype is None:
         if not isinstance(value, str):
             raise TypeError(f"{where}, so it holds a str, not a {type(value).__name__}")
@@ -676,7 +704,7 @@ def _put_item(held: Any, kind: FieldType, item: Any) -> None:
     the value kept with it."""
     assert kind.item is not None
     if kind.cxx.startswith("std::vector<"):
-        convert = kind.item.product or isinstance(item, Mapping)
+        convert = kind.item.product or isinstance(item, Mapping) or bool(kind.item.choices)
         held.push_back(kind.item.value(item) if convert else item)
     elif not kind.item.record:
         held.insert(item)
@@ -714,7 +742,18 @@ class RValue:
 
     @typed
     def GetPtr(self, kind: Any) -> Any:
+        if kind is not None and str(kind) != "void":
+            if field_type(kind).cxx != self._field.GetTypeName():
+                raise RException(f"Cannot access a {self._field.GetTypeName()} as {kind}.")
         return self._held
+
+    @typed
+    def GetRef(self, kind: Any) -> Any:
+        held = self.GetPtr[kind]()
+        return held.value if isinstance(held, RFieldPtr) else held
+
+    def EmplaceNew(self) -> None:
+        self._held = self._field.kind().holder()
 
 
 class RNTupleModel:
@@ -832,6 +871,10 @@ class RNTupleModel:
 
     def CreateEntry(self) -> REntry:
         """``CreateEntry()``: an entry of fresh values, one per field."""
+        from ..core.troot import gInterpreter
+
+        if not self._frozen and gInterpreter.GetCurrentMacroName():
+            raise RException("invalid attempt to create entry from unfrozen model")
         return self._identify(REntry(self._fields, self._schema))
 
     def CreateBareEntry(self) -> REntry:
@@ -849,6 +892,9 @@ class RNTupleModel:
             raise RException("mismatch between entry and model")
         if any(held is None for held in entry.values().values()):
             raise RException("cannot use an entry with unbound fields")
+
+    def get(self) -> RNTupleModel:
+        return self
 
     def IsBare(self) -> bool:
         return self._entry is None

@@ -17,7 +17,14 @@ from typing import Any, cast
 import numpy as np
 
 from ...errors import UnsupportedFeatureError
-from ...rntuple.writer import CXX, ArraySpec, CollectionSpec, LowPrecisionSpec, RecordSpec
+from ...rntuple.writer import (
+    CXX,
+    ArraySpec,
+    CollectionSpec,
+    LowPrecisionSpec,
+    RecordSpec,
+    VariantSpec,
+)
 from ..stl import _spelled, _split_arguments, element_type, std, string
 
 __all__ = ["FieldType", "RFieldPtr", "field_type"]
@@ -45,9 +52,12 @@ class FieldType:
         item: FieldType | None = None,
         precision: LowPrecisionSpec | None = None,
         array_size: int = 0,
+        choices: tuple[FieldType, ...] = (),
     ) -> None:
         self.cxx, self.dtype, self.vector = cxx, dtype, vector
         self.array_size = int(array_size)
+        self.choices = choices
+        self.nullable = cxx.startswith(("std::optional<", "std::unique_ptr<"))
         #: For a float or a double told to be stored in fewer bits, how it is stored;
         #: ``None`` for every other field, which keeps its own type's precision.
         self.precision = precision
@@ -71,7 +81,7 @@ class FieldType:
     @property
     def collection(self) -> bool:
         """Whether this is a set or a map: a field whose value is its items'."""
-        return self.item is not None and not self.array_size
+        return self.item is not None and not self.array_size and not self.nullable
 
     @property
     def array(self) -> bool:
@@ -110,12 +120,17 @@ class FieldType:
         items, a set or a map of its, and a record as an object of its class - the class
         the interpreter declared, whose members are the ones the file keeps.
         """
+        if self.choices or self.nullable:
+            return _selected(self, data)
         if self.record:
             return _record_value(self, data)
         if self.array_size and self.item is not None:
             return _array_value(self, data)
         if self.item is not None:
             return _collection_value(self, data)
+        return self._leaf_value(data)
+
+    def _leaf_value(self, data: Any) -> Any:
         if self.vector:
             return _vector_value(self, data)
         if self.bits:
@@ -123,6 +138,11 @@ class FieldType:
         return _scalar_value(self, data)
 
     def zero(self) -> Any:
+        if self.nullable:
+            return None
+        if self.choices:
+            held = self.choices[0].holder()
+            return (0, held.value if isinstance(held, RFieldPtr) else held)
         if self.bits:
             return std.bitset[self.bits]()
         return "" if self.dtype is None else self.dtype.type(0).item()
@@ -238,6 +258,18 @@ def part(held: Any, name: str) -> Any:
     return held if is_base(name) else getattr(held, name)
 
 
+def _selected(kind: FieldType, data: Any) -> Any:
+    """Retain the discriminator when two alternatives have the same Python type."""
+    if data is None:
+        return None
+    if kind.item is not None:
+        return kind.item.value(data)
+    index, item = data
+    if not isinstance(index, (int, np.integer)) or not 0 <= index < len(kind.choices):
+        raise ValueError(f"Invalid alternative {index!r} for {kind.cxx}.")
+    return int(index), kind.choices[index].value(item)
+
+
 def _collection_value(kind: FieldType, data: Any) -> Any:
     """A set's or a map's items in the container an entry holds them in."""
     from .model import RField, _fill
@@ -347,6 +379,8 @@ def _item_spec(kind: FieldType) -> Any:
 
 def _field_spec(kind: FieldType) -> Any:
     """Convert a :class:`FieldType` into the declaration ``WritableFile.rntuple`` takes."""
+    if kind.choices:
+        return VariantSpec(*(option.spec for option in kind.choices))
     if kind.precision is not None:
         return kind.precision
     if kind.record:
@@ -354,6 +388,10 @@ def _field_spec(kind: FieldType) -> Any:
         return RecordSpec(kind.cxx, [(n, m.spec) for n, m in kind.members], kind.stamp)
     if kind.item is not None:
         return _item_spec(kind)
+    return _leaf_spec(kind)
+
+
+def _leaf_spec(kind: FieldType) -> Any:
     if kind.leaf is not None and kind.leaf.precision is not None:
         return [kind.leaf.precision]
     return kind.cxx if (kind.bits or kind.dtype is not None) else str
@@ -384,11 +422,24 @@ def _vector_storage(item: str) -> type:
     return type(vector.__name__, (vector,), {"_assign": vector.assign, "__slots__": ()})
 
 
+class _ChoiceVector(list[Any]):
+    """A vector over a tagged field keeps the alternative index with every element."""
+
+    push_back = list.append
+
+    def size(self) -> int:
+        return len(self)
+
+
 def _field_holder(kind: FieldType) -> Any:
     """Construct a fresh default entry holder for ``kind``."""
     if kind.record:
         return _record_holder(kind)
+    if kind.nullable:
+        return RFieldPtr(kind)
     if kind.item is not None:
+        if _choice_vector(kind):
+            return _ChoiceVector()
         return (
             _array_holder(kind.item, kind.array_size)
             if kind.array_size
@@ -443,6 +494,8 @@ def field_type(cxx: Any, seen: frozenset[str] = frozenset()) -> FieldType:
     rather than descended into for ever.
     """
     text = _spelled(str(cxx))
+    if text.startswith(("variant<", "optional<", "unique_ptr<")):
+        return _alternative_type(text, seen)
     bits = _bitset(text)
     if bits is not None:
         return FieldType(f"std::{BITSETS}{bits}>", None, False, bits=bits)
@@ -452,6 +505,10 @@ def field_type(cxx: Any, seen: frozenset[str] = frozenset()) -> FieldType:
         return FieldType(
             f"std::array<{item.cxx},{fixed[1]}>", None, False, item=item, array_size=fixed[1]
         )
+    return _structured_type(text, str(cxx), seen)
+
+
+def _structured_type(text: str, cxx: str, seen: frozenset[str]) -> FieldType:
     if text.startswith(("pair<", "tuple<")) and text.endswith(">"):
         return _product(text, seen)
     found = _collection(text)
@@ -460,6 +517,25 @@ def field_type(cxx: Any, seen: frozenset[str] = frozenset()) -> FieldType:
     if text.startswith(VECTORS) and text.endswith(">"):
         return _vector_type(text, str(cxx), seen)
     return _plain_or_record(text, str(cxx), seen)
+
+
+def _choice_vector(kind: FieldType) -> bool:
+    while kind.cxx.startswith("std::vector<") and kind.item is not None:
+        kind = kind.item
+    return bool(kind.choices) or kind.nullable
+
+
+def _alternative_type(text: str, seen: frozenset[str]) -> FieldType:
+    head, _, rest = text.partition("<")
+    if not rest.endswith(">") or not rest[:-1]:
+        raise _refusal(text)
+    kinds = tuple(field_type(arg, seen) for arg in _split_arguments(rest[:-1]))
+    name = f"std::{head}<{','.join(kind.cxx for kind in kinds)}>"
+    if head == "variant":
+        return FieldType(name, None, False, choices=kinds)
+    if len(kinds) != 1:
+        raise _refusal(text)
+    return FieldType(name, None, False, item=kinds[0])
 
 
 def _plain_or_record(text: str, cxx: str, seen: frozenset[str]) -> FieldType:
@@ -491,7 +567,8 @@ def _vector_type(text: str, whole: str, seen: frozenset[str]) -> FieldType:
         item = _number(inner, whole)
     except UnsupportedFeatureError:
         if text.startswith("vector<") and inner.startswith(("std::vector<", "vector<",
-                                                        "pair<", "tuple<")):
+                                                        "pair<", "tuple<", "variant<",
+                                                        "optional<", "unique_ptr<")):
             nested = field_type(inner, seen)
             return FieldType(f"std::vector<{nested.cxx}>", None, False, item=nested)
         if not (text.startswith("vector<") and _is_class(inner)):

@@ -2098,12 +2098,23 @@ inspect each element of `chain.GetListOfFiles()` after `LoadTree` or `Draw`.
 success, -3 for a missing file or -4 for a missing tree. Missing inputs
 contribute zero rows and traversal continues with the next tree.
 
+A chain's `ls()` lists its files without opening them. `Print()` prints each
+tree's branches and file sizes. `Reset()` closes the inputs and clears the
+file list, entry selection and branch addresses so the chain can be reused.
+For trees without branches, `SetEntries(n)` sets the row count directly.
+
 The importer checks every input, including empty trees. It handles strings,
 numeric vectors, vectors of records and split or unsplit records containing
 numbers, strings, numeric vectors and nested records. Each record retains
 its stored class version and checksum. Both `LoadEntry` and record views
 apply matching LinkDef read assignments for the stored version. The importer
 refuses recursive records and records without a unique stored layout.
+
+An unnamed chain supplies its first tree's name to the importer.
+`SetNTupleName("group/events")` writes into a subdirectory. An existing
+key there is protected against overwriting. `SetFieldModifier(callback)`
+visits individual plain fields before writing, so a callback can call
+`field.SetHalfPrecision()` for selected floating-point fields.
 
 An RNTuple model accepts `std::pair` and `std::tuple` fields, including
 nested products and vectors of pairs. Assign Python tuples in field order
@@ -4890,10 +4901,36 @@ storage with the record. Field callbacks registered with `AddReadCallback`
 run in order after `LoadEntry` has restored the field. Register subfields
 only on reader models.
 
-Byte fields use unsigned eight-bit storage and can be reported as
-`std::uint8_t` on reopening. The write options validate that same-page
-merging requires checksums. The underlying writer still checksums each
-page and stores identical pages separately.
+A `std::variant` value is a pair of the zero-based alternative index and
+the payload. This preserves the distinction between alternatives of the
+same type. `None` denotes a valueless variant or an empty `std::optional`
+or `std::unique_ptr`. For the latter two fields, assign the payload directly
+when present. A `std::byte` retains its type on reopening.
+
+```python
+model = ROOT.RNTupleModel.Create()
+reading = model.MakeField["std::variant<int,double>"]("reading")
+error = model.MakeField["std::optional<float>"]("error")
+writer = ROOT.RNTupleWriter.Recreate(model, "events", "measurements.root")
+reading.value, error.value = (0, 12), None
+writer.Fill()
+reading.value, error.value = (1, 12.5), 0.25
+writer.Fill()
+writer.CommitDataset()
+```
+
+Use `field.array(tagged=True)` with the low-level reader to keep the indices.
+A model with no fields can still record one entry per `Fill()`. Page checksums
+can be switched off. Merging identical pages requires checksums.
+`GetColumnRepresentatives()` reports the encodings read from the file.
+
+`RPageSinkFile` supports initialising a model and committing an empty dataset.
+`CommitClusterGroup()` flushes pending entries within the writer's single
+cluster group. `RPageSourceFile.Attach()` opens a file for descriptor and
+entry range queries. `SetEntryRange((first, count))` selects a valid range.
+These interfaces do not provide raw page access. The descriptor's
+`CreateModel()` recovers a frozen model. Pass `RCreateModelOptions` with
+`SetCreateBare(True)` to omit the default entry.
 
 RNTuple is ROOT 7's successor to the `TTree`: a column of plain values for
 every leaf of the schema, cut into compressed pages, grouped into clusters of

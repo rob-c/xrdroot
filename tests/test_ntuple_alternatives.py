@@ -1,0 +1,248 @@
+"""Typed entry storage, physical pages and schema recovery across file boundaries."""
+
+from __future__ import annotations
+
+from array import array
+
+import pytest
+
+from pyrootsupport import fresh
+from xrdroot import open_root
+from xrdroot import pyroot as ROOT
+from xrdroot.errors import UnsupportedFeatureError
+from xrdroot.pyroot.ntuple import RException, RPageSinkFile, RPageSourceFile
+from xrdroot.session import gROOT
+
+
+@pytest.fixture(autouse=True)
+def _session(tmp_path):
+    opened = set(gROOT.files)
+    yield from fresh(tmp_path)
+    assert set(gROOT.files) <= opened
+
+
+def test_repeated_alternatives_keep_their_discriminators_across_clusters():
+    model = ROOT.RNTupleModel.Create()
+    item = model.MakeField["std::variant<int,int>"]("v")
+    opt = model.MakeField["std::optional<float>"]("opt")
+    ptr = model.MakeField["std::unique_ptr<int>"]("ptr")
+    byte = model.MakeField["std::byte"]("b")
+    many = model.MakeField["std::vector<std::variant<int,double>>"]("vs")
+    assert (item.value, opt.value, ptr.value) == ((0, 0), None, None)
+    assert model.get() is model and model.EstimateWriteMemoryUsage() > 0
+    assert [c.GetFieldName() for c in model.GetField("v")] == ["_0", "_1"]
+    writer = ROOT.RNTupleWriter.Recreate(model, "t", "v.root")
+    writer.Fill()
+    writer.FlushCluster()
+    item.value, opt.value, ptr.value, byte.value = (1, 9), 0.5, 0, 255
+    many.push_back((1, 1.5))
+    many.push_back((0, 5))
+    assert many.size() == 2
+    writer.Fill()
+    many.clear()
+    item.value, opt.value, ptr.value = None, None, None
+    writer.Fill()
+    writer.CommitDataset()
+    _check_repeated_alternatives()
+
+
+def _check_repeated_alternatives():
+    with open_root("v.root") as f:
+        assert f["t"]["b"].cxx_type == "std::byte"
+        assert list(f["t"]["v"].array(tagged=True)) == [(0, 0), (1, 9), None]
+    reader = ROOT.RNTupleReader.Open("t", "v.root")
+    entry = reader.GetModel().GetDefaultEntry()
+    reader.LoadEntry(1)
+    assert (entry["v"], entry["opt"], entry["ptr"], entry["b"]) == ((1, 9), 0.5, 0, 255)
+    assert entry["vs"] == [(1, 1.5), (0, 5)]
+    reader.LoadEntry(2)
+    assert (entry["v"], entry["opt"], entry["ptr"]) == (None, None, None)
+    assert entry["vs"] == []
+    reader._close()
+
+
+def test_a_field_value_can_be_reset_and_checked_by_type():
+    field = ROOT.RFieldBase.Create("x", "std::variant<int,double>>").Unwrap()
+    val = field.CreateValue()
+    val.GetPtr["void"]().value = (1, 2.5)
+    assert val.GetRef["variant<int,double>"]() == (1, 2.5)
+    val.EmplaceNew()
+    assert val.GetPtr().value == (0, 0)
+    with pytest.raises(RException, match="Cannot access"):
+        val.GetRef["int"]()
+    assert ROOT.RFieldBase.Create("vec", "vector<int>").Unwrap().CreateValue().GetRef().size() == 0
+    for spelling in ("variant<>", "optional<int", "unique_ptr<int,double>"):
+        with pytest.raises(UnsupportedFeatureError):
+            ROOT.RFieldBase.Create("x", spelling)
+    model = ROOT.RNTupleModel.Create()
+    ptr = model.MakeField["variant<int,double>"]("x")
+    entry = model.GetDefaultEntry()
+    with pytest.raises(ValueError, match="Invalid alternative"):
+        entry["x"] = (-1, 1)
+    entry["x"] = (1, 3.5)
+    assert ptr.value == (1, 3.5)
+    writer = ROOT.RNTupleWriter.Recreate(model, "t", "errors.root")
+    ptr.value = (2, 1)
+    with pytest.raises(ValueError, match="Invalid alternative"):
+        writer.Fill()
+    writer.CommitDataset()
+
+
+def test_a_file_source_recovers_a_model_and_checks_its_range(monkeypatch):
+    sink = RPageSinkFile("t", "pages.root")
+    model = ROOT.RNTupleModel.Create()
+    model.MakeField["int"]("x")
+    with monkeypatch.context() as patch:
+        patch.setattr(ROOT.gInterpreter, "GetCurrentMacroName", lambda: "make.C")
+        with pytest.raises(RException, match="unfrozen"):
+            model.CreateEntry()
+    with pytest.raises(RException, match="Initialise"):
+        sink.CommitClusterGroup()
+    sink.Init(model)
+    with pytest.raises(RException, match="already"):
+        sink.Init(model)
+    sink.CommitClusterGroup()
+    sink.CommitDataset()
+    sink.CommitDataset()
+    source = RPageSourceFile("t", "pages.root")
+    with pytest.raises(RException, match="Attach"):
+        source.GetNEntries()
+    source.Attach()
+    source.Attach()
+    desc = source.GetSharedDescriptorGuard()
+    made = desc.CreateModel()
+    assert made.GetFieldNames() == ["x"] and made.IsFrozen() and not made.IsBare()
+    options = desc.RCreateModelOptions()
+    options.SetCreateBare(True)
+    assert desc.CreateModel(options).IsBare()
+    source.SetEntryRange((0, 0))
+    assert source.GetEntryRange() == range(0)
+    for bounds in ((0, 1), (-1, 0), (0, -1)):
+        with pytest.raises(RException, match="invalid entry range"):
+            source.SetEntryRange(bounds)
+    source.Close()
+    source.Close()
+
+
+def test_a_zero_field_dataset_can_still_have_entries():
+    writer = ROOT.RNTupleWriter.Recreate(ROOT.RNTupleModel.Create(), "t", "blank.root")
+    for _ in range(3):
+        writer.Fill()
+    writer.CommitDataset()
+    source = RPageSourceFile("t", "blank.root")
+    source.Attach()
+    assert source.GetNEntries() == 3
+    source.SetEntryRange((1, 2))
+    assert list(source.GetEntryRange()) == [1, 2]
+    source.Close()
+
+
+def test_an_unnamed_chain_is_imported_under_its_first_tree_name(capsys):
+    with ROOT.TFile("a.root", "RECREATE"):
+        tree = ROOT.TTree("run", "one event")
+        value = array("i", [71])
+        tree.Branch("n", value, "n/I")
+        tree.Fill()
+        assert tree.SetEntries() == 1
+        with pytest.raises(UnsupportedFeatureError, match="entry count"):
+            tree.SetEntries(2)
+        tree.Write()
+    chain = ROOT.TChain()
+    chain.Add("a.root?#run")
+    chain.ls()
+    assert " a.roottree:run entries=<not calculated>" in capsys.readouterr().out
+    chain.Print()
+    lines = capsys.readouterr().out
+    assert "*Chain" in lines and "one event" in lines and "n/I" in lines
+    chain.ls()
+    assert " a.roottree:run entries=1" in capsys.readouterr().out
+    ROOT.Experimental.RNTupleImporter.Create(chain, "out.root").Import()
+    with open_root("out.root") as f:
+        assert list(f["run"]["n"].array()) == [71]
+    chain.Add("absent.root?#run")
+    chain.Print()
+    assert "absent.root" in capsys.readouterr().err
+    chain.Reset()
+    assert chain.GetNtrees() == chain.GetEntries() == 0
+    assert chain.GetTreeNumber() == -1
+    chain.Add("a.root?#run")
+    assert chain.GetEntries() == 1
+    chain.Reset()
+
+
+def test_a_field_modifier_changes_the_physical_precision_of_only_one_branch():
+    with ROOT.TFile("data.root", "RECREATE"):
+        tree = ROOT.TTree("run", "")
+        a, b = array("f", [1.0001]), array("f", [1.0001])
+        tree.Branch("a", a, "a/F")
+        tree.Branch("b", b, "b/F")
+        tree.Fill()
+        tree.Write()
+    importer = ROOT.Experimental.RNTupleImporter.Create("data.root", "run", "data.root")
+    importer.SetNTupleName("group/reduced")
+    real = ROOT.ENTupleColumnType
+    rep = ROOT.RFieldBase.ColumnRepresentation_t
+
+    def modify(field):
+        if field.GetFieldName() == "a":
+            field.SetColumnRepresentatives([rep(real.kReal16)])
+
+    importer.SetFieldModifier(modify)
+    importer.Import()
+    with pytest.raises(RException, match="already contains"):
+        importer.Import()
+    with open_root("data.root") as f:
+        assert f.key("group/reduced").name == "reduced"
+        assert "run/anything" not in f
+    with ROOT.RNTupleReader.Open("group/reduced", "data.root") as reader:
+        model = reader.GetModel()
+        assert model.GetField("a").GetColumnRepresentatives() == [rep([real.kReal16])]
+        assert model.GetField("b").GetColumnRepresentatives() == [[real.kSplitReal32]]
+        reader.LoadEntry(0)
+        entry = model.GetDefaultEntry()
+        assert entry["a"] == 1.0 and entry["b"] == b[0]
+
+
+def test_an_import_keeps_the_entry_count_of_a_tree_without_branches():
+    with ROOT.TFile("input.root", "RECREATE"):
+        tree = ROOT.TTree("run", "")
+        assert tree.SetEntries() == 0
+        assert tree.SetEntries(3) == 3
+        tree.Write()
+    importer = ROOT.Experimental.RNTupleImporter.Create("input.root", "run", "empty.root")
+    importer.Import()
+    with open_root("empty.root") as f:
+        assert f["run"].num_entries == 3
+
+
+def test_an_optional_can_hold_a_tagged_choice():
+    model = ROOT.RNTupleModel.Create()
+    value = model.MakeField["optional<variant<int,float>>"]("choice")
+    writer = ROOT.RNTupleWriter.Recreate(model, "events", "choices.root")
+    writer.Fill()
+    value.value = (1, 0.5)
+    writer.Fill()
+    writer.CommitDataset()
+    with ROOT.RNTupleReader.Open("events", "choices.root") as reader:
+        choice = reader.GetView["optional<variant<int,float>>"]("choice")
+        assert choice(0) is None
+        assert choice(1) == (1, 0.5)
+
+
+def test_a_field_modifier_leaves_imported_record_layouts_intact():
+    ROOT.gInterpreter.Declare("struct MixedPoint { float x; };")
+    with ROOT.TFile("points.root", "RECREATE"):
+        tree = ROOT.TTree("t", "")
+        point = ROOT.MixedPoint()
+        point.x = 2.5
+        tree.Branch("p", point, 32000, 0)
+        tree.Branch("a", array("i", [7]), "a/I")
+        tree.Fill()
+        tree.Write()
+    importer = ROOT.Experimental.RNTupleImporter.Create("points.root", "t", "out.root")
+    fields = []
+    importer.SetFieldModifier(lambda field: fields.append(field.GetFieldName()))
+    importer.Import()
+    assert fields == ["a"]
+    with open_root("out.root") as f:
+        assert f["t"]["p"].array()[0]["x"] == 2.5

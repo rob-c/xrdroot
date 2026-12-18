@@ -43,7 +43,7 @@ from .model import (
     RVectorField,
 )
 from .processor import RNTupleOpenSpec, RNTupleProcessor
-from .reading import ENTupleInfo, RNTupleDescriptor, RNTupleReader, RNTupleView
+from .reading import ENTupleInfo, RNTupleDescriptor, RNTupleReader, RNTupleView, RPageSourceFile
 from .views import (
     RNTupleCollectionView,
     RNTupleLocalRange,
@@ -56,6 +56,7 @@ from .writing import (
     RNTupleParallelWriter,
     RNTupleWriteOptions,
     RNTupleWriter,
+    RPageSinkFile,
 )
 
 __all__ = [
@@ -81,6 +82,8 @@ __all__ = [
     "RFieldPtr",
     "RFieldToken",
     "RNTupleWriter",
+    "RPageSinkFile",
+    "RPageSourceFile",
     "RNTupleWriteOptions",
     "RNTupleParallelWriter",
     "RNTupleFillContext",

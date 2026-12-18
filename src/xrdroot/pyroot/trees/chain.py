@@ -336,6 +336,29 @@ class TChain(TTree):
             self._elements.append(_Element(tree, path))
         return _FilesList(self._elements)
 
+    def ls(self, option: str = "") -> None:
+        """List the files without forcing the chain to open any of them."""
+        super().ls(option)
+        for element in self.GetListOfFiles():
+            entries = element.GetEntries()
+            count = "<not calculated>" if entries == self.kMaxEntries else str(entries)
+            print(f" {element.GetTitle()}tree:{element.GetName()} entries={count}")
+
+    def Print(self, option: str = "") -> None:
+        """Each tree has its own key, baskets and on-disk compression factor."""
+        from . import wrap
+        from .printing import STARS
+
+        for index, (path, name) in enumerate(self._files):
+            self._report_through(index)
+            source = self._backing()
+            if index in source.failures:
+                continue
+            tree = source.tree(index)
+            key = source._links[index].file.key(name)
+            print(STARS, f"*Chain   :{self._name:<10}: {path:<54} *", STARS, sep="\n")
+            wrap(tree, key.classname, key).Print(option)
+
     def _report_through(self, index: int) -> None:
         """GetEntries can count ahead without changing the elements returned to the user."""
         if index < self._visited:
@@ -487,6 +510,18 @@ class TChain(TTree):
             return TFile(path)
         finally:
             set_current(previous)
+
+    def Reset(self, option: str = "") -> None:
+        """Release the current file and discard the chain's file list before reusing it."""
+        self._let_go()
+        self._release_source()
+        self.GetStatus().Delete()
+        self.SetEntryList(None)
+        self._files.clear()
+        self._elements.clear()
+        self._visited = self._offset = 0
+        self._read_entry = -1
+        self._changed()
 
     def _destruct(self) -> None:
         """``~TChain``: the file the chain opened is closed, as ROOT's destructor closes it."""

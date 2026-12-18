@@ -50,7 +50,7 @@ dependencies = [
   "pyspectrum @ git+https://github.com/rob-c/pyspectrum@v1.0.2",
   "pyminuit @ git+https://github.com/rob-c/pyminuit@v2.2.1",
   "pyrdf @ git+https://github.com/rob-c/pyrdf@v2.3.0",
-  "pyrootfile @ git+https://github.com/rob-c/pyrootfile@v2.2.0",
+  "pyrootfile @ git+https://github.com/rob-c/pyrootfile@v2.3.0",
   "pyhist @ git+https://github.com/rob-c/pyhist@v2.2.0",
   "pyfit @ git+https://github.com/rob-c/pyfit@v1.2.1",
   "pymultiplot @ git+https://github.com/rob-c/pymultiplot@v1.1.1",

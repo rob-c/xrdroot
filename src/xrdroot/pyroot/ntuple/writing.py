@@ -155,17 +155,41 @@ def _pointed_value(held: RFieldPtr) -> Any:
 
 def _snapshot(held: Any, kind: FieldType | None = None) -> Any:
     """A holder's value as it is now, copied so that refilling the holder leaves it be."""
+    if kind is not None and (kind.choices or kind.nullable):
+        return _selected_value(held, kind)
     if isinstance(held, RFieldPtr):
         return _pointed_value(held)
     if isinstance(held, (Cell, AttrRef, ItemRef)):
         return _snapshot(held.value, kind)
+    return _aggregate(held, kind)
+
+
+def _aggregate(held: Any, kind: FieldType | None) -> Any:
     if isinstance(held, Mapping) or (kind is not None and kind.members is not None):
         return _record(held, kind)
     if kind is not None and kind.array_size:
         return _array_snapshot(held, kind)
+    return _sequence_snapshot(held, kind)
+
+
+def _sequence_snapshot(held: Any, kind: FieldType | None) -> Any:
+    if isinstance(held, list) and kind is not None and kind.item is not None:
+        return [_snapshot(item, kind.item) for item in held]
     if isinstance(held, _Container):
         return _items(held, kind)
     return np.array(held)
+
+
+def _selected_value(held: Any, kind: FieldType) -> Any:
+    value = held.value if isinstance(held, RFieldPtr) else held
+    if value is None:
+        return None
+    if kind.item is not None:
+        return _member(value, kind.item)
+    index, item = value
+    if not 0 <= index < len(kind.choices):
+        raise ValueError(f"Invalid alternative {index!r} for {kind.cxx}.")
+    return index, _member(item, kind.choices[index])
 
 
 def _items(held: Any, kind: FieldType | None) -> list[Any]:
@@ -203,6 +227,8 @@ def _member(value: Any, kind: FieldType) -> Any:
     ``float`` member written as a float, whatever the macro assigned - and a bitset
     is the bitset itself, as a bitset field's holder gives it.
     """
+    if kind.choices or kind.nullable:
+        return _selected_value(value, kind)
     if kind.record or kind.vector or kind.collection or kind.array:
         return _snapshot(value, kind)
     return value if kind.bits else kind.value(value)
@@ -226,6 +252,8 @@ def _bytes(value: Any, kind: FieldType) -> int:
     """What one value adds to its field's columns, unzipped - ROOT's measure of a fill, and
     of when a cluster is full: a number its width, a string or a vector its index and its
     items, a record its members, a set's or a map's index and its items."""
+    if kind.choices or kind.nullable:
+        return _selected_bytes(value, kind)
     width = kind.width
     if width is not None:
         return width
@@ -237,6 +265,12 @@ def _bytes(value: Any, kind: FieldType) -> int:
         assert kind.dtype is not None
         return 8 + len(value) * int(kind.dtype.itemsize)
     return 8 + len(str(value).encode())
+
+
+def _selected_bytes(value: Any, kind: FieldType) -> int:
+    if kind.item is not None:
+        return 8 if value is None else 8 + _bytes(value, kind.item)
+    return 12 if value is None else 12 + _bytes(value[1], kind.choices[value[0]])
 
 
 def _items_bytes(items: Any, kind: FieldType) -> int:
@@ -324,8 +358,11 @@ class _Sink:
                  "page_size": max(options.GetMaxUnzippedPageSize(), 1)}  # fmt: skip
         #: How many bytes, unzipped, make a cluster full enough for a fill to say flush it.
         self.cluster_bytes = sizes["cluster_size"]
-        self.ntuple = directory.rntuple(str(name), specs, description=model.GetDescription(),
-                                        **sizes)  # fmt: skip
+        self.ntuple = directory.rntuple(
+            str(name), specs, description=model.GetDescription(), allow_empty=True,
+            page_checksums=options.GetEnablePageChecksums(),
+            merge_pages=options.GetEnableSamePageMerging(), **sizes,
+        )
         self.lock = threading.Lock()
         self.names = list(specs)
         self._closed = False
@@ -342,7 +379,7 @@ class _Sink:
         columns, count = taken
         with self.lock:
             if count:
-                self.ntuple.extend(columns)
+                self.ntuple.extend(columns or [{}] * count)
             if cluster:
                 self.ntuple.commit_cluster()
 
@@ -527,6 +564,31 @@ class RNTupleWriter(Guarded, _Filling):
     def __del__(self) -> None:
         if hasattr(self, "_sink"):
             self._let_go()
+
+
+class RPageSinkFile:
+    """Initialise a file from a model, including a schema with no rows."""
+
+    def __init__(self, name: str, path: str, options: Any = None) -> None:
+        self._name, self._path, self._options = name, path, options
+        self._writer: RNTupleWriter | None = None
+
+    def Init(self, model: RNTupleModel) -> None:
+        if self._writer is not None:
+            raise RException("This RNTuple page sink is already initialised.")
+        self._writer = RNTupleWriter.Recreate(model, self._name, self._path, self._options)
+
+    def CommitClusterGroup(self) -> None:
+        if self._writer is None:
+            raise RException("Initialise this page sink before committing a cluster group.")
+        self._writer.FlushCluster()
+
+    def CommitDataset(self) -> None:
+        if self._writer is not None:
+            self._writer.CommitDataset()
+            self._writer = None
+
+    _destruct = CommitDataset
 
 
 class RNTupleFillContext(_Filling):

@@ -540,6 +540,23 @@ class TTree(_Player):
         self._writable("Reset").reset()
         self._changed()
 
+    def SetEntries(self, n: int = -1) -> int:
+        """Give a branchless tree an entry count, or infer it from filled branches."""
+        from ...errors import UnsupportedFeatureError
+
+        store = self._writable("SetEntries")
+        count = int(n)
+        if count < 0:
+            count = store.entries if store.slots else 0
+        if store.slots and count != store.entries:
+            raise UnsupportedFeatureError(
+                "Changing the entry count of filled branches is unsupported. "
+                "Use Fill to append entries or CopyTree to select a range."
+            )
+        store.entries = count
+        self._changed()
+        return count
+
     def GetNbranches(self) -> int:
         """``GetNbranches()``: how many top-level branches this tree holds."""
         return len(self.GetListOfBranches())
