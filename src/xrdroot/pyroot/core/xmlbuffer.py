@@ -268,6 +268,8 @@ class TXMLFile(TNamed):
             self.Write()
         self._open_flag = False
 
+    _destruct = Close
+
     def __enter__(self) -> TXMLFile:
         return self
 

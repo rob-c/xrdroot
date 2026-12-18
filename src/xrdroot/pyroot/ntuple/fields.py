@@ -11,6 +11,7 @@ when it fills; a reader writes into them when it loads an entry.
 
 from __future__ import annotations
 
+from functools import cache
 from typing import Any, cast
 
 import numpy as np
@@ -136,11 +137,8 @@ CPP_ITEMS = {"float32": "float", "float64": "double", "bool": "bool", "int8": "s
 
 def _refusal(whole: str) -> UnsupportedFeatureError:
     return UnsupportedFeatureError(
-        f"an RNTuple field of type {whole} is not supported: xrdroot's RNTuple writer and "
-        f"entries hold numbers, std::string and std::vector of a number, whose layout is "
-        f"beyond doubt; records, nested collections and variants are not written, and a "
-        f"class type would need the dictionary that describes its members to be read, "
-        f"which xrdroot does not do."
+        f"An RNTuple field of type {whole} is not supported. "
+        "Use a supported field type or declare the record and its member types first."
     )
 
 
@@ -379,6 +377,13 @@ def _product_holder(kind: FieldType) -> Any:
     return held
 
 
+@cache
+def _vector_storage(item: str) -> type:
+    """An entry owns the vector. Assignment through GetPtr keeps that vector in place."""
+    vector = std.vector[item]
+    return type(vector.__name__, (vector,), {"_assign": vector.assign, "__slots__": ()})
+
+
 def _field_holder(kind: FieldType) -> Any:
     """Construct a fresh default entry holder for ``kind``."""
     if kind.record:
@@ -390,7 +395,7 @@ def _field_holder(kind: FieldType) -> Any:
             else _container_class(kind.cxx)()
         )
     if kind.vector:
-        return std.vector[CPP_ITEMS[str(kind.dtype)]]()
+        return _vector_storage(CPP_ITEMS[str(kind.dtype)])()
     return RFieldPtr(kind)
 
 
@@ -458,6 +463,8 @@ def field_type(cxx: Any, seen: frozenset[str] = frozenset()) -> FieldType:
 
 
 def _plain_or_record(text: str, cxx: str, seen: frozenset[str]) -> FieldType:
+    if text == "byte":
+        return FieldType("std::byte", np.dtype("uint8"), False)
     try:
         found = _number(text, cxx)
     except UnsupportedFeatureError:
@@ -604,6 +611,12 @@ class RFieldPtr:
     def __init__(self, kind: FieldType) -> None:
         self.kind = kind
         self.value: Any = kind.zero()
+
+    def c_str(self) -> str:
+        return str(self.value)
+
+    def get(self) -> RFieldPtr:
+        return self
 
     def __repr__(self) -> str:
         return f"<shared_ptr<{self.kind.cxx}> holding {self.value!r}>"

@@ -30,7 +30,7 @@ from ...errors import UnsupportedFeatureError
 from ..stl import _Container, _Map, string
 from .context import Guarded
 from .fields import FieldType, RFieldPtr, part
-from .model import REntry, RNTupleModel
+from .model import REntry, RException, RNTupleModel, _location, _RValueError, _valid_name
 
 __all__ = ["RNTupleWriteOptions", "RNTupleWriter", "RNTupleParallelWriter", "RNTupleFillContext",
            "RNTupleFillStatus"]
@@ -57,6 +57,8 @@ class RNTupleWriteOptions:
         self._page_buffer_budget = 0
         self._buffered_write = True
         self._imt = self.EImplicitMT.kDefault
+        self._checksums = True
+        self._merge_pages = True
 
     def SetCompression(self, setting: Any, level: Any = None) -> None:
         self._compression = int(setting) if level is None else 100 * int(setting) + int(level)
@@ -102,7 +104,21 @@ class RNTupleWriteOptions:
         return self._imt
 
     def SetEnablePageChecksums(self, enabled: Any) -> None:
-        """``SetEnablePageChecksums``: every page is written with its checksum, as ROOT's are."""
+        """The writer can only compare identical pages when it has checksums."""
+        self._checksums = bool(enabled)
+        if not self._checksums:
+            self._merge_pages = False
+
+    def GetEnablePageChecksums(self) -> bool:
+        return self._checksums
+
+    def SetEnableSamePageMerging(self, enabled: Any) -> None:
+        if enabled and not self._checksums:
+            raise RException("Enabling same-page merging requires page checksums.")
+        self._merge_pages = bool(enabled)
+
+    def GetEnableSamePageMerging(self) -> bool:
+        return self._merge_pages
 
     def file_options(self) -> dict[str, Any]:
         """What :func:`xrdroot.create` makes the file with: nothing compressed for a setting of
@@ -295,6 +311,12 @@ class _Sink:
 
     def __init__(self, model: RNTupleModel, name: Any, place: Any, options: Any) -> None:
         options = options if isinstance(options, RNTupleWriteOptions) else RNTupleWriteOptions()
+        _location(name, place)
+        _valid_name(str(name), "RNTuple")
+        if model._registered:
+            raise RException(
+                "cannot create an RNTupleWriter from a model with registered subfields"
+            )
         directory, self.file = _directory(place, options)
         model.Freeze()
         specs = {field: made.kind().spec for field, made in model.fields().items()}
@@ -341,8 +363,10 @@ def _directory(place: Any, options: RNTupleWriteOptions) -> tuple[Any, Any]:
     writable = getattr(place, "_writable", None)
     found = writable() if callable(writable) else place
     if found is None or not hasattr(found, "rntuple"):
-        raise ValueError(f"{place!r} is not open for writing, so no RNTuple can be added to it: "
-                         "open it with RECREATE, CREATE or UPDATE")  # fmt: skip
+        raise _RValueError(
+            f"{place!r} is not writable. The file is not open for writing. "
+            "Open it with RECREATE, CREATE or UPDATE."
+        )
     return found, None
 
 
@@ -364,7 +388,8 @@ def _given_model(model: Any) -> RNTupleModel:
         return kept
     made = RNTupleModel.CreateBare()
     for pair in model:
-        made.MakeField[str(pair.first)](str(pair.second))
+        kind, name = pair
+        made.MakeField[str(kind)](str(name))
     return made
 
 
@@ -384,6 +409,9 @@ class _Filling:
     def CreateEntry(self) -> REntry:
         return self._model.CreateEntry()
 
+    def CreateRawPtrWriteEntry(self) -> REntry:
+        return self._model.CreateRawPtrWriteEntry()
+
     def Fill(self, entry: REntry | None = None) -> int:
         """``Fill``: the entry's values - the default entry's when none is given - added."""
         return self._add(self._model.GetDefaultEntry() if entry is None else entry)
@@ -399,6 +427,7 @@ class _Filling:
     def _add(self, entry: REntry) -> int:
         """One entry gathered, counted towards its cluster, and the bytes it took; the batch is
         handed on whole when it grows large, which does not end the cluster."""
+        self._model._check_entry(entry)
         taken = self._batch.add(entry)
         self._since += 1
         self._unzipped += taken

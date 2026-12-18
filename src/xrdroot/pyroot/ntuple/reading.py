@@ -16,6 +16,7 @@ from typing import Any
 
 import numpy as np
 
+from ...cppstd.cells import AttrRef, Cell, ItemRef
 from ...cppstd.streams import cout, ostream
 from ...errors import UnsupportedFeatureError
 from ..core.objects import typed
@@ -23,7 +24,7 @@ from .context import Guarded
 from .details import print_details
 from .fields import FieldType, RFieldPtr, data_key, field_type
 from .metrics import ReaderMetrics, RNTupleMetrics
-from .model import REntry, RField, RNTupleModel, _fill, _put_members
+from .model import REntry, RField, RNTupleModel, _fill, _location, _put_members
 from .printing import info_text, json_text
 
 __all__ = ["RNTupleReader", "RNTupleView", "ENTupleInfo", "RNTupleDescriptor", "RActiveEntryToken",
@@ -54,13 +55,19 @@ def _ntuple(name: Any, place: Any) -> tuple[Any, Any]:
     """The RNTuple, and the file opened to read it if this opened one."""
     if place is None:
         return name, None
+    _location(name, place)
+    name = str(name).lstrip("/")
     reading = getattr(place, "_reading", None)
     if reading is not None:  # an open TFile
         return reading[str(name)], None
     from ...file import open_root
 
     opened = open_root(str(place))
-    return opened[str(name)], opened
+    try:
+        return opened[name], opened
+    except Exception:
+        opened.close()
+        raise
 
 
 class RFieldDescriptor:
@@ -276,6 +283,8 @@ def _load(held: Any, value: Any, kind: FieldType | None = None) -> None:
         _put_product(held, kind.value(value))
     elif isinstance(held, RFieldPtr):
         held.value = held.kind.value(value)
+    elif isinstance(held, (AttrRef, Cell, ItemRef)):
+        held.value = value
     elif kind is not None and kind.members is not None:
         _load_record(held, value, kind)
     elif kind is not None and kind.item is not None:
@@ -387,11 +396,14 @@ class RNTupleReader(Guarded):
     def LoadEntry(self, entry: Any, into: Any = None) -> None:
         """``LoadEntry(i)``: entry ``i``'s values put in the default entry, or in ``into``."""
         target = self._model.GetDefaultEntry() if into is None else into
+        self._model._check_entry(target)
         for name, held in target.values().items():
             value = self.column(name)[int(entry)]
             kind = target.kind(name)
             _load(held, value, kind)
             self._evolve(name, kind, value, held)
+            for callback in self._model.GetField(name)._callbacks:
+                callback(held)
 
     def _evolve(self, name: str, kind: FieldType | None, value: Any, held: Any) -> None:
         """Match dictionary rules against the stored class version before running assignments."""

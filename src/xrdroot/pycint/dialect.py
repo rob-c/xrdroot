@@ -315,6 +315,7 @@ RETURNED = {
                                                   "RooHelpers::HijackMessageStream")},
     **{(kind, "Invert"): "TMatrixDSym" for kind in ("TDecompChol", "TDecompBK")},
     **{("RNTupleWriter", name): "RNTupleWriter" for name in ("Recreate", "Append")},
+    ("RField", "CreateObject"): "RFieldObject",
     **{("RFile", name): "RFile" for name in ("Open", "Update", "Recreate")},
     #: Where a base class's part of an object starts, in bytes - so ``((char*)obj) + offset`` is
     #: the base's address, which is how roottest's ``datamodelevolution`` generator walks a
@@ -539,12 +540,13 @@ ROOT = Dialect(
     buffer_functions=frozenset({"memset", "memcpy"}),
     string_methods={"Data": _data},
     guards=frozenset({"TFile", "TMemFile", "FileRaii", "ROOT::TestSupport::FileRaii",
-                     "TIter", "RNTupleWriter", "RFile",
+                     "TIter", "RNTupleWriter", "RFieldObject", "RFile",
                      "TServerSocket", "TTaskGroup", "TThread", "ROOT::Experimental::TTaskGroup",
                      "ofstream", "std::ofstream"}),  # TIter deletes the iterator it holds
     value_readers=frozenset({"TTreeReaderValue"}),
     array_readers=frozenset({"TTreeReaderArray"}),
-    held_results=frozenset({"RResultPtr", "RDF::RResultPtr", "ROOT::RDF::RResultPtr"}),
+    held_results=frozenset({"RResultPtr", "RDF::RResultPtr", "ROOT::RDF::RResultPtr",
+                            "RFieldObject"}),
     assigned_pattern=ASSIGNED,
     number_filled=NUMBER_FILLED,
     containers=frozenset({"RVec", *TYPED_VECTORS}),

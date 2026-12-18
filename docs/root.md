@@ -4878,6 +4878,23 @@ are the rest.
 
 ## RNTuple
 
+Use `GetModelId()` to identify the model that owns an entry. Frozen model
+clones share a schema id and accept each other's field tokens. Readers and
+writers check the model id before using an entry. `Unfreeze()` invalidates
+existing tokens. For a frozen model, `CreateBareEntry()` leaves fields
+unbound until `BindValue`, `BindRawPtr` or `EmplaceNewValue` supplies storage.
+
+A reader model can expose record members through
+`model.RegisterSubfield("event.hit.pos")`. The returned reference shares
+storage with the record. Field callbacks registered with `AddReadCallback`
+run in order after `LoadEntry` has restored the field. Register subfields
+only on reader models.
+
+Byte fields use unsigned eight-bit storage and can be reported as
+`std::uint8_t` on reopening. The write options validate that same-page
+merging requires checksums. The underlying writer still checksums each
+page and stores identical pages separately.
+
 RNTuple is ROOT 7's successor to the `TTree`: a column of plain values for
 every leaf of the schema, cut into compressed pages, grouped into clusters of
 consecutive entries, and described in little-endian envelopes of its own
