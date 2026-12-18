@@ -28,7 +28,7 @@ from weakref import WeakKeyDictionary
 import numpy as np
 from pycxx.native import Object as NativeObject
 
-from ...cppstd.containers import std
+from ...cppstd.containers import _Pair, std
 from ...cppstd.objects import Pair
 from ...pycxx.runtime.namespace import DECLARED
 from ...pycxx.symbols import member_name
@@ -427,6 +427,10 @@ def payload_of(obj: Any, writer: Any = None) -> DeclaredObject | None:
     ``writer`` is the file being written into, which a ``TRef`` among the object's members
     names its process in - the current file's when not given."""
     cls = storage_class(obj)
+    if isinstance(obj, _Pair):
+        name = str(obj.__cpp_name__)
+        catalogue = catalogue_for(name)
+        return DeclaredObject(plain_value(obj, name, catalogue), catalogue)
     if not declared_class(cls):
         return None
     catalogue = catalogue_of(cls)

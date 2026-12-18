@@ -25,19 +25,22 @@ from ..trees.rebuild import rebuilt
 __all__ = ["kinds"]
 
 
-def kinds(classname: str) -> FourVectors | DeclaredObjects | None:
+def kinds(classname: str) -> FourVectors | DeclaredObjects | RecordVectors | None:
     """How a collection of ``classname`` or a declared C++ class is read and written."""
     if _four_vectors(classname):
         return FourVectors(classname)
+    if classname.startswith("vector<"):
+        element = classname[7:-1].strip()
+        return RecordVectors(classname, element) if _declared_class(element) else None
     cls = _declared_class(classname)
     return DeclaredObjects(classname, cls) if cls is not None else None
 
 
 def _declared_class(classname: str) -> type | None:
     """Locate a C++ class declared via ``pycint`` (carrying ``_cxx_layout_``) by name."""
-    from ...pycxx.runtime.namespace import DECLARED
+    from ..core.declared import find_class
 
-    found = DECLARED.get(classname)
+    found = find_class(classname)
     if isinstance(found, type) and hasattr(found, "_cxx_layout_"):
         return found
     return None
@@ -76,6 +79,41 @@ class DeclaredObjects:
 
         packer = MacroWhole()
         return {name: [packer.entry(each) for each in values]}
+
+
+class RecordVectors:
+    """Unsplit vectors use the class dictionary for each element and for Snapshot."""
+
+    def __init__(self, classname: str, element: str) -> None:
+        self.classname, self._element = classname, element
+
+    def column_type(self) -> str:
+        return f"ROOT::VecOps::RVec<{self._element}>"
+
+    def read(self, rows: Any) -> list[Any]:
+        return [[rebuilt(self._element, item, None) for item in row] for row in rows]
+
+    unpack = read
+
+    def pack(self, rows: Any) -> list[Any]:
+        from ..core.declared import catalogue_for, plain_value
+
+        catalogue = catalogue_for(self._element)
+        return [[plain_value(obj, self._element, catalogue).members for obj in row] for row in rows]
+
+    def _writer(self) -> Any:
+        from ..trees.objects import DeclaredRecords
+
+        cls = _declared_class(self._element)
+        assert cls is not None  # kinds only offers this adapter for a declared element
+        return DeclaredRecords(self.classname, cls)
+
+    def spec(self, name: str) -> Any:
+        return self._writer().spec([], 0, None)
+
+    def columns(self, name: str, values: Any) -> dict[str, Any]:
+        writer = self._writer()
+        return {name: [writer.entry(row) for row in values]}
 
 
 def _four_vectors(classname: str) -> bool:

@@ -2098,10 +2098,18 @@ inspect each element of `chain.GetListOfFiles()` after `LoadTree` or `Draw`.
 success, -3 for a missing file or -4 for a missing tree. Missing inputs
 contribute zero rows and traversal continues with the next tree.
 
-The importer checks every input, including empty trees. It also handles strings, numeric
-vectors and split or unsplit records with scalar numeric members. Record fields
-retain the stored class version and checksum. Both `LoadEntry` and record views
-apply matching LinkDef read assignments for the stored version.
+The importer checks every input, including empty trees. It handles strings,
+numeric vectors, vectors of records and split or unsplit records containing
+numbers, strings, numeric vectors and nested records. Each record retains
+its stored class version and checksum. Both `LoadEntry` and record views
+apply matching LinkDef read assignments for the stored version. The importer
+refuses recursive records and records without a unique stored layout.
+
+An RNTuple model accepts `std::pair` and `std::tuple` fields, including
+nested products and vectors of pairs. Assign Python tuples in field order
+through the default entry. For example, a field made with
+`model.MakeField["std::pair<int,std::string>"]("tag")` accepts
+`model.GetDefaultEntry()["tag"] = (42, "charm")` before `Fill()`.
 
 ```python
 chain = ROOT.TChain("events")
@@ -4074,6 +4082,29 @@ What differs from ROOT, and why:
   ROOT's sentence too.
 - String lambdas are not here.
 
+### Reading records and data sources
+
+A tree or chain can expose a numeric member of an unsplit record by its
+dotted path, such as `tree["track.hit.pos"].array()`. For a vector of
+records the result groups values by entry. A frame can read vectors of
+declared records and write them with `Snapshot`. Split leaves are available
+by their stored names and by their paths from the top branch.
+`GetDatasetTopLevelFieldNames()` lists the original top-level fields before
+projections and definitions. `GetNFiles()` on the frame
+or its `Describe()` result counts the inputs, including repeated paths in
+a chain. An in-memory tree contributes no files.
+
+`ROOT.RDF.RDataSource` provides the column and slot interface for
+`RCsvDS`, `RSqliteDS`, `RLazyDS` and `RTrivialDS`. Call `SetNSlots`,
+book a typed reader with `GetColumnReaders(slot, name, typeName)`, then
+call `Initialize()`. Each `GetEntryRanges()` gives the next batch of
+half-open ranges. When `SetEntry(slot, entry)` succeeds, read the value
+with `reader.TryGet[typeName](entry)`. Slots keep independent positions.
+
+`ROOT.RDF.MakeTrivialDataFrame(10)` supplies the numbers 0 through 9 in
+`col0`. For a counter without a size, start with a bounded range such as
+`ROOT.RDF.MakeTrivialDataFrame().Range(10)`.
+
 ### From CSV files and SQLite
 
 `ROOT.RDF.FromCSV` and `ROOT.RDF.FromSqlite` make a frame of a CSV file's
@@ -4572,6 +4603,14 @@ version, `Class()` and `Class_Name()`. A `TNamed`'s name and title are the
 `GetListOfBases`, `GetBaseClass`, `New`, and `GetStreamerInfo()`, whose `ls()`
 lists the layout as ROOT 6.40 does. `GetStreamerInfos()` adds each layout a
 file opened since describes the class with.
+
+A class known only from a file exposes its stored members and bases through
+`GetListOfDataMembers()` and `GetListOfBases()`. `ForceWriteInfo(file)`
+writes the streamer layout even before an instance is written.
+`TFile.WriteObject` and `TFile.Get` also handle nested `std::pair` objects,
+preserving the types of both members. To pass an interpreted object to a
+tree branch, create a handle with `gInterpreter.MakeInterpreterValue()`,
+call `gInterpreter.Evaluate(name, handle)` and use `handle.GetAsPointer()`.
 
 Its functions are described too, as a dictionary describes them:
 `GetListOfMethods` lists a `TMethod` per overload - a const function of the

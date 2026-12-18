@@ -1194,6 +1194,8 @@ class TInterpreter:
 
         return TInterpreterValue()
 
+    MakeInterpreterValue = CreateTemporary
+
     def Evaluate(self, expr: Any, value: Any) -> bool:
         """``Evaluate(expr, val)``: evaluate ``expr`` into ``value``."""
         from .interpmeta import evaluate_into

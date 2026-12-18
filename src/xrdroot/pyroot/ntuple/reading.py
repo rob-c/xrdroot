@@ -270,7 +270,11 @@ def _load_array(held: Any, value: Any, item: FieldType) -> None:
 def _load(held: Any, value: Any, kind: FieldType | None = None) -> None:
     """Put one entry's value in its holder: a number or string, a vector's items, or - for a
     record, whose field type ``kind`` names its members - each member's value."""
-    if isinstance(held, RFieldPtr):
+    if kind is not None and kind.product:
+        from .model import _put_product
+
+        _put_product(held, kind.value(value))
+    elif isinstance(held, RFieldPtr):
         held.value = held.kind.value(value)
     elif kind is not None and kind.members is not None:
         _load_record(held, value, kind)

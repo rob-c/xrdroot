@@ -1028,6 +1028,19 @@ def _synthetic_pair(name: str) -> bool:
     return name.removeprefix("std::").startswith("pair<")
 
 
+def _pair_layout(name: str) -> Layout | None:
+    """Build a pair from its two member types when no file has supplied the layout."""
+    from ...errors import UnsupportedFeatureError
+    from .declared import catalogue_for
+
+    if _pair_fields(name) is None:
+        return None
+    try:
+        return catalogue_for(name, warn=False).info(name)
+    except UnsupportedFeatureError:
+        return None
+
+
 def _pair_fields(name: str) -> list[tuple[str, str, str, tuple[Any, ...]]] | None:
     """A ``pair<A,B>``'s two members, ``first`` and ``second``, or ``None`` for any other name.
 
@@ -1632,6 +1645,8 @@ class TClass(TNamed):
 
             name = declaration_of(cls).name
             return catalogue_of(cls, warn=False).info(name)
+        if _synthetic_pair(self._name) and self._name not in FILE_INFOS:
+            return _pair_layout(self._name)
         return INFOS.get(self._name)
 
     def _file_layout(self) -> tuple[int, int, tuple[Element, ...]] | None:
@@ -1813,8 +1828,10 @@ class TClass(TNamed):
         declaration's, a member's dictionary's - treats a file's copy of that spelling as that
         layout.
         """
+        # A synthetic pair already uses its first file record as its current layout.
         file_first = (
-            not self._versioned()
+            not _synthetic_pair(self._name)
+            and not self._versioned()
             and self._name in FILE_INFOS
             and DESCRIBED.get(self._name) is None
         )
@@ -1946,6 +1963,10 @@ class TClass(TNamed):
 
     # -- members and bases --------------------------------------------------------------------
 
+    def _member_layout(self) -> Layout | None:
+        """File-only classes expose the same data members and bases as loaded classes."""
+        return INFOS.get(self._name) or self._file_layout()
+
     def _fields(self) -> list[tuple[str, str, str, tuple[Any, ...]]]:
         cls = self._declared()
         if cls is not None:
@@ -1953,7 +1974,8 @@ class TClass(TNamed):
         pair = _pair_fields(self._name)
         if pair is not None:
             return pair
-        elements = INFOS.get(self._name, (0, 0, ()))[2]
+        layout = self._member_layout()
+        elements = () if layout is None else layout[2]
         members = [e for e in elements if e[0] != "TStreamerBase"]
         return [(e[1], e[8], e[2], tuple(e[7][: e[6]])) for e in members]
 
@@ -1966,7 +1988,7 @@ class TClass(TNamed):
         cls = self._declared()
         if cls is not None:
             return [str(base) for base in cls.__dict__["_cxx_layout_"][1]]
-        info = INFOS.get(self._name)
+        info = self._member_layout()
         if info is not None:
             return [e[1] for e in info[2] if e[0] == "TStreamerBase"]
         python = self._class()
@@ -2758,6 +2780,7 @@ class TStreamerInfo(TNamed):
         memory: tuple[Element, ...] | None = None,
     ) -> None:  # fmt: skip
         TNamed.__init__(self, str(name), "")
+        self._layout = info
         self._checksum, self._version, elements = info if info is not None else (0, 1, ())
         self._memory = memory
         self._elements = [element_of(e) for e in elements]
@@ -2814,7 +2837,26 @@ class TStreamerInfo(TNamed):
         self._built = True
         writer = getattr(file, "_writing", None)
         if writer is not None:
+            self._carry(writer)
+
+    def _carry(self, writer: Any) -> None:
+        """A user class needs the actual streamer record, including dependent layouts."""
+        from ...writer import info_entry
+        from .declared import catalogue_for
+
+        if self._layout is None or self._name in INFOS:
             writer._used[self._name] = None
+            return
+        layouts = {}
+        if not self._from_file:
+            catalogue = catalogue_for(self._name, warn=False)
+            catalogue.info(self._name)
+            layouts.update(catalogue.entries())
+            writer._used.update(catalogue.used)
+        layouts[self._name] = self._layout
+        for name, (checksum, version, elements) in layouts.items():
+            writer._carried[name, version] = info_entry(name, checksum, version, elements)
+        writer._streamer_record = None
 
     def CompareContent(
         self,

@@ -1038,8 +1038,11 @@ def test_a_pair_nothing_describes_is_laid_out_from_the_first_record_a_file_holds
         [(WITH_REF, (0xB15D1241, 1, (FIRST, SECOND))), (WITH_REF, (0xB5FB752, 2, EMULATED))],
         "ab02.root",
     )
-    current = ROOT.TClass.GetClass(WITH_REF)._current_layout()
+    pair = ROOT.TClass.GetClass(WITH_REF)
+    current = pair._current_layout()
     assert current is not None and current[0] == 0xB15D1241
+    assert pair.GetStreamerInfos().GetEntries() == 2
+    assert pair.GetStreamerInfo(1) is pair.GetStreamerInfo()
 
 
 def test_a_file_layout_keeps_the_offsets_the_session_did_not_know_yet(capfd):

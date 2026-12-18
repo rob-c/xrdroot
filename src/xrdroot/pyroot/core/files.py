@@ -814,6 +814,10 @@ def _value_of(classname: str, members: Any) -> Any:
     whose record in a file is its ``_real`` and ``_imag`` - the two numbers of that width
     made the complex they are - and ``None`` for every other class."""
     found = parse_type(classname)
+    if found.name == "pair" and len(found.args) == 2:
+        from .declared import converted
+
+        return converted(members, found, None)
     if found.name not in COMPLEX_TEMPLATES or found.stars or not found.args:
         return None
     if not isinstance(members, Mapping):

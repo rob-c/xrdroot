@@ -133,10 +133,14 @@ def _array_snapshot(held: Any, kind: FieldType) -> list[Any]:
     ]
 
 
+def _pointed_value(held: RFieldPtr) -> Any:
+    return _record(held.value, held.kind) if held.kind.product else held.value
+
+
 def _snapshot(held: Any, kind: FieldType | None = None) -> Any:
     """A holder's value as it is now, copied so that refilling the holder leaves it be."""
     if isinstance(held, RFieldPtr):
-        return held.value
+        return _pointed_value(held)
     if isinstance(held, (Cell, AttrRef, ItemRef)):
         return _snapshot(held.value, kind)
     if isinstance(held, Mapping) or (kind is not None and kind.members is not None):
@@ -169,6 +173,9 @@ def _record(held: Any, kind: FieldType | None) -> dict[str, Any]:
     if isinstance(held, Mapping):
         return {name: _snapshot(value) for name, value in held.items()}
     assert kind is not None and kind.members is not None
+    if kind.product:
+        return {name: _member(item, member)
+                for (name, member), item in zip(kind.members, held, strict=True)}
     return {name: _member(part(held, name), member) for name, member in kind.members}
 
 
@@ -223,7 +230,8 @@ def _items_bytes(items: Any, kind: FieldType) -> int:
     if width is not None:
         return width * len(items)
     if kind.members is not None and kind.cxx.startswith("std::pair<"):
-        items = [dict(zip(("_0", "_1"), pair, strict=True)) for pair in items]
+        items = [pair if isinstance(pair, Mapping) else dict(zip(("_0", "_1"), pair, strict=True))
+                 for pair in items]
     return sum(_bytes(each, kind) for each in items)
 
 

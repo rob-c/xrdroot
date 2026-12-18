@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from pyrdf.engine import (
     CutFlowReport,
     CutInfo,
@@ -38,6 +40,21 @@ from ..wtree import spec_of as _tree_spec_of
 from ..wupdate import update as _update
 
 
+def _schema(table: Any) -> Any:
+    """Read a chain's column names from its first available tree."""
+    return table.tree(table._first()) if isinstance(table, _Chain) else table
+
+
+class _TreeColumns(_formula_select.TreeNames):
+    """A frame can address split leaves by their full path as well as their stored name."""
+
+    def __init__(self, source: Any) -> None:
+        super().__init__(source)
+        paths = getattr(_schema(source), "qualified", {})
+        seen = set(self.names)
+        self.names.extend(name for name in paths if name not in seen)
+
+
 class _XrdUnvariable(_rdf_hooks.Unvariable, UnsupportedFeatureError):
     """Host-typed ``Unvariable`` inheriting both ``pyrdf`` and ``xrdroot`` bases."""
 
@@ -68,7 +85,7 @@ _rdf_hooks.use_io_hooks(
     chain_cls=_Chain,
     root_file_cls=_file.ROOTFile,
     expand_chain=_expand_chain,
-    tree_names_cls=_formula_select.TreeNames,
+    tree_names_cls=_TreeColumns,
 )
 _rdf_hooks.use_remote_hooks(
     pattern=_remote.REMOTE,

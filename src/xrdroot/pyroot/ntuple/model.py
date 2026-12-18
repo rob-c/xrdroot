@@ -465,7 +465,9 @@ class REntry:
         ``shared_ptr<T>`` of another type is in cppyy.
         """
         held, field = self._held(name), self._fields[self._name(name)]
-        if field.kind().record:
+        if field.kind().product:
+            _put_product(held, field.kind().value(value))
+        elif field.kind().record:
             _put_members(held, field.kind(), _stored(field, value))
         elif field.kind().collection:
             _fill(held, field, value)
@@ -473,6 +475,13 @@ class REntry:
             held.value = _stored(field, value)
         else:
             held.assign(value)
+
+
+def _put_product(held: Any, value: Any) -> None:
+    if isinstance(held, RFieldPtr):
+        held.value = value
+    else:
+        held.first, held.second = value
 
 
 def _put_members(held: Any, kind: FieldType, members: Mapping[str, Any]) -> None:
@@ -542,7 +551,8 @@ def _put_item(held: Any, kind: FieldType, item: Any) -> None:
     the value kept with it."""
     assert kind.item is not None
     if kind.cxx.startswith("std::vector<"):
-        held.push_back(kind.item.value(item) if isinstance(item, Mapping) else item)
+        convert = kind.item.product or isinstance(item, Mapping)
+        held.push_back(kind.item.value(item) if convert else item)
     elif not kind.item.record:
         held.insert(item)
     elif hasattr(held, "__setitem__"):  # a map: the value kept under its key

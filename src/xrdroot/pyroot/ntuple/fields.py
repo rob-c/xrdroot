@@ -78,6 +78,11 @@ class FieldType:
         return self.array_size > 0
 
     @property
+    def product(self) -> bool:
+        """Pairs and tuples store numbered fields and expose positional values."""
+        return self.cxx.startswith(("std::pair<", "std::tuple<"))
+
+    @property
     def record(self) -> bool:
         """Whether this is a record: a class type, whose value is its members'."""
         return self.members is not None
@@ -189,6 +194,8 @@ def _record_value(kind: FieldType, data: Any) -> Any:
     dictionary here declares the class, the members' values alone, as a ``dict``. A base
     class's members are the object's own, as C++ lays a derived object out."""
     assert kind.members is not None
+    if kind.product:
+        return _product_value(kind, data)
     members = {
         name: member.value(data[key])
         for name, member in kind.members
@@ -354,14 +361,28 @@ def _field_spec(kind: FieldType) -> Any:
     return kind.cxx if (kind.bits or kind.dtype is not None) else str
 
 
+def _product_value(kind: FieldType, data: Any) -> Any:
+    members = kind.members or ()
+    values = tuple(m.value(v) for (_, m), v in zip(members, data, strict=True))
+    if kind.cxx.startswith("std::pair<"):
+        return std.pair[members[0][1].cxx, members[1][1].cxx](*values)
+    return values
+
+
+def _product_holder(kind: FieldType) -> Any:
+    fields = kind.members or ()
+    if kind.cxx.startswith("std::pair<"):
+        return std.pair[fields[0][1].cxx, fields[1][1].cxx]()
+    held = RFieldPtr(kind)
+    items = [item.holder() for _, item in fields]
+    held.value = tuple(v.value if isinstance(v, RFieldPtr) else v for v in items)
+    return held
+
+
 def _field_holder(kind: FieldType) -> Any:
     """Construct a fresh default entry holder for ``kind``."""
     if kind.record:
-        assert kind.members is not None
-        made = _default_object(kind.cxx)
-        if made is not None and all(_has(made, name) for name, _ in kind.members):
-            return made
-        return {name: _member_holder(name, member, made) for name, member in kind.members}
+        return _record_holder(kind)
     if kind.item is not None:
         return (
             _array_holder(kind.item, kind.array_size)
@@ -371,6 +392,16 @@ def _field_holder(kind: FieldType) -> Any:
     if kind.vector:
         return std.vector[CPP_ITEMS[str(kind.dtype)]]()
     return RFieldPtr(kind)
+
+
+def _record_holder(kind: FieldType) -> Any:
+    if kind.product:
+        return _product_holder(kind)
+    assert kind.members is not None
+    made = _default_object(kind.cxx)
+    if made is not None and all(_has(made, name) for name, _ in kind.members):
+        return made
+    return {name: _member_holder(name, member, made) for name, member in kind.members}
 
 
 def _array_holder(item: FieldType, size: int) -> Any:
@@ -416,18 +447,34 @@ def field_type(cxx: Any, seen: frozenset[str] = frozenset()) -> FieldType:
         return FieldType(
             f"std::array<{item.cxx},{fixed[1]}>", None, False, item=item, array_size=fixed[1]
         )
+    if text.startswith(("pair<", "tuple<")) and text.endswith(">"):
+        return _product(text, seen)
     found = _collection(text)
     if found is not None:
         return _collection_type(*found, str(cxx), seen)
     if text.startswith(VECTORS) and text.endswith(">"):
         return _vector_type(text, str(cxx), seen)
+    return _plain_or_record(text, str(cxx), seen)
+
+
+def _plain_or_record(text: str, cxx: str, seen: frozenset[str]) -> FieldType:
     try:
-        found = _number(text, str(cxx))
+        found = _number(text, cxx)
     except UnsupportedFeatureError:
         if not _is_class(text):
             raise
         return _record(text, seen)
     return FieldType("std::string" if found is None else CXX[found.name], found, False)
+
+
+def _product(text: str, seen: frozenset[str]) -> FieldType:
+    head, _, rest = text.partition("<")
+    items = _split_arguments(rest[:-1])
+    if head == "pair" and len(items) != 2:
+        raise _refusal(text)
+    members = [(f"_{at}", field_type(item, seen)) for at, item in enumerate(items)]
+    arguments = ",".join(item.cxx for _, item in members)
+    return FieldType(f"std::{head}<{arguments}>", None, False, members)
 
 
 def _vector_type(text: str, whole: str, seen: frozenset[str]) -> FieldType:
@@ -436,7 +483,8 @@ def _vector_type(text: str, whole: str, seen: frozenset[str]) -> FieldType:
     try:
         item = _number(inner, whole)
     except UnsupportedFeatureError:
-        if text.startswith("vector<") and inner.startswith(("std::vector<", "vector<")):
+        if text.startswith("vector<") and inner.startswith(("std::vector<", "vector<",
+                                                        "pair<", "tuple<")):
             nested = field_type(inner, seen)
             return FieldType(f"std::vector<{nested.cxx}>", None, False, item=nested)
         if not (text.startswith("vector<") and _is_class(inner)):

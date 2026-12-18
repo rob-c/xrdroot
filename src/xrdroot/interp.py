@@ -2502,7 +2502,10 @@ def _a_container(found: type) -> bool:
     Asked of :func:`_kinds_of`, which is what a key's reader actually walks: a factory answers a
     class for ``complex<double>`` too, and that one has no item kind at all.
     """
-    return any(one is not None for one in _kinds_of(found))
+    from .cppstd.containers import _Pair
+
+    # A pair is one versioned object. Its byte count is not a container length.
+    return not issubclass(found, _Pair) and any(one is not None for one in _kinds_of(found))
 
 
 def _kinds_of(found: type) -> tuple[Any, ...]:

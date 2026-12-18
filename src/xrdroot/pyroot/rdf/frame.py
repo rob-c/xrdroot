@@ -32,12 +32,13 @@ from ..stl import is_vector
 from ..trees import hooks
 from . import naming
 from .asnumpy import AsNumpyResult, column
-from .datasources import RCsvDS, csv_source, lazy_source, sqlite_source
+from .datasources import RCsvDS, RLazyDS, RSqliteDS, csv_source, lazy_source, sqlite_source
 from .entrywise import per_entry
 from .experimental import Experimental
 from .helpers import Not, PassAsVec
 from .histmodels import MODELLED, of_histogram, weighted_by_type
 from .jitted import retried
+from .readers import UNBOUNDED, RDataSource, RTrivialDS
 from .savegraph import save_graph
 from .snapshot import ESnapshotOutputFormat, RSnapshotOptions
 
@@ -57,9 +58,31 @@ def _unwrapped(value: Any) -> Any:
     return value
 
 
+def _file_count(source: Any) -> int:
+    """Count the input paths without opening files or booking an event loop."""
+    from ...rdf.patchwork import Patched
+    from ...rdf.sources import Joined, Table
+
+    source = getattr(source, "main", source)
+    if isinstance(source, Joined):
+        return len(source.targets)
+    if isinstance(source, Patched):
+        return len(source.parts)
+    if isinstance(source, Table):
+        if hasattr(source.table, "files"):
+            return len(source.table.files)
+        return int(source._file() != "<file>")
+    return int(source.data_source in ("RCsv", "RSqliteDS"))
+
+
 class RDFDescription(_Description):
     """``RDFDescription``: what ``Describe`` gives, whose ``Print`` writes to ``std::cout`` and
     ends no line with ``std::endl``: its text waits for whatever flushes the stream next."""
+
+    _nfiles = 0
+
+    def GetNFiles(self) -> int:
+        return self._nfiles
 
     @classmethod
     def _of(cls, plain: _Description) -> RDFDescription:
@@ -523,6 +546,27 @@ class RDataFrame:
 
         return (_Named if name in naming.CHECKS else _Method)(name, found)
 
+    def GetDatasetTopLevelFieldNames(self) -> Any:
+        """List the physical fields before definitions, aliases and member projections."""
+        from ..stl import std
+
+        source = self._inner._graph.source
+        source = getattr(source, "main", source)
+        table = _rdf._schema(getattr(source, "table", None))
+        if hasattr(table, "records"):
+            names = [branch.name for branch in table.records]
+        else:
+            names = [name for name in source.names() if "." not in name]
+        return std.vector["string"](sorted(names))
+
+    def GetNFiles(self) -> int:
+        return _file_count(self._inner._graph.source)
+
+    def Describe(self) -> RDFDescription:
+        description: RDFDescription = _wrapped(self._inner.Describe())
+        description._nfiles = self.GetNFiles()
+        return description
+
     def Snapshot(
         self, treename: Any, filename: Any, columnNameRegexp: Any = "", options: Any = None,
         **keywords: Any,
@@ -675,16 +719,7 @@ def _from_pandas(frames: Any) -> RDataFrame:
     )
 
 
-class RTrivialDS:
-    """``ROOT::RDF::RTrivialDS``: demonstration data source with a ``col0`` counter column."""
-
-    def __init__(self, size: int, skipEvenEntries: bool = False) -> None:
-        numbers = np.arange(int(size), dtype=np.uint64)
-        held = {"col0": numbers[1::2] if skipEvenEntries else numbers}
-        self._xrd = Columns(held, {"col0": "ULong64_t"}, "TrivialDS")
-
-
-def _trivial(size: int, skipEvenEntries: bool = False) -> RDataFrame:
+def _trivial(size: int = UNBOUNDED, skipEvenEntries: bool = False) -> RDataFrame:
     """``RDF.MakeTrivialDataFrame``: ROOT's demonstration source, one column ``col0`` of each
     entry's number - the odd entries only, when the even ones are skipped."""
     return RDataFrame(RTrivialDS(size, skipEvenEntries))
@@ -747,6 +782,9 @@ class _RDF:
     MakeLazyDataFrame = staticmethod(_from_results)
     MakeTrivialDataFrame = staticmethod(_trivial)
     MakeSqliteDataFrame = staticmethod(_from_sqlite)
+    RDataSource = RDataSource
+    RLazyDS = RLazyDS
+    RSqliteDS = RSqliteDS
     RCsvDS = RCsvDS
     RTrivialDS = RTrivialDS
     TH1DModel = staticmethod(_model)

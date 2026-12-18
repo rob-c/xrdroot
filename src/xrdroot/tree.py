@@ -525,6 +525,92 @@ class Branch:
         return column.value(reader, at)
 
 
+class _MemberColumn:
+    """Project an unsplit record without losing its stored precision or collection shape."""
+
+    record = None
+    length = 1
+    projected = True
+
+    def __init__(self, parent: Branch, path: tuple[str, ...], typename: str,
+                 many: bool, vector: bool) -> None:
+        self._parent, self._path = parent, path
+        self.name = ".".join((parent.name, *path))
+        self.typename = typename
+        self.leaf = parent.leaf
+        self.is_jagged = many or vector
+        self._many = many
+
+    def __len__(self) -> int:
+        return len(self._parent)
+
+    def array(self, entry_start: int = 0, entry_stop: int | None = None,
+              *, entries: Any = None) -> Any:
+        return self._column(self._parent.array(entry_start, entry_stop, entries=entries))
+
+    def pick(self, rows: np.ndarray[Any, Any]) -> Any:
+        return self._column(self._parent.pick(rows))
+
+    def _get(self, row: Any) -> Any:
+        for step in self._path:
+            row = row[step]
+        return row
+
+    def _column(self, rows: Any) -> Any:
+        if self._many:
+            values = [[self._get(item) for item in row] for row in rows]
+        else:
+            values = [self._get(row) for row in rows]
+        if not self.is_jagged:
+            return values if self.typename == "str" else np.asarray(values, dtype=self.typename)
+        offsets = np.zeros(len(values) + 1, dtype=np.int64)
+        np.cumsum([len(row) for row in values], out=offsets[1:])
+        flat = np.fromiter((item for row in values for item in row),
+                           dtype=self.typename, count=int(offsets[-1]))
+        return Jagged(flat, offsets)
+
+
+def _member_path(layouts: Any, classname: str, path: tuple[str, ...]) -> Any:
+    for step in path:
+        field = layouts.get(classname, {}).get(step)
+        if field is None or field.count or field.dims:
+            return None
+        classname = field.typename
+    return classname
+
+
+def _embedded_column(branch: Branch, member: str) -> _MemberColumn | None:
+    spelling = branch.record.classname.removeprefix("std::")
+    many = spelling.startswith("vector<")
+    classname = spelling[7:-1].strip() if many else spelling
+    layouts = branch._source.streamers()
+    path = tuple(member.split("."))
+    name = _member_path(layouts, classname, path)
+    if name is None:
+        # Whole-object expressions also offer a member of a nested object by its short name.
+        paths = [(key, *path) for key in layouts.get(classname, {})]
+        matches = [(p, t) for p in paths if (t := _member_path(layouts, classname, p))]
+        if len(matches) != 1:
+            return None
+        path, name = matches[0]
+    return _typed_column(branch, path, name, many)
+
+
+def _typed_column(
+    branch: Branch, path: tuple[str, ...], name: str, many: bool
+) -> _MemberColumn | None:
+    from .cxx import Prim, Seq, Str, parse
+
+    kind = parse(name)
+    if isinstance(kind, Str) and not many:
+        return _MemberColumn(branch, path, "str", False, False)
+    if isinstance(kind, Seq) and not many and isinstance(kind.item, Prim):
+        return _MemberColumn(branch, path, kind.item.typename, False, True)
+    if isinstance(kind, Prim):
+        return _MemberColumn(branch, path, kind.typename, many, False)
+    return None
+
+
 class Group(Branch):
     """A split C++ object, put back together from the branches under it.
 
@@ -630,6 +716,7 @@ class TTree(Drawable):
         "clustering",
         "index",
         "_own_names",
+        "qualified",
         # What formulas learn of the objects the tree holds whole is kept against the
         # tree itself, so a tree has to be pointable at: a table of names lives as long
         # as the tree it was learned from and no longer, and the file goes with it.
@@ -674,6 +761,8 @@ class TTree(Drawable):
         #: The name each branch has of its own, by the name it is kept under where the two
         #: differ: a member's branch named as another object's already is, kept under both.
         self._own_names: dict[str, str] = {}
+        #: A split member can also be read by its path from the top branch.
+        self.qualified: dict[str, str] = {}
         for top in records:
             self._add(top, source)
 
@@ -744,6 +833,12 @@ class TTree(Drawable):
                 if member == record.name:  # a base named for the object: the class's own name
                     member = element_named(child, source) or member
                 group.members[member] = label
+                self._qualify(top, label)
+
+    def _qualify(self, top: str, label: str) -> None:
+        prefix = top.rstrip(".") + "."
+        if not label.startswith(prefix):
+            self.qualified[prefix + label] = label
 
     def __repr__(self) -> str:
         return (
@@ -845,7 +940,21 @@ class TTree(Drawable):
                 f"{name!r} is a branch of {len(holders)} friends of {self.name!r} "
                 f"({', '.join(holders)}); ask for it as alias.{name}"
             )
-        return friends[holders[0]][name] if holders else None
+        return friends[holders[0]][name] if holders else self._projected(name)
+
+    def _projected(self, name: str) -> Branch | _MemberColumn | None:
+        if name in self.qualified:
+            return self.branches[self.qualified[name]]
+        alias, dot, rest = name.partition(".")
+        branch = self.branches.get(alias)
+        if dot and branch is not None:
+            return _embedded_column(branch, rest) if branch.record.whole else None
+        for candidate in self.branches.values():
+            if candidate.record.whole:
+                column = _embedded_column(candidate, name)
+                if column is not None:
+                    return column
+        return None
 
     def expect(self, names: Sequence[str], entry: int) -> None:
         """A loop is about to read these columns in order, from ``entry`` on.

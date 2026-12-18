@@ -35,28 +35,67 @@ class _Record(NamedTuple):
     """The on-file layout, independent of dictionaries loaded into this session."""
 
     cxx: str
-    members: tuple[tuple[str, str], ...]
+    members: tuple[tuple[str, str | _Record], ...]
     stamp: tuple[int, int]
+    vector: bool = False
+
+    @property
+    def typename(self) -> str:
+        return f"std::vector<{self.cxx}>" if self.vector else self.cxx
+
+    def spec(self) -> Any:
+        fields = [(name, item.spec() if isinstance(item, _Record) else item)
+                  for name, item in self.members]
+        record = RecordSpec(self.cxx, fields, self.stamp)
+        return CollectionSpec(self.typename, record) if self.vector else record
+
+
+def _stamp(source: Any, name: str) -> tuple[int, int]:
+    """A vector's branch describes the container. Its elements have a separate version."""
+    from ...streamers import read_layouts
+
+    layouts = read_layouts(source).get(name, ())
+    if len(layouts) != 1:
+        raise UnsupportedFeatureError(
+            f"Cannot determine a unique stored layout for {name}. Import its leaves separately."
+        )
+    checksum, version, _ = layouts[0]
+    return version, checksum
+
+
+def _member_type(source: Any, member: Any, owner: str, seen: frozenset[str]) -> str | _Record:
+    text = member.typename.removeprefix("std::")
+    if not member.dims and not member.count:
+        if text in TYPES or text == "string" or text.startswith("vector<"):
+            return field_type(text).cxx
+        if text not in seen and text in source.streamers():
+            return _layout(source, text, _stamp(source, text), seen)
+    raise UnsupportedFeatureError(
+        f"Cannot import {owner}::{member.name}. Import the required leaves separately."
+    )
+
+
+def _layout(source: Any, name: str, stamp: tuple[int, int], seen: frozenset[str],
+            vector: bool = False) -> _Record:
+    members = source.streamers()[name].values()
+    fields = tuple((m.name, _member_type(source, m, name, seen | {name})) for m in members)
+    return _Record(name, fields, stamp, vector)
 
 
 def _record(branch: Any) -> _Record:
     record = branch.record
-    name = record.classname
-    members = branch._source.streamers().get(name)
-    if not members or not record.element:
+    name = record.classname.removeprefix("std::")
+    vector = name.startswith("vector<")
+    if vector:
+        name = name[7:-1].strip()
+    source = branch._source
+    if not source.streamers().get(name) or not record.element:
         raise UnsupportedFeatureError(
             f"Cannot import {branch.name!r} without a class layout. Import its leaves separately."
         )
-    fields = []
-    for member in members.values():
-        if member.typename not in TYPES or member.dims or member.count:
-            raise UnsupportedFeatureError(
-                f"Cannot import {name}::{member.name}. Only scalar numeric record members "
-                "are supported. Import the required leaves separately."
-            )
-        fields.append((member.name, field_type(member.typename).cxx))
     checksum, version = record.element[2:4]
-    return _Record(name, tuple(fields), (version, checksum))
+    stamp = _stamp(source, name) if vector else (version, checksum)
+    return _layout(source, name, stamp, frozenset(), vector)
 
 
 class _Plan:
@@ -86,8 +125,7 @@ class _Plan:
         declared: dict[str, Any] = {name: cxx for name, (_branch, cxx) in self.plain.items()}
         for name, (source, _) in self.plain.items():
             if source in self.records:
-                layout = self.records[source]
-                declared[name] = RecordSpec(layout.cxx, list(layout.members), layout.stamp)
+                declared[name] = self.records[source].spec()
         for at, members in enumerate(self.collections.values()):
             record = RecordSpec("", [(name, cxx) for name, (_branch, cxx) in members.items()])
             declared[f"_collection{at}"] = CollectionSpec("", record)
@@ -128,16 +166,25 @@ def _field_type(name: str, branch: Any) -> str:
     )
 
 
+def _children(branch: Any) -> set[int]:
+    """A split record already contains all its descendants, including nested split records."""
+    children = set()
+    for child in branch.branches:
+        children.add(id(child))
+        children.update(_children(child))
+    return children
+
+
 def _named_leaves(tree: Any, records: dict[str, _Record]) -> list[tuple[str, str | None, str]]:
     """Keep the name of the source branch separate from the destination field."""
     found: list[tuple[str, str | None, str]] = []
-    children = {id(child) for top in tree.records for child in top.branches}
+    children = set().union(*(_children(top) for top in tree.records))
     for name, branch in tree.branches.items():
         if id(branch.record) in children:
             continue
-        if branch.typename == "dict":
+        if branch.typename in ("dict", "list"):
             records[name] = _record(branch)
-            found.append((name, None, records[name].cxx))
+            found.append((name, None, records[name].typename))
             continue
         cxx = _field_type(name, branch)
         count = branch.leaf.count
