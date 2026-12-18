@@ -191,7 +191,8 @@ class TUnfoldBinningXML(TUnfoldBinning):
             status = TUnfoldBinningXML.ExportXML(args[0], out, True, True)
             out.close()
             return status
-        binning, out, header, footer, indent = (*args, 0)[:5]
+        binning, out, header, footer = args[:4]
+        indent = args[4] if len(args) > 4 else 0
         if header:
             out << HEADER
         for piece in _node_text(binning.scheme, int(indent)):

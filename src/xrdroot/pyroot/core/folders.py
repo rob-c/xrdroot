@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import os
 import shutil
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
 from .collections import TList
@@ -114,7 +114,8 @@ class TFolder(TNamed):
             print(f" {_class(inside)}\t{_name(inside)}")
 
     def __iter__(self) -> Iterator[Any]:
-        return iter(self._folders)
+        items: Iterable[Any] = self._folders
+        return iter(items)
 
 
 class LiveList(TList):

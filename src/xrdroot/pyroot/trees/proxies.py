@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import operator
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
 import numpy as np
@@ -269,7 +269,7 @@ class TArrayProxy(_BranchProxy):
     def __class_getitem__(cls, arguments: Any) -> Any:
         return cls
 
-    def _array(self) -> Any:
+    def _array(self) -> np.ndarray[Any, Any]:
         held = np.asarray(self._value())
         rows = self.fDirector._rows(self.fBranchName)
         return held.reshape(-1, *rows) if rows else held
@@ -287,7 +287,8 @@ class TArrayProxy(_BranchProxy):
         return self.GetEntries()
 
     def __iter__(self) -> Iterator[Any]:
-        return iter(self._array())
+        values: Iterable[Any] = self._array()
+        return iter(values)
 
 
 TArrayDoubleProxy = type("TArrayDoubleProxy", (TArrayProxy,), {"__module__": __name__})

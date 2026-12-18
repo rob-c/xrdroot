@@ -230,7 +230,8 @@ class RResultPtr:
         return int(self.GetValue())
 
     def __iter__(self) -> Iterator[Any]:
-        return iter(self.GetValue())
+        values: Iterable[Any] = self.GetValue()
+        return iter(values)
 
     def __len__(self) -> int:
         return len(self.GetValue())

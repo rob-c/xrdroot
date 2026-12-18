@@ -352,4 +352,5 @@ def _setitem(self: Any, index: Any, value: Any) -> None:
 
 def _iter(self: Any) -> Iterator[float]:
     """Every bin's content, the flow bins too, the last axis running fastest."""
-    return iter(np.asarray(self.values(flow=True), dtype=np.float64).ravel().tolist())
+    bins: list[float] = np.asarray(self.values(flow=True), dtype=np.float64).ravel().tolist()
+    return iter(bins)

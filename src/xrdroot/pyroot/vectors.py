@@ -271,7 +271,8 @@ class TArray(TObject):
         return len(self._v)
 
     def __iter__(self) -> Iterator[Any]:
-        return iter(self._v.tolist())
+        values: list[Any] = self._v.tolist()
+        return iter(values)
 
     def GetArray(self) -> np.ndarray[Any, Any]:
         return self._v

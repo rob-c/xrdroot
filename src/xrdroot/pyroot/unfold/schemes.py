@@ -66,7 +66,8 @@ class TUnfoldBinning(TNamed):
             return
         label = _text(name) or ""
         super().__init__(label, label)
-        size, names = (*rest, 0, None)[:2] if rest else (0, None)
+        size = rest[0] if rest else 0
+        names = rest[1] if len(rest) > 1 else None
         self._hang(Scheme(label, [each for each in (_text(names) or "").split(";") if each],
                           int(size)))  # fmt: skip
 

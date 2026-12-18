@@ -151,7 +151,8 @@ class TEntryList(_TObjectLike):
         return self.GetN()
 
     def __iter__(self) -> Iterator[int]:
-        return iter(self._entries().tolist())
+        entries: list[int] = self._entries().tolist()
+        return iter(entries)
 
     def _entries(self) -> np.ndarray[Any, Any]:
         if self._lists is not None:
