@@ -29,6 +29,8 @@ def rebuilt(classname: str, value: Any, current: Any, clones: str = "") -> Any:
         return _four_vectors(value, current)
     if classname == "TLorentzVector":
         return _lorentz(value, current)
+    if classname == "TVector3":
+        return _spatial(value, current)
     if classname == "TClonesArray":
         return _clones(value, current, clones)
     from ..core.reflection import _synthetic_pair
@@ -81,6 +83,14 @@ def _four_vectors(value: dict[str, Any], current: Any) -> Any:
     columns = [np.asarray(value[f"fCoordinates.{name}"]) for name in COORDINATES]
     for row in zip(*columns, strict=True):
         made.push_back(XYZTVector(*(float(x) for x in row)))
+    return made
+
+
+def _spatial(value: dict[str, Any], current: Any) -> Any:
+    from ..core.vectors import TVector3
+
+    made = current if isinstance(current, TVector3) else TVector3()
+    made.SetXYZ(value["fX"], value["fY"], value["fZ"])
     return made
 
 

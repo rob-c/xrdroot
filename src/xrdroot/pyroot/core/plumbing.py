@@ -59,6 +59,15 @@ class TClassRef:
             return None
         return found
 
+    def __getattr__(self, name: str) -> Any:
+        """A translated arrow follows the current dictionary, even after a reload."""
+        if name.startswith("_"):
+            raise AttributeError(name)
+        found = self.GetClass()
+        if found is None:
+            raise AttributeError(name)
+        return getattr(found, name)
+
 
 class Recorded:
     """What an interface, a handler or an iterator answers here: the names a macro sets."""

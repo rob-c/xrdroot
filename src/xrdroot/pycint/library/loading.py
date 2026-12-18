@@ -360,6 +360,19 @@ def _is_rename_entry(rule: dict[str, Any]) -> bool:
     return bool(rule.get("source")) and bool(rule.get("target")) and not rule.get("code")
 
 
+def _selected_class(loaded: Loaded, value: Any) -> bool:
+    """ACLiC selects the macro's declarations by default."""
+    if not isinstance(value, type) or getattr(value, "__module__", None) != MODULE:
+        return False
+    if loaded.library.kind != "aclic" or loaded.library.selected:
+        return True
+    filename = getattr(value, "_cxx_decl_", (loaded.library.file,))[0]
+    return (
+        Path(filename).resolve() == Path(loaded.library.file).resolve()
+        or not filename.endswith((".h", ".hh", ".hpp", ".hxx"))
+    )
+
+
 def _dictionaried(loaded: Loaded) -> None:
     """Tell ROOT's class table which classes this library's dictionary describes.
 
@@ -372,7 +385,7 @@ def _dictionaried(loaded: Loaded) -> None:
     declared = [
         as_written(name)
         for name, value in loaded.module.items()
-        if isinstance(value, type) and getattr(value, "__module__", None) == MODULE
+        if _selected_class(loaded, value)
     ]
     selected = loaded.library.selected
     wanted = {each.split("::")[-1].split("<")[0].strip() for each in selected}

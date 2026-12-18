@@ -1160,6 +1160,16 @@ def _template(name: str) -> bool:
     return "<" in name and head in CONTAINERS
 
 
+def _nonclass_member(name: str) -> bool:
+    """A member lookup after a standard container only finds its nested class types."""
+    owner, separator, member = name.rpartition(">::")
+    return bool(separator and _template(owner) and ">" not in member and member not in {
+        "iterator", "const_iterator", "reverse_iterator", "const_reverse_iterator",
+        "allocator_type", "value_type", "key_type", "mapped_type", "node_type",
+        "key_compare", "value_compare", "hasher", "key_equal", "insert_return_type",
+    })
+
+
 class ClassInfo:
     """``ClassInfo_t``: what the interpreter knows of a class, as ``GetClassInfo`` gives it.
 
@@ -1323,6 +1333,15 @@ class TClassTable(TObject):
         """``At(index)``: the name of the class the table lists at ``index``."""
         return _with_dictionary()[int(index)]
 
+    def Init(self) -> None:
+        """Take a snapshot so loading a dictionary mid-iteration cannot move the cursor."""
+        self._names = iter(self.GetTable())
+
+    def Next(self) -> str | None:
+        if not hasattr(self, "_names"):
+            self.Init()
+        return next(self._names, None)
+
     @staticmethod
     def GetTable() -> list[str]:
         """``GetTable()``: every name the table holds, which ROOT gives as ``const char**``."""
@@ -1419,7 +1438,7 @@ class TClass(TNamed):
         # and GetClass("basic_string<char,char_traits<char> >") are the one class, called
         # "string" - so the same shortening is what this is called by.
         text = _known_as(str(spelled if spelled is not None else name))
-        if not text or text in FUNDAMENTAL:
+        if not text or text in FUNDAMENTAL or _nonclass_member(text):
             return None
         alias = _double32_alias(spelled, text)
         if alias is not None:
@@ -1477,6 +1496,10 @@ class TClass(TNamed):
         return self._class() is not None or self._name in INFOS or _template(self._name)
 
     def IsLoaded(self) -> bool:
+        """A declaration in an included header alone does not load a dictionary."""
+        filename = getattr(self._declared(), "_cxx_decl_", ("",))[0]
+        if filename.endswith((".h", ".hh", ".hpp", ".hxx")) and self.IsForeign():
+            return _dictionaried(self._name)
         return self.HasDictionary()
 
     def GetAttributeMap(self) -> Any:
@@ -2258,11 +2281,34 @@ class TClass(TNamed):
         """
         cls = self._class()
         if cls is None:
-            return INTERPRETED_METHODS.get(self._name, [])
+            return INTERPRETED_METHODS.get(self._name) or self._pointer_methods()
         kept = METHODS.get(cls)
         if kept is None:
             kept = METHODS[cls] = self._made_methods(cls)
         return kept
+
+    def _pointer_methods(self) -> list[TMethod]:
+        """Standard smart pointers have public members even without a class declaration."""
+        head = self._name.partition("<")[0]
+        args = _arguments(self._name)
+        if head not in ("shared_ptr", "__shared_ptr", "unique_ptr") or not args:
+            return []
+        pointer = args[0] + "*"
+        assigned = self._name + "&&" if head == "unique_ptr" else "const " + self._name + "&"
+        methods: list[tuple[str, str, tuple[str, ...], bool]] = [
+            ("get", pointer, (), True), ("operator->", pointer, (), True),
+            ("operator=", self._name + "&", (assigned,), False),
+            ("swap", "void", (self._name + "&",), False),
+            ("reset", "void", (), False), ("operator bool", "bool", (), True),
+        ]
+        if head == "unique_ptr":
+            methods.append(("release", pointer, (), False))
+        else:
+            methods.append(("use_count", "long", (), True))
+        return [
+            TMethod(n, self, (n, result, params, const, False, False, False, False, ""))
+            for n, result, params, const in methods
+        ]
 
     def _made_methods(self, cls: type) -> list[Any]:
         """The ``TMethod`` of each function ``cls`` describes, then one a Python name alone made."""

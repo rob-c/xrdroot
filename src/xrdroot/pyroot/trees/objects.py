@@ -76,7 +76,7 @@ RECORD_HEAD = 6
 
 def _held(address: Any) -> Any:
     """The object a branch was given: through a pointer's cell, or the object itself."""
-    if isinstance(address, NativeObject):
+    if isinstance(address, NativeObject) or hasattr(type(address), "_cxx_layout_"):
         return address
     inner = getattr(address, "value", address)
     return address if isinstance(inner, (int, float)) and inner == 0 else inner
@@ -565,25 +565,36 @@ def _splittable(obj: Any, split: int) -> bool:
     return all(_number(member.stype) for member in layout.members)
 
 
-class Lorentz4(_Whole):
-    """A ``TLorentzVector``, which streams itself and so is never split."""
+class Vector3(_Whole):
+    """A physics vector streams its coordinates in a single basket."""
+
+    classname = "TVector3"
 
     def spec(self, obj: Any, split: int, bufsize: int | None) -> Spec:
         if split > 0:
             print(
-                "Warning in <TTree::Bronch>: TLorentzVector cannot be split, resetting "
+                f"Warning in <TTree::Bronch>: {self.classname} cannot be split, resetting "
                 "splitlevel to 0",
                 file=sys.stderr,
             )
-        return Whole("TLorentzVector", custom=True, split=0, basket_size=bufsize)
+        return Whole(self.classname, custom=True, split=0, basket_size=bufsize)
+
+    def _members(self, obj: Any) -> dict[str, Any]:
+        return {"fX": obj.X(), "fY": obj.Y(), "fZ": obj.Z()}
 
     def entry(self, obj: Any) -> bytes:
-        p = obj.Vect()
-        coordinates = {"fX": p.X(), "fY": p.Y(), "fZ": p.Z()}
-        members = {"fP": coordinates.__getitem__, "fE": obj.E()}
         buf = WBuffer()
-        stream(buf, "TLorentzVector", members.__getitem__)
+        stream(buf, self.classname, self._members(obj).__getitem__)
         return bytes(buf.data)
+
+
+class Lorentz4(Vector3):
+    """A four-vector stores its spatial part as a nested TVector3."""
+
+    classname = "TLorentzVector"
+
+    def _members(self, obj: Any) -> dict[str, Any]:
+        return {"fP": super()._members(obj.Vect()).__getitem__, "fE": obj.E()}
 
 
 class Named(_Whole):
@@ -876,7 +887,7 @@ def _kind(obj: Any, split: int = 0) -> Kind | None:
     """The kind of object this is, if it is one a branch of objects can hold."""
     from ..core.collections import TClonesArray
     from ..core.genvector import LorentzVector
-    from ..core.vectors import TLorentzVector
+    from ..core.vectors import TLorentzVector, TVector3
 
     if hasattr(storage_class(obj), "_cxx_layout_"):
         return Macro()
@@ -884,8 +895,14 @@ def _kind(obj: Any, split: int = 0) -> Kind | None:
         return Lorentz()
     if isinstance(obj, TLorentzVector):
         return Lorentz4()
+    if isinstance(obj, TVector3):
+        return Vector3()
     if isinstance(obj, TClonesArray):
         return Clones() if split < 1 else SplitArray(_element(obj._class))
+    return _container_kind(obj, split)
+
+
+def _container_kind(obj: Any, split: int) -> Kind | None:
     membered = _membered(obj)
     if membered is not None:
         # A container of pairs or of complexes splits at a level above 0 and is written

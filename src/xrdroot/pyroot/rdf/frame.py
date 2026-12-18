@@ -26,7 +26,7 @@ from ...hist import Histogram
 from ...rdf.tabular import Columns
 from ...rdf.types import Description as _Description
 from ...stdio import unflushed
-from ...tree import Jagged
+from ...tree import Group, Jagged, TTree
 from ..binding import bind, bind_result
 from ..core.objects import typed
 from ..stl import is_vector
@@ -136,6 +136,50 @@ class OfResults:
     makes of the pointer before it compares the two."""
 
 
+def _source_branch(graph: Any, column: Any) -> Any:
+    """Follow an alias to its branch without mistaking a redefinition for the original."""
+    from ...rdf.graph import SourceColumn, plain
+
+    source = plain(column)
+    if not isinstance(source, SourceColumn):
+        return None
+    tree = _rdf._schema(getattr(graph.source, "table", None))
+    if isinstance(tree, TTree):
+        return tree.branches.get(tree.qualified.get(source.name, source.name))
+    return None
+
+
+def _check_histogram_types(result: Any, kinds: tuple[str, ...]) -> None:
+    """A typed tree reader checks its scalar arguments when the event loop starts."""
+    from ..stl import element_type
+
+    if not kinds or getattr(getattr(result, "_action", None), "kind", None) != "Histo1D":
+        return
+    for kind, argument in zip(kinds, result._action.inputs, strict=False):
+        branch = _source_branch(result._graph, argument)
+        requested = element_type(kind)
+        if branch is None or not isinstance(requested, np.dtype):
+            continue
+        stored = branch.typename
+        if stored and re.fullmatch(r"bool|(?:u?int|float)\d+", stored) and requested != stored:
+            _wrong_reader_type(branch.name, stored, kind)
+
+
+def _wrong_reader_type(name: str, stored: str, requested: str) -> None:
+    from ..core.messages import message
+
+    actual = {
+        "int8": "signed char", "uint8": "unsigned char", "int16": "short",
+        "uint16": "unsigned short", "int32": "int", "uint32": "unsigned int",
+        "int64": "long long", "uint64": "unsigned long long", "float32": "float",
+        "float64": "double", "bool": "bool",
+    }[stored]
+    text = (f"The branch {name} contains data of type {actual}. "
+            f"It cannot be accessed by a TTreeReaderValue<{requested}>")
+    message("Error", "TTreeReaderValueBase::CreateProxy()", text)
+    raise RuntimeError(text)
+
+
 class RResultPtr:
     """``RResultPtr``: a booked result; its value, when asked for, as a PyROOT object.
 
@@ -192,7 +236,9 @@ class RResultPtr:
         ``gStyle``'s attributes, as ``TH1``'s constructor gives the one ROOT fills. A null
         pointer has none, and says so in the words of ROOT's ``std::runtime_error``."""
         if not self._given:
-            self._given.append(self._shown(self._booked().GetValue()))
+            result = self._booked()
+            _check_histogram_types(result, self._kinds)
+            self._given.append(self._shown(result.GetValue()))
             bind(type(self._given[0]))
         return self._given[0]
 
@@ -528,6 +574,17 @@ class RDataFrame:
         special = source_of(arguments[0]) if len(arguments) == 1 else None
         given = [special] if special is not None else [_unwrapped(each) for each in arguments[:3]]
         self._inner = _with_entry_list(_rdf.RDataFrame(*given, **options), arguments)
+
+    def GetColumnType(self, name: str) -> str:
+        """Split objects retain their class even when only the file describes it."""
+        text = str(name)
+        kind = str(self._inner.GetColumnType(text))
+        if kind == "std::string":
+            branch = _source_branch(self._inner._graph, self._inner._columns[text])
+            if isinstance(branch, Group) and branch.record.branches:
+                # A base branch names its enclosing class. Its children name the base.
+                return str(branch.record.branches[0].classname or kind)
+        return kind
 
     @classmethod
     def _of(cls, inner: Any) -> RDataFrame:

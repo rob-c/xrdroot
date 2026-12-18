@@ -3665,6 +3665,9 @@ so `typenames()` says `float64` and nothing about the packing reaches you. A
 packed member of a class the file does not describe is refused rather than
 read at the default, because the wrong recipe gives plausible wrong numbers.
 
+A `TVector3` tree branch preserves its three coordinates. Formulas can use
+`pos.X()`, `pos.Y()` and `pos.Z()` as well as the stored member names.
+
 ## Into PyTorch and TensorFlow
 
 Turning what comes out of a tree into tensors is [`xrdml`](https://github.com/rob-c/xrdml),
@@ -3684,6 +3687,10 @@ When PyROOT reads a frame from a tree, it registers the file's streamer
 layouts for reflection. A frame can therefore reopen a snapshot of an
 interpreted class in a new session. If there is no dictionary, `TClass`
 uses the stored layout and reports the missing dictionary.
+`GetColumnType` can also recover split class and base names from the
+branches. For scalar tree branches, a typed `Histo1D` checks the requested
+type when the result is first accessed. A mismatch raises `RuntimeError` and
+reports the branch and both types.
 
 `xrdroot.RDataFrame` is ROOT's declarative analysis: describe what to select,
 compute and fill, and one event loop does all of it, reading each column once.
@@ -5328,7 +5335,11 @@ as a file key or a split or unsplit tree branch. Load its dictionary in the
 same session as the object. Reading into a native object requires a default
 constructor and writable fields. A `TClassRef(name)` resolves the current
 class on each `GetClass()`, including after an emulated layout is replaced
-by a loaded dictionary.
+by a loaded dictionary. Public method calls through the reference follow
+the same lookup. `TClassTable.Init()` and `Next()` enumerate a snapshot.
+`TClass` exposes common shared and unique pointer methods, including
+`get`, `swap` and assignment. A `TMethodCall` built from a `TMethod` checks
+the receiver and the minimum argument count before invoking the binding.
 
 ### Python overrides and native reflection
 

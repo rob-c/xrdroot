@@ -623,6 +623,8 @@ def spelled(part: str) -> tuple[str, ...]:
     spelling - which is the one place ROOT's two conventions differ, ``f`` and
     ``fIs`` being how its classes prefix what a getter and an ``Is`` answer.
     """
+    if part in ("X", "Y", "Z", "E", "Px", "Py", "Pz"):
+        return part, "f" + part[-1].upper()
     found = GETTER.fullmatch(part)
     if found is None:
         return (part,)

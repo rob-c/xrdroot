@@ -333,22 +333,32 @@ class TMethodCall(TNamed):
     """``TMethodCall``: a bound method call invoked through ROOT's reflection API."""
 
     def __init__(self, klass: Any = None, method: Any = "", params: Any = "") -> None:
+        from .reflection import TMethod
+
+        self._descriptor = klass if isinstance(klass, TMethod) else None
+        if self._descriptor is not None:
+            method, klass = klass.GetName(), klass.GetClass()
         super().__init__(str(method), str(params))
         self._klass = klass
         self._params = str(params)
 
     def InitWithPrototype(self, klass: Any, method: Any, proto: Any = "") -> None:
+        self._descriptor = None
         self._klass = klass
         self._name = str(method)
         self._params = str(proto)
 
     def IsValid(self) -> bool:
-        return bool(self._name) and _resolve_callable(self._klass, self._name) is not None
+        return self._descriptor is not None or (
+            bool(self._name) and _resolve_callable(self._klass, self._name) is not None
+        )
 
     def GetMethodName(self) -> str:
         return self._name
 
     def GetMethod(self) -> Any:
+        if self._descriptor is not None:
+            return self._descriptor
         if self._klass is not None and hasattr(self._klass, "GetMethodAny"):
             return self._klass.GetMethodAny(self._name)
         return None
@@ -362,6 +372,8 @@ class TMethodCall(TNamed):
         - ``Execute(obj, params)``: parse C++ argument string ``params`` and call on ``obj``.
         - ``Execute(obj, params, ret_cell)``: call on ``obj`` and store the return value.
         """
+        if self._descriptor is not None and not self._valid_call(args):
+            return None
         if not args:
             return self._call_target(None, self._params, None)
         if len(args) == 1:
@@ -374,6 +386,27 @@ class TMethodCall(TNamed):
             return self._call_target(None, self._params, arg0)
         ret = args[2] if len(args) >= 3 else None
         return self._call_target(args[0], str(args[1]), ret)
+
+    def _valid_call(self, args: tuple[Any, ...]) -> bool:
+        """Check a reflected instance call before dispatch to the Python binding."""
+        from .messages import message
+        from .reflection import kIsStatic
+
+        method = self._descriptor
+        assert method is not None
+        if method.Property() & kIsStatic:
+            return True
+        if not args or args[0] is None:
+            text = f"The method {self._name} is called without an object."
+        else:
+            minimum = method.GetNargs() - method.GetNargsOpt()
+            given = len(_parse_arg_string(str(args[1]) if len(args) > 1 else self._params))
+            if given >= minimum:
+                return True
+            text = (f"Not enough arguments provided for {self._name} "
+                    f"({given} instead of the minimum {minimum})")
+        message("Error", "TClingCallFunc::exec", text)
+        return False
 
     def _call_target(self, obj: Any, params: str, ret: Any) -> Any:
         parsed = _parse_arg_string(params)

@@ -1198,10 +1198,9 @@ class TInterpreter:
         """``GetInterpreterTypeName(name, output, quiet)``: the type ``name`` as the interpreter
         knows it, into ``output`` and handed back.
 
-        A name here is already the one the translator resolved - a typedef is its own
-        name, ``std::`` or not, as C++ wrote it - so it is echoed.
+        The interpreter recognises standard-library names without their namespace.
         """
-        spelled = str(name).strip()
+        spelled = str(name).strip().removeprefix("std::")
         if hasattr(output, "assign"):
             output.assign(spelled)
         elif hasattr(output, "value"):

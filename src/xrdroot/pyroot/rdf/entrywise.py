@@ -309,9 +309,7 @@ def _made_entrywise(name: str, given: list[Any], at: int, slot: bool) -> list[An
     columns = list(given[at + 1]) if len(given) > at + 1 else []
     counted = not columns and _arity(given[at]) == int(slot)
     if counted and name in ("Define", "Redefine"):
-        inferred = _inferred_return_type(given[at])
-        if inferred is not None and not hasattr(given[at], "_rdf_return_type"):
-            given[at]._rdf_return_type = inferred
+        given[at] = _counted_function(given[at])
         return given
     given[at] = entrywise(given[at], slot, counted)
     if counted:
@@ -319,6 +317,24 @@ def _made_entrywise(name: str, given: list[Any], at: int, slot: bool) -> list[An
     elif not columns and len(given) > at + 1:
         given[at + 1] = None  # ``{}``: to ROOT no list at all, so the frame's default columns
     return given
+
+
+def _counted_function(function: Any) -> Any:
+    """Keep translated C++ int counters at their native width when Snapshot writes them."""
+    inferred = _inferred_return_type(function)
+    if inferred is not None and not hasattr(function, "_rdf_return_type"):
+        function._rdf_return_type = inferred
+    if not is_macros(function):
+        return function
+
+    @functools.wraps(function)
+    def counted() -> Any:
+        value = function()
+        if type(value) is int and -(1 << 31) <= value < (1 << 31):
+            return np.int32(value)
+        return value
+
+    return counted
 
 
 def _aggregating(given: list[Any]) -> list[Any]:
