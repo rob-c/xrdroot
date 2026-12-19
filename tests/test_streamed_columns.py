@@ -224,3 +224,43 @@ def test_only_a_class_selection_through_a_typedef_loads_its_target():
     ROOT.gROOT.ProcessLine('#include "items.h"')
     assert ROOT.TClass.GetClass("Unselected26").GetState() == ROOT.TClass.kInterpreted
     ROOT.gSystem.Unload("./libItems26")
+
+
+def test_a_statistic_keeps_its_running_moments_in_a_key_and_a_snapshot():
+    stat = ROOT.TStatistic("energy")
+    stat.Fill(3., 2.)
+    stat.Fill(6.)
+    with ROOT.TFile("key.root", "RECREATE") as file:
+        file.WriteObject(stat, "key")
+    with ROOT.TFile("key.root") as file:
+        value = file.Get("key")
+        assert value.GetName() == "energy"
+        assert value.GetN() == 2 and value.GetMean() == 4.
+        assert value.GetRMS() == stat.GetRMS()
+    frame = ROOT.RDataFrame(2).Define("s", lambda: stat)
+    result = frame.Snapshot("events", "stats.root", ["s"])
+    assert result.GetColumnType("s") == "TStatistic"
+    assert [item.GetMean() for item in result.Take["TStatistic"]("s").GetValue()] == [4., 4.]
+    result.close()
+
+
+def test_a_histogram_column_uses_the_tree_streamer_for_its_concrete_class():
+    hist = ROOT.TH1F("h", "hist", 3, 0, 3)
+    hist.Fill(1.5)
+    result = ROOT.RDataFrame(1).Define("h", lambda: hist).Snapshot("t", "hist.root", ["h"])
+    assert result.GetColumnType("h") == "TH1F"
+    assert result.Take["TH1F"]("h").GetValue()[0].GetBinContent(2) == 1
+    result.close()
+
+
+@pytest.mark.parametrize("convert", [True, False])
+def test_a_lazy_snapshot_remembers_the_requested_vector_class(convert):
+    opts = ROOT.RDF.RSnapshotOptions()
+    opts.fLazy = True
+    opts.fVector2RVec = convert
+    frame = ROOT.RDataFrame(2).Define("v", lambda: ROOT.VecOps.RVec["int"]([1, 2]))
+    result = frame.Snapshot("t", "rows.root", ["v"], opts)
+    result.GetValue().close()
+    with ROOT.TFile("rows.root") as file:
+        branch = file.Get("t").GetBranch("v")
+        assert branch.GetClassName() == ("ROOT::VecOps::RVec<int>" if convert else "vector<int>")

@@ -20,7 +20,7 @@ from typing import Any
 from ... import random as xrandom
 from ...errors import UnsupportedFeatureError
 from .messages import message
-from .objects import TNamed
+from .objects import TNamed, TObject
 from .refs import store, store_many
 from .wrapping import register_members
 
@@ -384,7 +384,7 @@ class TRandomEngine:
         return name in ("TRandomEngine", "TObject")
 
 
-class TStatistic:
+class TStatistic(TObject):
     """ROOT's running mean and variance over weighted samples, ``math/mathcore``'s.
 
     A macro fills it in a loop and reads the summary afterwards, so what is kept is the
@@ -394,11 +394,22 @@ class TStatistic:
     one sample: ``GetNeff`` is the number the weight is worth.
     """
 
+    #: The version 3 ROOT dictionary. The title is local to the Python facade.
+    _cxx_layout_ = (
+        "TStatistic", ("TObject",),
+        (("fName", "TString", "", ()), ("fN", "Long64_t", "", ()),
+         *((name, "double", "", ()) for name in ("fW", "fW2", "fM", "fM2", "fMin", "fMax"))),
+    )
+
+    @staticmethod
+    def Class_Version() -> int:
+        return 3
+
     #: ``TMath::Limits<Double_t>::Max()``: what the least and the greatest start at.
     LARGEST = 1.7976931348623157e308
 
     def __init__(self, name: str = "", title: str = "") -> None:
-        #: The ``TNamed`` half ROOT's statistics carry.
+        super().__init__()
         self.fName, self.fTitle = name, title
         #: How many fills there were, the sum of the weights, and of their squares.
         self.fN = 0

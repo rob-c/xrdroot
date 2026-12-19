@@ -56,12 +56,17 @@ class RSnapshotOptions:
         return f"<ROOT.RDF.RSnapshotOptions mode={self.fMode!r} lazy={self.fLazy}>"
 
 
+def rvec_branch(code: str) -> Any:
+    """The payload is a numeric vector, but its class name survives a round trip."""
+    from ...wbranch import CXX, Vector
+
+    return Vector(code, f"ROOT::VecOps::RVec<{CXX[code]}>")
+
+
 def keywords_of(options: Any) -> dict[str, Any]:
     """What ``options`` asks of xrdroot's ``Snapshot``, as its keywords; nothing for none."""
     if options is None:
         return {}
-    if isinstance(options, (list, tuple)):
-        options = RSnapshotOptions(*options)
     found: dict[str, Any] = {
         "mode": str(options.fMode).upper(),
         "lazy": bool(options.fLazy),

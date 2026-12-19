@@ -671,7 +671,7 @@ class RDataFrame:
     ) -> Any:
         """``Snapshot``: as xrdroot's, with ROOT's ``RSnapshotOptions`` as the fourth argument
         and its column list as a list, a tuple, a vector or a regular expression."""
-        from .snapshot import keywords_of
+        from .snapshot import keywords_of, rvec_branch
 
         columns = _unwrapped(columnNameRegexp)
         if isinstance(columns, tuple):
@@ -680,7 +680,11 @@ class RDataFrame:
         inner = self._inner
         if columns is None:
             inner, columns = _snapshot_with_friends(inner)
+        if isinstance(options, (tuple, list)):
+            options = RSnapshotOptions(*options)
         given = {**keywords_of(options), **keywords}
+        if options is None or options.fVector2RVec:
+            given["vector_factory"] = rvec_branch
         bind_result("Snapshot", ())
         return _Method("Snapshot", inner.Snapshot)(str(treename), str(filename), columns,
                                                    **given)  # fmt: skip

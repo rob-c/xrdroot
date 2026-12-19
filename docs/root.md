@@ -4141,8 +4141,11 @@ with `reader.TryGet[typeName](entry)`. Slots keep independent positions.
 `ROOT.Internal.RDF.RRootDS("events", "part*.root")` exposes a tree or chain
 through this interface. Use `source.GetColumnReaders["int"]("x")` for a reader
 per slot, and `source.close()` to release the files after use.
-`TGraph` and its error subclasses can be read and written as individual
-objects in tree branches and frame snapshots. Numeric `RResultPtr` objects
+`TGraph` and its error subclasses, histograms and `TStatistic` can be
+stored as individual objects in snapshots. A `TStatistic` also keeps its
+weighted moments and name when written as a file key. Numeric vector
+columns in a PyROOT snapshot use `ROOT::VecOps::RVec` by default.
+Set `RSnapshotOptions.fVector2RVec = False` to write `std::vector`. Numeric `RResultPtr` objects
 run the booked operations on first use in arithmetic expressions.
 
 `ROOT.RDF.MakeTrivialDataFrame(10)` supplies the numbers 0 through 9 in

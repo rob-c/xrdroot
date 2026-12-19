@@ -130,6 +130,10 @@ def find_class(name: str) -> type | None:
     """
     from .reflection import NATIVE_CLASSES
 
+    if name == "TStatistic":
+        from .randoms import TStatistic
+
+        return TStatistic
     native = NATIVE_CLASSES.get(name)
     if getattr(native, "_stream_session", None) is not None:
         return native

@@ -28,9 +28,11 @@ __all__ = ["kinds"]
 def kinds(classname: str) -> FourVectors | DeclaredObjects | RecordVectors | None:
     """How a collection of ``classname`` or a declared C++ class is read and written."""
     from ...graph import GRAPHS
+    from ...hist import HISTOGRAMS
+    from ...profile import PROFILES
 
-    if classname in GRAPHS:
-        return GraphObjects(classname)
+    if classname in GRAPHS or classname in HISTOGRAMS or classname in PROFILES:
+        return StreamedObjects(classname)
     if _four_vectors(classname):
         return FourVectors(classname)
     if classname.startswith("vector<"):
@@ -85,13 +87,14 @@ class DeclaredObjects:
         return {name: [packer.entry(each) for each in values]}
 
 
-class GraphObjects(DeclaredObjects):
+class StreamedObjects(DeclaredObjects):
     """Use the same object streamer for snapshots and ordinary tree branches."""
 
     def spec(self, name: str) -> Any:
         from ...wbranch import Whole
+        from ..trees.objects import DESCRIBED
 
-        return Whole(self.classname, object=True, split=0)
+        return Whole(self.classname, object=self.classname not in DESCRIBED, split=0)
 
     def columns(self, name: str, values: Any) -> dict[str, Any]:
         from ..trees.objects import Histogram
