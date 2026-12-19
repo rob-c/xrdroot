@@ -57,6 +57,9 @@ RAW_MARGIN = 1.25
 ROW_TABLE = 8
 #: ``TTree``'s own ``fAutoFlush`` until something sets it: thirty million compressed bytes.
 AUTO_FLUSH = -30_000_000
+#: What a basket spends before its entries - its key, its own header and the table of where
+#: each entry begins - left out of a basket's size when counting the entries it can hold.
+BASKET_HEADER = 1024
 
 #: The type codes a counter can be: the integers.
 INTEGERS = "bBhHiIqQ"
@@ -518,22 +521,30 @@ class Store:
         ROOT sends a basket as soon as it is full and saves the tree at its first autoflush,
         so a program that asks the file mid-fill what it has written is told of the baskets
         and the record already there. This does the same: once the entries come near the
-        autoflush's threshold they are fed to a tree in the file as they are filled - one at
-        a time until the tree finds the entry its own flush comes at, then a cluster at a
-        time - so that the file says what ROOT's says at every entry.
+        autoflush's threshold a tree is laid out in the file and fed what the fill passes it
+        after that, so that the file says what ROOT's says at every entry.
         """
         if self.live_done or self._live_off():
             return
-        if self.live is None and self._live_now():
-            self.live = self._made(directory, *named, False)
-            self.live_dir = _bare(directory)
-            self._live_watched()
-        if self.live is not None:
+        if self.live is None:
+            if not self._live_now():
+                return
+            self._born(directory, named)
+        if self.entries - self.live_at >= self._live_rows():
             self._live_feed()
 
-    def _live_watched(self) -> None:
-        """Tell the live tree to say at which entry its baskets pass the autoflush, or -
-        told how many entries to flush at - which entries they do from the start."""
+    def _born(self, directory: Any, named: tuple[str, str, str]) -> None:
+        """Make the tree the fill goes on writing into ``directory``.
+
+        Told how many entries to flush at, the tree knows from its first entry; left to ROOT's
+        own thirty million compressed bytes, it says itself at which entry they passed -
+        :attr:`xrdroot.wtree.WritableTree.crossed` - so nothing has to be laid out twice to
+        find out. Which also means the feed may hand over a basket's entries at a time
+        (:meth:`_live_rows`) rather than one, a basket's flush being the same wherever in the
+        batch of entries given it falls.
+        """
+        self.live = self._made(directory, *named, False)
+        self.live_dir = _bare(directory)
         if self.auto_flush > 0:
             self.live_first = self.live.auto_flush = int(self.auto_flush)
         else:
@@ -561,8 +572,39 @@ class Store:
             return self.entries >= self.auto_flush
         return self.raw * RAW_MARGIN >= -self.auto_flush
 
+    def _live_rows(self) -> int:
+        """How many entries the fill may hold back from the tree in the file between feeds.
+
+        A basket goes out when it is full, which for entries all of one size is a fixed number
+        of them - so handing the live tree exactly that many entries at a time ends every feed
+        on a basket's last entry, and the basket goes out at the entry the file says it did
+        while a feed per entry would cost every entry a fresh column and a fresh basket check.
+        Once the autoflush has come the feeds are the clusters' own ends, which the tree in the
+        file splits for itself; a basket of entries that differ in size fills by bytes rather
+        than by count, and a cluster the program marked ends where it said, so those trees are
+        still fed an entry at a time.
+        """
+        if self.live is None or self.clusters or self.flushes:
+            return 1
+        rows = int(self.auto_flush) if self.auto_flush > 0 else 0
+        counted = self.counters()
+        sizes: dict[str, int] = {}
+        for slot in self.slots.values():
+            if slot.kind not in (SCALAR, FIXED) or slot.counter is not None:
+                return 1  # entries of no fixed size: a basket fills by its bytes
+            if slot.name in counted:
+                continue  # the counter is a column of the row, not a branch of its own
+            sizes[slot.branch] = sizes.get(slot.branch, 0) + max(1, slot.itemsize * slot.size)
+        for branch, size in sizes.items():
+            given = self.basket_sizes.get(branch)
+            room = int(given if given is not None else 32000) - self.live._basket_key(branch)
+            per = max(1, -(-(room - size) // size))
+            rows = per if not rows else min(rows, per)
+        return max(1, rows)
+
     def _live_feed(self) -> None:
-        """Hand the newest entries to the tree in the file, saving it where ROOT saves it.
+        """Hand the entries the fill has held back to the tree in the file, saving it where
+        ROOT saves it.
 
         Only those entries' columns are made: the tree holds the ones before them already.
         """
@@ -570,29 +612,24 @@ class Store:
         if base >= self.entries:
             return  # nothing filled since the tree was last fed
         columns = self.columns(self.entries - base)
-        if self.live_first is None:
-            self._live_crossed(columns, base)
-        if self.live_first is not None:
-            self._clustered(self.live, columns, False, self.live_first, self.live_at, base)
+        self._clustered(self.live, columns, False, self.live_first, base, base)
         self.live_at = self.entries
+        if self.live_first is None:
+            self._live_crossed()
 
-    def _live_crossed(self, columns: dict[str, Any], base: int) -> None:
-        """Feed one entry at a time until the tree's own baskets pass the autoflush's bytes.
+    def _live_crossed(self) -> None:
+        """Note the entry the live tree's own baskets passed the autoflush at, and save it.
 
-        One at a time is what tells the entry: ROOT looks at the bytes on file after every
-        ``Fill``, and only a tree holding the entries one by one can say which of them made
-        the baskets that went out pass the threshold. ``columns`` hold the entries from
-        ``base`` on.
+        A basket that went out full says the entry it went out at however many entries came
+        with it, so the crossing ROOT finds after every ``Fill`` is the same one a batch of
+        entries finds when it comes to the basket that crossed.
         """
-        tree = self.live
-        while self.live_at < self.entries and tree.crossed is None:
-            rows = np.array([self.live_at - base])
-            tree.extend({key: take(values, rows) for key, values in columns.items()})
-            self.live_at += 1
-        if tree.crossed is not None:
-            self.live_first = tree.auto_flush = int(tree.crossed)
-            tree._flush_all()  # TTree::Fill flushes every basket before it resizes them
-            self._saved(tree, self.live_first, self.live_first, self.live_first)
+        crossed = self.live.crossed
+        if crossed is None:
+            return
+        self.live_first = self.live.auto_flush = int(crossed)
+        self.live._flush_all()  # TTree::Fill flushes every basket before it resizes them
+        self._saved(self.live, self.live_first, self.live_first, self.live_first)
 
     def _first_flush(
         self, directory: Any, named: tuple[str, str, str], columns: dict[str, Any]
