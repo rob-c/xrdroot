@@ -317,3 +317,26 @@ def test_a_booked_graphs_axes_are_titled_with_the_columns_it_plots():
     assert graph.GetName() == "y_vs_x" and graph.GetTitle() == "y vs x"
     errors = frame.GraphAsymmErrors("x", "y", "1", "1", "1", "1").GetValue()
     assert errors.GetXaxis().GetTitle() == "x" and errors.GetYaxis().GetTitle() == "y"
+
+
+def test_take_of_fixed_size_arrays_gives_a_row_each_in_the_container_asked_for():
+    """``Take<RVec<float>>`` of a ``float arr[4]`` branch is a vector of rows - and
+    ``Take<V, std::deque<V>>`` a deque of them, which a ``std::list`` of them is too."""
+    df = ROOT.RDF.FromNumpy({"arr": np.arange(8.0).reshape(4, 2)})
+    rows = df.Take["ROOT::VecOps::RVec<double>"]("arr").GetValue()
+    assert [list(row) for row in rows] == [[0.0, 1.0], [2.0, 3.0], [4.0, 5.0], [6.0, 7.0]]
+    for named in ("deque", "list"):
+        outer = df.Take[("double", f"std::{named}<double>")]("arr").GetValue()
+        assert type(outer).__name__.startswith(named)
+        assert [list(row) for row in outer] == [[0.0, 1.0], [2.0, 3.0], [4.0, 5.0], [6.0, 7.0]]
+        assert outer.begin() is not None
+
+
+def test_stats_refuses_a_weight_column_when_only_one_of_the_two_types_is_named():
+    """ROOT's ``Stats`` takes both column types or neither: in the words of its own throw."""
+    frame = _frame().Define("one", "1.")
+    assert frame.Stats["double", "double"]("x", "one").GetValue().GetMean() == pytest.approx(
+        frame.Stats("x").GetValue().GetMean()
+    )
+    with pytest.raises(RuntimeError, match="The value column type is explicit, while the weight "):
+        frame.Stats["double"]("x", "one")

@@ -165,3 +165,11 @@ def test_several_named_pandas_frames_are_refused_in_a_sentence() -> None:
     frames = {"one": pandas.DataFrame({"x": [1.0]}), "two": pandas.DataFrame({"x": [2.0]})}
     with pytest.raises(UnsupportedFeatureError, match="FromPandas of several named"):
         ROOT.RDF.FromPandas(frames)
+
+
+def test_a_tree_is_read_from_a_tfile_given_as_the_source(tmp_path):
+    """``RDataFrame(treename, TFile*)``: ROOT reads the file the object names."""
+    path = tmp_path / "from_tfile.root"
+    ROOT.RDataFrame(10).Define("x", "rdfentry_").Snapshot("t", str(path), ["x"])
+    as_file = ROOT.TFile(str(path))
+    assert ROOT.RDataFrame("t", as_file).Count().GetValue() == 10

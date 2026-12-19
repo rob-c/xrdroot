@@ -64,10 +64,21 @@ def _accumulated(aggregator: Any) -> Any:
     return fold
 
 
+def _file_of(value: Any) -> str | None:
+    """``RDataFrame(treename, TFile*)``: the file of a ROOT file object given as a source, by
+    its path - which is what ROOT reads, the object being the open file."""
+    from ..core.files import TFile
+
+    return str(value.GetName()) if isinstance(value, TFile) else None
+
+
 def _unwrapped(value: Any) -> Any:
     """What xrdroot takes for a PyROOT argument: a tree's own, a list for a vector of names."""
     if isinstance(value, (RDataFrame, RResultPtr)):
         return value._inner
+    path = _file_of(value)
+    if path is not None:
+        return path
     if hasattr(value, "_xrd"):
         return value._xrd
     if is_vector(value):
@@ -438,6 +449,22 @@ NAMED = frozenset({"Sum", "Min", "Max"})
 REAL = re.compile(r"\b(double|float|Double_t|Float_t|Double32_t|Float16_t)\b")
 
 
+#: ROOT's ``std::runtime_error`` for a ``Stats`` told the type of one column and not of the
+#: other: what was explicit, and what it had then to infer.
+STATS_ONE_TYPE = (
+    "The {} column type is explicit, while the {} is specified to be inferred. This case is "
+    "not supported: please specify both types or none."
+)
+
+
+def _check_stats(kinds: tuple[str, ...], given: list[Any]) -> None:
+    """ROOT refuses ``Stats`` of a value and a weight column when only one of the two types was
+    named - ``Stats<ULong64_t>(\"v\", \"one\")`` - since the type it then has to infer for the
+    other column is one its ``Fill`` cannot be compiled for."""
+    if len(kinds) == 1 and len(given) > 1:
+        raise RuntimeError(STATS_ONE_TYPE.format("value", "weight "))
+
+
 def _as_named(inner: Any, kinds: tuple[str, ...], found: Any) -> Any:
     """A ``Min``, ``Max`` or ``Sum`` as the number ROOT's is: a ``double`` when the booking
     named no type - whatever the column holds, so a ``Max`` of ``int`` prints as
@@ -575,6 +602,8 @@ class _Method:
     def __call__(self, *arguments: Any, **options: Any) -> Any:
         arguments = _bound_extra(arguments, options.pop("extra_args", None))
         given = weighted_by_type(self.name, _given(self.name, arguments), self.types)
+        if self.name == "Stats":
+            _check_stats(self.types, given)
         frame = getattr(self.found, "__self__", None)
         if self.name == "Display" and "columnList" not in options and "columns" not in options:
             _display_columns(frame, given)
