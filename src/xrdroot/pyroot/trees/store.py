@@ -334,6 +334,11 @@ class Store:
         self.live_first: int | None = None
         #: Whether a ``Write`` finished the live tree, so that a later one is a new cycle.
         self.live_done = False
+        #: How many entries the fill holds back from the live tree between feeds, once it is
+        #: being fed at all: :meth:`_live_rows`, which is worked out where the tree is made -
+        #: it asks the file how long a basket's key is, which is not a thing to ask every
+        #: entry of a fill of millions.
+        self._live_every = 1
 
     def add(self, slot: Slot) -> None:
         self.slots[slot.name] = slot
@@ -530,7 +535,7 @@ class Store:
             if not self._live_now():
                 return
             self._born(directory, named)
-        if self.entries - self.live_at >= self._live_rows():
+        if self.entries - self.live_at >= self._live_every:
             self._live_feed()
 
     def _born(self, directory: Any, named: tuple[str, str, str]) -> None:
@@ -545,6 +550,7 @@ class Store:
         """
         self.live = self._made(directory, *named, False)
         self.live_dir = _bare(directory)
+        self._live_every = self._live_rows()
         if self.auto_flush > 0:
             self.live_first = self.live.auto_flush = int(self.auto_flush)
         else:
