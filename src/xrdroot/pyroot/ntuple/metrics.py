@@ -528,75 +528,31 @@ class ReaderMetrics:
         if not self.metrics.IsEnabled():
             return
         clusters = list(_clusters(self._store))
-        found = next(
-            (
-                at
-                for at, cluster in enumerate(clusters)
-                if cluster.first_entry <= entry < cluster.first_entry + cluster.entries
-            ),
-            None,
-        )
-        if found is None:  # an entry number that is not in any cluster: nothing was read
-            return
+        found = _cluster_of(clusters, entry)
+        if found is not None:
+            self._visit(found, clusters[found])
+
+    def _visit(self, found: int, cluster: Any) -> None:
+        """Unseal the cluster being read into the page pool, unless it is in it already."""
         self._resident = {at for at in self._resident if at >= found}
         if found in self._resident:
             return
-        columns = self._columns_at(clusters[found])
-        if not columns:
-            return
-        self._resident.add(found)
-        self._loaded(
-            sorted(
-                (
-                    (offset, size, checked, column, count)
-                    for column in columns
-                    for offset, size, checked, count in _pages(clusters[found].columns[column.id])
-                ),
-                key=lambda page: page[0],
-            )
-        )
+        pages = self._pages_at(cluster)
+        if pages:
+            self._resident.add(found)
+            self._loaded(pages)
 
-    def _columns_at(self, cluster: Any) -> list[Any]:
-        """The columns of the active fields that this cluster has pages for."""
-        found: list[Any] = []
+    def _pages_at(self, cluster: Any) -> list[tuple[int, int, bool, Any, int]]:
+        """The pages of every active field's columns in one cluster, by where they lie."""
+        found: list[tuple[int, int, bool, Any, int]] = []
         for name in self._active:
-            for column in _columns_of(self._store.schema, name):
-                if (
-                    column.id < len(cluster.columns)
-                    and not cluster.columns[column.id].suppressed
-                    and column not in found
-                ):
-                    found.append(column)
-        return found
-
-    def reading(self, name: str, read: Callable[[], Any]) -> Any:
-        """``read()``'s result, the field ``name``'s pages counted the first time it is read
-        while the counters are on, with the time the reading took."""
-        if not self.counts(name):
-            return read()
-        self._counted.add(name)
-        wall, cpu = time.perf_counter_ns(), time.process_time_ns()
-        found = read()
-        wall, cpu = time.perf_counter_ns() - wall, time.process_time_ns() - cpu
-        for key, spent in (("timeWallRead", wall), ("timeWallUnzip", wall),
-                           ("timeCpuRead", cpu), ("timeCpuUnzip", cpu)):  # fmt: skip
-            self.values[key] += spent
-        self._count(name)
-        return found
-
-    def _count(self, name: str) -> None:
-        """The pages of the field ``name`` - its columns and its subfields' - cluster by cluster."""
-        columns = list(_columns_of(self._store.schema, name))
-        for cluster in _clusters(self._store):
-            pages = [
+            found.extend(
                 (offset, size, checked, column, count)
-                for column in columns
+                for column in _columns_of(self._store.schema, name)
                 if column.id < len(cluster.columns) and not cluster.columns[column.id].suppressed
                 for offset, size, checked, count in _pages(cluster.columns[column.id])
-            ]
-            if pages:
-                self._loaded(sorted(pages, key=lambda page: page[0]))
-        self.cached = {"nCluster": 1, "nPage": len(columns)}
+            )
+        return sorted(found, key=lambda page: page[0])
 
     def _loaded(self, pages: list[tuple[int, int, bool, Any, int]]) -> None:
         """One partial cluster: its pages read in one vector read of their contiguous ranges."""
@@ -624,6 +580,14 @@ def _efficiency(payload: int, overhead: int) -> float | None:
 
 def _fraction(top: int, bottom: int) -> float | None:
     return top / bottom if bottom else None
+
+
+def _cluster_of(clusters: list[Any], entry: int) -> int | None:
+    """The number of the cluster an entry is in, or ``None`` for an entry no cluster holds."""
+    for at, cluster in enumerate(clusters):
+        if cluster.first_entry <= entry < cluster.first_entry + cluster.entries:
+            return at
+    return None
 
 
 def _clusters(store: Any) -> Iterator[Any]:
