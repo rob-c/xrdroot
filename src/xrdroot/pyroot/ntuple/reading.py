@@ -172,6 +172,24 @@ class RNTupleDescriptor:
     def GetNClusters(self) -> int:
         return int(self._ntuple.num_clusters)
 
+    def GetNActiveClusters(self) -> int:
+        """``GetNActiveClusters()``: the clusters no later cluster group supersedes.
+
+        Only a cluster group that re-writes a cluster it already holds makes a cluster
+        inactive, which happens when a page is appended to a cluster committed earlier; a
+        file whose page sink always starts a new cluster - every file written here - has as
+        many active clusters as clusters.
+        """
+        return int(self._ntuple.num_clusters)
+
+    def GetNClusterGroups(self) -> int:
+        """``GetNClusterGroups()``: how many cluster groups the footer lists.
+
+        A group is what a ``CommitClusterGroup`` closes, and a footer written here groups
+        every cluster, so a file never told to commit a group has one for all of them.
+        """
+        return len(self._ntuple._store.groups)
+
     def GetAttrSetIterable(self) -> list[Any]:
         """The attribute sets the RNTuple's footer links, as ``RNTupleAttrSetDescriptor``\\ s."""
         from .attributes import RNTupleAttrSetDescriptor
@@ -194,10 +212,20 @@ class RNTupleDescriptor:
             if getattr(field, "top", True)
         ]
 
-    def FindFieldId(self, name: Any) -> int:
-        """``FindFieldId(name)``: the field's logical id, or ``kInvalidDescriptorId``."""
+    def FindFieldId(self, name: Any, parent: Any = None) -> int:
+        """``FindFieldId(name[, parent])``: the field's logical id, or ``kInvalidDescriptorId``.
+
+        Given a parent, only that field's own children are looked through, which is how a
+        program names a collection's subfield - ``FindFieldId("_0", FindFieldId("ids"))``.
+        """
+        wanted = str(name)
+        if parent is None:
+            for field in self._ntuple._store.schema.fields:
+                if field.name == wanted:
+                    return int(field.id)
+            return kInvalidDescriptorId
         for field in self._ntuple._store.schema.fields:
-            if field.name == str(name):
+            if field.name == wanted and int(field.parent) == int(parent):
                 return int(field.id)
         return kInvalidDescriptorId
 
@@ -379,6 +407,18 @@ class RPageInfo:
     def GetLocator(self) -> RPageLocator:
         """``GetLocator()``: where the page lies in the file, and how many bytes it takes."""
         return RPageLocator(int(self._pages.offsets[self._index]), self.GetSize())
+
+    def __deepcopy__(self, memo: Any = None) -> RPageInfo:
+        """A copy of a page is its place, not a copy of the pages it came from.
+
+        ROOT's ``RPageInfo`` is four numbers; here it is an index into the pages its column
+        holds in the cluster, and those pages belong to the descriptor and are never written
+        through. A ``std::vector`` of pages copies each element as C++ copies one, and a copy
+        that took the pages with it would copy a million-entry table once per page, which is
+        what ``GetPageInfos`` did before this: forty seconds for four thousand pages.
+        """
+        del memo
+        return RPageInfo(self._pages, self._index)
 
 
 class RPageLocator:

@@ -341,6 +341,14 @@ class RField(RFieldBase, metaclass=_FieldClass):
 
     GetFieldDescription = GetDescription
 
+    def GetValueSize(self) -> int:
+        """``GetValueSize()``: the bytes one value of this field's type takes in memory."""
+        return self._type.value_size
+
+    def GetAlignment(self) -> int:
+        """``GetAlignment()``: the alignment one value of this field's type needs."""
+        return self._type.alignment
+
     def SetDescription(self, description: Any) -> None:
         self._description = str(description)
 
@@ -1054,6 +1062,14 @@ class RFieldZero(RFieldBase):
         self._children[name] = field
 
     def GetSubFields(self) -> list[Any]:
+        return list(self._children.values())
+
+    def GetConstSubfields(self) -> list[Any]:
+        """``GetConstSubfields()``: the top-level fields, as a const model hands them out.
+
+        ROOT's const twin of ``GetSubFields`` returns the same fields; a model read back
+        from a file is const, so a program asks for them this way.
+        """
         return list(self._children.values())
 
 
