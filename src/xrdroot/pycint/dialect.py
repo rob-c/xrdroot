@@ -509,7 +509,13 @@ ROOT = Dialect(
     runtime_names=frozenset(RUNTIME_NAMES),
     host_object=HOST,
     constants={"kTRUE": "True", "kFALSE": "False", "kNPOS": "npos"},
-    functions={"R__ASSERT": "cassert"},
+    functions={"R__ASSERT": "cassert",
+               # The C library's <cstdlib> pair, whose unqualified spellings the ROOT
+               # host answers in std: the division helper the runtime itself keeps is
+               # not what a program's ``div(17, 5)`` asks for.
+               "labs": "ROOT.std.labs", "llabs": "ROOT.std.llabs",
+               "div": "ROOT.std.div", "ldiv": "ROOT.std.ldiv",
+               "lldiv": "ROOT.std.lldiv"},
     # SOFIE's code calls it on a vector of the namespace's own structures.
     associated={"OrganizeMemory": "TMVA::Experimental::SOFIE::OrganizeMemory"},
     member_pattern=re.compile(r"^f[A-Z]\w*$"),
