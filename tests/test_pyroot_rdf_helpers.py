@@ -48,6 +48,18 @@ def test_pass_as_vec_hands_the_values_over_as_one_vector() -> None:
     assert frame.Filter(passed, ["one", "two"]).Count().GetValue() == 3
 
 
+def test_pass_as_vec_hands_a_function_of_an_rvec_a_collection_to_vectorise() -> None:
+    """ROOT hands ``f`` a ``std::vector<T>``, which a function taking an ``RVec<T>`` converts:
+    so ``All(v == 1)`` is a value per element and not the vector's one ``==``."""
+    frame = ROOT.RDataFrame(3).Define("one", "1").Define("_1", "1")
+
+    def every_one(v: Any) -> Any:
+        return v.size() == 2 and ROOT.VecOps.All(v == 1)
+
+    passed = ROOT.RDF.PassAsVec[2, "int"](_macros(every_one))
+    assert frame.Filter(passed, ["one", "_1"]).Count().GetValue() == 3
+
+
 def test_a_macros_aggregate_folds_entry_by_entry_and_merges_a_vector_of_partials() -> None:
     """df023: the product of 1 to 5, 120, with ``EnableImplicitMT(2)`` in ROOT."""
     frame = ROOT.RDataFrame(5).Define("x", "rdfentry_ + 1.")

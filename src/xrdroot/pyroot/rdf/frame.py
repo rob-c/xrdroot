@@ -29,6 +29,7 @@ from ...rdf.types import Description as _Description
 from ...stdio import unflushed
 from ...tree import Group, Jagged, TTree
 from ..binding import bind, bind_result
+from ..core.messages import message
 from ..core.objects import typed
 from ..stl import is_vector
 from ..trees import hooks
@@ -1031,8 +1032,21 @@ def _model(*parts: Any) -> Any:
 
 def _run_graphs(results: Iterable[Any]) -> int:
     """``RunGraphs``: the results' loops run together - a booked ``RHist``'s are the columns it
-    is filled from; distributed results' graphs each run on their cluster."""
+    is filled from; distributed results' graphs each run on their cluster.
+
+    A list of no handles, and results whose loops have run already, are warned about first,
+    as ROOT warns: what is left is the work still to do."""
     results = list(results)
+    if not results:
+        message("Warning", "RunGraphs", "Got an empty list of handles, now quitting.")
+        return 0
+    ready = sum(1 for each in results if getattr(each, "IsReady", bool)())
+    if ready:
+        message(
+            "Warning", "RunGraphs",
+            f"Got {len(results)} handles from which {ready} link to results which are "
+            "already ready.",
+        )  # fmt: skip
     if results and "_distrdf" in type(results[0]).__module__:
         from .._distrdf import RunGraphs
 

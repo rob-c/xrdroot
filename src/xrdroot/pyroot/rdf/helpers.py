@@ -48,10 +48,16 @@ class _PassAsVec:
         count, kind = arguments
 
         def wrapping(function: Callable[..., Any]) -> Callable[..., Any]:
-            from ..stl import std
+            from .rvec import RVec
+
+            #: ROOT hands ``f`` a ``std::vector<T>``, which a function taking an ``RVec<T>``
+            #: converts from - an ``RVec`` *is* a vector. xrdroot gives the ``RVec``, the one
+            #: collection it has that also does what C++ does with an ``RVec``: ``All(v == 1)``
+            #: is a collection per entry, and a ``std::vector``'s ``==`` is one value.
+            collection = RVec[kind]
 
             def passed(*args: Any) -> Any:
-                return function(std.vector[kind](list(args)))
+                return function(collection(list(args)))
 
             return _like(passed, function, [f"arg{at}" for at in range(int(count))])
 
