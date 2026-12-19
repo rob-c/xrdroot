@@ -28,6 +28,7 @@ from .fields import (
     BadTemplateArgument,
     FieldType,
     RFieldPtr,
+    _struct_layout,
     field_type,
     inherited,
     is_base,
@@ -1805,6 +1806,19 @@ class _DerivedField(RFieldBase):
     def GetMutableSubfields(self) -> list[Any]:
         return self._item_fields()
 
+    def kind(self) -> Any:
+        """The field's type, read back from the name its items spell - a vector of a double
+        is a column of doubles, a pair is the record of its two."""
+        return field_type(self.GetTypeName())
+
+    def GetValueSize(self) -> int:
+        """``GetValueSize()``: ``sizeof`` of the type its items make."""
+        return int(self.kind().value_size)
+
+    def GetAlignment(self) -> int:
+        """``GetAlignment()``: ``alignof`` of the type its items make."""
+        return int(self.kind().alignment)
+
 
 def _type_list(items: list[Any], use_aliases: bool) -> str:
     """ROOT's ``GetTypeList``: each item's type, or its alias where that names it better."""
@@ -2003,3 +2017,46 @@ class RRecordField(RFieldBase):
 
     def GetFieldName(self) -> str:
         return self._name
+
+    def GetTypeName(self) -> str:
+        """``GetTypeName()``: the class's name, and nothing for a record of fields alone."""
+        return ""
+
+    def GetSubFields(self) -> list[Any]:
+        return list(self._items)
+
+    GetConstSubfields = GetSubFields
+
+    def GetOffsets(self) -> list[int]:
+        """``GetOffsets()``: where each member starts in the record, in bytes.
+
+        The offsets are C++'s: each member at the next place its own alignment allows,
+        which is what a program reading a member through the record's memory adds to it.
+        """
+        offsets: list[int] = []
+        at = 0
+        for item in self._items:
+            kind = field_type(item.GetTypeName()) if item.GetTypeName() else None
+            align = 1 if kind is None else kind.alignment
+            at = -(-at // align) * align
+            offsets.append(at)
+            at += 0 if kind is None else kind.value_size
+        return offsets
+
+    def GetAlignment(self) -> int:
+        """``GetAlignment()``: the strictest alignment among its members."""
+        return max((field_type(item.GetTypeName()).alignment for item in self._recorded()),
+                   default=1)  # fmt: skip
+
+    def GetValueSize(self) -> int:
+        """``GetValueSize()``: the members laid out as C++ lays a struct out, padded at the
+        end to the strictest alignment of them."""
+        parts = [
+            (kind.value_size, kind.alignment) for kind in
+            (field_type(item.GetTypeName()) for item in self._recorded())
+        ]  # fmt: skip
+        return int(_struct_layout(parts)[0])
+
+    def _recorded(self) -> list[Any]:
+        """The members whose type a layout can be worked out for."""
+        return [item for item in self._items if item.GetTypeName()]
