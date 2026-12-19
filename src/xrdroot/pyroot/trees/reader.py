@@ -611,15 +611,17 @@ class _Read:
         """The tree the leaf is read from: a friend's for a name only a friend holds."""
         return self._reader._tree if self._holder is None else self._holder
 
-    def _direct_matches(self, tree: Any) -> list[Any]:
+    def _direct_matches(self, tree: Any, name: str | None = None) -> list[Any]:
         """Leaves matching ``self._name`` by column, leaf name, or ``branch.leaf`` spelling."""
-        return [one for one in tree._leaves() if self._name in _spellings(one)]
+        wanted = self._name if name is None else name
+        return [one for one in tree._leaves() if wanted in _spellings(one)]
 
     def _found(self, tree: Any) -> Any:
         """The leaf this name reads, warning when several branches hold one of that name.
 
         ROOT's reader reads a name the tree does not hold from a friend of it, as
-        ``TTree::GetBranch`` does - the friend's own entry, or the one its index matches.
+        ``TTree::GetBranch`` does - the friend's own entry, or the one its index matches - and
+        a name an alias leads, ``friend.x`` of ``AddFriend(chain, "friend")``, from that friend.
         """
         self._holder = tree
         leaf = self._leaf_named(tree)
@@ -630,23 +632,41 @@ class _Read:
             if leaf is not None:
                 self._holder = friend
                 return leaf
+        friend, rest = self._aliased(tree)
+        if friend is not None:
+            leaf = self._leaf_named(friend, rest)
+            if leaf is not None:
+                self._holder = friend
+                return leaf
         raise KeyError(
             f"the tree {tree.GetName()!r} has no branch called {self._name!r} to read"
         )
 
-    def _leaf_named(self, where: Any) -> Any:
+    def _aliased(self, tree: Any) -> tuple[Any, str]:
+        """The friend a name ``alias.branch`` leads to, and the branch's own name: the alias a
+        ``TTree::AddFriend`` gave the friend, as ROOT's proxies find it by."""
+        alias, _, rest = self._name.partition(".")
+        if not rest:
+            return None, ""
+        for name, friend in getattr(tree, "_all_friends", list)():
+            if str(name) == alias:
+                return friend, rest
+        return None, ""
+
+    def _leaf_named(self, where: Any, name: str | None = None) -> Any:
         """``where``'s leaf of this name, or ``None``: the first of several, warned of."""
-        leaf = where._leaf_info(self._name)
-        matches = self._direct_matches(where)
+        name = self._name if name is None else name
+        leaf = where._leaf_info(name)
+        matches = self._direct_matches(where, name)
         if leaf is None and matches:
             leaf = matches[0]
         if leaf is None:
             # A name of the leaf alone, which a split branch of objects names twice: ROOT
             # reads the first branch that holds one of that name.
-            matches = [one for one in where._leaves() if _unqualified(one) == self._name]
+            matches = [one for one in where._leaves() if _unqualified(one) == name]
             leaf = matches[0] if matches else None
         if leaf is not None and len(matches) > 1:
-            _ambiguous(self._name)
+            _ambiguous(name)
         return leaf
 
     def _value(self) -> Any:
