@@ -33,11 +33,28 @@ def test_a_field_type_is_kept_by_the_name_roots_files_use(cxx, kept, spec) -> No
     assert (found.cxx, found.spec) == (kept, spec)
 
 
-@pytest.mark.parametrize("cxx", ["TVector3*", "std::vector<std::string>", "auto", "foo<int>",
-                                 "ROOT::RVec<TVector3>", "std::vector<flaot>"])
+@pytest.mark.parametrize("cxx", ["TVector3*", "auto", "foo<int>", "std::vector<flaot>"])
 def test_a_field_of_a_record_or_a_nested_collection_is_refused(cxx) -> None:
     with pytest.raises(UnsupportedFeatureError, match="RNTuple field of type"):
         field_type(cxx)
+
+
+@pytest.mark.parametrize(
+    ("cxx", "kept"),
+    [
+        ("std::vector<std::string>", "std::vector<std::string>"),
+        ("ROOT::RVec<TVector3>", "std::vector<TVector3>"),
+        ("std::vector<std::array<float,2>>", "std::vector<std::array<float,2>>"),
+        ("ROOT::RVec<std::vector<float>>", "std::vector<std::vector<float>>"),
+    ],
+)
+def test_a_vector_of_a_field_of_its_own_is_a_collection_over_that_field(cxx, kept) -> None:
+    """A vector of numbers is a column of the numbers; an item that has a field of its
+    own - a string, an array, a record, another vector - is a collection over that
+    field, as ROOT writes it, and ``ROOT::RVec`` is the same field a ``std::vector`` is."""
+    found = field_type(cxx)
+    assert found.cxx == kept and not found.vector and found.item is not None
+    assert found.spec.cxx == kept
 
 
 def test_a_bitset_is_held_as_its_bits_and_declared_by_how_many_there_are() -> None:

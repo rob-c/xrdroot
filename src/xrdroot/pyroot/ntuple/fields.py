@@ -422,13 +422,27 @@ def _vector_storage(item: str) -> type:
     return type(vector.__name__, (vector,), {"_assign": vector.assign, "__slots__": ()})
 
 
-class _ChoiceVector(list[Any]):
-    """A vector over a tagged field keeps the alternative index with every element."""
+class _ListHolder(list[Any]):
+    """A container an entry holds where cppstd has no stand-in for its items.
+
+    A ``std::bitset`` and a tagged alternative are values of their own, not element
+    types a ``std::vector`` of cppstd's can be made of, so the items are kept in a list
+    that answers what a macro asks of a vector: ``push_back``, ``emplace_back``,
+    ``size`` and ``at``.
+    """
 
     push_back = list.append
+    emplace_back = list.append
 
     def size(self) -> int:
         return len(self)
+
+    def at(self, index: int) -> Any:
+        return self[index]
+
+
+class _ChoiceVector(_ListHolder):
+    """A vector over a tagged field keeps the alternative index with every element."""
 
 
 def _field_holder(kind: FieldType) -> Any:
@@ -440,11 +454,11 @@ def _field_holder(kind: FieldType) -> Any:
     if kind.item is not None:
         if _choice_vector(kind):
             return _ChoiceVector()
-        return (
-            _array_holder(kind.item, kind.array_size)
-            if kind.array_size
-            else _container_class(kind.cxx)()
-        )
+        if kind.array_size:
+            return _array_holder(kind.item, kind.array_size)
+        if kind.item.bits:  # a bitset is a value of its own, not an element type
+            return _ListHolder()
+        return _container_class(kind.cxx)()
     if kind.vector:
         return _vector_storage(CPP_ITEMS[str(kind.dtype)])()
     return RFieldPtr(kind)
@@ -668,23 +682,31 @@ def _product(text: str, seen: frozenset[str]) -> FieldType:
 
 
 def _vector_type(text: str, whole: str, seen: frozenset[str]) -> FieldType:
-    """A vector: of numbers, a column of its items; of a class or nested vector, a collection."""
+    """A vector: of numbers a column of its items, of anything else a collection over it.
+
+    A number has a column of its own, so a vector of numbers is one field. An item with
+    a field of its own - a ``std::string``, a ``std::array``, a ``std::bitset``, a
+    record, another collection - makes the vector a collection over that field, which
+    is what ROOT writes: an offset column and the items' own field under it.
+    """
     inner = text[text.index("<") + 1 : -1]
     try:
         item = _number(inner, whole)
     except UnsupportedFeatureError:
-        if text.startswith("vector<") and inner.startswith(("std::vector<", "vector<",
-                                                        "pair<", "tuple<", "variant<",
-                                                        "optional<", "unique_ptr<")):
-            nested = field_type(inner, seen)
-            return FieldType(f"std::vector<{nested.cxx}>", None, False, item=nested)
-        if not (text.startswith("vector<") and _is_class(inner)):
-            raise
-        record = _record(inner, seen)
-        return FieldType(f"std::vector<{record.cxx}>", None, False, item=record)
-    if item is None:  # a vector of strings: a nested collection
-        raise _refusal(whole)
+        return _collection_over(inner, seen)
+    if item is None:  # a string's own field is the one under the collection
+        return _collection_over(inner, seen)
     return FieldType(f"std::vector<{CXX[item.name]}>", item, True)
+
+
+def _collection_over(inner: str, seen: frozenset[str]) -> FieldType:
+    """A vector whose items are a field of their own, under the collection that holds them.
+
+    ``ROOT::RVec<T>`` is the field a ``std::vector<T>`` is, as the numbers' branch is:
+    the kit writes one name for both, so a file keeps the type ROOT reads either by.
+    """
+    item = field_type(inner, seen)
+    return FieldType(f"std::vector<{item.cxx}>", None, False, item=item)
 
 
 def _collection(text: str) -> tuple[str, list[str]] | None:
