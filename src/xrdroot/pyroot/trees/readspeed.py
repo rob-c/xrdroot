@@ -30,8 +30,9 @@ import re
 import sys
 import threading
 import time
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Iterable, NamedTuple
+from typing import Any, NamedTuple, NoReturn
 
 __all__ = [
     "Args",
@@ -52,18 +53,21 @@ __all__ = [
     "Result",
 ]
 
-#: ``rootreadspeed``'s help, as ROOT prints it: the words a caller may use, once.
-USAGE = """\
-Usage:
- rootreadspeed --files fname1 [fname2 ...]
-               --trees tname1 [tname2 ...]
-               (--all-branches | --branches bname1 [bname2 ...] | --branches-regex bregex1 [bregex2 ...])
-               [--threads nthreads]
-               [--tasks-per-worker ntasks]
- rootreadspeed (--help|-h)
- 
- Use -h for usage help, --help for detailed information.
-"""
+#: ``rootreadspeed``'s help, as ROOT prints it: the words a caller may use, once. Written a
+#: line at a time because ROOT's own text has a line of one space in it, which no editor
+#: should be asked to keep.
+USAGE = (
+    "Usage:\n"
+    " rootreadspeed --files fname1 [fname2 ...]\n"
+    "               --trees tname1 [tname2 ...]\n"
+    "               (--all-branches | --branches bname1 [bname2 ...] | --branches-regex "
+    "bregex1 [bregex2 ...])\n"
+    "               [--threads nthreads]\n"
+    "               [--tasks-per-worker ntasks]\n"
+    " rootreadspeed (--help|-h)\n"
+    " \n"
+    " Use -h for usage help, --help for detailed information.\n"
+)
 
 #: What ``--help`` adds: one paragraph per argument. ROOT's long description of what a
 #: throughput means - a page of prose for someone reading the help - is not repeated here.
@@ -79,20 +83,21 @@ Arguments:
       If multiple TTrees are specified, each TTree is read from the respective file.
 
   Specifying branches:
-    Branches can be specified using one of the following flags. Currently only one can be used at a time.
+    Branches can be specified using one of the following flags. Currently only one can be
+    used at a time.
 
     --all-branches
       Reads every branch from the specified files and TTrees.
     --branches bname1 [bname2 ...]
       Reads the branches with matching names. Will error if any of the branches are not found.
     --branches-regex bregex1 [bregex2 ...]
-      Reads any branches with a name matching the provided regex. Will error if any provided regex does not match
-at least one branch.
+      Reads any branches with a name matching the provided regex. Will error if any provided
+      regex does not match at least one branch.
 
   Meta arguments:
     --threads nthreads
-      The number of threads to use for file reading. Will automatically cap to the number of available threads on
-the machine.
+      The number of threads to use for file reading. Will automatically cap to the number of
+      available threads on the machine.
     --tasks-per-worker ntasks
       The number of tasks to generate for each worker thread when using multithreading."""
 
@@ -179,6 +184,11 @@ class EntryRange:
         self.fStart = int(fStart)
         self.fEnd = int(fEnd)
 
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, EntryRange):
+            return NotImplemented
+        return (self.fStart, self.fEnd) == (other.fStart, other.fEnd)
+
     def __repr__(self) -> str:
         return f"<EntryRange {self.fStart} to {self.fEnd}>"
 
@@ -246,7 +256,7 @@ class _Clock:
         self.stop()
 
 
-def _terminate() -> Any:
+def _terminate() -> NoReturn:
     """ROOT's ``std::terminate()``, after the message it prints: nothing is unwound.
 
     A Python process has no ``abort`` that leaves a readable message, so the program ends
@@ -368,18 +378,20 @@ def _tree_name(d: Data, index: int) -> str:
 
 
 def _entries_bytes(basket: Any, first: int, count: int) -> int:
-    """The bytes of ``count`` entries of a basket from ``first``, as ``GetEntry`` counts them.
+    """The bytes ``count`` entries of a basket take from ``first``, as ``GetEntry`` counts them.
 
-    A basket of entries of one size says so by having no table of where they begin, and then
-    an entry is the basket's payload over the entries it holds; one of entries of their own
-    sizes has the table, and an entry is the run from its place to the next.
+    A basket whose entries are of their own sizes carries the table the file wrote of where
+    each begins, counted from the record's start - so the run is the distance from the first
+    of them to the entry after the last, ``fLast`` where the last is the basket's own. One
+    whose entries are all one size carries no table, and an entry is ``fNevSize`` bytes.
     """
-    offsets = basket.offsets
-    if len(offsets) > first + count:
-        return int(offsets[first + count]) - int(offsets[first])
-    if not basket.nevbuf:
+    if not count or not basket.nevbuf:
         return 0
-    return count * (len(basket.data) // int(basket.nevbuf))
+    offsets = basket.offsets
+    if not len(offsets):
+        return count * int(basket.nevsize)
+    after = int(basket.last) if first + count >= int(basket.nevbuf) else int(offsets[first + count])
+    return after - int(offsets[first])
 
 
 def _branch_bytes(tree: Any, name: str, span: EntryRange) -> ByteData:
@@ -397,9 +409,9 @@ def _branch_bytes(tree: Any, name: str, span: EntryRange) -> ByteData:
         low, high = int(bounds[index]), int(bounds[index + 1])
         if high <= span.fStart or low >= span.fEnd:
             continue
-        first = max(span.fStart, low)
+        first, last = max(span.fStart, low), min(span.fEnd, high)
         compressed += int(record.basket_bytes[index])
-        uncompressed += _entries_bytes(held.basket(index), first - low, min(span.fEnd, high) - first)
+        uncompressed += _entries_bytes(held.basket(index), first - low, last - first)
     return ByteData(uncompressed, compressed)
 
 
