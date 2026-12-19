@@ -327,11 +327,28 @@ class RNTupleFillStatus:
         return self._flush
 
 
+def _plain_number(kind: FieldType) -> bool:
+    """Is every value of ``kind`` one number, which its own column holds as it is?"""
+    if kind.members is not None or kind.item is not None or kind.vector:
+        return False
+    if kind.array_size or kind.bits or kind.choices or kind.nullable:
+        return False
+    return kind.dtype is not None
+
+
 class _Batch:
     """Entries gathered, a list of values per field, until they go to the file."""
 
     def __init__(self, names: list[str], kinds: dict[str, FieldType]) -> None:
         self._names, self._kinds = names, kinds
+        #: The plain numbers, by name, with the width their value takes: a fill of those - the
+        #: commonest fill there is - copies the number its holder holds and adds its width,
+        #: where a record, a collection, a bitset or a string is copied and measured field by
+        #: field.  A number is what ``_field_width`` measures as its dtype's width.
+        self._numbers = {
+            name: kind.width for name, kind in kinds.items()
+            if kind.width is not None and _plain_number(kind)
+        }  # fmt: skip
         self.columns: dict[str, list[Any]] = {name: [] for name in names}
         self.size = 0
 
@@ -340,10 +357,15 @@ class _Batch:
         values = entry.values()
         taken = 0
         for name in self._names:
-            kind = self._kinds[name]
-            value = _snapshot(values[name], kind)
+            held = values[name]
+            width = self._numbers.get(name)
+            if width is not None and isinstance(held, RFieldPtr):
+                self.columns[name].append(held.value)
+                taken += width
+                continue
+            value = _snapshot(held, self._kinds[name])
             self.columns[name].append(value)
-            taken += _bytes(value, kind)
+            taken += _bytes(value, self._kinds[name])
         self.size += 1
         return taken
 
