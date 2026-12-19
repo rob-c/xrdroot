@@ -548,3 +548,36 @@ def test_a_field_asked_for_with_memory_lends_puts_its_values_there() -> None:
         seen.append(cell.value)
     assert seen == [20.0, 21.0]
     assert held(z) == 21.0
+
+
+# -- a descriptor's columns -------------------------------------------------------------
+
+
+def test_a_fields_columns_are_found_by_representation_and_by_number() -> None:
+    _scalars()
+    descriptor = ROOT.RNTupleReader.Open("ntpl", "s.root").GetDescriptor()
+    field = descriptor.GetFieldDescriptor(descriptor.FindFieldId("pt"))
+    assert field.GetColumnCardinality() == 1
+    assert field.GetColumnRepresentatives() == [[ROOT.ENTupleColumnType.kSplitReal32]]
+    column_id = field.GetLogicalColumnIds()[0]
+    assert field.GetLogicalColumnId(0) == column_id == field.GetPhysicalColumnId(0)
+    assert field.GetLogicalColumnId(1) == ROOT.kInvalidDescriptorId
+    assert descriptor.FindLogicalColumnId(descriptor.FindFieldId("pt")) == column_id
+    column = descriptor.GetColumnDescriptor(column_id)
+    assert column.GetPhysicalId() == column.GetLogicalId() == column_id
+    assert column.GetFieldId() == field.GetLogicalId()
+    assert column.GetRepresentationIndex() == 0
+    assert column.GetType() == ROOT.ENTupleColumnType.kSplitReal32
+    assert column.GetBitsOnStorage() == 32 and column.GetElementSize() == 4
+    assert column.GetValueSize() == 4
+    assert column.IsDeferred() is False and column.IsSuppressed() is False
+    assert repr(column) == f"<RColumnDescriptor {column_id} of type 0x15>"
+    first = descriptor.GetClusterDescriptor(0).GetColumnRange(column.GetPhysicalId())
+    assert first.GetNElements() == 2 and first.IsSuppressed() is False
+
+
+def test_a_column_the_descriptor_does_not_hold_is_refused() -> None:
+    _scalars()
+    descriptor = ROOT.RNTupleReader.Open("ntpl", "s.root").GetDescriptor()
+    with pytest.raises(KeyError, match="there is no column 99 in this RNTuple"):
+        descriptor.GetColumnDescriptor(99)
