@@ -33,13 +33,41 @@ from .readerbuffer import ReaderBuffer, buffer_for
 
 __all__ = ["TTreeReader", "TTreeReaderValue", "TTreeReaderArray"]
 
-#: ``TTreeReader::EEntryStatus``: what ``SetEntry`` says.
-ENTRY_VALID, ENTRY_NO_TREE, ENTRY_BEYOND_END = 0, 2, 7
+#: ``TTreeReader::EEntryStatus``: what a reader says of the entry it was last asked for, in
+#: ROOT's own order - which a macro reads as ``TTreeReader::kEntryValid`` and its kin.
+(ENTRY_VALID, ENTRY_NOT_LOADED, ENTRY_NO_TREE, ENTRY_NOT_FOUND, ENTRY_CHAIN_SETUP_ERROR,
+ ENTRY_CHAIN_FILE_ERROR, ENTRY_DICTIONARY_ERROR, ENTRY_BEYOND_END, ENTRY_BAD_READER,
+ ENTRY_INDEXED_FRIEND_NO_MATCH, ENTRY_MISSING_BRANCH_WHEN_SWITCHING_TREE,
+ ENTRY_UNKNOWN_ERROR) = range(12)
+
+
+#: ROOT's methods of a ``std::string`` that answer its characters, which Python's ``str`` has not.
+_TEXT_METHODS = frozenset({"c_str", "data"})
 
 
 def _unqualified(leaf: Any) -> str:
     """A leaf's name without the branch it is under: ``fPx`` for ``C1.fPx``."""
     return str(leaf.column).rsplit(".", 1)[-1]
+
+
+def _leaf_names(title: str) -> list[str]:
+    """The leaves a branch title names: ``x`` and ``z`` of ``x[3]/D:z[2]/F``."""
+    inside = title.split("/")[0]
+    return [part.split("[")[0].split(".")[-1] for part in inside.split(":") if part]
+
+
+def _spellings(leaf: Any) -> set[str]:
+    """The names a leaf answers to, as a reader may name it.
+
+    ROOT names a leaf of a branch after the leaf list the branch was given - ``x`` of
+    ``Branch("one", &x, "x[3]/D")`` - and this tree names the slot after its branch, keeping
+    the list's name in the leaf's title; asking for ``one.x`` has to find it by that title.
+    """
+    branch = str(leaf.branch).rstrip(".")
+    named = {str(leaf.column), str(leaf.name), f"{branch}.{leaf.name}"}
+    for inside in _leaf_names(str(leaf.title)):
+        named.update((inside, f"{branch}.{inside}"))
+    return named
 
 
 def _container_of(spelled: Any, value: Any) -> Any:
@@ -128,49 +156,114 @@ def _friends_of(tree: Any) -> list[Any]:
     return [friend for _, friend in getattr(tree, "_all_friends", list)()]
 
 
+def _is_entry_list(value: Any) -> bool:
+    """Is ``value`` a ``TEntryList`` - the second argument of ROOT's ``(tree, entryList)``?
+
+    ROOT has a constructor taking only a tree and the list to walk, and one taking a name, the
+    directory it is read in and the list; a reader built from the translated C++ names neither,
+    so what says which is the second argument's shape.
+    """
+    return hasattr(value, "GetEntry") and hasattr(value, "GetN")
+
+
 def _tree_of(tree: Any, where: Any) -> Any:
-    """The tree a reader walks: a tree, or a tree's name and the file or directory it is in."""
+    """The tree a reader walks: a tree, or a tree's name and the file or directory it is in.
+
+    A name given no directory is looked for in ``gDirectory``, as ROOT's ``TTreeReader(keyname)``
+    looks for it; one that is not there is ROOT's error, and a reader with no tree - which
+    says ``kEntryNoTree`` of every entry it is asked for - rather than a refusal here.
+    """
     from . import wrap
 
     if not isinstance(tree, str):
         return tree if hasattr(tree, "_batch") else wrap(tree)
     if where is None:
-        raise ValueError(
-            f"a TTreeReader of {tree!r} needs the file it is in, as in TTreeReader({tree!r}, f)"
-        )
+        from ..core.directories import gDirectory
+
+        where = gDirectory
     if isinstance(where, str):
         from ...file import open_root
 
         where = open_root(where)
     found = where.Get(tree) if hasattr(where, "Get") else where[tree]
+    if found is None:
+        from ..core.messages import message
+
+        message("Error", "TTreeReader::TTreeReader()",
+                f"No TTree called {tree} was found in the selected TDirectory.")
+        return None
     return found if hasattr(found, "_batch") else wrap(found)
 
 
 class _ReaderIterator:
-    """Random-access iterator returned by ``TTreeReader::begin`` / ``end``."""
+    """``TTreeReader::Iterator_t``: the entry numbers a reader walks, as ``begin``/``end`` give
+    them - ``-1`` past the end, which is how ROOT marks an iterator that is spent."""
 
     def __init__(self, reader: TTreeReader, entry: int) -> None:
         self._reader = reader
         self._entry = int(entry)
 
+    def _valid(self) -> bool:
+        return self._entry >= 0
+
+    def _spent_by(self, other: object) -> bool:
+        """Is ``other`` a spent iterator of a tree with no entries, whose ``begin`` ROOT treats
+        as the past-the-end one (#16249)?"""
+        if not isinstance(other, _ReaderIterator) or other._valid() or self._entry != 0:
+            return False
+        tree = self._reader.GetTree()
+        return tree is not None and int(tree.GetEntries()) == 0
+
     def __eq__(self, other: object) -> bool:
-        return isinstance(other, _ReaderIterator) and self._entry == other._entry
+        if not isinstance(other, _ReaderIterator):
+            return NotImplemented
+        if not self._valid() and not other._valid():
+            return True
+        if self._spent_by(other) or other._spent_by(self):
+            return True
+        return self._entry == other._entry
 
     def __ne__(self, other: object) -> bool:
-        return not self.__eq__(other)
+        same = self.__eq__(other)
+        return same if same is NotImplemented else not same
 
-    def __sub__(self, other: _ReaderIterator) -> int:
-        return self._entry - other._entry
+    def __sub__(self, other: Any) -> Any:
+        """``i - j`` of two iterators is their distance; ``i - n`` an iterator ``n`` back."""
+        if isinstance(other, _ReaderIterator):
+            return self._entry - other._entry
+        return _ReaderIterator(self._reader, self._entry - int(other))
 
     def __add__(self, delta: int) -> _ReaderIterator:
-        return _ReaderIterator(self._reader, self._entry + int(delta))
+        return _ReaderIterator(self._reader, self._entry + int(delta))._read()
 
     def __iadd__(self, delta: int) -> _ReaderIterator:
         self._entry += int(delta)
+        return self._read()
+
+    def _read(self) -> _ReaderIterator:
+        """``operator*``: an entry the reader cannot go to makes the iterator a spent one."""
+        if self._valid() and self._reader.GetTree() is not None:
+            if self._reader.SetEntry(self._entry) != ENTRY_VALID:
+                self._entry = -1
         return self
 
     def _deref(self) -> int:
         return self._entry
+
+
+def _arguments(tree: Any, where: Any, entrylist: Any) -> tuple[Any, Any, Any]:
+    """Which of the arguments a reader was built with is which.
+
+    ROOT's readers take ``(tree, entryList)``, ``(keyname, entryList)``, ``(tree, entryList,
+    warnAboutLongerFriends)`` and ``(keyname, directory, entryList)``; the translated C++ passes
+    them position by position, so a list found in the directory's place is the entry list, and a
+    boolean in the list's place the warning switch.
+    """
+    if entrylist is None and _is_entry_list(where):
+        return tree, None, where
+    if isinstance(entrylist, bool):  # (tree, entryList, warnAboutLongerFriends)
+        return tree, None, where if _is_entry_list(where) else None
+    return tree, where, entrylist
 
 
 class TTreeReader(_TObjectLike):
@@ -178,12 +271,28 @@ class TTreeReader(_TObjectLike):
 
     _classname = "TTreeReader"
 
+    kEntryValid = ENTRY_VALID
+    kEntryNotLoaded = ENTRY_NOT_LOADED
+    kEntryNoTree = ENTRY_NO_TREE
+    kEntryNotFound = ENTRY_NOT_FOUND
+    kEntryChainSetupError = ENTRY_CHAIN_SETUP_ERROR
+    kEntryChainFileError = ENTRY_CHAIN_FILE_ERROR
+    kEntryDictionaryError = ENTRY_DICTIONARY_ERROR
+    kEntryBeyondEnd = ENTRY_BEYOND_END
+    kEntryBadReader = ENTRY_BAD_READER
+    kIndexedFriendNoMatch = ENTRY_INDEXED_FRIEND_NO_MATCH
+    kMissingBranchWhenSwitchingTree = ENTRY_MISSING_BRANCH_WHEN_SWITCHING_TREE
+    kEntryUnknownError = ENTRY_UNKNOWN_ERROR
+
     def __init__(self, tree: Any = None, where: Any = None, entrylist: Any = None) -> None:
         super().__init__()
+        tree, where, entrylist = _arguments(tree, where, entrylist)
         self._tree = None if tree is None else _tree_of(tree, where)
         self._entry = -1
         self._begin, self._end = 0, -1
         self._list = entrylist
+        #: ``fEntryStatus``: what the reader answers of the entry it was last asked for.
+        self._status = ENTRY_NOT_LOADED if self._tree is not None else ENTRY_NO_TREE
         #: The values and arrays built on this reader: the branches, and so the friends, it
         #: reads - which ROOT's ``SetProxies`` finds when it sets an entry.
         self._reads: list[_Read] = []
@@ -197,35 +306,77 @@ class TTreeReader(_TObjectLike):
         return _ReaderIterator(self, self._begin)
 
     def end(self) -> _ReaderIterator:
-        """``TTreeReader::end``: past-the-end iterator for the reader's entry range."""
-        return _ReaderIterator(self, self._stop())
+        """``TTreeReader::end``: the past-the-end iterator, ``-1`` as ROOT marks it.
+
+        ROOT answers ``Iterator_t(*this, -1)`` whatever the tree holds, and its ``operator==``
+        is what tells a spent iterator of an empty tree from the ``begin`` of one.
+        """
+        return _ReaderIterator(self, -1)
 
     def _stop(self) -> int:
+        """The entry the reader's range ends at, for the batched reads that fill a loop: the
+        tree's own end, or the ``SetEntriesRange`` end when it is sooner."""
         total = self.GetEntries()
         return total if self._end < 0 else min(self._end, total)
 
     def Next(self) -> bool:
         """Move to the next entry; whether there was one."""
-        return self.SetEntry(max(self._entry + 1, self._begin)) == ENTRY_VALID
+        return self.SetEntry(self._entry + 1) == ENTRY_VALID
 
     def SetEntry(self, entry: int) -> int:
         """Make ``entry`` the current one; ``0``, ``kEntryValid``, if it is there.
 
         A friend read beside the tree is set to the same entry, or to the one its index
         matches, and one too short to hold it is ROOT's ``runtime_error`` here rather than
-        a wrong value at the read that would have asked for it.
+        a wrong value at the read that would have asked for it. The entry is remembered
+        whatever the answer, as ROOT's is: a loop past the end walks the numbers on.
         """
         self._entry = int(entry)
+        self._status = self._set_entry()
+        return self._status
+
+    def _set_entry(self) -> int:
+        """``SetEntryBase``: the status of the entry just given, and the read it sets up."""
         if self._tree is None:
             return ENTRY_NO_TREE
+        if self._end >= 0 and self._entry >= self._end:
+            return ENTRY_BEYOND_END
         self._resolve_reads()
-        if not 0 <= self._entry < self._stop():
+        if not 0 <= self._entry < self.GetEntries():
             self._warn_longer_friends()
             return ENTRY_BEYOND_END
-        number = self._entry if self._list is None else self._list.GetEntry(self._entry)
+        number = self._walked_entry()
         self._tree._read_entry = int(number)
         self._check_friends(self._entry)
         return ENTRY_VALID
+
+    def _walked_entry(self) -> int:
+        """The entry of the tree (or of the chain) that index ``self._entry`` of the list is.
+
+        A list of a chain holds a sub-list per file, each numbering the entries of its own
+        tree, so the chain's own numbering - what ``SetEntry`` takes - is where its file
+        begins plus the sub-list's entry; a list of one tree, or of a chain written whole,
+        already numbers the entries the tree has.
+        """
+        if self._list is None:
+            return self._entry
+        subs = getattr(self._list, "_lists", None)
+        chain = self._tree
+        if subs is None or not hasattr(chain, "_sub_lists"):
+            return int(self._list.GetEntry(self._entry))
+        return self._chain_entry()
+
+    def _chain_entry(self) -> int:
+        """``self._entry`` of a chain's sub-listed entry list, in the chain's own numbering."""
+        starts = self._tree._backing().starts()
+        seen = 0
+        for start, sub in zip(starts, self._tree._sub_lists(self._list), strict=False):
+            if sub is None:
+                continue
+            if self._entry < seen + sub.GetN():
+                return int(start + sub._runs.at(self._entry - seen))
+            seen += sub.GetN()
+        return -1
 
     def _resolve_reads(self) -> None:
         """Find each value's branch, as ROOT's ``SetProxies`` does as an entry is set.
@@ -236,7 +387,7 @@ class TTreeReader(_TObjectLike):
         """
         for value in self._reads:
             try:
-                value._attach()
+                value._attach(at_entry=True)
             except KeyError:
                 continue
 
@@ -282,31 +433,69 @@ class TTreeReader(_TObjectLike):
         return self.SetEntry(int(entry) if self._tree is None else self._tree._in_chain(int(entry)))
 
     def SetEntriesRange(self, begin: int, end: int = -1) -> int:
-        """Walk only entries ``begin`` up to ``end``, ``-1`` meaning to the last."""
+        """Walk only entries ``begin`` up to ``end``, ``-1`` meaning to the last.
+
+        A begin that is no entry of the tree is ROOT's error, and the reader keeps the range
+        it had; an end at or before the begin means no end at all, so the rest of the tree is
+        walked, as ``SetEntriesRange(18, 18)`` walks from 18 to the last entry.
+        """
+        if begin >= self.GetEntries():
+            from ..core.messages import message
+
+            message("Error", "TTreeReader::SetEntriesRange()",
+                    f"The given begin entry ({begin}) is greater than the total number of "
+                    f"entries of the tree ({self.GetEntries()})")
+            return ENTRY_NOT_FOUND
         self._begin, self._end = int(begin), int(end)
-        self._entry = int(begin) - 1
+        if self._end <= self._begin:
+            self._end = -1
+        self._entry = self._begin - 1
+        self._status = ENTRY_VALID
         return ENTRY_VALID
+
+    def GetEntriesRange(self) -> Any:
+        """``GetEntriesRange``: the range the reader walks, as ROOT's ``std::pair`` is."""
+        from ...cppstd.containers import class_for
+
+        made = class_for("pair<Long64_t,Long64_t>")
+        return made(self._begin, self._end)
 
     def Restart(self) -> None:
         self._entry = self._begin - 1
+        self._status = ENTRY_NOT_LOADED
 
     def GetCurrentEntry(self) -> int:
         return self._entry
+
+    def GetEntryStatus(self) -> int:
+        """``GetEntryStatus``: what ``Next`` or ``SetEntry`` last answered."""
+        return self._status
 
     def GetEntries(self, force: bool = False) -> int:
         if self._tree is None:
             return 0
         return int(self._tree.GetEntries() if self._list is None else self._list.GetN())
 
+    def GetEntryList(self) -> Any:
+        """``GetEntryList``: the list the reader walks, or ``None``."""
+        return self._list
+
     def GetTree(self) -> Any:
         return self._tree
 
-    def SetTree(self, tree: Any, where: Any = None) -> None:
+    def SetTree(self, tree: Any, where: Any = None, entrylist: Any = None) -> None:
+        tree, where, entrylist = _arguments(tree, where, entrylist)
         self._tree = None if tree is None else _tree_of(tree, where)  # a worker's, at first
+        self._list = entrylist
         self._entry = self._begin - 1
+        self._status = ENTRY_NOT_LOADED if self._tree is not None else ENTRY_NO_TREE
 
     def IsChain(self) -> bool:
         return self._tree is not None and self._tree.ClassName() == "TChain"
+
+    def IsInvalid(self) -> bool:
+        """``IsInvalid``: whether the reader has no tree to read at all."""
+        return self._tree is None
 
 
 def _unflattened(row: Mapping[str, Any], branch: str = "") -> dict[str, Any]:
@@ -327,11 +516,48 @@ def _unflattened(row: Mapping[str, Any], branch: str = "") -> dict[str, Any]:
     return made
 
 
+def _branch_of(leaf: Any) -> str:
+    """The name of the branch a leaf is in, as ``GetBranchName`` answers it."""
+    return str(leaf.branch).rstrip(".")
+
+
+def _holds_many(leaf: Any) -> bool:
+    """Does ``leaf`` hold more than one value an entry, so that only an array reader reads it?
+
+    A text leaf and a branch of a container hold one value each - a string, a ``std::vector`` -
+    which a ``TTreeReaderValue`` reads; a leaf list's ``x[3]`` or a counted ``y[n]`` is an array.
+    """
+    return (leaf.size > 1 or leaf.counter is not None) and not (leaf.text or leaf.vector)
+
+
 class _Read:
-    """What a value and an array share: the reader, the branch, and its value now."""
+    """What a value and an array share: the reader, the branch, and its value now.
+
+    ROOT calls this ``ROOT::Internal::TTreeReaderValueBase``, and a macro asks it what became
+    of the branch it reads - :meth:`GetSetupStatus` before any entry, :meth:`GetReadStatus`
+    after one - so its two enums are kept here, in ROOT's own numbering.
+    """
 
     #: The C++ type asked for, when the class was made for one.
     _type: Any = None
+
+    kSetupMatchButEntryBeyondEnd = -10
+    kSetupMakeClassModeMismatch = -9
+    kSetupTreeDestructed = -8
+    kSetupNotSetup = -7
+    kSetupMissingCounterBranch = -6
+    kSetupMissingBranch = -5
+    kSetupInternalError = -4
+    kSetupMissingDictionary = -3
+    kSetupMismatch = -2
+    kSetupNotACollection = -1
+    kSetupMatch = 0
+    kSetupNoCheck = 5
+    kSetupMatchLeaf = 6
+    kSetupMatchBranch = 7
+    kReadSuccess = 0
+    kReadNothingYet = 1
+    kReadError = 2
 
     def __class_getitem__(cls, kind: Any) -> type:
         return type(f"{cls.__name__}<{kind}>", (cls,), {"_type": kind})
@@ -345,10 +571,16 @@ class _Read:
         #: The tree the leaf was found in: the reader's own, or a friend of it.
         self._holder: Any = None
         self._resolved = False
+        #: ``fReadStatus``: whether the branch has been read at the reader's entry yet.
+        self._read_status = self.kReadNothingYet
+        #: Was ROOT's error over a branch of an array already said by this reader?
+        self._complained = False
+        #: The name the reader was built with, which ROOT answers until the branch is found.
+        self._branch_name = self._name
         reader._reads.append(self)
         self._attach()
 
-    def _attach(self) -> None:
+    def _attach(self, at_entry: bool = False) -> None:
         """Find the branch this name reads, now that the reader has a tree.
 
         ROOT's skeleton builds its readers in the class's constructor, before ``Init``
@@ -356,14 +588,24 @@ class _Read:
         branch - so a reader of a tree it does not have yet resolves at the first read.
         The name may also be one several branches share, which ROOT's reader resolves to
         the first of them and warns about, as its ``AddReader`` does.
+
+        ``at_entry`` says the reader is setting an entry, which is when ROOT's ``SetProxies``
+        finds the branch and ``GetBranchName`` starts answering the branch's own name rather
+        than the one it was built with.
         """
         tree = self._reader._tree
-        if self._resolved or tree is None:
+        if tree is None:
+            return
+        if self._resolved:
+            if at_entry:
+                self._branch_name = self._name if self._leaf is None else _branch_of(self._leaf)
             return
         leaf = self._found(tree)
         self._branch = None if leaf is None else self._where()._branch_info(self._name)
         self._leaf = leaf
         self._resolved = True
+        if at_entry:
+            self._branch_name = self._name if leaf is None else _branch_of(leaf)
 
     def _where(self) -> Any:
         """The tree the leaf is read from: a friend's for a name only a friend holds."""
@@ -371,10 +613,7 @@ class _Read:
 
     def _direct_matches(self, tree: Any) -> list[Any]:
         """Leaves matching ``self._name`` by column, leaf name, or ``branch.leaf`` spelling."""
-        return [
-            one for one in tree._leaves()
-            if self._name in (one.column, one.name, f"{one.branch.rstrip('.')}.{one.name}")
-        ]
+        return [one for one in tree._leaves() if self._name in _spellings(one)]
 
     def _found(self, tree: Any) -> Any:
         """The leaf this name reads, warning when several branches hold one of that name.
@@ -414,13 +653,15 @@ class _Read:
         self._attach()
         tree = self._reader._tree
         if tree is None or tree._read_entry < 0:
+            self._read_status = self.kReadError
             raise ValueError(
                 f"{self._name!r} has no value until the reader is at an entry; call Next first"
             )
         held = self._buffer()
-        if held is not None:
-            return held.read(tree._read_entry)
-        return self._read_entry(tree._read_entry)
+        value = held.read(tree._read_entry) if held is not None else self._read_entry(
+            tree._read_entry)
+        self._read_status = self.kReadSuccess
+        return value
 
     def _read_entry(self, entry: int) -> Any:
         """``self._leaf``'s value at the reader's entry, from the tree that holds it."""
@@ -480,18 +721,106 @@ class _Read:
         return buffer_for(self._where(), self._leaf)
 
     def IsValid(self) -> bool:
+        """``IsValid``: the branch was set up and its value read at the reader's entry, as
+        ROOT insists - ``GetSetupStatus`` and ``GetReadStatus`` both zero."""
         self._attach()
-        return self._leaf is not None
+        return (self._leaf is not None and self.GetSetupStatus() == self.kSetupMatch
+                and self._read_status == self.kReadSuccess)
+
+    def GetSetupStatus(self) -> int:
+        """``GetSetupStatus``: whether the branch named was found, and its kind is the one asked
+        for - ``kSetupNotSetup`` until the reader has a tree at all."""
+        self._attach()
+        return self._setup_status()
+
+    def _setup_status(self) -> int:
+        if not self._resolved:
+            return self.kSetupNotSetup
+        if self._leaf is None:
+            return self.kSetupMissingBranch
+        if self._reader.GetTree() is None:
+            return self.kSetupTreeDestructed
+        if not self._reader.GetEntries():
+            return self.kSetupMatchButEntryBeyondEnd
+        return self._kind_status()
+
+    def _kind_status(self) -> int:
+        """What the setup makes of a leaf that was found: matched, for these two readers."""
+        return self.kSetupMatch
+
+    def GetReadStatus(self) -> int:
+        """``GetReadStatus``: ``kReadNothingYet`` until this reader's branch was read, then
+        ``kReadSuccess`` or ``kReadError``."""
+        return self._read_status
+
+    def ProxyRead(self) -> int:
+        """``ProxyRead``: read the branch at the reader's entry, as ROOT's proxy reads it."""
+        if self._read_status == self.kReadNothingYet:
+            try:
+                self._value()
+            except (ValueError, KeyError):
+                self._read_status = self.kReadError
+            else:
+                self._read_status = self.kReadSuccess
+        return self._read_status
+
+    def GetAddress(self) -> Any:
+        """``GetAddress``: the pointer the branch is read into, ``None`` before an entry."""
+        self._attach()
+        if self._leaf is None or self.GetReadStatus() == self.kReadNothingYet:
+            return None
+        held = self._buffer()
+        return None if held is None else held.reference()
+
+    def GetLeaf(self) -> Any:
+        """``GetLeaf``: the ``TLeaf`` this reader reads, once the branch is found."""
+        from .branches import TLeaf
+
+        self._attach()
+        return None if self._leaf is None else TLeaf(self._where(), self._leaf)
 
     def GetBranchName(self) -> str:
-        return self._name
+        """``GetBranchName``: the name the reader was built with, or - once the branch is found -
+        the branch's own, which ROOT answers for a name that was a leaf's, ``two.ny``."""
+        return self._branch_name
 
 
 class TTreeReaderValue(_Read):
     """``TTreeReaderValue<T>``: one branch's value at the reader's entry."""
 
+    def _kind_status(self) -> int:
+        """A value reader reads one value: a branch of an array is ROOT's mismatch."""
+        return self.kSetupMismatch if _holds_many(self._leaf) else super()._kind_status()
+
+    def _refuse_array(self) -> None:
+        """ROOT's three errors over a value reader of a branch of an array, said once.
+
+        ROOT sets the reader's proxy up when the first entry is asked for, so the errors a
+        ``CheckDiagsRAII`` expects around ``Next()`` and the read that follows are made here.
+        """
+        if self._complained:
+            return
+        self._complained = True
+        from ..core.messages import message
+
+        leaf = self._leaf
+        where = self._where()
+        branch = where._branch_info(self._branch_name) if where is not None else None
+        name = self._name if branch is None else branch.name
+        message("Error", "TTreeReaderValueBase::CreateProxy()",
+                f"Must use TTreeReaderArray to read branch {name}.")
+        message("Error", "TTreeReaderValueBase::CreateProxy()",
+                f"The branch {name} contains data of type {leaf.typename}[{leaf.size}]. It "
+                f"cannot be accessed by a TTreeReaderValue<{leaf.typename}>.")
+        message("Error", "TTreeReaderValue::TTreeReaderValue()",
+                f"Value reader for branch '{self._name}' is not properly initialized.")
+
     def Get(self) -> Any:
         """A numeric branch's writable pointer, or the existing object/collection value."""
+        if self.GetSetupStatus() == self.kSetupMismatch:
+            # ROOT hands out nothing at all: the proxy such a reader would read has no address.
+            self._refuse_array()
+            return None
         # The read runs before the buffer check: it is what moves the current entry into
         # the borrowed storage the pointer then exposes.
         value = self._object_value()
@@ -512,7 +841,11 @@ class TTreeReaderValue(_Read):
         object's and is refused here, without reading an entry."""
         if name.startswith("_"):
             raise AttributeError(f"{type(self).__name__} has no attribute {name!r}")
-        return getattr(self.__deref__(), name)
+        held = self.__deref__()
+        if name in _TEXT_METHODS and isinstance(held, str):
+            # A ``std::string`` is Python's ``str`` here, which has no ``c_str`` of its own.
+            return lambda: held
+        return getattr(held, name)
 
     _cint_cell = True
 
@@ -611,3 +944,9 @@ class TTreeReaderArray(_Read):
 
     def At(self, index: int) -> Any:
         return self[index]
+
+
+#: ``ROOT::Internal::TTreeReaderValueBase``: the statuses both readers report, under ROOT's
+#: own name for the class they are made from. ``ROOT.Internal.TTreeReaderValueBase`` is wired
+#: to it where the namespace is built, as every ``ROOT::Internal`` name is.
+TTreeReaderValueBase = _Read

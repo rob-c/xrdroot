@@ -156,8 +156,10 @@ def test_a_reader_is_made_from_a_tree_a_chain_a_path_or_nothing(files):
     by_path.Next()
     assert x.__deref__() == 20.0
     by_path.GetTree()._xrd._source.close()
-    with pytest.raises(ValueError, match="needs the file it is in"):
-        TTreeReader("events")
+    # ROOT looks a bare name up in gDirectory, and a reader given one it does not find there
+    # is a reader with no tree: kEntryNoTree, after ROOT's error about the name.
+    nowhere = TTreeReader("events")
+    assert (nowhere.GetTree(), nowhere.GetEntryStatus()) == (None, TTreeReader.kEntryNoTree)
     empty = TTreeReader()
     assert not empty.Next() and empty.GetEntries() == 0 and not empty.IsChain()
     assert not TTreeReaderValue(empty, "anything").IsValid()
