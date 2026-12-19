@@ -13,7 +13,8 @@ import numpy as np
 import pytest
 
 import xrdroot
-from xrdroot.pyroot.trees import TEntryList, TTree, hooks, wrap
+import xrdroot.pyroot as ROOT
+from xrdroot.pyroot.trees import TChain, TEntryList, TTree, hooks, wrap
 
 ENTRIES = 40
 
@@ -508,3 +509,127 @@ def test_an_index_of_the_first_version_has_no_minor_values():
     buf.end(record)
     read = read_tree_index(Buffer(bytes(buf.data)))
     assert (list(read.majors), list(read.minors), list(read.entries)) == ([3, 5], [0, 0], [1, 0])
+
+
+def _friends_of(tmp_path, entries: int, counted: bool):
+    """A chain of one tree, its friend a chain of two files of the same tree's name."""
+    tree = _parent()
+    main = _write(tmp_path, tree, "main")
+    names = []
+    for index in range(2):
+        friend = _parent_of_friend(entries)
+        names.append(_write(tmp_path, friend, f"friend{index}"))
+    chain = TChain("T")
+    chain.Add(main)
+    friend_chain = TChain("T")
+    for path in names:
+        friend_chain.Add(f"{path}?#T", entries if counted else -1)
+    chain.AddFriend(friend_chain)
+    return chain, names
+
+
+def _parent_of_friend(entries: int):
+    """The same tree, holding only its first ``entries`` entries."""
+    run, event, x = np.zeros(1, "i"), np.zeros(1, "i"), np.zeros(1, "f")
+    t = TTree("T", "friend")
+    t.Branch("Run", run, "Run/I")
+    t.Branch("Event", event, "Event/I")
+    t.Branch("x", x, "x/F")
+    for i in range(entries):
+        run[0], event[0], x[0] = 1 + i // 20, i, i * 0.25
+        t.Fill()
+    return t
+
+
+def test_a_trees_friends_are_described_by_name_files_and_entries(tmp_path):
+    """``ROOT::Internal::TreeUtils::GetFriendInfo``: what a distributed RDataFrame sends."""
+    chain, names = _friends_of(tmp_path, 3, counted=True)
+    info = ROOT.Internal.TreeUtils.GetFriendInfo(chain, True)
+    assert info.fFriendNames.size() == 1
+    assert (info.fFriendNames[0].first, info.fFriendNames[0].second) == ("T", "T")
+    assert list(info.fFriendFileNames[0]) == names
+    assert list(info.fFriendChainSubNames[0]) == ["T", "T"]
+    assert list(info.fNEntriesPerTreePerFriend[0]) == [3, 3]
+    told_nothing = ROOT.Internal.TreeUtils.GetFriendInfo(chain, False)
+    assert list(told_nothing.fNEntriesPerTreePerFriend[0]) == [ROOT.TTree.kMaxEntries] * 2
+    assert bool(info) and not bool(ROOT.TreeUtils.RFriendInfo())
+
+
+def test_a_friend_that_is_a_tree_is_described_by_its_file_alone(tmp_path):
+    """A ``TTree`` friend has no files of its own in a chain and no trees inside them."""
+    holder, _ = _friends_of(tmp_path, 3, counted=True)
+    del holder
+    opened = ROOT.TFile(_write(tmp_path, _parent(), "single"))
+    plain = opened.Get("T")
+    tiny = _write(tmp_path, _parent_of_friend(5), "tiny")
+    friend_file = ROOT.TFile(tiny)
+    plain.AddFriend(friend_file.Get("T"))
+    info = ROOT.Internal.TreeUtils.GetFriendInfo(plain, True)
+    assert list(info.fFriendFileNames[0]) == [tiny]  # a tree answers the file it was read from
+    assert list(info.fFriendChainSubNames[0]) == []
+    assert list(info.fNEntriesPerTreePerFriend[0]) == [5]
+    friend_file.Close()
+    opened.Close()
+
+
+def test_the_chains_a_friend_description_makes_answer_its_files_and_entries(tmp_path):
+    """``MakeFriends``: each friend becomes the chain reading its own files, in order."""
+    chain, names = _friends_of(tmp_path, 3, counted=True)
+    info = ROOT.Internal.TreeUtils.GetFriendInfo(chain, True)
+    friends = ROOT.Internal.TreeUtils.MakeFriends(info)
+    assert friends.size() == 1
+    assert friends[0].GetEntriesFast() == 6
+    listed = friends[0].GetListOfFiles()
+    assert (listed.GetEntries(), [each.GetTitle() for each in listed]) == (2, names)
+    assert [each.GetName() for each in listed] == ["T", "T"]
+
+
+def test_a_friend_description_makes_one_chain_for_a_list_of_pairs(tmp_path):
+    """ROOT's other ``AddFriend`` form adds every pair to one friend, in the order given."""
+    names = [_write(tmp_path, _parent_of_friend(3), f"pair{index}") for index in range(2)]
+    info = ROOT.TreeUtils.RFriendInfo()
+    info.AddFriend([("T", path) for path in names], "", ROOT.std.vector["long long"](2, 3))
+    friends = ROOT.Internal.TreeUtils.MakeFriends(info)
+    assert friends.size() == info.fFriendNames.size() == 1
+    assert list(info.fFriendFileNames[0]) == names
+    assert friends[0].GetEntriesFast() == 6
+    told_nothing = ROOT.TreeUtils.RFriendInfo()
+    told_nothing.AddFriend([("T", names[0])])
+    unknown = ROOT.Internal.TreeUtils.MakeFriends(told_nothing)[0]
+    assert unknown.GetEntriesFast() == ROOT.TTree.kMaxEntries  # nothing said how many
+
+
+def test_a_friend_named_and_filed_alone_carries_the_entries_it_was_told(tmp_path) -> None:
+    """``AddFriend(name, file, alias, entries)``: ROOT's first overload, one friend at a time."""
+    first = _write(tmp_path, _parent_of_friend(3), "one")
+    info = ROOT.TreeUtils.RFriendInfo()
+    info.AddFriend("T", first)
+    assert list(info.fNEntriesPerTreePerFriend[0]) == [ROOT.TTree.kMaxEntries]  # fmt: skip
+    info.AddFriend("T", first, "mine", 3)
+    assert info.fFriendNames[1].second == "mine"
+    assert list(info.fNEntriesPerTreePerFriend[1]) == [3]
+    info.AddFriend("T", [], "empty")  # nothing to add: no friend joins the description
+    assert info.fFriendNames.size() == 2
+    assert ROOT.Internal.TreeUtils.MakeFriends(info).size() == 2
+
+
+def test_a_friend_description_takes_a_name_that_is_not_a_list_of_pairs(tmp_path) -> None:
+    """A tree's name and a file's name, as ROOT's ``std::string`` gives them, are not pairs."""
+    from pycxx.std.containers import string
+
+    path = _write(tmp_path, _parent_of_friend(2), "named")
+    info = ROOT.TreeUtils.RFriendInfo()
+    info.AddFriend(string("T"), string(path), "", 2)
+    assert list(info.fFriendFileNames[0]) == [path]
+    assert ROOT.Internal.TreeUtils.MakeFriends(info)[0].GetEntriesFast() == 2
+    entries = ROOT.std.vector["long long"](2, 2)
+    info.AddFriend(["one-file-with-no-tree", "another/such"], "", entries)
+
+
+def test_a_description_s_vectors_say_their_size_and_their_ends() -> None:
+    info = ROOT.TreeUtils.RFriendInfo()
+    vector = info.fFriendFileNames
+    assert (vector.size(), vector.empty(), bool(info)) == (0, True, False)
+    vector.push_back(ROOT.TreeUtils.RFriendInfo().fFriendNames)
+    assert (vector.size(), vector.empty(), vector.at(0) is vector[0]) == (1, False, True)
+    assert (vector.front(), vector.back()) == (vector[0], vector[0])
