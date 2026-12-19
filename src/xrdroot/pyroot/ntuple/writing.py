@@ -434,14 +434,17 @@ class _Sink:
         return self._closed or bool(self.ntuple.closed)
 
     def commit(self, taken: tuple[dict[str, list[Any]], int], cluster: bool = False,
-               group: bool = False) -> None:
+               group: bool = False, columns: bool = False) -> None:
         """Entries joining the RNTuple, whole, after those any other thread is adding - and,
         with ``cluster``, the cluster they are in ended there, as ``CommitCluster`` ends one -
-        and with ``group``, the cluster group it is in ended with it."""
-        columns, count = taken
+        and with ``group``, the cluster group it is in ended with it. ``columns`` seals
+        every column's page where the entries so far end, keeping the cluster open."""
+        values, count = taken
         with self.lock:
             if count:
-                self.ntuple.extend(columns or [{}] * count)
+                self.ntuple.extend(values or [{}] * count)
+            if columns:
+                self.ntuple.commit_columns()
             if cluster:
                 self.ntuple.commit_cluster(group)
                 self.writer_metrics.committed(len(self.ntuple._schema.columns))
@@ -582,15 +585,19 @@ class _Filling:
         many entries the clusters handed on so far hold."""
         return self._last_flushed
 
-    def _flush(self, cluster: bool = False, group: bool = False) -> None:
+    def _flush(self, cluster: bool = False, group: bool = False,
+               columns: bool = False) -> None:
         """The flush itself, private so that letting a closed writer go still works: the batch
         handed on, and with ``cluster`` the cluster it is in ended - and with ``group``, the
-        cluster group that cluster was in."""
-        self._sink.commit(self._batch.take(), cluster, group)
+        cluster group that cluster was in, and with ``columns`` every column's page sealed
+        where this batch ends."""
+        self._sink.commit(self._batch.take(), cluster, group, columns)
 
     def FlushColumns(self) -> None:
-        """``FlushColumns``: entries are kept whole until their cluster is handed on."""
+        """``FlushColumns``: every column's page sealed where the entries so far end, and the
+        cluster kept open - so that the entries after it start pages of their own in it."""
         self._check_not_committed("FlushColumns")
+        self._flush(columns=True)
 
 
 class RNTupleWriter(Guarded, _Filling):
@@ -792,11 +799,14 @@ class RNTupleFillContext(_Filling):
         the entries it gathered join the RNTuple now, before anything filled later."""
         self._destruct()
 
-    def _flush(self, cluster: bool = False, group: bool = False) -> None:
+    def _flush(self, cluster: bool = False, group: bool = False,
+               columns: bool = False) -> None:
         """A staging context keeps its entries until a cluster is flushed, and then keeps the
-        cluster back: what it gathers goes to the file only when it commits."""
+        cluster back: what it gathers goes to the file only when it commits. Columns sealed
+        before a cluster ends are sealed in the cluster it ends, whose pages are cut by the
+        sink that takes them."""
         if not self._staging:
-            super()._flush(cluster, group)
+            super()._flush(cluster, group, columns)
         elif cluster and self._batch.size:
             self._staged.append(self._batch.take())
 
