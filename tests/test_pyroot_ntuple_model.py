@@ -255,7 +255,9 @@ def test_a_field_made_apart_is_cloned_under_another_name() -> None:
 
 def test_a_field_made_from_a_type_name_comes_back_in_a_result() -> None:
     result = RFieldBase.Create("pt", "std::vector<float>", "momenta")
-    assert isinstance(result, RResult) and result.IsValid() and result.GetError() == ""
+    # ROOT's ``GetError()`` is the null pointer where the result holds a value, and a
+    # descriptor builder's is the ``RError`` saying why there is none.
+    assert isinstance(result, RResult) and result.IsValid() and result.GetError() is None
     field = result.Unwrap()
     assert "RField" in result.Inspect() and "RResult" in repr(result)
     assert type(field) is ROOT.RField and isinstance(field, RFieldBase)

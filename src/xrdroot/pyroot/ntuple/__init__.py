@@ -20,6 +20,7 @@ from .attributes import (
     RNTupleAttrSetWriter,
 )
 from .browsing import BrowseRNTuple, RNTuple
+from .descriptor import ENTupleStructure, RNTupleLocator
 from .fields import RFieldPtr, needs_meta_name_as_alias, normalised_name
 from .importer import RNTupleImporter, RNTupleInspector, RNTupleMergeOptions, RNTupleMerger
 from .join import RNTupleJoinTable
@@ -47,7 +48,7 @@ from .model import (
     RVariantField,
     RVectorField,
 )
-from .pages import DescriptorId_t, RPage, RPageStorage
+from .pages import DescriptorId_t, RNTupleAttrSetDescriptorBuilder, RPage, RPageStorage
 from .processor import (
     RNTupleOpenSpec,
     RNTupleProcessor,
@@ -92,6 +93,8 @@ __all__ = [
     "RNTuple",
     "BrowseRNTuple",
     "ENTupleColumnType",
+    "ENTupleStructure",
+    "RNTupleLocator",
     "RNTupleModel",
     "REntry",
     "RField",
@@ -185,7 +188,13 @@ INTERNAL: dict[str, Any] = {
 }
 
 #: ``ROOT::Experimental::Internal``'s: what a join and a descriptor builder are kept under.
-EXPERIMENTAL_INTERNAL: dict[str, Any] = {"RNTupleJoinTable": RNTupleJoinTable, "Detail": Detail}
+EXPERIMENTAL_INTERNAL: dict[str, Any] = {
+    "RNTupleJoinTable": RNTupleJoinTable,
+    "Detail": Detail,
+    "RNTupleMerger": RNTupleMerger,
+    "RNTupleMergeOptions": RNTupleMergeOptions,
+    "RNTupleAttrSetDescriptorBuilder": RNTupleAttrSetDescriptorBuilder,
+}
 
 
 def install() -> None:

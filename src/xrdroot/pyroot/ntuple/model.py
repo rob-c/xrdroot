@@ -91,7 +91,19 @@ class _RKeyError(RException, KeyError):
         return str(self.args[0]) if self.args else ""
 
 
-class ENTupleColumnType:
+class _EnumClass(type):
+    """The class of an ``enum class`` here: ``ENTupleColumnType(kInt32)`` is its enumerator.
+
+    C++ writes an enumerator's value as ``ENTupleColumnType::kInt32`` and a variable of the
+    enumeration as ``ENTupleColumnType{x}``; a macro's brace-init arrives here as a call, so
+    the class answers the value it is given rather than making an object of itself.
+    """
+
+    def __call__(cls, value: Any = None) -> Any:
+        return value if value is not None else 0
+
+
+class ENTupleColumnType(metaclass=_EnumClass):
     """``ROOT::ENTupleColumnType``: on-disk column storage encodings."""
 
     kUnknown = 0

@@ -38,7 +38,15 @@ from ...rntuple.pages import (
 from ...rntuple.pages import RPageSource as _PageSource
 from ...rntuple.pages import every_sealed_page as every_sealed_page
 from ...rntuple.pages import sealed_page as sealed_page
-from .views import RNTupleLocalIndex, kInvalidDescriptorId
+from .descriptor import (
+    ENTupleStructure,
+    RColumnDescriptorBuilder,
+    RFieldDescriptorBuilder,
+    RNTupleAttrSetDescriptorBuilder,
+    RNTupleDescriptorBuilder,
+    RNTupleLocator,
+)
+from .views import RNTupleLocalIndex
 
 __all__ = [
     "DescriptorId_t",
@@ -47,9 +55,13 @@ __all__ = [
     "RClusterGroupDescriptorBuilder",
     "RClusterPool",
     "RColumn",
+    "ENTupleStructure",
     "REntryRange",
+    "RColumnDescriptorBuilder",
     "RFieldDescriptorBuilder",
+    "RNTupleAttrSetDescriptorBuilder",
     "RNTupleDescriptorBuilder",
+    "RNTupleLocator",
     "ROnDiskPage",
     "ROnDiskPageMap",
     "ROnDiskPageMapHeap",
@@ -80,6 +92,12 @@ class RPageSource(_PageSource):
 
     @staticmethod
     def Create(name: Any, path: Any, options: Any = None) -> Any:
+        """``RPageSource::Create(ntupleName, path)``: a file's page source, not yet attached.
+
+        ROOT's factory makes the source that suit the storage and leaves the attaching to
+        the caller - a merger attaches each source it is given - so a source asked for a
+        name its file does not hold is refused at ``Attach``, where ROOT refuses it.
+        """
         from .reading import RPageSourceFile as _ReadingSource
 
         return _ReadingSource(str(name), str(path), options)
@@ -170,142 +188,14 @@ class RClusterGroupDescriptorBuilder:
         """The clusters of the group, in the order it lists them."""
         return list(self._sorted)
 
+    def GetMinEntry(self) -> int:
+        return self._min
 
-class _FieldDescriptor:
-    """A field's number and type, as ``RFieldDescriptorBuilder`` builds one."""
-
-    __slots__ = ("_id", "_type")
-
-    def __init__(self, field_id: int, cpp_type: str) -> None:
-        self._id, self._type = field_id, cpp_type
-
-    def GetId(self) -> int:
-        return self._id
-
-    def GetTypeName(self) -> str:
-        return self._type
-
-
-class RFieldDescriptorBuilder:
-    """``RFieldDescriptorBuilder``: a field's descriptor, from a field or from nothing."""
-
-    def __init__(self) -> None:
-        self._id, self._type = 0, ""
-
-    @classmethod
-    def FromField(cls, field: Any) -> RFieldDescriptorBuilder:
-        made = cls()
-        made._type = str(getattr(field, "GetTypeName", lambda: "")())
-        return made
-
-    def FieldId(self, value: Any) -> RFieldDescriptorBuilder:
-        self._id = int(value)
-        return self
-
-    def MakeDescriptor(self) -> RFieldDescriptorBuilder:
-        return self
-
-    def Unwrap(self) -> _FieldDescriptor:
-        return _FieldDescriptor(self._id, self._type)
-
-
-class RNTupleDescriptorBuilder:
-    """``RNTupleDescriptorBuilder``: a descriptor made by hand, cluster by cluster.
-
-    A page source whose storage is a test's own has no file to read a descriptor from; it
-    builds one instead, and this is what it builds: clusters by number with the entries
-    they hold, the groups that list them, and the fields of the schema.
-    """
-
-    def __init__(self) -> None:
-        self._name, self._description = "", ""
-        self._clusters: dict[int, _ClusterDescriptor] = {}
-        self._groups: list[RClusterGroupDescriptorBuilder] = []
-        self._fields: list[_FieldDescriptor] = []
-        self._version = False
-        self._features: set[int] = set()
-
-    def SetVersionForWriting(self) -> RNTupleDescriptorBuilder:
-        """Use the format version this library writes, which a source checks only on a file."""
-        self._version = True
-        return self
-
-    def SetNTuple(self, name: Any, description: Any = "") -> RNTupleDescriptorBuilder:
-        self._name, self._description = str(name), str(description)
-        return self
-
-    def SetFeature(self, flag: Any) -> RNTupleDescriptorBuilder:
-        self._features.add(int(flag))
-        return self
-
-    def AddCluster(self, cluster: _ClusterDescriptor) -> RNTupleDescriptorBuilder:
-        self._clusters[cluster.GetId()] = cluster
-        return self
-
-    def AddClusterGroup(self, group: Any) -> RNTupleDescriptorBuilder:
-        self._groups.append(group)
-        return self
-
-    def AddField(self, field: _FieldDescriptor) -> RNTupleDescriptorBuilder:
-        self._fields.append(field)
-        return self
-
-    def EnsureValidDescriptor(self) -> bool:
-        """Whether what was added makes a descriptor ROOT would accept."""
-        return bool(self._name) and bool(self._clusters or self._fields)
-
-    def GetDescriptor(self) -> _BuiltDescriptor:
-        return _BuiltDescriptor(self)
-
-    def MoveDescriptor(self) -> _BuiltDescriptor:
-        return _BuiltDescriptor(self)
-
-
-class _BuiltDescriptor:
-    """A descriptor built by :class:`RNTupleDescriptorBuilder`, answering what a pool asks."""
-
-    __slots__ = ("_order", "_clusters", "_grouped", "_name", "_fields")
-
-    def __init__(self, builder: RNTupleDescriptorBuilder) -> None:
-        self._clusters = dict(builder._clusters)
-        self._order = list(builder._clusters)
-        grouped = [each for group in builder._groups for each in group.GetClusterIds()]
-        self._grouped = [each for each in grouped if each in self._clusters] or list(self._order)
-        self._name = builder._name
-        self._fields = {field.GetId(): field for field in builder._fields}
-
-    def GetName(self) -> str:
-        return self._name
+    def GetEntrySpan(self) -> int:
+        return self._span
 
     def GetNClusters(self) -> int:
-        return len(self._clusters)
-
-    def GetNEntries(self) -> int:
-        """Every entry of every cluster, as the clusters claim them."""
-        return sum(cluster.GetNEntries() for cluster in self._clusters.values())
-
-    def GetClusterDescriptor(self, cluster_id: Any) -> _ClusterDescriptor:
-        """One cluster by its number."""
-        found = self._clusters.get(int(cluster_id))
-        if found is None:
-            raise KeyError(f"this RNTuple descriptor has no cluster {cluster_id}")
-        return found
-
-    def FindNextClusterId(self, cluster_id: Any) -> int:
-        """The cluster after this one in the groups' order, or ``kInvalidNTupleIndex``."""
-        try:
-            at = self._grouped.index(int(cluster_id))
-        except ValueError:
-            return 2**64 - 1
-        if at + 1 == len(self._grouped):
-            return 2**64 - 1
-        return self._grouped[at + 1]
-
-    def FindFieldId(self, name: Any) -> int:
-        for field in self._fields.values():
-            if getattr(field, "GetName", lambda: "")() == str(name):
-                return field.GetId()
-        return kInvalidDescriptorId
+        return self._clusters
 
 
 class RPageStorage:
@@ -330,6 +220,8 @@ INTERNAL: dict[str, Any] = {
     "RClusterGroupDescriptorBuilder": RClusterGroupDescriptorBuilder,
     "RClusterPool": RClusterPool,
     "RColumn": RColumn,
+    "RColumnDescriptorBuilder": RColumnDescriptorBuilder,
+    "ENTupleStructure": ENTupleStructure,
     "REntryRange": REntryRange,
     "RFieldDescriptorBuilder": RFieldDescriptorBuilder,
     "RNTupleDescriptorBuilder": RNTupleDescriptorBuilder,
@@ -344,5 +236,7 @@ INTERNAL: dict[str, Any] = {
     "RPageSource": RPageSource,
     "RPageSourceFile": RPageSourceFile,
     "RSealedPage": RSealedPage,
+    "RNTupleAttrSetDescriptorBuilder": RNTupleAttrSetDescriptorBuilder,
+    "RNTupleLocator": RNTupleLocator,
     "RNTupleLocalIndex": RNTupleLocalIndex,
 }

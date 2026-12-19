@@ -135,6 +135,10 @@ class RFieldDescriptor:
     def GetLogicalId(self) -> int:
         return int(self._field.id)
 
+    def GetId(self) -> int:
+        """``GetId()``: the field's number, which ROOT's descriptor and builder both answer."""
+        return int(self._field.id)
+
     def GetParentId(self) -> int:
         return int(self._field.parent)
 
@@ -258,6 +262,15 @@ class RNTupleDescriptor:
         model.Freeze()
         return model
 
+    def GetFieldZeroId(self) -> int:
+        """``GetFieldZeroId()``: the synthetic top field's number, which a file does not hold.
+
+        ROOT's descriptor gives the field zero a number of its own only where its schema
+        records one; a file's schema starts at the first field that holds a value, so the
+        number here is the one no field has.
+        """
+        return kInvalidDescriptorId
+
     def GetNClusters(self) -> int:
         return int(self._ntuple.num_clusters)
 
@@ -293,13 +306,139 @@ class RNTupleDescriptor:
         """Every field, the hidden top one ROOT counts included."""
         return len(self._ntuple._store.schema.fields) + 1
 
-    def GetTopLevelFields(self) -> list[RFieldDescriptor]:
-        """``GetTopLevelFields()``: descriptors of top-level fields in schema order."""
-        return [
+    def GetTopLevelFields(self, sort: Any = None) -> Any:
+        """``GetTopLevelFields([cmp])``: the fields nothing holds, in schema order.
+
+        Given a comparison of two field ids, ROOT hands the fields out in the order that
+        comparison makes, which is how a program sorts them by name or by type name.
+        """
+        from .descriptor import _ByComparison, _Range
+
+        found = [
             self._field_descriptor(field)
             for field in self._ntuple._store.schema.fields
             if getattr(field, "top", True)
         ]
+        if sort is None:
+            return _Range(found)
+        return _Range(sorted(found, key=_ByComparison(sort)))
+
+    def GetFieldIterable(self, field: Any) -> Any:
+        """``GetFieldIterable(field)``: the fields directly under one, in schema order."""
+        from .descriptor import _Range
+
+        wanted = int(field.GetLogicalId() if hasattr(field, "GetLogicalId") else field)
+        return _Range(
+            [
+                self._field_descriptor(each)
+                for each in self._ntuple._store.schema.fields
+                if int(getattr(each, "parent", -1)) == wanted and int(each.id) != wanted
+            ]
+        )
+
+    def GetColumnIterable(self, field: Any = None) -> Any:
+        """``GetColumnIterable([field])``: the columns of one field, or of the RNTuple.
+
+        A field's columns come in the order its representations list them, so the index
+        of each is the place it holds there - which is what a program comparing the
+        columns of a field against the field's own numbers reads.
+        """
+        from .descriptor import _Range
+
+        columns = self._ntuple._store.schema.columns
+        if field is None:
+            return _Range([RColumnDescriptor(column) for column in columns])
+        wanted = int(field.GetLogicalId() if hasattr(field, "GetLogicalId") else field)
+        held = [column for column in columns if int(column.field) == wanted]
+        return _Range(
+            [RColumnDescriptor(column, at) for at, column in enumerate(self._ordered(held))]
+        )
+
+    def _ordered(self, held: list[Any]) -> list[Any]:
+        """A field's columns by representation and then by index, as a file lists them."""
+        groups: dict[int, list[Any]] = {}
+        for column in held:
+            groups.setdefault(int(getattr(column, "rep", 0)), []).append(column)
+        return [column for rep in sorted(groups) for column in groups[rep]]
+
+    def GetNLogicalColumns(self) -> int:
+        """``GetNLogicalColumns()``: every column, an alias column among them."""
+        return len(self._ntuple._store.schema.columns)
+
+    def GetNPhysicalColumns(self) -> int:
+        """``GetNPhysicalColumns()``: the columns stored themselves, no alias column."""
+        aliased = {column for column, _field in self._ntuple._store.schema.aliases}
+        return len(
+            [column for column in self._ntuple._store.schema.columns
+             if int(column.id) not in aliased]
+        )  # fmt: skip
+
+    def GetQualifiedFieldName(self, fieldId: Any) -> str:
+        """``GetQualifiedFieldName(id)``: the field's name from the top field down, dotted."""
+        from .descriptor import kInvalidDescriptorId as _invalid
+
+        if int(fieldId) == _invalid:
+            return ""
+        names: list[str] = []
+        here = next(
+            (field for field in self._ntuple._store.schema.fields
+             if int(field.id) == int(fieldId)),
+            None,
+        )  # fmt: skip
+        while here is not None:
+            names.append(str(here.name))
+            if bool(getattr(here, "top", False)):
+                break
+            here = next(
+                (field for field in self._ntuple._store.schema.fields
+                 if int(field.id) == int(here.parent)),
+                None,
+            )  # fmt: skip
+        return ".".join(reversed(names))
+
+    def GetHeaderExtension(self) -> Any:
+        """``GetHeaderExtension()``: the fields a later model added, which this reading
+        folds into the schema as it reads the footer."""
+        return None
+
+    def GetOnDiskHeaderXxHash3(self) -> int:
+        return int(getattr(self._ntuple._store, "header_xxhash3", 0))
+
+    def GetOnDiskHeaderSize(self) -> int:
+        return int(getattr(self._ntuple._store, "header_size", 0))
+
+    def GetOnDiskFooterSize(self) -> int:
+        return int(getattr(self._ntuple._store, "footer_size", 0))
+
+    def GetVersion(self) -> int:
+        """``GetVersion()``: the format version the file was written to, packed as ROOT packs
+        it - the epoch above the major version above the minor one above the patch."""
+        version = tuple(int(part) for part in self._ntuple.version)[:4]
+        version = (*version, 0, 0, 0, 0)[:4]
+        return version[0] << 48 | version[1] << 32 | version[2] << 16 | version[3]
+
+    def Clone(self) -> RNTupleDescriptor:
+        """``Clone()``: another descriptor of the same RNTuple, equal to this one."""
+        made = RNTupleDescriptor(self._ntuple, self._reader)
+        return made
+
+    def __eq__(self, other: Any) -> bool:
+        """Two descriptors are equal when they name the same RNTuple of the same fields."""
+        if not isinstance(other, RNTupleDescriptor):
+            return NotImplemented
+        return (self.GetName(), self._schema_of(), self.GetNEntries()) == (
+            other.GetName(), other._schema_of(), other.GetNEntries(),
+        )  # fmt: skip
+
+    def __hash__(self) -> int:
+        return hash((self.GetName(), self.GetNEntries()))
+
+    def _schema_of(self) -> tuple[Any, ...]:
+        schema = self._ntuple._store.schema
+        return tuple(
+            (int(field.id), str(field.name), str(field.type), int(field.parent))
+            for field in schema.fields
+        )
 
     def _field_descriptor(self, field: Any) -> RFieldDescriptor:
         """A field's descriptor, with the columns its type of storage is looked up in."""
@@ -413,8 +552,14 @@ class RColumnDescriptor:
     of the field it projects - so a column has one physical number here, its own.
     """
 
-    def __init__(self, column: Any) -> None:
+    def __init__(self, column: Any, index: int = 0) -> None:
         self._column = column
+        #: Which of the field's columns of one representation this is.
+        self._index = int(index)
+
+    def GetIndex(self) -> int:
+        """``GetIndex()``: which column of the field's representation this one is."""
+        return self._index
 
     def GetPhysicalId(self) -> int:
         return int(self._column.id)
@@ -476,6 +621,14 @@ class RClusterDescriptor:
 
     def GetNEntries(self) -> int:
         return int(self._cluster.entries)
+
+    def GetNBytesOnStorage(self) -> int:
+        """``GetNBytesOnStorage()``: the bytes every page of the cluster takes on disk."""
+        return sum(
+            int(size)
+            for pages in self._cluster.columns
+            for size in getattr(pages, "sizes", ())
+        )
 
     def GetColumnRange(self, column: int | str) -> RColumnRange:
         index = self._column_id(column)
