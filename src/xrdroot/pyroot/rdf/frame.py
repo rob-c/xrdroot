@@ -48,7 +48,7 @@ from .readers import UNBOUNDED, RDataSource, RTrivialDS
 from .savegraph import save_graph
 from .snapshot import ESnapshotOutputFormat, RSnapshotOptions
 
-__all__ = ["RDataFrame", "RResultPtr", "RDisplay", "RDF"]
+__all__ = ["RDataFrame", "RInterface", "RResultPtr", "RDisplay", "RDF"]
 
 #: A default argument ROOT's own headers give a value: ``Aggregate`` given no initial value at
 #: all, which is not the same as one given ``0``.
@@ -151,6 +151,26 @@ def _container(kinds: tuple[str, ...], std: Any) -> Any:
     outer = kinds[1] if len(kinds) > 1 else "std::vector"
     named = next((name for name in CONTAINERS if re.search(rf"std::{name}\b", outer)), "vector")
     return getattr(std, named)
+
+
+def _default_of(kind: str) -> Any:
+    """ROOT's ``T()`` for a column's C++ type: what ``Reduce(f, column)`` starts at.
+
+    ``Reduce(F f, columnName)`` is ``Reduce(f, columnName, T())`` with ``T`` the callable's
+    return type, which for a reduction of one column is the column's own: an empty
+    ``std::string``, not the ``0`` a sum of numbers starts at. Without it, adding the first
+    text to an integer is what the accumulator does - and a test's ``a + b`` fails on it.
+    """
+    from ..stl import std
+
+    inner = kind.removeprefix("std::vector<").removesuffix(">")
+    if kind == "std::string" or kind == "string":
+        return ""
+    if kind.startswith("std::vector<") and kind.endswith(">"):
+        return std.vector[inner]()
+    if kind == "bool":
+        return False
+    return 0.0 if kind in ("double", "float") else 0
 
 
 def _vector_of(values: Any, kinds: tuple[str, ...] = ()) -> Any:
@@ -621,6 +641,8 @@ class _Method:
         if self.name == "Stats":
             _check_stats(self.types, given)
         frame = getattr(self.found, "__self__", None)
+        if self.name == "Reduce" and len(given) == 2:
+            given = [*given, _default_of(str(frame.GetColumnType(given[1])))]
         if self.name == "Display" and "columnList" not in options and "columns" not in options:
             _display_columns(frame, given)
         _check_script_signature(self.name, frame, given)
@@ -715,6 +737,12 @@ class RDataFrame:
 
     #: The frame of xrdroot's this one is.
     _inner: Any
+
+    @classmethod
+    def __class_getitem__(cls, node: Any) -> Any:
+        """``RInterface<RLoopManager>``: ROOT's frame is an instantiation of its interface, so a
+        macro that names the template's instantiation gets the frame itself."""
+        return cls
 
     def __new__(cls, *arguments: Any, **options: Any) -> Any:
         """A distributed ``RDataFrame`` when given an ``executor`` - a Dask client - as
@@ -1082,8 +1110,15 @@ def _from_csv(*arguments: Any, **options: Any) -> RDataFrame:
 
 
 def _from_sqlite(fileName: Any, query: Any) -> RDataFrame:
-    """``RDF.FromSqlite``: a frame over the rows an SQL query gives."""
-    return RDataFrame(sqlite_source(fileName, query))
+    """``RDF.FromSqlite``: a frame over an ``RSqliteDS`` of the rows the query gives.
+
+    ROOT makes the source and lets the loop tell it how many slots it runs - which is where
+    the warning its own ``SetNSlots`` writes is emitted - so the frame is built over the
+    source and not over the columns alone.
+    """
+    source = RSqliteDS(fileName, query)
+    source.SetNSlots(max(1, int(_rdf.GetThreadPoolSize())))
+    return RDataFrame(source)
 
 
 def _from_results(*pairs: Any) -> RDataFrame:
@@ -1319,3 +1354,8 @@ class _RDF:
 
 #: ``ROOT.RDF``.
 RDF = _RDF()
+
+
+#: ``ROOT::RDataFrame`` is ``ROOT::RInterface<ROOT::Detail::RDF::RLoopManager>``: one class, two
+#: names, and a macro that names the interface or the frame itself gets the same object.
+RInterface = RDataFrame

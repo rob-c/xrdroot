@@ -16,7 +16,7 @@ from ...rdf import (
     use_stdio,
 )
 from .experimental import RDatasetSpec, RMetaData, RSample
-from .frame import RDF, RDataFrame, RDisplay
+from .frame import RDF, RDataFrame, RDisplay, RInterface
 from .rvec import RVec, RVecB, RVecD, RVecF, RVecI, RVecL, VecOps
 
 # ``RDatasetSpec::REntryRange`` - the C++ type name a ``std::vector`` of ranges is made of -
@@ -27,6 +27,7 @@ __all__ = [
     "RMetaData",
     "RSample",
     "RDataFrame",
+    "RInterface",
     "RDisplay",
     "RDF",
     "RVec",

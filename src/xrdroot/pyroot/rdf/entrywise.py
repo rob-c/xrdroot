@@ -310,6 +310,10 @@ def _made_entrywise(name: str, given: list[Any], at: int, slot: bool) -> list[An
     counted = not columns and _arity(given[at]) == int(slot)
     if counted and name in ("Define", "Redefine"):
         given[at] = _counted_function(given[at])
+        if len(given) == at + 1:
+            # A translated lambda's captures are parameters with a default, and a captured
+            # value is no column: left to the frame, it would read one called after it.
+            given.append([])
         return given
     given[at] = entrywise(given[at], slot, counted)
     if counted:

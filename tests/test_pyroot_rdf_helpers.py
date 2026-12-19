@@ -60,6 +60,23 @@ def test_pass_as_vec_hands_a_function_of_an_rvec_a_collection_to_vectorise() -> 
     assert frame.Filter(passed, ["one", "_1"]).Count().GetValue() == 3
 
 
+def test_a_captured_value_is_no_column_of_a_defines_function() -> None:
+    """A macro's ``Define("x", [r]() mutable { return r.Gaus(); })`` reads no column.
+
+    The translation binds a capture as a parameter with a default, so the frame is told the
+    column list - none - rather than left to read one named after the capture.
+    """
+
+    def gauss(counter: list[int] = [0]) -> Any:  # noqa: B006 - a capture, bound once
+        counter[0] += 1
+        return float(counter[0])
+
+    frame = ROOT.RDataFrame(4).Define("x", _macros(gauss))
+    assert frame.AsNumpy(["x"])["x"].tolist() == [1.0, 2.0, 3.0, 4.0]
+    # the second loop of the same frame runs the same capture on: 5, 6, 7, 8, as ROOT's
+    assert frame.Sum("x").GetValue() == 26.0
+
+
 def test_a_macros_aggregate_folds_entry_by_entry_and_merges_a_vector_of_partials() -> None:
     """df023: the product of 1 to 5, 120, with ``EnableImplicitMT(2)`` in ROOT."""
     frame = ROOT.RDataFrame(5).Define("x", "rdfentry_ + 1.")
