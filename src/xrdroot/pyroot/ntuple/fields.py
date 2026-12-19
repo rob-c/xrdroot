@@ -1090,6 +1090,87 @@ def _squashed(text: Any) -> str:
     return " ".join(str(text).split())
 
 
+def needs_meta_name_as_alias(text: Any, out: Any = None) -> bool:
+    """``ROOT::Internal::NeedsMetaNameAsAlias(name, alias)``: whether a type name must keep
+    the spelling a macro wrote as its alias - and, into ``out``, the alias to keep.
+
+    ROOT's dictionary names a class template by the arguments it was written with, so a
+    type whose meta name is a user's own template - ``MyClass<Long64_t>`` - is registered
+    as ``MyClass<Long64_t>`` while the field's type name has the argument resolved. The
+    alias is what puts the two back together. A ``std`` container needs none: ROOT resolves
+    its arguments in the type name itself, and a class with no arguments has nothing to
+    resolve, which is why ``std::map<Long64_t, MyClass>`` asks for no alias while
+    ``std::map<Long64_t, MyClass<Long64_t>>`` does.
+
+    ``out`` is the cell the translated macro hands a ``std::string&``: writing the alias
+    into it is how a C++ out-parameter is answered here.
+    """
+    written = _squashed(text)
+    if out is not None and hasattr(out, "value"):
+        out.value = _meta_name(written, True)
+    return _meta_needs_alias(written)
+
+
+def _meta_name(s: str, resolve: bool) -> str:
+    """A type name as an alias keeps it: the arguments of a ``std`` template - at the top of
+    the name, or inside another ``std`` template - are resolved, and those of a user's own
+    template are left exactly as written, which is the name its dictionary knows it by.
+    """
+    s = s.strip()
+    while s.startswith("::"):
+        s = s[2:].lstrip()
+    at = s.find("<")
+    close = _matching(s, at) if at > 0 else None
+    if close is None:
+        return _meta_plain(s, resolve)
+    head = s[:at].strip()
+    inner = ",".join(
+        _meta_name(argument, resolve and _is_std_template(head))
+        for argument in _split_arguments(s[at + 1 : close])
+    )
+    tail = s[close + 1 :].strip().lstrip(":")
+    spelled = f"{_head_name(_stripped(head).strip())}<{inner}>"
+    return spelled if not tail else f"{spelled}::{_meta_plain(tail, False)}"
+
+
+def _matching(s: str, at: int) -> int | None:
+    """Where the ``<`` at ``at`` is closed, or ``None`` for one no ``>`` closes."""
+    depth = 0
+    for index in range(at, len(s)):
+        depth += (s[index] == "<") - (s[index] == ">")
+        if depth == 0:
+            return index
+    return None
+
+
+def _meta_plain(name: str, resolve: bool) -> str:
+    """A name with no template of its own: resolved where the alias may be, else as it was
+    written - a ``Long64_t`` the user's own template keeps, since that is what instantiated
+    the class."""
+    _kept, bare = _qualifiers(name)
+    found = _resolve(bare, True) if resolve else None
+    return bare if found is None else found
+
+
+def _is_std_template(head: str) -> bool:
+    """Is this template's name one ROOT itself names, whose arguments a type name resolves?"""
+    return not _is_user_template(head)
+
+
+def _meta_needs_alias(s: str) -> bool:
+    """Whether the name holds a user's own template with arguments - the one case where the
+    dictionary's name and the type name disagree."""
+    at = s.find("<")
+    close = _matching(s, at) if at > 0 else None
+    if close is not None:
+        head = _stripped(s[:at].strip())
+        arguments = _split_arguments(s[at + 1 : close])
+        if arguments and _is_user_template(head):
+            return True
+        return any(_meta_needs_alias(argument) for argument in arguments)
+    return False
+
+
 def _normalised(s: str, keep_cv: bool, spell: str) -> str:
     """``s`` normalised; ``keep_cv`` keeps ``const``/``volatile`` where a user's class is
     the template being filled, and ``spell`` says how far a name is resolved: ``all``
