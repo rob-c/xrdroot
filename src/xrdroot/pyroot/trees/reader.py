@@ -30,6 +30,7 @@ from ._base import _TObjectLike
 from .core import python_value
 from .layout import element_class
 from .readerbuffer import ReaderBuffer, buffer_for
+from .rebuild import rebuilt
 
 __all__ = ["TTreeReader", "TTreeReaderValue", "TTreeReaderArray"]
 
@@ -817,6 +818,9 @@ class _Read:
         value = python_value(self._value(), self._leaf)
         if self._branch is None:
             return value
+        held = self._tarray(value, "")
+        if held is not None:
+            return held  # a branch of a ``TArrayD``: the values, as the array they were in
         if isinstance(value, (Mapping, list)) or hasattr(type(value), "__cpp_name__"):
             # A container of any kind - the rows a whole branch gave, the members a split
             # one did, or the very container the leaf dressed the value as - is asked what
@@ -850,7 +854,25 @@ class _Read:
             made = made_from(self._branch.classname, value)
         if made is None:
             made = _container_of(self._branch.classname, value)
+        if made is None:
+            made = self._tarray(value, spelled)
         return made
+
+    def _tarray(self, value: Any, spelled: str) -> Any:
+        """A whole ``TArrayD`` and its kin, as the array its class is in this kit.
+
+        The entry is the values the array held - its own ``Streamer`` writes the count and then
+        them, with no record round either - so the object a macro is handed is the array of
+        those values, which is what ``arr->GetSize()`` and ``(*arr)[i]`` of a
+        ``TTreeReaderValue<TArrayD>`` ask for. The branch's class is what the array is, and a
+        reader declared for a class the branch is not keeps the branch's, as a container reader
+        over another container does.
+        """
+        from ..vectors import TARRAYS
+
+        held = self._branch.classname
+        held = held if held in TARRAYS else spelled
+        return rebuilt(held, value, None) if held in TARRAYS else None
 
     def _buffer(self) -> ReaderBuffer | None:
         """The storage the leaf is borrowed from, worked out once for the tree it is in.
