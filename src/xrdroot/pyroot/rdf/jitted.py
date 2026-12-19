@@ -37,13 +37,26 @@ def translatable(why: Exception) -> bool:
     return isinstance(why, (FormulaError, UnsupportedFeatureError))
 
 
+#: A C++ comment's last line: everything after ``//`` is not code.
+COMMENT = re.compile(r"//.*$")
+
+
+def _ended(stated: str, ending: str) -> str:
+    """``stated`` ended - on a line of its own when it ends in a ``//`` comment, which would
+    otherwise take the ending with it: ROOT writes the closing brace of the function it
+    compiles on a line of its own, so ``Define("y", "4.0 // with a comment")`` compiles
+    there, and here."""
+    last = stated.rsplit("\n", 1)[-1]
+    return f"{stated}\n{ending}" if COMMENT.search(last) else f"{stated}{ending}"
+
+
 def _body(text: str) -> str:
     """The function's body: statements as they are - the last one ended, as ROOT ends it -
     or an expression, returned."""
     stated = text.strip()
     if not re.search(r"\breturn\b", stated):
-        return f"return {stated};"
-    return stated if stated.endswith((";", "}")) else stated + ";"
+        return _ended(f"return {stated}", ";")
+    return stated if stated.endswith((";", "}")) else _ended(stated, ";")
 
 
 def jitted(frame: Any, text: str) -> tuple[Any, list[str]]:
