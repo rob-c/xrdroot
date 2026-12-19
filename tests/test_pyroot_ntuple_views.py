@@ -391,3 +391,160 @@ def test_a_field_the_reader_does_not_hold_is_no_collection_of_items() -> None:
     _vectors()
     reader = ROOT.RNTupleReader.Open("v", "v.root")
     assert RNTupleCollectionView(reader, "nope")._is_collection() is False
+
+
+# -- a processor made of processors -----------------------------------------------------
+
+
+def _keyed(name: str, path: str, rows: list[tuple[int, float]]) -> None:
+    """One RNTuple of a join key ``i`` and a value ``z``, one entry per row."""
+    with xrdroot.create(path) as f:
+        ntuple = f.rntuple(name, {"i": "std::int32_t", "z": "float"})
+        ntuple.extend([{"i": i, "z": z} for i, z in rows])
+
+
+def test_a_processor_of_one_rntuple_counts_its_entries_on_across_iterations() -> None:
+    _chain("a", "a.root", 0, 2)
+    processor = ROOT.RNTupleProcessor.Create(["a", "a.root"])
+    assert processor.GetProcessorName() == "a"
+    x = processor.RequestField["double"]("x")
+    assert [x.value for _ in processor] == [0.0, 1.0]
+    assert processor.GetNEntriesProcessed() == 2
+    # ROOT keeps counting: a second walk goes on from where the first left off.
+    assert [x.value for _ in processor] == [0.0, 1.0]
+    assert processor.GetNEntriesProcessed() == 4
+    assert processor.GetCurrentProcessorNumber() == 0
+    assert ROOT.RNTupleProcessor.Create(processor) is processor
+
+
+def test_a_field_the_processor_has_not_is_refused_in_roots_own_sentence() -> None:
+    _chain("a", "a.root", 0, 2)
+    processor = ROOT.RNTupleProcessor.Create(["a", "a.root"])
+    with pytest.raises(RException, match='cannot register field with name "nope"'):
+        processor.RequestField["float"]("nope")  # fmt: skip
+
+
+def test_a_field_asked_for_as_void_holds_the_type_the_file_keeps() -> None:
+    _vectors()
+    processor = ROOT.RNTupleProcessor.Create(["v", "v.root"])
+    v = processor.RequestField["void"]("v")
+    assert v.GetPtr() is None
+    seen = []
+    for _ in processor:
+        seen.append(list(v.value))
+    assert seen == [[1, 2, 3], [4, 5], [], [6, 7, 8, 9]]
+    assert list(v.GetRawPtr()) == [6, 7, 8, 9]
+    assert repr(v) == "<RNTupleProcessorOptionalPtr 'v', valid>"
+
+
+def test_a_chain_of_processors_reads_a_join_and_a_chain_as_one() -> None:
+    _keyed("a", "a.root", [(0, 1.0), (1, 2.0)])
+    _keyed("b", "b.root", [(0, 20.0), (1, 21.0)])
+    joined = ROOT.RNTupleProcessor.CreateJoin(["a", "a.root"], ["b", "b.root"], ["i"])
+    assert joined.GetProcessorName() == "a"
+    chain = ROOT.RNTupleProcessor.CreateChain(
+        [joined, ROOT.RNTupleProcessor.Create(["a", "a.root"])])  # fmt: skip
+    assert chain.GetProcessorName() == "a"
+    z = chain.RequestField["float"]("b.z")
+    seen = []
+    for _ in chain:
+        seen.append((chain.GetCurrentProcessorNumber(), z.HasValue(), z.value))
+    # The join's entries carry the auxiliary's value; the plain chain's have no ``b``.
+    # Both of the join's entries are in the chain's first part; the second part's two
+    # entries are its own, and they have no ``b`` at all.
+    assert seen == [(0, True, 20.0), (0, True, 21.0), (1, False, 21.0), (1, False, 21.0)]
+
+
+def test_a_join_of_processors_names_its_auxiliarys_fields_one_prefix_deeper() -> None:
+    _keyed("a", "a.root", [(0, 1.0), (1, 2.0)])
+    _keyed("b", "b.root", [(0, 20.0), (1, 21.0)])
+    _keyed("c", "c.root", [(0, 30.0), (1, 31.0)])
+    inner = ROOT.RNTupleProcessor.CreateJoin(
+        ["b", "b.root"], ROOT.RNTupleProcessor.Create(["c", "c.root"], "c2"), ["i"])  # fmt: skip
+    processor = ROOT.RNTupleProcessor.CreateJoin(
+        ROOT.RNTupleProcessor.Create(["a", "a.root"]), inner, ["i"])  # fmt: skip
+    assert processor.GetProcessorName() == "a"
+    z = processor.RequestField["float"]("b.c2.z")
+    y = processor.RequestField["float"]("b.z")
+    assert [(y.value, z.value) for _ in processor] == [(20.0, 30.0), (21.0, 31.0)]
+
+
+def test_a_join_refuses_an_auxiliary_whose_name_the_primary_already_answers_to() -> None:
+    _keyed("a", "a.root", [(0, 1.0), (1, 2.0)])
+    _keyed("b", "b.root", [(0, 20.0)])
+    primary = ROOT.RNTupleProcessor.CreateJoin(["a", "a.root"], ["b", "b.root"], [])
+    with pytest.raises(RException, match='a field or nested auxiliary processor named "b"'):
+        aux = ROOT.RNTupleProcessor.Create(["b", "b.root"])
+        ROOT.RNTupleProcessor.CreateJoin(primary, aux, ["i"])
+
+
+def test_a_join_over_a_chain_finds_only_the_entries_that_have_the_key() -> None:
+    _keyed("primary", "p.root", [(0, 1.0), (1, 2.0)])
+    _chain("aux1", "aux1.root", 0, 2)
+    _keyed("aux2", "aux2.root", [(0, 20.0)])
+    auxiliary = ROOT.RNTupleProcessor.CreateChain([["aux1", "aux1.root"], ["aux2", "aux2.root"]])
+    # A chain answers to its first RNTuple's name, so that is the prefix a join gives its
+    # fields - and ``aux1`` has no ``z``, so only the entry ``aux2`` holds is read.
+    assert auxiliary.GetProcessorName() == "aux1"
+    processor = ROOT.RNTupleProcessor.CreateJoin(["primary", "p.root"], auxiliary, ["i"])
+    z = processor.RequestField["float"]("aux1.z")
+    assert [z.HasValue() for _ in processor] == [True, False]
+    assert [z.value for _ in processor] == [20.0, 20.0]  # the last value stays, as ROOT leaves it
+
+
+def test_a_processor_prints_a_join_of_chains_box_by_box() -> None:
+    _chain("a", "a.root", 0, 2)
+    _chain("b", "b.root", 0, 2)
+    primary = ROOT.RNTupleProcessor.CreateChain([["a", "a.root"], ["a", "a.root"]])
+    auxiliary = ROOT.RNTupleProcessor.CreateChain([["b", "b.root"]])
+    stream = ROOT.std.ostringstream()
+    ROOT.RNTupleProcessor.CreateJoin(primary, auxiliary, []).PrintStructure(stream)
+    edge = "+-----------------------------+"
+    assert stream.str().splitlines() == [
+        edge + " " + edge,
+        "| a                           | | b                           |",
+        "| a.root                      | | b.root                      |",
+        edge + " " + edge,
+        edge,
+        "| a                           |",
+        "| a.root                      |",
+        edge,
+    ]
+    other = ROOT.RNTupleProcessor.CreateJoin(
+        ROOT.RNTupleProcessor.CreateChain([["a", "a.root"]]), primary, [])  # fmt: skip
+    stream = ROOT.std.ostringstream()
+    other.PrintStructure(stream)
+    assert stream.str().splitlines()[4:] == [
+        " " * 32 + edge,
+        " " * 32 + "| a                           |",
+        " " * 32 + "| a.root                      |",
+        " " * 32 + edge,
+    ]
+
+
+def test_a_processor_used_twice_in_a_chain_is_connected_once_and_read_twice() -> None:
+    _keyed("a", "a.root", [(0, 1.0), (1, 2.0)])
+    _keyed("b", "b.root", [(0, 20.0), (1, 21.0)])
+    joined = ROOT.RNTupleProcessor.CreateJoin(["a", "a.root"], ["b", "b.root"], ["i"])
+    twice = ROOT.RNTupleProcessor.CreateChain([joined, joined])
+    z = twice.RequestField["float"]("b.z")
+    seen = []
+    for _ in twice:
+        # What a program driving the loading itself does before each entry it asks for.
+        twice.Connect(twice.fEntry.GetFieldIndices(), ROOT.RNTupleProcessorProvenance())
+        seen.append(z.value)
+    assert seen == [20.0, 21.0, 20.0, 21.0]
+    assert twice.fEntry.FindFieldName(0) == "0"
+
+
+def test_a_field_asked_for_with_memory_lends_puts_its_values_there() -> None:
+    _keyed("b", "b.root", [(0, 20.0), (1, 21.0)])
+    cell = Cell(0.0, "float")
+    processor = ROOT.RNTupleProcessor.Create(["b", "b.root"])
+    z = processor.RequestField["float"]("z", cell)
+    assert z.GetRawPtr() is cell
+    seen = []
+    for _ in processor:
+        seen.append(cell.value)
+    assert seen == [20.0, 21.0]
+    assert held(z) == 21.0
