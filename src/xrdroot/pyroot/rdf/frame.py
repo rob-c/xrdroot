@@ -92,6 +92,16 @@ def _unwrapped(value: Any) -> Any:
     return value
 
 
+def _listed(name: Any) -> str | None:
+    """A column as ``GetColumnNames`` lists it, or ``None`` for one ROOT keeps to itself: the
+    size columns a data source derives, which ``#var`` asks for by another name, and the
+    ``tdfDummy_`` column the loop manager makes for a loop it runs itself."""
+    text = str(name)
+    if text.startswith(SIZE_COLUMNS) or text == DUMMY_COLUMN:
+        return None
+    return text
+
+
 def _file_count(source: Any) -> int:
     """Count the input paths without opening files or booking an event loop."""
     from ...rdf.patchwork import Patched
@@ -594,6 +604,10 @@ KEYWORDS = {
 #: knows as ``#var`` - and the short spelling itself: no ``GetColumnNames`` lists either.
 SIZE_COLUMNS = ("R_rdf_sizeof_", "#")
 
+#: The column ROOT keeps for itself, which no listing names. It is exactly this name and not
+#: a prefix: a column a macro calls ``tdfDummy`` or ``tdfDummyX`` is listed as any other.
+DUMMY_COLUMN = "tdfDummy_"
+
 #: The methods that write or keep a column list, which ROOT refuses a size column in.
 SIZE_REFUSING = frozenset({"Cache", "Snapshot"})
 
@@ -877,8 +891,13 @@ class RDataFrame:
         left out. ROOT hides them: ``#var`` is a way of asking for the size of the collection,
         and a ``Snapshot`` of every column writes the collection, never a count of its rows.
         """
-        return [str(name) for name in self._inner.GetColumnNames()
-                if not str(name).startswith(SIZE_COLUMNS)]
+        found = [_listed(name) for name in self._inner.GetColumnNames()]
+        return [name for name in found if name is not None]
+
+    def GetDefinedColumnNames(self) -> list[str]:
+        """The columns a ``Define``, ``Redefine`` or ``Alias`` made, ``tdfDummy_`` left out."""
+        found = self._inner.GetDefinedColumnNames()
+        return [name for name in (str(each) for each in found) if name != DUMMY_COLUMN]
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):
