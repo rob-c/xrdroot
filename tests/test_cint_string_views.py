@@ -114,3 +114,13 @@ def test_a_string_of_a_pointer_and_a_count_is_not_the_count_and_character_form()
 def test_a_string_of_one_argument_is_not_the_two_the_runtime_reads() -> None:
     text = translate("void t() {\nprintf(\"%s\", std::string(\"ab\").c_str());\n}\n", "t.C")
     assert "text_of(" not in text
+
+
+def test_a_buffer_of_no_known_type_is_still_the_characters_at_its_pointer() -> None:
+    """``MakeUninitArray<char>(n).get()``: a pointer the translator cannot name the class of."""
+    text = translate(
+        "void t() {\nauto buf = MakeUninitArray<char>(4);\n"
+        "printf(\"%s\", std::string_view(buf.get(), 3));\n}\n",
+        "t.C",
+    )
+    assert "text_of(pointee(buf, 'get'), 3)" in text

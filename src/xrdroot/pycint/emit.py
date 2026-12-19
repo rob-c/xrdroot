@@ -52,7 +52,7 @@ def text_from_pointer(emitter: Any, func: Name, node: Call) -> Out | None:
     if len(node.args) != 2:
         return None
     where = emitter.typeof(node.args[0])
-    if where is None or not (where.pointer or where.dims):
+    if where is not None and not (where.pointer or where.dims):
         return None  # the characters come from a number, which is the (count, char) form
     given = emitter.value(node.args[0])
     count = emitter.value(node.args[1])
