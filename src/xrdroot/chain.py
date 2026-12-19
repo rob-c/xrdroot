@@ -234,19 +234,29 @@ class Chain(Drawable):
         return self.tree(self._first()).friends
 
     def __contains__(self, name: object) -> bool:
+        return self._column(name) is not None
+
+    def _column(self, name: object) -> str | None:
+        """The column ``name`` is: the branch's own, or the one a ``branch.leaf`` spelling leads
+        to, which is the column the first file's tree names and every file is read by."""
         first = self.tree(self._first())
-        return name in first.branches or (
-            isinstance(name, str) and first._befriended(name) is not None
-        )
+        if name in first.branches:
+            return str(name)
+        if not isinstance(name, str):
+            return None
+        if first._befriended(name) is not None:
+            return name
+        return first.leaf_column(name)
 
     def __getitem__(self, name: str) -> ChainedBranch:
-        if name not in self:
+        column = self._column(name)
+        if column is None:
             first = self._first()
             raise KeyError(
                 f"{name!r} is not a branch of {self.tree_name!r} in {self._links[first].name}; "
                 f"there is " + ", ".join(self.tree(first).branches)
             )
-        return ChainedBranch(self, name)
+        return ChainedBranch(self, column)
 
     def keys(self) -> list[str]:
         """Every column of the first file's tree, which every file is taken to share."""

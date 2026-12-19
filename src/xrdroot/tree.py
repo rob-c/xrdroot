@@ -190,6 +190,20 @@ class Basket:
         return table[low + 1 : high + 1].astype(np.int64) - self.keylen
 
 
+def _leaf_names(title: str) -> set[str]:
+    """The names a leaf's title spells: its own, and those of a list of leaves.
+
+    A branch's title is the leaf list it was given - ``x[3]/D``, ``ny/i:y[ny]/I``, ``z`` - and
+    each name in it is one a ``branch.leaf`` name may use.
+    """
+    found: set[str] = set()
+    for part in str(title).split(":"):
+        name = part.split("[")[0].split("/")[0].strip()
+        if name:
+            found.add(name)
+    return found
+
+
 def _held_on(basket: Basket, taken: int) -> bool:
     """Whether a basket is worth keeping after a read took ``taken`` of its entries, as
     :func:`_share_of` counts them.
@@ -865,15 +879,34 @@ class TTree(Drawable):
     def __contains__(self, name: object) -> bool:
         if name in self.branches:
             return True
+        if not isinstance(name, str):
+            return False
         try:
-            return isinstance(name, str) and self._befriended(name) is not None
+            return self._befriended(name) is not None or self.leaf_column(name) is not None
         except KeyError:
             return False
+
+    def leaf_column(self, name: str) -> str | None:
+        """The column a ``branch.leaf`` name leads to, or ``None``: ``one.x`` for ``one``.
+
+        ROOT names a leaf of a branch after the leaf list the branch was given - ``x`` of
+        ``Branch("one", &x, "x[3]/D")`` - and ``TTree::SearchBranchWithCompositeName`` asks the
+        branch for that leaf. This kit names the column after the branch and keeps the list's
+        name in the leaf's title, so the name with the leaf's own on it finds that column.
+        """
+        head, _, tail = name.rpartition(".")
+        if not head or head not in self.branches:
+            return None
+        leaf = getattr(self.branches[head], "leaf", None)
+        return head if tail in _leaf_names(str(getattr(leaf, "title", ""))) else None
 
     def __getitem__(self, name: str) -> Any:
         found = self.branches.get(name)
         if found is None:
             found = self._befriended(name)
+        if found is None:
+            column = self.leaf_column(name)
+            found = None if column is None else self.branches[column]
         if found is None:
             raise KeyError(
                 f"{name!r} is not a branch of {self.name!r} or of any of its friends; "
