@@ -123,6 +123,11 @@ def _ambiguous(name: str) -> None:
           f"need to put a dot at the end of the name of top-level branches.", file=sys.stderr)
 
 
+def _friends_of(tree: Any) -> list[Any]:
+    """The trees read beside ``tree``, transitively and once each: a reader's other sources."""
+    return [friend for _, friend in getattr(tree, "_all_friends", list)()]
+
+
 def _tree_of(tree: Any, where: Any) -> Any:
     """The tree a reader walks: a tree, or a tree's name and the file or directory it is in."""
     from . import wrap
@@ -179,6 +184,9 @@ class TTreeReader(_TObjectLike):
         self._entry = -1
         self._begin, self._end = 0, -1
         self._list = entrylist
+        #: The values and arrays built on this reader: the branches, and so the friends, it
+        #: reads - which ROOT's ``SetProxies`` finds when it sets an entry.
+        self._reads: list[_Read] = []
 
     def __iter__(self) -> Iterator[int]:
         while self.Next():
@@ -201,15 +209,72 @@ class TTreeReader(_TObjectLike):
         return self.SetEntry(max(self._entry + 1, self._begin)) == ENTRY_VALID
 
     def SetEntry(self, entry: int) -> int:
-        """Make ``entry`` the current one; ``0``, ``kEntryValid``, if it is there."""
+        """Make ``entry`` the current one; ``0``, ``kEntryValid``, if it is there.
+
+        A friend read beside the tree is set to the same entry, or to the one its index
+        matches, and one too short to hold it is ROOT's ``runtime_error`` here rather than
+        a wrong value at the read that would have asked for it.
+        """
         self._entry = int(entry)
         if self._tree is None:
             return ENTRY_NO_TREE
+        self._resolve_reads()
         if not 0 <= self._entry < self._stop():
+            self._warn_longer_friends()
             return ENTRY_BEYOND_END
         number = self._entry if self._list is None else self._list.GetEntry(self._entry)
         self._tree._read_entry = int(number)
+        self._check_friends(self._entry)
         return ENTRY_VALID
+
+    def _resolve_reads(self) -> None:
+        """Find each value's branch, as ROOT's ``SetProxies`` does as an entry is set.
+
+        A name the tree does not hold is left to the read that asks for it, which raises
+        the refusal it always did: what an entry needs to know is only which friends are
+        read from, and where.
+        """
+        for value in self._reads:
+            try:
+                value._attach()
+            except KeyError:
+                continue
+
+    def _friends_read(self) -> list[Any]:
+        """The friends this reader's values read, once each, in the order they were found."""
+        found: dict[int, Any] = {}
+        for value in self._reads:
+            holder = value._holder if value._resolved else None
+            if holder is not None and holder is not self._tree:
+                found.setdefault(id(holder), holder)
+        return list(found.values())
+
+    def _check_friends(self, entry: int) -> None:
+        """``entry`` held by every friend read beside the tree, as ROOT's reader insists."""
+        for friend in self._friends_read():
+            if friend._index is not None:  # an indexed friend answers for fewer entries
+                continue
+            if int(friend.GetEntries()) <= entry:
+                raise RuntimeError(
+                    f"Cannot read entry {entry} from friend tree '{friend.GetName()}'. The "
+                    f"friend tree has less entries than the main tree. Make sure all trees "
+                    f"of the dataset have the same number of entries."
+                )
+
+    def _warn_longer_friends(self) -> None:
+        """ROOT's ``WarnIfFriendsHaveMoreEntries``: what an entry beyond the end leaves unread."""
+        if self._tree is None or (self._end >= 0 and self._entry == self._end):
+            return  # the range the reader was given ends here, which is no surprise
+        from ..core.messages import message
+
+        main = str(self._tree.GetName())
+        for friend in self._friends_read():
+            if friend._index is not None or self._entry >= int(friend.GetEntries()):
+                continue
+            message("Warning", "SetEntryBase()",
+                    f"Last entry available from main tree '{main}' was {self._entry - 1} but "
+                    f"friend tree '{friend.GetName()}' has more entries beyond the end of "
+                    f"the main tree.")  # fmt: skip
 
     def SetLocalEntry(self, entry: int) -> int:
         """``SetLocalEntry``: make entry ``entry`` of the file being read the current one - the
@@ -277,7 +342,10 @@ class _Read:
         self._leaf: Any = None
         #: The branch the name is, if it is one: what says which class its objects are.
         self._branch: Any = None
+        #: The tree the leaf was found in: the reader's own, or a friend of it.
+        self._holder: Any = None
         self._resolved = False
+        reader._reads.append(self)
         self._attach()
 
     def _attach(self) -> None:
@@ -293,9 +361,13 @@ class _Read:
         if self._resolved or tree is None:
             return
         leaf = self._found(tree)
-        self._branch = None if leaf is None else tree._branch_info(self._name)
+        self._branch = None if leaf is None else self._where()._branch_info(self._name)
         self._leaf = leaf
         self._resolved = True
+
+    def _where(self) -> Any:
+        """The tree the leaf is read from: a friend's for a name only a friend holds."""
+        return self._reader._tree if self._holder is None else self._holder
 
     def _direct_matches(self, tree: Any) -> list[Any]:
         """Leaves matching ``self._name`` by column, leaf name, or ``branch.leaf`` spelling."""
@@ -305,21 +377,36 @@ class _Read:
         ]
 
     def _found(self, tree: Any) -> Any:
-        """The leaf this name reads, warning when several branches hold one of that name."""
-        leaf = tree._leaf_info(self._name)
-        matches = self._direct_matches(tree)
+        """The leaf this name reads, warning when several branches hold one of that name.
+
+        ROOT's reader reads a name the tree does not hold from a friend of it, as
+        ``TTree::GetBranch`` does - the friend's own entry, or the one its index matches.
+        """
+        self._holder = tree
+        leaf = self._leaf_named(tree)
+        if leaf is not None:
+            return leaf
+        for friend in _friends_of(tree):
+            leaf = self._leaf_named(friend)
+            if leaf is not None:
+                self._holder = friend
+                return leaf
+        raise KeyError(
+            f"the tree {tree.GetName()!r} has no branch called {self._name!r} to read"
+        )
+
+    def _leaf_named(self, where: Any) -> Any:
+        """``where``'s leaf of this name, or ``None``: the first of several, warned of."""
+        leaf = where._leaf_info(self._name)
+        matches = self._direct_matches(where)
         if leaf is None and matches:
             leaf = matches[0]
         if leaf is None:
             # A name of the leaf alone, which a split branch of objects names twice: ROOT
             # reads the first branch that holds one of that name.
-            matches = [one for one in tree._leaves() if _unqualified(one) == self._name]
+            matches = [one for one in where._leaves() if _unqualified(one) == self._name]
             leaf = matches[0] if matches else None
-        if leaf is None:
-            raise KeyError(
-                f"the tree {tree.GetName()!r} has no branch called {self._name!r} to read"
-            )
-        if len(matches) > 1:
+        if leaf is not None and len(matches) > 1:
             _ambiguous(self._name)
         return leaf
 
@@ -331,7 +418,18 @@ class _Read:
                 f"{self._name!r} has no value until the reader is at an entry; call Next first"
             )
         held = self._buffer()
-        return held.read(tree._read_entry) if held is not None else tree._current(self._leaf.column)
+        if held is not None:
+            return held.read(tree._read_entry)
+        return self._read_entry(tree._read_entry)
+
+    def _read_entry(self, entry: int) -> Any:
+        """``self._leaf``'s value at the reader's entry, from the tree that holds it."""
+        where = self._where()
+        if where is not self._reader._tree and where._read_entry != entry:
+            # A friend is read entry for entry with the tree it is a friend of, or at the
+            # entry its index matches - what ``TTree::GetEntry`` does for its friends.
+            self._reader._tree._load_one_friend(where, entry)
+        return where._current(self._leaf.column)
 
     def _object_value(self) -> Any:
         """What the branch holds at the reader's entry, as PyROOT hands it over: an object of
@@ -377,8 +475,9 @@ class _Read:
         return made
 
     def _buffer(self) -> ReaderBuffer | None:
-        tree = self._reader._tree
-        return buffer_for(tree, self._leaf) if tree is not None and self._leaf is not None else None
+        if self._leaf is None or self._reader._tree is None:
+            return None
+        return buffer_for(self._where(), self._leaf)
 
     def IsValid(self) -> bool:
         self._attach()
