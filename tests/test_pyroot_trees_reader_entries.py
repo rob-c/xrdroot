@@ -368,3 +368,127 @@ def test_a_chain_with_a_file_its_entry_list_does_not_name_reads_none_of_it(files
     finally:
         chain.SetEntryList(None)
         chain._xrd.close()
+
+
+def test_a_reader_of_a_list_of_a_tree_the_chain_does_not_hold_finds_no_entry(files):
+    elsewhere = TEntryList("elsewhere", "elsewhere", "t", "/nowhere/other.root")
+    elsewhere.Enter(0)
+    chain = TChain("t")
+    for path in files:
+        chain.Add(path)
+    try:
+        reader = TTreeReader(chain, elsewhere)
+        assert (reader.Next(), reader.GetEntryStatus()) == (False, TTreeReader.kEntryNotFound)
+    finally:
+        chain._xrd.close()
+
+
+def test_a_value_reader_of_a_reader_with_no_tree_is_set_up_nowhere():
+    reader = TTreeReader()
+    value = TTreeReaderValue["double"](reader, "x")
+    assert value.GetSetupStatus() == TTreeReaderValue.kSetupNotSetup
+
+
+def test_an_array_s_places_say_whether_they_are_spent():
+    _arr, begin, end = _walked_array()
+    assert (begin.IsValid(), end.IsValid()) == (True, False)
+
+
+def test_a_reader_reads_a_friend_s_branch_by_the_alias_it_was_added_with():
+    x, y = np.zeros(1), np.zeros(1)
+    main, friend = TTree("main", "main"), TTree("friend", "friend")
+    main.Branch("x", x, "x/D")
+    friend.Branch("y", y, "y/D")
+    for i in range(3):
+        x[0], y[0] = float(i), float(10 + i)
+        main.Fill()
+        friend.Fill()
+    assert main.AddFriend(friend, "buddy") is friend
+    reader = TTreeReader(main)
+    value = TTreeReaderValue["double"](reader, "buddy.y")
+    assert reader.Next() and value.__deref__() == 10.0
+
+
+def test_a_value_reader_of_a_branch_of_an_array_says_so_once(capsys):
+    held = np.zeros(2)
+    t = TTree("arrayed", "t")
+    t.Branch("arr", held, "arr[2]/D")
+    t.Fill()
+    reader = TTreeReader(t)
+    value = TTreeReaderValue["double"](reader, "arr")
+    reader.Next()
+    assert (value.Get(), value.Get()) == (None, None)
+    said = capsys.readouterr().err
+    assert said.count("Must use TTreeReaderArray to read branch") == 1
+
+
+def test_a_value_reader_s_value_is_what_c_plus_plus_writes_and_reads_through_rv_value(tree):
+    reader = TTreeReader(tree)
+    value = TTreeReaderValue["double"](reader, "x")
+    assert reader.Next()
+    assert value.value == 0.0
+    value.value = 5.0
+    assert tree.GetBranch("x") is not None and value.__deref__() == 5.0
+
+
+def test_an_array_s_places_are_no_numbers_and_no_spent_places():
+    _arr, begin, _end = _walked_array()
+    assert (begin == 3, begin != 3) == (False, True)
+
+
+def test_a_reader_of_a_branch_only_a_shorter_friend_holds_stops_at_the_friend_s_end():
+    x, y = np.zeros(1), np.zeros(1)
+    main, friend = TTree("main", "main"), TTree("friend", "friend")
+    main.Branch("x", x, "x/D")
+    friend.Branch("y", y, "y/D")
+    for i in range(3):
+        x[0] = float(i)
+        main.Fill()
+    y[0] = 10.0
+    friend.Fill()
+    main.AddFriend(friend)
+    reader = TTreeReader(main)
+    value = TTreeReaderValue["double"](reader, "y")
+    assert reader.Next() and value.__deref__() == 10.0
+    with pytest.raises(RuntimeError, match="Cannot read entry 1 from friend tree 'friend'"):
+        reader.Next()
+
+
+def test_a_reader_past_the_main_tree_s_warns_of_a_friend_that_has_more(capsys):
+    x, y = np.zeros(1), np.zeros(1)
+    main, friend = TTree("main", "main"), TTree("friend", "friend")
+    main.Branch("x", x, "x/D")
+    friend.Branch("y", y, "y/D")
+    x[0] = 1.0
+    main.Fill()
+    for i in range(3):
+        y[0] = float(i)
+        friend.Fill()
+    main.AddFriend(friend)
+    reader = TTreeReader(main)
+    TTreeReaderValue["double"](reader, "y")
+    assert (reader.Next(), reader.Next()) == (True, False)
+    assert "Warning in <SetEntryBase()>: Last entry available from main tree 'main' was 0" in (
+        capsys.readouterr().err)
+
+
+def test_a_name_a_friend_does_not_answer_to_is_still_no_branch_of_the_tree():
+    main = TTree("main", "main")
+    friend = TTree("friend", "friend")
+    main.AddFriend(friend, "buddy")
+    reader = TTreeReader(main)
+    with pytest.raises(KeyError, match=r"no branch called 'buddy\.nothing'"):
+        TTreeReaderValue["double"](reader, "buddy.nothing")
+
+
+def test_a_value_reader_of_a_collection_has_no_address_to_hand_out():
+    held = std.vector["int"]()
+    t = TTree("held", "t")
+    t.Branch("v", held)
+    held.assign([1, 2])
+    t.Fill()
+    reader = TTreeReader(t)
+    value = TTreeReaderValue["std::vector<int>"](reader, "v")
+    assert reader.Next()
+    assert list(value.__deref__()) == [1, 2]
+    assert value.GetAddress() is None

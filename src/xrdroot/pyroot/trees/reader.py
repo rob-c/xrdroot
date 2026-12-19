@@ -352,6 +352,8 @@ class TTreeReader(_TObjectLike):
             self._warn_longer_friends()
             return ENTRY_BEYOND_END
         number = self._walked_entry()
+        if number < 0:  # an index no sub-list of the chain holds: no such entry
+            return ENTRY_NOT_FOUND
         self._tree._read_entry = int(number)
         self._check_friends(self._entry)
         return ENTRY_VALID
@@ -381,9 +383,11 @@ class TTreeReader(_TObjectLike):
 
     def _chain_entry(self) -> int:
         """``self._entry`` of a chain's sub-listed entry list, in the chain's own numbering."""
-        starts = self._tree._backing().starts()
+        tree = self._tree
+        assert tree is not None  # a reader walks a tree's entries, which is why it is asked
+        starts = tree._backing().starts()
         seen = 0
-        for start, sub in zip(starts, self._tree._sub_lists(self._list), strict=False):
+        for start, sub in zip(starts, tree._sub_lists(self._list), strict=False):
             if sub is None:
                 continue
             if self._entry < seen + sub.GetN():
@@ -471,6 +475,7 @@ class TTreeReader(_TObjectLike):
         from ...cppstd.containers import class_for
 
         made = class_for("pair<Long64_t,Long64_t>")
+        assert made is not None  # the pair of two integers is a container this kit keeps
         return made(self._begin, self._end)
 
     def Restart(self) -> None:
@@ -776,9 +781,7 @@ class _Read:
 
     def _setup_status(self) -> int:
         if not self._resolved:
-            return self.kSetupNotSetup
-        if self._leaf is None:
-            return self.kSetupMissingBranch
+            return self.kSetupNotSetup  # no tree yet, or a branch the reader could not find
         if self._reader.GetTree() is None:
             return self.kSetupTreeDestructed
         if not self._reader.GetEntries():
@@ -982,7 +985,7 @@ class _ArrayIterator:
     def __iadd__(self, delta: int) -> _ArrayIterator:
         return self.__add__(delta)
 
-    def __isub__(self, delta: int) -> _ArrayIterator:
+    def __isub__(self, delta: Any) -> Any:
         return self.__sub__(delta)
 
     def __getitem__(self, index: int) -> Any:
