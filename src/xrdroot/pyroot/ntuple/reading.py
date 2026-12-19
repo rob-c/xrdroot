@@ -67,7 +67,7 @@ def _ntuple(name: Any, place: Any) -> tuple[Any, Any]:
         return name, None
     _location(name, place)
     name = str(name).lstrip("/")
-    reading = getattr(place, "_reading", None)
+    reading = _settled(place)
     if reading is not None:  # an open TFile
         return reading[str(name)], None
     from ...file import open_root
@@ -78,6 +78,30 @@ def _ntuple(name: Any, place: Any) -> tuple[Any, Any]:
     except Exception:
         opened.close()
         raise
+
+
+def _settled(place: Any) -> Any:
+    """What an open file holds, read from the bytes written into it where it is a file kept
+    in memory - a ``TMemFile`` - and one written into, with nothing yet to read.
+
+    An RNTuple written into a ``TMemFile`` goes into the file's bytes when the file is
+    finished, and ROOT reads it back while the file is still open; here the writing side
+    is let go first, so that what was written is the file the reading side finds. What
+    follows a read is a file open for reading, as a ``TMemFile`` is once written.
+    """
+    reading = getattr(place, "_reading", None)
+    if reading is not None:
+        return reading
+    writing, memory = getattr(place, "_writing", None), getattr(place, "_memory", None)
+    if writing is None or memory is None:
+        return None
+    from ...file import open_root
+
+    writing.close()
+    place._writing = None
+    place._reading = reading = open_root(memory)
+    place._keys_from(reading)
+    return reading
 
 
 class RFieldDescriptor:

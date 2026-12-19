@@ -46,7 +46,12 @@ from .model import (
     RVectorField,
 )
 from .pages import DescriptorId_t, RPage
-from .processor import RNTupleOpenSpec, RNTupleProcessor
+from .processor import (
+    RNTupleOpenSpec,
+    RNTupleProcessor,
+    RNTupleProcessorOptionalPtr,
+    RNTupleProcessorProvenance,
+)
 from .reading import ENTupleInfo, RNTupleDescriptor, RNTupleReader, RNTupleView, RPageSourceFile
 from .views import (
     RNTupleCollectionView,
@@ -103,6 +108,8 @@ __all__ = [
     "ENTupleInfo",
     "RNTupleOpenSpec",
     "RNTupleProcessor",
+    "RNTupleProcessorOptionalPtr",
+    "RNTupleProcessorProvenance",
     "RNTupleReadOptions",
     "RNTupleCollectionView",
     "RNTupleLocalIndex",
