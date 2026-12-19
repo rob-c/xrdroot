@@ -532,6 +532,35 @@ class ReaderMetrics:
         if found is not None:
             self._visit(found, clusters[found])
 
+    def reading(self, name: str, read: Callable[[], Any]) -> Any:
+        """``read()``'s result, the field ``name``'s pages counted the first time it is read
+        while the counters are on, with the time the reading took."""
+        if not self.counts(name):
+            return read()
+        self._counted.add(name)
+        wall, cpu = time.perf_counter_ns(), time.process_time_ns()
+        found = read()
+        wall, cpu = time.perf_counter_ns() - wall, time.process_time_ns() - cpu
+        for key, spent in (("timeWallRead", wall), ("timeWallUnzip", wall),
+                           ("timeCpuRead", cpu), ("timeCpuUnzip", cpu)):  # fmt: skip
+            self.values[key] += spent
+        self._count(name)
+        return found
+
+    def _count(self, name: str) -> None:
+        """The pages of the field ``name`` - its columns and its subfields' - cluster by cluster."""
+        columns = list(_columns_of(self._store.schema, name))
+        for cluster in _clusters(self._store):
+            pages = [
+                (offset, size, checked, column, count)
+                for column in columns
+                if column.id < len(cluster.columns) and not cluster.columns[column.id].suppressed
+                for offset, size, checked, count in _pages(cluster.columns[column.id])
+            ]
+            if pages:
+                self._loaded(sorted(pages, key=lambda page: page[0]))
+        self.cached = {"nCluster": 1, "nPage": len(columns)}
+
     def _visit(self, found: int, cluster: Any) -> None:
         """Unseal the cluster being read into the page pool, unless it is in it already."""
         self._resident = {at for at in self._resident if at >= found}
