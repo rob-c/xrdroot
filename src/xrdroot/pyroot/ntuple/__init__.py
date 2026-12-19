@@ -20,6 +20,7 @@ from .attributes import (
 )
 from .fields import RFieldPtr
 from .importer import RNTupleImporter, RNTupleInspector, RNTupleMergeOptions, RNTupleMerger
+from .join import RNTupleJoinTable
 from .metrics import Detail
 from .model import (
     ENTupleColumnType,
@@ -43,10 +44,12 @@ from .model import (
     RVariantField,
     RVectorField,
 )
+from .pages import DescriptorId_t, RPage
 from .processor import RNTupleOpenSpec, RNTupleProcessor
 from .reading import ENTupleInfo, RNTupleDescriptor, RNTupleReader, RNTupleView, RPageSourceFile
 from .views import (
     RNTupleCollectionView,
+    RNTupleLocalIndex,
     RNTupleLocalRange,
     RNTupleReadOptions,
     kInvalidDescriptorId,
@@ -92,6 +95,7 @@ __all__ = [
     "RNTupleReader",
     "RNTupleView",
     "RNTupleDescriptor",
+    "RNTupleJoinTable",
     "RNTupleInspector",
     "RNTupleMerger",
     "RNTupleMergeOptions",
@@ -100,8 +104,11 @@ __all__ = [
     "RNTupleProcessor",
     "RNTupleReadOptions",
     "RNTupleCollectionView",
+    "RNTupleLocalIndex",
     "RNTupleLocalRange",
     "kInvalidDescriptorId",
+    "DescriptorId_t",
+    "RPage",
     "NTupleSize_t",
     "kInvalidNTupleIndex",
 ]
@@ -126,3 +133,30 @@ EXPERIMENTAL: dict[str, Any] = {
 NTupleSize_t = int
 #: ``ROOT::kInvalidNTupleIndex``: the number no entry has.
 kInvalidNTupleIndex = 2**64 - 1
+
+#: ``ROOT::Internal``'s RNTuple names: ROOT 6.40 keeps the page sources there.
+INTERNAL: dict[str, Any] = {"RPageSource": RPageSourceFile}
+
+#: ``ROOT::Experimental::Internal``'s: what a join and a descriptor builder are kept under.
+EXPERIMENTAL_INTERNAL: dict[str, Any] = {"RNTupleJoinTable": RNTupleJoinTable, "Detail": Detail}
+
+
+def install() -> None:
+    """Put these names into the ``Internal`` namespaces that answer for them.
+
+    ROOT keeps ``RPageSource`` in ``ROOT::Internal`` and a join table in
+    ``ROOT::Experimental::Internal``, and a translated macro asks for them by those
+    qualified names, so each namespace is given what belongs to the RNTuple here -
+    this module being where those classes are - rather than in the namespace modules,
+    which would then have to know the RNTuple.
+    """
+    from ..core.system import Internal as core_internal
+    from ..histv7 import Internal as experimental_internal
+
+    for namespace, names in ((core_internal, INTERNAL),
+                             (experimental_internal, EXPERIMENTAL_INTERNAL)):  # fmt: skip
+        for name, value in names.items():
+            setattr(namespace, name, value)
+
+
+install()

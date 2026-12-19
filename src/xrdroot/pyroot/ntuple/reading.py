@@ -37,7 +37,8 @@ from .model import (
 from .printing import info_text, json_text
 
 __all__ = ["RNTupleReader", "RNTupleView", "ENTupleInfo", "RNTupleDescriptor", "RActiveEntryToken",
-           "RClusterDescriptor", "RColumnRange", "RPageRange", "RPageInfo"]
+           "RClusterDescriptor", "RColumnRange", "RPageRange", "RPageInfo", "RPageSource",
+           "RPageSourceFile"]  # fmt: skip
 
 
 class ENTupleInfo:
@@ -101,7 +102,7 @@ class RFieldDescriptor:
 class RNTupleDescriptor:
     """``RNTupleDescriptor``: the RNTuple's name, description and size, as its header says."""
 
-    def __init__(self, ntuple: Any, reader: Any = None) -> None:
+    def __init__(self, ntuple: Any = None, reader: Any = None) -> None:
         self._ntuple = ntuple
         #: The reader the descriptor came from: it owns the file the pages are read from,
         #: so a descriptor outliving its reader would otherwise find the file closed.
@@ -549,6 +550,18 @@ class RPageSourceFile:
             self._reader = RNTupleReader.Open(self._name, self._path)
             self._range = self._reader.GetEntryRange()
 
+    @staticmethod
+    def Create(name: Any, path: Any, options: Any = None) -> RPageSourceFile:
+        """``RPageSource::Create(ntupleName, path)``: a file's page source, already attached.
+
+        ROOT's factory hands back a source ready to be read from, which
+        ``RNTupleJoinTable::Add`` and every other user of one takes as it is; the
+        ``Attach`` a file source needs is done here rather than left to the caller.
+        """
+        source = RPageSourceFile(str(name), str(path), options)
+        source.Attach()
+        return source
+
     def _attached(self) -> RNTupleReader:
         if self._reader is None:
             raise RException("Call Attach before using an RNTuple page source.")
@@ -575,6 +588,10 @@ class RPageSourceFile:
             self._reader = None
 
     _destruct = Close
+
+
+#: ``ROOT::Internal::RPageSource``: the one kind of page source here, a file's own.
+RPageSource = RPageSourceFile
 
 
 class RActiveEntryToken:
