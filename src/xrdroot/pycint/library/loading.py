@@ -294,7 +294,15 @@ def _aliased(loaded: Loaded) -> None:
     translated under - among what the library's Python defines, which is one flat module; a
     typedef of anything else - ``double``, another library's class - is left unbound, as it
     was.
+
+    A dictionary knows every typedef its headers declare, which is how ROOT resolves a type
+    name a field is made from - ``SG::sgkey_t`` is a ``std::uint32_t`` to it - so the same
+    table is told them here.
     """
+    from ...pyroot.core import reflection
+
+    reflection.note_typedefs(loaded.library.aliases)
+    reflection.note_template_parameters(loaded.library.templates)
     for alias, target in loaded.library.aliases.items():
         named = loaded.module.get(target.rpartition("::")[2])
         if named is None:

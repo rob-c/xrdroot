@@ -17,11 +17,12 @@ from __future__ import annotations
 
 import re
 import sys
+from collections.abc import Mapping
 from typing import Any, ClassVar, cast
 from weakref import WeakKeyDictionary
 
 from ...cppstd import typenames
-from ...wdeclared import ROOT_TYPEDEFS as TYPEDEFS
+from ...wdeclared import ROOT_TYPEDEFS
 from ...winfo import INFOS, Element
 from . import datatypes as _datatypes
 from .classedit import TClassEdit
@@ -104,6 +105,205 @@ __all__ = [
     "kExactMatch",
     "kConversionMatch",
 ]
+
+#: The typedefs a type name is resolved through in this session: ROOT's own, and those the
+#: dictionaries loaded into it declare. ROOT knows the typedefs of every header rootcling read
+#: - ``namespace SG { typedef uint32_t sgkey_t; }`` of a test's own - because the dictionary
+#: carries them; here a library's manifest does, and loading the library is what puts them
+#: here.
+TYPEDEFS: dict[str, str] = dict(ROOT_TYPEDEFS)
+
+
+def note_typedefs(declared: Mapping[str, str]) -> None:
+    """Add the typedefs a dictionary declares, so that a type name resolves through them as
+    ROOT's does.
+
+    A typedef of a template instance is left out: the dictionary names one by the mangled key
+    the translator made of it - ``MyVec__double`` - which no type name spells, and the class
+    itself is found under the name C++ gave it.
+    """
+    TYPEDEFS.update(
+        (name, target) for name, target in declared.items() if "__" not in target
+    )
+
+
+#: Each class template a dictionary loaded here declares, by its qualified name: its
+#: parameter names, and the default of each as C++ wrote it - ``None`` where it has none.
+#: ROOT answers a request for a template instance by having cling make it from the template's
+#: declaration and the defaults it carries; here the dictionary records both, so that
+#: ``DataVector<int>`` is the ``DataVector<int,double>`` its default makes it, and its members
+#: are the template's with each parameter written as its argument.
+TEMPLATE_PARAMETERS: dict[str, tuple[list[str], list[str | None]]] = {}
+
+
+def note_template_parameters(declared: Mapping[str, Any]) -> None:
+    """Add the class templates a dictionary declares, by their qualified names."""
+    for name, recorded in declared.items():
+        parameters, defaults = recorded
+        TEMPLATE_PARAMETERS[str(name)] = (
+            [str(parameter) for parameter in parameters],
+            [None if default is None else str(default) for default in defaults],
+        )
+
+
+def template_defaults(key: str) -> tuple[list[str], list[str | None]] | None:
+    """The parameters of the class template a dictionary of this session declares, by its
+    qualified name, and the default of each - ``None`` where it has none."""
+    return TEMPLATE_PARAMETERS.get(key)
+
+
+def components(name: str) -> list[tuple[str, list[str]]]:
+    """A type name's scope components, each with its template arguments as written.
+
+    ``DataVector<int>::Nested<int,float>`` is two components, ``ns::A<int>`` one under the
+    namespace ``ns``: only the last of them is the type, the rest is where it is declared -
+    and they are what a dictionary records the templates of.
+    """
+    parts: list[str] = []
+    depth, start, at = 0, 0, 0
+    text = name.strip()
+    while at < len(text):
+        depth += (text[at] == "<") - (text[at] == ">")
+        if text[at] == ":" and text[at : at + 2] == "::" and depth == 0:
+            parts.append(text[start:at])
+            start = at + 2
+            at += 1
+        at += 1
+    parts.append(text[start:])
+    return [_component(part) for part in parts if part.strip()]
+
+
+def _component(part: str) -> tuple[str, list[str]]:
+    """One component of a type name: its name, and its template arguments, split at commas."""
+    at = part.find("<")
+    if at < 0 or not part.rstrip().endswith(">"):
+        return part.strip(), []
+    return part[:at].strip(), _argument_list(part[at + 1 : part.rstrip().rfind(">")])
+
+
+def _argument_list(inside: str) -> list[str]:
+    """The template arguments written between a pair of angle brackets, in order."""
+    found, depth, start = [], 0, 0
+    for at, char in enumerate(inside):
+        depth += (char == "<") - (char == ">")
+        if char == "," and depth == 0:
+            found.append(inside[start:at].strip())
+            start = at + 1
+    found.append(inside[start:].strip())
+    return [argument for argument in found if argument]
+
+
+def _filled(
+    parameters: list[str], defaults: list[str | None], arguments: list[str]
+) -> list[str] | None:
+    """``arguments`` with the template's defaults for those the name did not give."""
+    if len(arguments) > len(parameters):
+        return None
+    filled = list(arguments)
+    for at in range(len(filled), len(parameters)):
+        default = defaults[at] if at < len(defaults) else None
+        if default is None:
+            return None
+        filled.append(default)
+    return filled
+
+
+#: The classes made of a template for one set of arguments, by the name they were asked for.
+_INSTANCES: dict[str, type] = {}
+
+
+def instantiated_class(name: str) -> type | None:
+    """The class a name with template arguments makes of the template a dictionary declares.
+
+    ``DataVector<int>::Inner`` is the class ``DataVector::Inner`` copied with ``FirstT``
+    written ``int`` and ``SecondT`` its default ``double``: what cling makes when ROOT asks
+    for the class, and what a field of that type is a record of. ``None`` where no dictionary
+    declares the template, or where the name gives fewer arguments than its defaults fill.
+    """
+    if "<" not in name:
+        return None
+    known = _INSTANCES.get(name)
+    if known is not None:
+        return known
+    parts = components(name)
+    name_of_class = _instance_name(parts)
+    if name_of_class is None:
+        return None
+    generic = _generic(parts)
+    if generic is None:
+        return None
+    made = _substituted_class(generic, name_of_class, _bindings(parts))
+    _INSTANCES[name] = made
+    return made
+
+
+def _instance_name(components: list[tuple[str, list[str]]]) -> str | None:
+    """The C++ name an instantiation has: every template argument, defaults and all."""
+    spelled: list[str] = []
+    for bare, arguments in components:
+        if not arguments:
+            spelled.append(bare)
+            continue
+        key = "::".join([*spelled, bare])
+        declared = template_defaults(key)
+        filled = None if declared is None else _filled(*declared, arguments)
+        if filled is None:
+            return None
+        spelled.append(f"{bare}<{','.join(filled)}>")
+    return "::".join(spelled)
+
+
+def _generic(components: list[tuple[str, list[str]]]) -> type | None:
+    """The class a dictionary declared for the template the components name.
+
+    ``DataVector<int>::Inner`` is declared as ``DataVector::Inner``, so the components' bare
+    names are what the class is asked for.
+    """
+    from .declared import find_class
+
+    return find_class("::".join(bare for bare, _arguments_of in components))
+
+
+def _bindings(components: list[tuple[str, list[str]]]) -> dict[str, str]:
+    """Each template parameter of the components' templates, and the argument it stands for."""
+    found: dict[str, str] = {}
+    spelled: list[str] = []
+    for bare, arguments in components:
+        spelled.append(bare)
+        declared = template_defaults("::".join(spelled))
+        if not arguments or declared is None:
+            continue
+        filled = _filled(*declared, arguments)
+        if filled is not None:
+            found.update(dict(zip(declared[0], filled, strict=False)))
+    return found
+
+
+def _substituted_class(generic: type, name: str, bindings: Mapping[str, str]) -> type:
+    """``generic``'s layout with each template parameter written as its argument."""
+    found = generic.__dict__.get("_cxx_layout_")
+    if found is None:
+        return generic
+    bases, fields = found[1], found[2]
+    written_bases = tuple(_written(base, bindings) for base in bases)
+    written_fields = tuple(
+        (member, _written(spelled, bindings), comment, dims)
+        for member, spelled, comment, dims in fields
+    )
+    members = {
+        "_cxx_layout_": (name, written_bases, written_fields),
+        "__module__": generic.__module__,
+    }
+    return type(name.rpartition("::")[2] or name, (generic,), members)
+
+
+def _written(text: Any, bindings: Mapping[str, str]) -> Any:
+    """A type name of the template's, with each parameter standing for its argument."""
+    if not bindings or not isinstance(text, str):
+        return text
+    pattern = re.compile(r"\b(" + "|".join(re.escape(each) for each in bindings) + r")\b")
+    return pattern.sub(lambda found: bindings[found.group(1)], text)
+
 
 #: ``TDictionary::EProperty`` and ``EFunctionProperty``, and ``ROOT::EFunctionMatchMode``: the
 #: bits and modes ``TMethod::ExtraProperty`` and ``TClass::GetMethodWithPrototype`` answer
@@ -1193,13 +1393,18 @@ def _declared(name: str) -> type | None:
     translation makes ``Double32_t`` a ``double`` and the instance it records is
     ``MyVector<double>``. roottest's ``io/double32`` asks for the class by the linkdef's
     spelling, and ROOT answers it because its dictionary is under that spelling too.
+
+    A name nothing declares under any spelling is asked of the templates a dictionary
+    declared: ``DataVector<int>::Inner`` is the class cling makes of ``DataVector::Inner``
+    for those arguments.
     """
     from .declared import find_class
 
-    return (
+    found = (
         NATIVE_CLASSES.get(name) or find_class(name) or find_class(_plain_spelling(name))
         or PCM_CLASSES.get(name)
     )
+    return found if found is not None else instantiated_class(name)
 
 
 def _plain_spelling(name: str) -> str:

@@ -28,6 +28,7 @@ from ...rntuple.writer import (
     VariantSpec,
     WrapperSpec,
 )
+from ..core.reflection import components, template_defaults
 from ..stl import _spelled, _split_arguments, element_type, std, string
 
 __all__ = ["FieldType", "RFieldPtr", "field_type", "unstorable_fields"]
@@ -833,7 +834,7 @@ def _plain_or_record(text: str, cxx: str, seen: frozenset[str]) -> FieldType:
     except UnsupportedFeatureError:
         if not _is_class(text):
             raise
-        return _record(text, seen)
+        return _record(cxx, seen)
     return FieldType("std::string" if found is None else CXX[found.name], found, False)
 
 
@@ -915,6 +916,11 @@ def _record(cxx: str, seen: frozenset[str]) -> FieldType:
     class no dictionary describes is a record with no members, which is what ROOT
     writes for a class that holds nothing - the members of the base classes come out
     as subfields ROOT names ``:_0``, which hold nothing either.
+
+    The class is asked for by the name it is written with, since that is the name its
+    dictionary registers it under - ``DataVector<int,double>`` - and the file keeps the
+    normalised one, ``DataVector<std::int32_t,double>``, as ROOT's own name for a field
+    is always the normalised name.
     """
     if cxx in seen:
         raise UnsupportedFeatureError(
@@ -922,7 +928,7 @@ def _record(cxx: str, seen: frozenset[str]) -> FieldType:
             f"itself by value, which an RNTuple record cannot be laid out from, because "
             f"each member would have to be written as the record that holds it."
         )
-    made = FieldType(cxx, None, False, _members(cxx, seen))
+    made = FieldType(normalised_name(cxx), None, False, _members(cxx, seen))
     made.stamp = _stamp(cxx)
     return made
 
@@ -1222,14 +1228,68 @@ def _normalised(s: str, keep_cv: bool, spell: str) -> str:
     base, count = _array_suffix(s)
     if count is not None:
         return f"std::array<{_normalised(base, keep_cv, spell)},{count}>"
-    head, inside = _template(s)
-    if inside is None:
+    if "<" not in s:
         return _plain(s, keep_cv, spell)
-    inner = ",".join(
-        _normalised(argument, _is_user_template(head), spell)
-        for argument in _split_arguments(inside)
-    )
-    return f"{_head(head, keep_cv)}<{inner}>"
+    return _qualified(s, keep_cv, spell)
+
+
+def _qualified(s: str, keep_cv: bool, spell: str) -> str:
+    """A type name with a template in it, normalised one scope component at a time.
+
+    ``DataVector<int>::Inner`` is the class ``DataVector`` - made ``DataVector<int,double>``
+    by the default its dictionary declares - and the class ``Inner`` inside that instance.
+    A component ROOT names with its own scope - ``vector`` of ``std::vector``, ``RVec`` of
+    ``ROOT::VecOps::RVec`` - replaces the scope before it, as ROOT writes the whole name.
+    """
+    qualifiers, bare = _qualifiers(s)
+    spelled: list[str] = []
+    scope: list[str] = []
+    for at, (name, arguments) in enumerate(components(bare)):
+        scope.append(name)
+        here = keep_cv if at == 0 else False
+        if not arguments:
+            spelled = _emitted(spelled, _plain(name, here, spell))
+            continue
+        filled = _with_defaults("::".join(scope), arguments)
+        if filled is None:
+            spelled = _emitted(spelled, _plain(name, here, spell))
+            continue
+        inner = ",".join(
+            _normalised(argument, _is_user_template(name), spell) for argument in filled
+        )
+        spelled = _emitted(spelled, f"{_head(name, here)}<{inner}>")
+    made = "::".join(spelled)
+    return f"{' '.join(qualifiers)} {made}" if keep_cv and qualifiers else made
+
+
+def _emitted(scope: list[str], component: str) -> list[str]:
+    """``scope`` with ``component`` under it - or, for a name ROOT writes with a scope of its
+    own, the name alone, that scope being the whole of it."""
+    if component.split("<", 1)[0].count("::"):
+        return [component]
+    return [*scope, component]
+
+
+def _with_defaults(key: str, arguments: list[str]) -> list[str] | None:
+    """A class template's arguments with the defaults its dictionary declares filled in.
+
+    ``DataVector<int>`` is ``DataVector<int,double>`` because the template's second parameter
+    is defaulted: ROOT asks cling for the class and gets that instance. ``None`` where the
+    name gives fewer arguments than the defaults fill, which is no class at all.
+    """
+    declared = template_defaults(key)
+    if declared is None:
+        return arguments
+    parameters, defaults = declared
+    if len(arguments) > len(parameters):
+        return arguments
+    given = list(arguments)
+    for at in range(len(given), len(parameters)):
+        default = defaults[at] if at < len(defaults) else None
+        if default is None:
+            return None
+        given.append(default)
+    return given
 
 
 def _stripped(s: str) -> str:
@@ -1357,9 +1417,10 @@ def _plain(name: str, keep_cv: bool, spell: str) -> str:
     if count is not None:
         return count
     spelled = _resolve(bare, spell == "all")
-    if keep_cv and qualifiers and spelled is not None:
-        return f"{' '.join(qualifiers)} {spelled}"
-    return bare if spelled is None else spelled
+    named = bare if spelled is None else spelled
+    if keep_cv and qualifiers:
+        return f"{' '.join(qualifiers)} {named}"
+    return named
 
 
 def _qualifiers(name: str) -> tuple[list[str], str]:

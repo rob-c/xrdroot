@@ -22,7 +22,7 @@ from ...errors import UnsupportedFeatureError
 from ..core.objects import typed
 from .context import Guarded
 from .details import print_details
-from .fields import CXX, FieldType, RFieldPtr, data_key, field_type
+from .fields import CXX, FieldType, RFieldPtr, data_key, field_type, normalised_name
 from .metrics import ReaderMetrics, RNTupleMetrics
 from .model import (
     ENTupleColumnType,
@@ -119,6 +119,12 @@ class RFieldDescriptor:
 
     def GetTypeName(self) -> str:
         return str(self._field.type)
+
+    def GetTypeAlias(self) -> str:
+        """``GetTypeAlias()``: the name the field's type was written with, where a typedef
+        hid what it names - ``SG::sgkey_t`` for a ``std::uint32_t`` - and nothing where
+        the file's type name is the whole story."""
+        return str(getattr(self._field, "alias", ""))
 
     def GetFieldDescription(self) -> str:
         return str(self._field.description)
@@ -701,9 +707,26 @@ class RNTupleReader(Guarded):
             target = _named_type(rest[1])
             return RNTupleView(self, field_name, None, bound=pointer, type_name=target.cxx,
                                target=target)  # fmt: skip
-        if _is_void(kind):
-            return RNTupleView(self, field_name, kind, bound=pointer)
+        if not _is_void(kind):
+            self._check_castable(field_name, kind)
         return RNTupleView(self, field_name, kind, bound=pointer)
+
+    def _check_castable(self, name: str, kind: Any) -> None:
+        """ROOT refuses a view of a type the field it reads is not, before a value is read.
+
+        A field's type is the normalised name the file keeps, so the type a view is asked
+        for is normalised the same way: a ``GetView<DataVector<int>>`` is a view of the
+        field of a ``DataVector<int,double>`` - the default its dictionary declares - and
+        not of the one of a ``DataVector<int,float>``, which ROOT throws on.
+        """
+        wanted = normalised_name(kind)
+        descriptor = self.GetDescriptor()
+        field = descriptor.GetFieldDescriptor(descriptor.FindFieldId(name))
+        if wanted != field.GetTypeName():
+            raise RException(
+                f"the field {name!r} of RNTuple {self._ntuple.name!r} is a "
+                f"{field.GetTypeName()}, which is not what a view of {wanted} reads"
+            )
 
     @typed
     def GetDirectAccessView(self, kind: Any, name: Any) -> RNTupleView:

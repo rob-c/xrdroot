@@ -90,6 +90,7 @@ def _unit(
         translator=translator_version(), names=found.top, namespaces=found.namespaces,
         classes=found.classes, enums=[note.as_stored() for note in found.enums],
         rules=rename_rules(source), aliases=found.aliases, functions=made.functions,
+        templates=found.templates,
     ), found  # fmt: skip
 
 
@@ -371,6 +372,7 @@ def build_aclic(
         names=found.top, namespaces=found.namespaces, classes=found.classes, rootmap=False,
         enums=[note.as_stored() for note in found.enums], rules=rename_rules(text),
         aliases=found.aliases, functions=made.functions, selected=own_selected,
+        templates=found.templates,
     )  # fmt: skip
     write(library, out)
     return library

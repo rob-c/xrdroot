@@ -76,6 +76,11 @@ class Library:
     #: of its own classes are bound to the class at loading, since its Python holds no
     #: typedef.
     aliases: dict[str, str] = field(default_factory=dict)
+    #: Each class template it declares, by its qualified name: its parameter names and the
+    #: default of each as C++ wrote it (:class:`.translate.Declared`), which is what an
+    #: instance named without them is made with - ``DataVector<int>`` is
+    #: ``DataVector<int,double>``.
+    templates: dict[str, Any] = field(default_factory=dict)
     #: The enumerations it declares, as ROOT's interpreter knows them once it is loaded: each
     #: by its qualified name, with its constants' values (:class:`.translate.EnumNote`).
     enums: list[dict[str, Any]] = field(default_factory=list)
