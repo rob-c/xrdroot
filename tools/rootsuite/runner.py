@@ -46,23 +46,13 @@ BLOCKED = "A fixture it requires was not set up: "
 
 #: The engine projects whose sources sit beside ``xrdroot``'s, as ``pyproject.toml``'s
 #: ``pythonpath`` lists them for pytest: the same checkout is the whole kit under test.
-ENGINES = (
-    "pyrandom/src",
-    "pyquaf/src",
-    "pyformula/src",
-    "pycppstd/src",
-    "pycxx/src",
-    "pyspectrum/src",
-    "pymaths/src",
-    "pygeom/src",
-    "pyrntuple/src",
-)
-
-
 def _engines(xrdroot_src: Path) -> list[Path]:
-    """The engine projects' source paths beside the ``xrdroot`` under test, those that are
-    there - a checkout is enough to run the suite against all of them, with no install."""
-    return [found for found in (xrdroot_src.parent / one for one in ENGINES) if found.is_dir()]
+    """The engine projects' source paths beside the ``xrdroot`` under test, those that
+    are there - every sibling checkout with a ``src``, so a renamed or newly split-out
+    engine costs the kit nothing: a checkout is enough, with no install."""
+    return [source for project in sorted(xrdroot_src.parent.glob("*/pyproject.toml"))
+            for source in [project.parent / "src"]
+            if source.is_dir() and source != xrdroot_src]
 
 
 @dataclass(frozen=True)
