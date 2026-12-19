@@ -1222,6 +1222,11 @@ class RNTupleReader(Guarded):
         self._model.Freeze()
         self._columns: dict[str, Any] = {}
         self._metrics = ReaderMetrics(ntuple._store)
+        #: The warning ROOT's ``DeserializeFooter`` prints of a footer that links attribute
+        #: sets: the feature is experimental, and a reader is told so once.
+        from .attributes import announce
+
+        announce(len(ntuple._store.schema.attributes))
 
     @staticmethod
     def Open(*args: Any) -> RNTupleReader:

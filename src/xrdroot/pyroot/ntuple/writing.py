@@ -655,6 +655,9 @@ class RNTupleWriter(Guarded, _Filling):
 
     def __init__(self, model: RNTupleModel, sink: _Sink) -> None:
         super().__init__(model, sink)
+        #: The attribute sets this writer made, which its footer links - and which it warns of
+        #: when it writes them, as ROOT's serializer does (`RNTupleSerializer::SerializeFooter`).
+        self._attributes: list[Any] = []
         _WRITING.add(self)
 
     @staticmethod
@@ -681,12 +684,29 @@ class RNTupleWriter(Guarded, _Filling):
         """``EnableMetrics()``: start counting what writing costs."""
         self._sink.writer_metrics.metrics.Enable()
 
-    def CreateAttributeSet(self, model: Any, name: Any) -> Any:
-        """``CreateAttributeSet(model, name)``: an attribute set of this RNTuple, its values
-        those of ``model``'s fields, given to ranges of entries (see :mod:`.attributes`)."""
+    def CreateAttributeSet(self, model: Any, name: Any, options: Any = None) -> Any:
+        """``CreateAttributeSet(model, name[, options])``: an attribute set of this RNTuple, its
+        values those of ``model``'s fields, given to ranges of entries (see :mod:`.attributes`).
+
+        ROOT asks three things of the name before it makes anything: that no name starting with
+        two underscores is taken - those belong to ROOT's own sets - that it is not empty, and,
+        after the set is made, that no set of this writer already has it.
+        """
         from .attributes import RNTupleAttrSetWriter
 
-        return RNTupleAttrSetWriter(self, model, str(name))
+        asked = str(name)
+        if asked.startswith("__"):
+            raise RException(f'Cannot create Attribute Set named "{asked}": names starting with '
+                             f"'__' are reserved for internal use.")  # fmt: skip
+        if not asked:
+            raise RException("cannot create an Attribute Set with an empty name")
+        for existing in self._attributes:
+            if existing._ntuple.name == asked:
+                raise RException(f"attempted to create an Attribute Set named '{asked}', but one "
+                                 f"already exists with that name")  # fmt: skip
+        made = RNTupleAttrSetWriter(self, model, asked, options)
+        self._attributes.append(made)
+        return made
 
     def CloseAttributeSet(self, attributes: Any) -> None:
         """``CloseAttributeSet(set)``: no more ranges; the set is written with the RNTuple."""
@@ -747,7 +767,18 @@ class RNTupleWriter(Guarded, _Filling):
     def _let_go(self) -> None:
         if not self._sink.closed:
             self._flush()
+            self._announce_attributes()
             self._sink.close()
+            for attributes in self._attributes:
+                attributes._closed = True
+                attributes._warn_pending()
+
+    def _announce_attributes(self) -> None:
+        """The warning ROOT prints of the footer it is about to write, when that footer
+        links attribute sets, and the end of every set: the feature is experimental."""
+        from .attributes import announce
+
+        announce(len(self._attributes))
 
     def __del__(self) -> None:
         if hasattr(self, "_sink"):
