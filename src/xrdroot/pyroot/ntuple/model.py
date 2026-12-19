@@ -34,6 +34,7 @@ from .fields import (
     is_base,
     is_vector,
     normalised_name,
+    part,
     type_alias,
     unstorable_fields,
 )
@@ -867,6 +868,44 @@ def _token(fields: Mapping[str, Any], name: Any, schema: int) -> RFieldToken:
     return RFieldToken(names.index(str(name)), schema)
 
 
+def _member_kind(kind: FieldType, name: str) -> FieldType:
+    """The type of a record's member called ``name``, as the record's type lists it."""
+    for member_name, member in kind.members or ():
+        if member_name == name:
+            return member
+    raise _RKeyError(f"invalid field name: {name}; a {kind.cxx} has no such member")
+
+
+def _member_value(value: Any, name: str, kind: FieldType) -> Any:
+    """One member of a record's value: a ``std::pair``'s ``_0`` is its first value.
+
+    A pair and a tuple are held as the values their members are, in the order their names
+    number them, so ``_0`` is the first of them; a class's member is the attribute of that
+    name, and a record held as a mapping is its key.
+    """
+    if isinstance(value, Mapping):
+        return value[name]
+    if kind.product and kind.members is not None:
+        return list(value)[[member for member, _kind in kind.members].index(name)]
+    return part(value, name)
+
+
+def _stepped(value: Any, step: str, kind: FieldType) -> tuple[Any, FieldType]:
+    """One step down a record's members: the member's value, and the type it is of."""
+    return _member_value(value, step, kind), _member_kind(kind, step)
+
+
+def _member_holder(value: Any, name: str, kind: FieldType) -> Any:
+    """The holder of a record's member: the member itself for one held whole - a record, a
+    vector, or a value of a pair - and otherwise a reference that stores through its owner."""
+    member = _member_kind(kind, name)
+    if isinstance(value, Mapping):
+        return value[name]
+    if member.record or member.vector or kind.product:
+        return _member_value(value, name, kind)
+    return AttrRef(value, name)
+
+
 class REntry:
     """``REntry``: one value per field - the holders a fill reads and a read writes into.
 
@@ -879,6 +918,10 @@ class REntry:
         self._model_id = self._schema_id = schema
         self._fields = fields
         self._registered: dict[str, RField] = {}
+        #: The registered subfields a program bound a pointer to, by qualified name: ROOT's
+        #: ``BindRawPtr("record.member", ptr)`` re-points the member's value, and a read of
+        #: it reads through the pointer the program gave.
+        self._bound: dict[str, Any] = {}
         #: The schema of the model the entry was made from; tokens of another are refused.
         self._schema = schema
 
@@ -926,15 +969,16 @@ class REntry:
 
     def _held(self, name: Any) -> Any:
         key = self._name(name)
+        if key in self._bound:
+            return self._bound[key]
         if key in self._registered:
             head, *path, member = key.split(".")
-            parent = self._values[head]
+            parent, kind = self._values[head], self._fields[head].kind()
+            if parent is None:  # a bare entry binds its values; it holds none of its own
+                return None
             for step in path:
-                parent = getattr(parent, step)
-            kind = self._registered[key].kind()
-            if kind.record or kind.vector:
-                return getattr(parent, member)
-            return AttrRef(parent, member)
+                parent, kind = _stepped(parent, step, kind)
+            return _member_holder(parent, member, kind)
         if key not in self._values:
             raise _RKeyError(f"invalid field name: {name}; this entry has "
                              f"{', '.join(self._values) or 'no fields'}")  # fmt: skip
@@ -960,14 +1004,19 @@ class REntry:
         self._rebind(self._name(name), value)
 
     def _rebind(self, name: str, value: Any) -> None:
-        if name in self._registered:
-            raise RException("A registered subfield is bound through its parent record.")
         if value is None:
             raise RException(f"Cannot bind a null pointer to field '{name}'.")
         if isinstance(value, RFieldPtr):
             self._check_type(value.kind.cxx, name)
         if isinstance(value, Cell):
             self._check_type(value.ctype, name)
+        if name in self._registered:
+            # A member reference - ``&record.member`` of an object the entry already holds -
+            # is not kept: the object it points into is where a read goes anyway, and the
+            # reference was taken before the object's member held anything.
+            if not isinstance(value, (AttrRef, ItemRef)):
+                self._bound[name] = value
+            return
         self._values[name] = value
 
     def BindRawPtr(self, key: Any, pointer: Any) -> None:
@@ -1474,16 +1523,51 @@ class RNTupleModel:
         return _token(self._fields | self._registered, name, self._schema)
 
     def RegisterSubfield(self, name: Any) -> None:
-        """Expose a record member through the same storage as its enclosing field."""
-        self._check_mutable()
+        """Expose a record member through the same storage as its enclosing field.
+
+        A registered member is read and written through its top-level field's value, so
+        only a member of a record can be one: a name that is a top-level field's, one
+        registered already, one the model does not hold, and one under a collection, a
+        fixed-sized array or a ``std::variant`` are each refused in ROOT's own sentence,
+        in ROOT's order - before the frozen model is, since a name that is no member is
+        no member of a frozen model either.
+        """
         key = str(name)
-        field = self.GetField(key)
-        parent = key.rpartition(".")[0]
-        if not parent or not self.GetField(parent).kind().record:
-            raise RException(f"'{key}' is not a record member")
+        if not key:
+            raise RException("no field name provided")
+        if key in self._fields:
+            raise RException(f'cannot register top-level field "{key}" as a subfield')
+        if key in self._registered:
+            raise RException(f'subfield "{key}" already registered')
+        self._check_mutable()
+        field = self._subfield_or_refusal(key)
+        self._require_registrable(field)
         self._registered[key] = field
         if self._entry is not None:
             self._entry._registered = self._registered
+
+    def _subfield_or_refusal(self, key: str) -> RField:
+        """The field a qualified name walks to, or ROOT's refusal to find one."""
+        try:
+            return self.GetField(key)
+        except KeyError:
+            raise RException(f'could not find subfield "{key}" in model') from None
+
+    def _require_registrable(self, field: RField) -> None:
+        """ROOT's refusals of a name that is no record member, or is under a collection."""
+        key = str(field.GetQualifiedFieldName())
+        parent = field._parent
+        if not parent or not self.GetField(parent).kind().record:
+            raise RException(f"'{key}' is not a record member")
+        while parent:
+            above = self.GetField(parent)
+            kind = above.kind()
+            if kind.collection or kind.array or kind.choices:
+                raise RException(
+                    "registering a subfield as part of a collection, fixed-sized array "
+                    "or std::variant is not supported"
+                )
+            parent = above._parent
 
     def fields(self) -> dict[str, RField]:
         return self._fields
