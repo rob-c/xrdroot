@@ -237,8 +237,9 @@ class _ReaderIterator:
         return _ReaderIterator(self._reader, self._entry + int(delta))._read()
 
     def __iadd__(self, delta: int) -> _ReaderIterator:
-        self._entry += int(delta)
-        return self._read()
+        # ``it += n`` answers a new iterator, as C++'s copy would: a name another name also
+        # holds must not be moved under it.
+        return self.__add__(delta)
 
     def _read(self) -> _ReaderIterator:
         """``operator*``: an entry the reader cannot go to makes the iterator a spent one."""
@@ -892,6 +893,94 @@ class TTreeReaderValue(_Read):
         return int(self.__deref__())
 
 
+class _ArrayIterator:
+    """``TTreeReaderArray<T>::Iterator_t``: a place among the elements the array holds now.
+
+    ROOT's is a random-access iterator over the current entry's elements, and one past the
+    last is *invalid* rather than a number: ``end()`` of an empty array is the same invalid
+    iterator as ``begin()``, and every ``end()`` equals every other. Two invalid iterators
+    are equal and neither is before or after the other, which is what ``<`` and ``>`` answer.
+    """
+
+    def __init__(self, array: Any, index: int) -> None:
+        self._array = array
+        self._index = int(index)
+        self._size = 0 if array is None else int(array.GetSize())
+        if self._index >= self._size:
+            self._array = None  # ROOT marks a place past the last element as no array at all
+
+    def _valid(self) -> bool:
+        return self._array is not None
+
+    def IsValid(self) -> bool:
+        return self._valid()
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, _ArrayIterator):
+            return NotImplemented
+        if not self._valid() and not other._valid():
+            return True
+        return self._array is other._array and self._index == other._index
+
+    def __ne__(self, other: object) -> bool:
+        same = self.__eq__(other)
+        return same if same is NotImplemented else not same
+
+    def __lt__(self, other: _ArrayIterator) -> bool:
+        return self._ordered(other, lambda mine, theirs: mine < theirs)
+
+    def __gt__(self, other: _ArrayIterator) -> bool:
+        return self._ordered(other, lambda mine, theirs: mine > theirs)
+
+    def __le__(self, other: _ArrayIterator) -> bool:
+        return not self.__gt__(other)
+
+    def __ge__(self, other: _ArrayIterator) -> bool:
+        return not self.__lt__(other)
+
+    def _ordered(self, other: _ArrayIterator, compare: Any) -> bool:
+        """ROOT's ``<`` and ``>``: two spent iterators are equal, so neither is ahead."""
+        if not self._valid() and not other._valid():
+            return False
+        return bool(compare(self._index, other._index))
+
+    def __add__(self, delta: int) -> _ArrayIterator:
+        return _ArrayIterator(self._array, self._index + int(delta))
+
+    __radd__ = __add__
+
+    def __sub__(self, other: Any) -> Any:
+        """``it - j`` of two is how far apart they are; ``it - n`` is ``n`` places back."""
+        if isinstance(other, _ArrayIterator):
+            return self._index - other._index
+        wanted = self._index - int(other)
+        return _ArrayIterator(self._array, wanted if wanted >= 0 else self._size)
+
+    # C++'s ``it += n`` moves the iterator itself, which Python's ``x += n`` cannot do to a
+    # name another name also holds: an iterator answers the *new* place instead, and a macro's
+    # ``auto it = arr.begin(); ++it`` leaves ``arr.begin()`` where it was, as a copy does.
+    def __iadd__(self, delta: int) -> _ArrayIterator:
+        return self.__add__(delta)
+
+    def __isub__(self, delta: int) -> _ArrayIterator:
+        return self.__sub__(delta)
+
+    def __getitem__(self, index: int) -> Any:
+        return self._array[self._index + int(index)]
+
+    def __deref__(self) -> Any:
+        """C++'s ``*it``: the element at this place, read from the tree's own block."""
+        return self._array[self._index]
+
+    @property
+    def value(self) -> Any:
+        return self.__deref__()
+
+    @value.setter
+    def value(self, value: Any) -> None:
+        self._array[self._index] = value
+
+
 class TTreeReaderArray(_Read):
     """``TTreeReaderArray<T>``: one branch's collection at the reader's entry, as a sequence."""
 
@@ -957,6 +1046,17 @@ class TTreeReaderArray(_Read):
     def __iter__(self) -> Iterator[Any]:
         items = self._items()
         return iter(items if isinstance(items, list) else items.tolist())
+
+    def begin(self) -> _ArrayIterator:
+        """``begin``: the first element of the entry the reader is at, or the spent iterator."""
+        return _ArrayIterator(self, 0)
+
+    def end(self) -> _ArrayIterator:
+        """``end``: one past the last element, which ROOT keeps as no array at all."""
+        return _ArrayIterator(self, self.GetSize())
+
+    cbegin = begin
+    cend = end
 
     def GetSize(self) -> int:
         return len(self)

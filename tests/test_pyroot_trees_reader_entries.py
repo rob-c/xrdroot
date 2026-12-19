@@ -236,3 +236,65 @@ def test_a_processor_gives_each_tree_of_a_chain_its_own_task(files):
 def test_a_processor_refuses_a_chain_with_no_trees_at_all():
     with pytest.raises(RuntimeError, match="Cannot process a chain with no trees"):
         ROOT.TTreeProcessorMT(TChain("nothing"))
+
+
+def _arrayed(counted: bool = False):
+    """A tree of six elements an entry - of a counted leaf list, whose second entry holds
+    none, when ``counted`` asks for one."""
+    t = TTree("arrayed", "t")
+    n = np.zeros(1, dtype=np.int32)
+    values = np.zeros(6, dtype=np.int32)
+    t.Branch("n", n, "n/I")
+    t.Branch("arr", values, "arr[n]/I" if counted else "arr[6]/I")
+    n[0] = 6
+    values[:] = np.arange(6)
+    t.Fill()
+    if counted:
+        n[0] = 0
+        t.Fill()
+    return t
+
+
+def test_an_array_reader_s_walk_is_root_s_random_access_iterator():
+    reader = TTreeReader(_arrayed())
+    arr = ROOT.TTreeReaderArray["int"](reader, "arr")
+    assert reader.Next()
+    begin, end = arr.begin(), arr.end()
+    assert (begin, begin) == (begin, arr.cbegin())
+    assert begin != end
+    assert (end, end) == (end, arr.cend())
+    assert (arr.GetSize(), end - begin, begin + arr.GetSize()) == (6, 6, end)
+    assert (begin < begin + 2, begin + 1 <= begin + 1) == (True, True)
+    assert (begin + 1 >= begin + 1, end > begin, end < begin) == (True, True, False)
+    assert (begin[2], (begin + 2).__deref__()) == (2, 2)
+    assert (2 + begin) - 1 == begin + 1
+    it = begin
+    it += 1
+    assert it == begin + 1
+    it -= 1
+    assert it == begin
+    assert it.__deref__() == 0 and it.value == 0
+
+
+def test_the_places_past_an_array_s_last_element_are_all_one_place():
+    reader = TTreeReader(_arrayed(counted=True))
+    arr = ROOT.TTreeReaderArray["int"](reader, "arr")
+    assert reader.Next()
+    end = arr.end()
+    # ROOT's ++ on a spent iterator leaves it spent, and two spent ones are equal.
+    assert ((end + 1), end + 1) == (end, end + 1)
+    assert (end < end + 1, end + 1 > end) == (False, False)
+    reader.Next()  # the second entry holds no element at all
+    assert (arr.GetSize(), arr.begin(), arr.begin() == arr.end()) == (0, arr.end(), True)
+
+
+def test_a_write_through_an_iterator_reaches_the_tree_s_own_block():
+    reader = TTreeReader(_arrayed())
+    arr = ROOT.TTreeReaderArray["int"](reader, "arr")
+    assert reader.Next()
+    it = arr.begin()
+    while it != arr.end():
+        it.value = 42
+        it += 1
+    begin = arr.begin()
+    assert [begin[index] for index in range(arr.GetSize())] == [42] * 6
