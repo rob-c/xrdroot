@@ -17,6 +17,7 @@ over every entry - and that is the same.
 from __future__ import annotations
 
 import copy
+import itertools
 import os
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
@@ -163,7 +164,7 @@ class TTreeProcessorMT:
         reader's loop ends where its tree does - two trees in one file are two tasks."""
         starts = [int(start) for start in self._tree._backing().starts()]
         total = starts[-1]
-        for low, high in zip(starts[:-1], starts[1:], strict=True):
+        for low, high in itertools.pairwise(starts):
             low, high = max(low, self._span[0]), min(high, self._span[1], total)
             if high > low:
                 reader = TTreeReader(self._tree)
