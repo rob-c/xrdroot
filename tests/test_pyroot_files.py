@@ -213,16 +213,55 @@ def test_modes_refuse_as_root_refuses(capsys):
     assert ROOT.TFile("there.root", "NEW").IsZombie()
     pathlib.Path("junk.root").write_text("not a root file at all, but long enough to read" * 3)
     assert ROOT.TFile("junk.root").IsZombie()
+    here = pathlib.Path.cwd()
     err = capsys.readouterr().err
     expect(
-        (bool("file missing.root does not exist" in err), True),
-        (bool("file there.root already exists" in err), True),
-        (bool("file junk.root is not a ROOT file" in err), True),
+        (bool(f"file {here}/missing.root does not exist" in err), True),
+        (bool(f"file {here}/there.root already exists" in err), True),
+        (
+            bool(
+                "file junk.root, got 141 of 300\n"
+                "Error in <TFile::Init>: junk.root failed to read the file type data.\n" in err
+            ),
+            True,
+        ),
         (bool(ROOT.TFile("fresh.root", "UPDATE").IsWritable()), True),
     )
     zombie = ROOT.TFile("missing.root")
     zombie.Close()
     assert not zombie
+
+
+def test_a_file_that_is_not_a_root_file_is_complained_of_as_root_complains(capsys):
+    """``TFile::Init`` reads 300 bytes of a file and says what it found: a read that fails
+    outright names the system's reason, a short read says how many bytes there were, and a
+    whole one that does not begin with ``root`` is not a ROOT file. The name is the file's
+    own, as ROOT's ``GetName`` answers it."""
+    pathlib.Path("short.root").write_text("x" * 141)
+    pathlib.Path("whole.root").write_text("x" * 400)
+    pathlib.Path("a-directory").mkdir()
+    for name in ("short.root", "whole.root", "a-directory"):
+        assert ROOT.TFile(name).IsZombie()
+    assert capsys.readouterr().err == (
+        "Error in <TFile::ReadBuffer>: error reading all requested bytes from file short.root, "
+        "got 141 of 300\n"
+        "Error in <TFile::Init>: short.root failed to read the file type data.\n"
+        "Error in <TFile::Init>: whole.root not a ROOT file\n"
+        "SysError in <TFile::ReadBuffer>: error reading from file a-directory Is a directory\n"
+        "Error in <TFile::Init>: a-directory failed to read the file type data.\n"
+    )
+
+
+def test_an_output_that_cannot_be_written_is_a_zombie_with_roots_syserror(capsys):
+    """ROOT opens the file itself and complains ``SysError`` with the system's reason, which a
+    translated program sees as a zombie ``TFile`` and not as an exception out of C++."""
+    out = ROOT.TFile("no/such/dir/out.root", "RECREATE")
+    assert out.IsZombie()
+    here = pathlib.Path.cwd()
+    assert capsys.readouterr().err == (
+        f"SysError in <TFile::TFile>: file {here}/no/such/dir/out.root can not be opened "
+        "No such file or directory\n"
+    )
 
 
 def test_a_file_is_a_context_manager_and_closes_at_the_end():

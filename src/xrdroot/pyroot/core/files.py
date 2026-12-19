@@ -22,6 +22,7 @@ where writing is the one thing it never does.
 from __future__ import annotations
 
 import atexit
+import errno
 import fnmatch
 import io
 import os
@@ -947,6 +948,44 @@ def _fetched(name: str) -> Any:
     return io.BytesIO(fetch(name)) if is_remote(name) else name
 
 
+#: The bytes ROOT reads of a file to tell a ROOT file from what is not one: ``kBEGIN`` bytes
+#: before the first record and the 200 after it, one ``SysRead`` of ``TFile::Init``.
+HEADER = 300
+
+
+def _spoken(name: str) -> str:
+    """What ROOT's ``TFile::TFile`` messages name a file by.
+
+    ``gSystem->ExpandPathName`` makes a local path absolute before the file is opened, and ROOT
+    complains about the absolute name - ``file /here/x.root does not exist`` - while the file
+    itself keeps the name it was given, which is what ``GetName`` answers.
+    """
+    return os.path.abspath(name) if _local(name) else name
+
+
+def _not_a_root_file(name: str) -> None:
+    """ROOT's complaints about a file that is not one, in the words ``TFile::Init`` uses.
+
+    It reads :data:`HEADER` bytes: a read that fails outright is a ``SysError`` naming the
+    system's reason, one that comes back short says how many bytes there were, and one that
+    is whole but does not begin with ``root`` is a file that is not a ROOT file. Its words
+    are the file's own name, as ``GetName`` answers it rather than as the path was made
+    absolute.
+    """
+    if _local(name) and os.path.isdir(name):
+        message("SysError", "TFile::ReadBuffer", "error reading from file %s %s", name,
+                os.strerror(errno.EISDIR))  # fmt: skip
+        message("Error", "TFile::Init", "%s failed to read the file type data.", name)
+        return
+    size = os.path.getsize(name) if _local(name) and os.path.exists(name) else 0
+    if size < HEADER:
+        message("Error", "TFile::ReadBuffer",
+                "error reading all requested bytes from file %s, got %d of %d", name, size, HEADER)
+        message("Error", "TFile::Init", "%s failed to read the file type data.", name)
+        return
+    message("Error", "TFile::Init", "%s not a ROOT file", name)
+
+
 class TFileOpenHandle(TNamed):
     """``TFileOpenHandle``: a file ``AsyncOpen`` was asked to open, opened by ``Open``."""
 
@@ -1026,7 +1065,7 @@ class TFile(TDirectoryFile):
         exists = _exists(name)
         mode = self._option
         if mode == "CREATE" and exists:
-            message("Error", "TFile::TFile", "file %s already exists", name)
+            message("Error", "TFile::TFile", "file %s already exists", _spoken(name))
             self._zombie = True
             return
         if mode == "READ" or (mode == "UPDATE" and exists):
@@ -1040,9 +1079,10 @@ class TFile(TDirectoryFile):
         try:
             self._reading = open_root(_fetched(name))
         except (OSError, ValueError, ROOTError) as why:
-            missing = isinstance(why, FileNotFoundError)
-            text = "file %s does not exist" if missing else "file %s is not a ROOT file"
-            message("Error", "TFile::TFile", text, name)
+            if isinstance(why, FileNotFoundError):
+                message("Error", "TFile::TFile", "file %s does not exist", _spoken(name))
+            else:
+                _not_a_root_file(name)
             self._zombie = True
             return
         if not self.GetTitle():
@@ -1051,6 +1091,15 @@ class TFile(TDirectoryFile):
         _note_layouts(self._reading)
 
     def _write_file(self, name: str, updating: bool) -> None:
+        try:
+            self._make_file(name, updating)
+        except OSError as why:  # a directory that is not there, a file that may not be written
+            message("SysError", "TFile::TFile", "file %s can not be opened %s", _spoken(name),
+                    os.strerror(why.errno or 0))  # fmt: skip
+            self._zombie = True
+
+    def _make_file(self, name: str, updating: bool) -> None:
+        """The file itself, for the writer ``"RECREATE"`` and ``"UPDATE"`` write through."""
         from ...writer import create
         from ...wupdate import update
 
