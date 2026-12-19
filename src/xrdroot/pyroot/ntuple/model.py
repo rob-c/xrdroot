@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import itertools
 from collections.abc import Iterable, Iterator, Mapping
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 
@@ -22,12 +22,16 @@ from ..core.objects import typed
 from ..core.stringmembers import MemberString
 from ..stl import std
 from .fields import (
+    ATOMICS,
+    CARDINALITY,
+    CXX,
     BadTemplateArgument,
     FieldType,
     RFieldPtr,
     field_type,
     inherited,
     is_base,
+    is_vector,
     normalised_name,
     type_alias,
     unstorable_fields,
@@ -177,6 +181,14 @@ class RResult:
 
     def Unwrap(self) -> Any:
         """``Unwrap()``: the value, as ROOT hands it over and throws where it has none."""
+        return self._value
+
+    def ThrowOnError(self) -> Any:
+        """``ThrowOnError()``: the value, or the exception saying why there is none.
+
+        A result made here is one of the two: a maker that cannot answer raises where ROOT
+        would hand back a result holding the error, so there is never an error to throw.
+        """
         return self._value
 
     def IsValid(self) -> bool:
@@ -554,6 +566,22 @@ class RField(RFieldBase, metaclass=_FieldClass):
         """``SetTruncated(bits)``: the value's top ``bits``, every one below dropped."""
         self._low_precision(LowPrecisionSpec.truncated(int(bits), self._type.dtype))
 
+    def SetDouble32(self) -> None:
+        """``SetDouble32()``: a ``double`` stored in 32 bits, as the ``Double32_t`` typedef is.
+
+        ROOT keeps the normalised name - the field is a ``double`` - and writes the
+        typedef the macro asked for as the field's alias, which is what tells a reader
+        the column holds a float's worth of it; a wrapper field around it then spells
+        its own type with that alias, ``std::vector<Double32_t>``.
+        """
+        if self._type.cxx != "double":
+            raise UnsupportedFeatureError(
+                f"SetDouble32() is for a field of one double, and the RNTuple field "
+                f"{self._name!r} is a {self._type.cxx}"
+            )
+        self._alias = "Double32_t"
+        self._low_precision(LowPrecisionSpec.truncated(32, self._type.dtype))
+
     def SetQuantized(self, *args: Any) -> None:
         """``SetQuantized(low, high, bits)``: a step between ``low`` and ``high``.
 
@@ -579,18 +607,23 @@ def _column_count(kind: FieldType) -> int:
 
 def _children(kind: FieldType) -> list[tuple[str, FieldType]]:
     """The fields right under a field of ``kind``: a record's members, a set's or a map's
-    item, or a vector's items - whose type the vector keeps from then on, so that what
-    they are told is what the vector is written with."""
+    item, a vector's items - whose type the vector keeps from then on, so that what
+    they are told is what the vector is written with - or the number an atomic holds."""
     if kind.choices:
         return [(f"_{index}", choice) for index, choice in enumerate(kind.choices)]
     if kind.members is not None:
         return list(kind.members)
     if kind.item is not None:
         return [("_0", kind.item)]
+    if kind.cxx.startswith("std::" + ATOMICS):
+        # ROOT's atomic field is a leaf around the number's own field ``_0``, which is
+        # where the column is, so the model's field tree has that child as ROOT's has.
+        assert kind.dtype is not None, "an atomic field here holds a number"
+        return [("_0", FieldType(CXX[kind.dtype.name], kind.dtype, False))]
     if kind.vector:
         assert kind.dtype is not None, "a vector field here holds numbers"
         if kind.leaf is None:
-            kind.leaf = FieldType(kind.cxx[len("std::vector<") : -1], kind.dtype, False)
+            kind.leaf = FieldType(kind.cxx.partition("<")[2][:-1], kind.dtype, False)
         return [("_0", kind.leaf)]
     return []
 
@@ -924,7 +957,7 @@ def _put_item(held: Any, kind: FieldType, item: Any) -> None:
     from its members when those are given - inserted into a set, or for a map a key and
     the value kept with it."""
     assert kind.item is not None
-    if kind.cxx.startswith("std::vector<"):
+    if is_vector(kind.cxx):
         convert = kind.item.product or isinstance(item, Mapping) or bool(kind.item.choices)
         held.push_back(kind.item.value(item) if convert else item)
     elif not kind.item.record:
@@ -1004,6 +1037,29 @@ class _Projection:
         return self.sources[name]
 
 
+def _warn_projection_representation(field: RField) -> None:
+    """ROOT's word about a projected field that was told how its values are stored.
+
+    A projected field has no column of its own - it reads the columns of the field it
+    projects - so a low-precision spelling it was given changes nothing, and ROOT says so
+    where the field is added rather than leaving a reader to wonder why the file's column
+    type is not the one the model asked for.
+    """
+    told = [sub for sub in _tree(field) if sub.kind().precision is not None]
+    if not told:
+        return
+    from ..core.messages import message
+
+    into = [sub.GetQualifiedFieldName() for sub in told]
+    message(
+        "Warning",
+        "[RProjectedFields]",
+        f"setting a column representation on a projected field has no effect: "
+        f"{', '.join(into)} reads the columns of the field it projects, so it is stored "
+        "as that field is",
+    )
+
+
 def _source_of(mapping: Any, field: Any) -> str:
     """What the mapping answers for a projected field: the qualified name it reads from.
 
@@ -1051,6 +1107,14 @@ def _check_projection(model: Any, where: str, source: str, wanted: FieldType) ->
 def _check_projection_types(where: str, source: str, wanted: FieldType, found: FieldType) -> None:
     """A projection shows the same type as the field it reads: a vector of a vector's
     items, or the very type - never a scalar where a vector is, nor ``int`` for a float."""
+    if wanted.cxx.startswith(CARDINALITY):
+        # A cardinality shows a collection's length, so what it reads is the collection.
+        if not (found.vector or found.collection):
+            raise RException(
+                f"field mapping structural mismatch: {where} is a {wanted.cxx} and {source} "
+                f"is a {found.cxx}, whose length a collection's count cannot be projected onto"
+            )
+        return
     if wanted.vector:
         # A projected vector shows a collection's items, so the field it reads must be a
         # collection of its own; the items are compared one field lower, as ``_0``.
@@ -1065,6 +1129,58 @@ def _check_projection_types(where: str, source: str, wanted: FieldType, found: F
             f"field mapping type mismatch: {where} is a {wanted.cxx} and {source} is a "
             f"{found.cxx}, and a projection shows the field it reads"
         )
+
+
+def _under_collection(model: Any, name: str) -> str:
+    """The collection or fixed-size array ``name`` lies in, or nothing where it lies in none.
+
+    A field's dotted name is its parents': an item of a vector, ``nnlo._0``, lies in the
+    collection ``nnlo``, and a member of a fixed-size array, ``lorentz._0``, in ``lorentz``.
+    """
+    above = name.rpartition(".")[0]
+    while above:
+        try:
+            kind = model.GetField(above).kind()
+        except KeyError:
+            return ""
+        if kind.vector or kind.collection or kind.array:
+            return above
+        above = above.rpartition(".")[0]
+    return ""
+
+
+def _check_projection_kinds(model: Any, field: RField, sources: dict[str, str]) -> None:
+    """ROOT's refusals for the kinds of field a projection cannot show, or read from.
+
+    ``AddProjectedField`` documents them: a projection of a field holding a ``std::variant``
+    or of a fixed-size array is unsupported; and a collection shows another collection's
+    items only where what it reads is the whole collection, since a collection of
+    collections projected onto one of scalars would show a nesting the file does not have.
+    """
+    kind = field.kind()
+    where = field.GetQualifiedFieldName()
+    if kind.choices:
+        raise RException(
+            f"unsupported field mapping of {where}: a projection shows one field, and a "
+            f"{kind.cxx} holds an alternative at a time, which ROOT cannot project"
+        )
+    if kind.vector or kind.collection:
+        source = sources[where]
+        inside = _under_collection(model, source)
+        if inside:
+            raise RException(
+                f"field mapping structure mismatch: {source} is a field under the collection "
+                f"{inside}, so {where} would show a collection of its items where the file "
+                "holds a collection of collections"
+            )
+    for sub in _tree(field):
+        source = sources[sub.GetQualifiedFieldName()]
+        inside = _under_collection(model, source)
+        if inside and model.GetField(inside).kind().array:
+            raise RException(
+                f"unsupported field mapping of {source}: a projection of the fixed-size "
+                f"array {inside} is unsupported, since its members are one value of it"
+            )
 
 
 class RNTupleModel:
@@ -1155,6 +1271,7 @@ class RNTupleModel:
         if name in self._fields or name in self._projected:
             raise _RValueError(f"field name '{name}' already exists in NTuple model")
         projection = _Projection(field, self._mapped(field, mapping))
+        _warn_projection_representation(field)
         self._projected[name] = projection
         return RResult(None)
 
@@ -1163,6 +1280,7 @@ class RNTupleModel:
         sources = {field.GetQualifiedFieldName(): _source_of(mapping, field)}
         for sub in field._subfields():
             sources[sub.GetQualifiedFieldName()] = _source_of(mapping, sub)
+        _check_projection_kinds(self, field, sources)
         for wanted in _tree(field):
             where = wanted.GetQualifiedFieldName()
             _check_projection(self, where, sources[where], wanted.kind())
@@ -1506,7 +1624,52 @@ class RFieldZero(RFieldBase):
         return list(self._children.values())
 
 
-class _SingleSubfield(RFieldBase):
+class _DerivedField(RFieldBase):
+    """A field ROOT makes out of the fields it holds, and names its type from theirs.
+
+    ROOT's own wrapper fields take the item fields and spell the type out of them:
+    ``RVectorField``'s is ``std::vector<`` and its item's type name, and its alias, where
+    an item carries one, the same with the aliases - ``std::vector<Double32_t>`` for a
+    vector of a ``SetDouble32()`` double, which is the typedef a file records beside the
+    normalised ``std::vector<double>`` the columns hold.
+    """
+
+    #: The name the field's type is written under, before its template arguments.
+    _head = ""
+
+    def _item_fields(self) -> list[Any]:
+        """The fields this one is made of, in the order its type lists them."""
+        return [self._item]
+
+    def _spelled(self, use_aliases: bool) -> str:
+        return f"{self._head}<{_type_list(self._item_fields(), use_aliases)}>"
+
+    def GetTypeName(self) -> str:
+        return self._spelled(False)
+
+    def GetTypeAlias(self) -> str:
+        """The type with its items' aliases where they have any, and nothing if they have not."""
+        spelled = self._spelled(True)
+        return "" if spelled == self.GetTypeName() else spelled
+
+    def GetSubFields(self) -> list[Any]:
+        return self._item_fields()
+
+    def GetConstSubfields(self) -> list[Any]:
+        return self._item_fields()
+
+    def GetMutableSubfields(self) -> list[Any]:
+        return self._item_fields()
+
+
+def _type_list(items: list[Any], use_aliases: bool) -> str:
+    """ROOT's ``GetTypeList``: each item's type, or its alias where that names it better."""
+    return ",".join(
+        (item.GetTypeAlias() if use_aliases else "") or item.GetTypeName() for item in items
+    )
+
+
+class _SingleSubfield(_DerivedField):
     """Base for RNTuple wrapper/collection fields requiring one subfield named ``_0``."""
 
     def __init__(self, name: Any, item: Any) -> None:
@@ -1521,17 +1684,25 @@ class _SingleSubfield(RFieldBase):
 class RAtomicField(_SingleSubfield):
     """``ROOT::RAtomicField``: atomic wrapper field with ``_0`` inner subfield."""
 
+    _head = "std::atomic"
+
 
 class RVectorField(_SingleSubfield):
     """``ROOT::RVectorField``: ``std::vector`` field with ``_0`` item subfield."""
+
+    _head = "std::vector"
 
 
 class RRVecField(_SingleSubfield):
     """``ROOT::RRVecField``: ``ROOT::RVec`` field with ``_0`` item subfield."""
 
+    _head = "ROOT::VecOps::RVec"
+
 
 class ROptionalField(_SingleSubfield):
     """``ROOT::ROptionalField``: ``std::optional`` field with ``_0`` value subfield."""
+
+    _head = "std::optional"
 
 
 class RArrayField(_SingleSubfield):
@@ -1540,6 +1711,10 @@ class RArrayField(_SingleSubfield):
     def __init__(self, name: Any, item: Any, array_length: int) -> None:
         super().__init__(name, item)
         self._array_length = int(array_length)
+
+    def _spelled(self, use_aliases: bool) -> str:
+        """``std::array<T,N>``: the item's type under the length the array is of."""
+        return f"std::array<{_type_list(self._item_fields(), use_aliases)},{self._array_length}>"
 
 
 class RArrayAsRVecField(RFieldBase):
@@ -1588,9 +1763,19 @@ class RSetField(_SingleSubfield):
         kMultiSet = 2
         kUnorderedMultiSet = 3
 
+    #: The name each kind of set's type is written under, by ``ESetType``.
+    _SET_HEADS: ClassVar[dict[int, str]] = {
+        0: "std::set", 1: "std::unordered_set", 2: "std::multiset",
+        3: "std::unordered_multiset",
+    }  # fmt: skip
+
     def __init__(self, name: Any, set_type: Any, item: Any) -> None:
         super().__init__(name, item)
         self._set_type = int(set_type)
+
+    @property
+    def _head(self) -> str:  # type: ignore[override]
+        return self._SET_HEADS[self._set_type]
 
 
 class RMapField(_SingleSubfield):
@@ -1602,12 +1787,28 @@ class RMapField(_SingleSubfield):
         kMultiMap = 2
         kUnorderedMultiMap = 3
 
+    #: The name each kind of map's type is written under, by ``EMapType``, and the type of
+    #: argument list a map's item field is - ROOT names a map after the pair it holds.
+    _MAP_HEADS: ClassVar[dict[int, str]] = {
+        0: "std::map", 1: "std::unordered_map", 2: "std::multimap",
+        3: "std::unordered_multimap",
+    }  # fmt: skip
+
     def __init__(self, name: Any, map_type: Any, item: Any) -> None:
         super().__init__(name, item)
         self._map_type = int(map_type)
 
+    def _item_fields(self) -> list[Any]:
+        """A map is made of its pair field - ``_0``'s two halves - as ROOT builds the name."""
+        pair = self._item
+        return list(getattr(pair, "_items", None) or [pair])
 
-class _MultiSubfield(RFieldBase):
+    def _spelled(self, use_aliases: bool) -> str:
+        head = self._MAP_HEADS[self._map_type]
+        return f"{head}<{_type_list(self._item_fields(), use_aliases)}>"
+
+
+class _MultiSubfield(_DerivedField):
     """Base for positional composite fields requiring subfields named ``_0``, ``_1``, ..."""
 
     def __init__(self, name: Any, items: Any) -> None:
@@ -1618,17 +1819,26 @@ class _MultiSubfield(RFieldBase):
     def GetFieldName(self) -> str:
         return self._name
 
+    def _item_fields(self) -> list[Any]:  # type: ignore[override]
+        return self._items
+
 
 class RVariantField(_MultiSubfield):
     """``ROOT::RVariantField``: ``std::variant`` field with indexed ``_i`` alternatives."""
+
+    _head = "std::variant"
 
 
 class RTupleField(_MultiSubfield):
     """``ROOT::RTupleField``: ``std::tuple`` field with indexed ``_i`` elements."""
 
+    _head = "std::tuple"
+
 
 class RPairField(_MultiSubfield):
     """``ROOT::RPairField``: ``std::pair`` field with ``_0`` and ``_1`` elements."""
+
+    _head = "std::pair"
 
 
 class RRecordField(RFieldBase):

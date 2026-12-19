@@ -29,7 +29,7 @@ from ...cppstd.cells import AttrRef, Cell, ItemRef
 from ...errors import UnsupportedFeatureError
 from ..stl import _Container, _Map, string
 from .context import Guarded
-from .fields import FieldType, RFieldPtr, part
+from .fields import FieldType, RFieldPtr, is_vector, part
 from .metrics import RNTupleMetrics, WriterMetrics
 from .model import REntry, RException, RNTupleModel, _location, _RValueError, _valid_name
 
@@ -220,7 +220,7 @@ def _items(held: Any, kind: FieldType | None) -> list[Any]:
         kind is not None
         and kind.item is not None
         and kind.item.record
-        and kind.cxx.startswith("std::vector<")
+        and is_vector(kind.cxx)
     ):
         return [_record(each, kind.item) for each in cast(Any, held)]
     return [_item(each) for each in cast(Any, held)]

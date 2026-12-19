@@ -205,6 +205,9 @@ BITSETS = "bitset<"
 #: the column, and the field's type name keeps the atomic.
 ATOMICS = "atomic<"
 
+#: How a projected field that reads a collection's sizes is spelled, ROOT's own type name.
+CARDINALITY = "ROOT::RNTupleCardinality<"
+
 #: How a set or a map is spelled once the ``std::`` is off, and whether it is keyed.
 COLLECTIONS = {
     "set": False,
@@ -397,7 +400,23 @@ def _bitset(text: str) -> int | None:
 
 
 #: How a vector's C++ name starts, however it is spelled.
-VECTORS = ("vector<", "ROOT::VecOps::RVec<", "ROOT::RVec<", "RVec<")
+VECTORS = ("vector<", "std::vector<", "ROOT::VecOps::RVec<", "ROOT::RVec<", "RVec<")
+
+#: The name a vector's field is written under. ROOT has a field class of its own for an
+#: ``RVec`` - ``RRVecField`` - so a file keeps the name the macro's type spells, and the
+#: two are read and written alike; what differs is only what the file says the field is.
+VECTOR_HEADS = {"vector": "std::vector", "rvec": "ROOT::VecOps::RVec"}
+
+
+def is_vector(cxx: Any) -> bool:
+    """Whether a type name is a vector's - a ``std::vector`` or the ``RVec`` ROOT also has."""
+    return str(cxx).startswith(VECTORS)
+
+
+def vector_head(text: str) -> str:
+    """The name an instantiated vector is written under: the RVec's own, or ``std::vector``."""
+    head = text.partition("<")[0]
+    return VECTOR_HEADS["rvec"] if "RVec" in head else VECTOR_HEADS["vector"]
 
 
 def _record_width(members: tuple[tuple[str, FieldType], ...]) -> int | None:
@@ -628,7 +647,7 @@ def _alternative_index(kind: FieldType, value: Any) -> int:
 
 def _choice_item(kind: FieldType) -> FieldType:
     """The tagged field a vector's items are held as, walked down the collections above it."""
-    while kind.cxx.startswith("std::vector<") and kind.item is not None:
+    while is_vector(kind.cxx) and kind.item is not None:
         kind = kind.item
     return kind
 
@@ -844,7 +863,10 @@ def field_type(cxx: Any, seen: frozenset[str] = frozenset()) -> FieldType:
     if text.startswith(("variant<", "optional<", "unique_ptr<")):
         return _alternative_type(text, seen)
     if text.startswith("ROOT::RNTupleCardinality<") and text.endswith(">"):
-        return field_type(text.partition("<")[2][:-1], seen)
+        # A cardinality reads a collection's sizes: it keeps ROOT's type name, which is how a
+        # file records the field, and takes the number type of the count it holds.
+        counted = field_type(text.partition("<")[2][:-1], seen)
+        return FieldType(f"{CARDINALITY}{counted.cxx}>", counted.dtype, False)
     if text.startswith(ATOMICS) and text.endswith(">"):
         # ``std::atomic<T>`` is stored as T's column and keeps its own type name, so a
         # file ROOT wrote is read as the number it holds.
@@ -874,7 +896,7 @@ def _structured_type(text: str, cxx: str, seen: frozenset[str]) -> FieldType:
 
 
 def _choice_vector(kind: FieldType) -> bool:
-    while kind.cxx.startswith("std::vector<") and kind.item is not None:
+    while is_vector(kind.cxx) and kind.item is not None:
         kind = kind.item
     return bool(kind.choices) or kind.nullable
 
@@ -940,23 +962,26 @@ def _vector_type(text: str, whole: str, seen: frozenset[str]) -> FieldType:
     is what ROOT writes: an offset column and the items' own field under it.
     """
     inner = text[text.index("<") + 1 : -1]
+    head = vector_head(text)
     try:
         item = _number(inner, whole)
     except UnsupportedFeatureError:
-        return _collection_over(inner, seen)
+        return _collection_over(inner, seen, head)
     if item is None:  # a string's own field is the one under the collection
-        return _collection_over(inner, seen)
-    return FieldType(f"std::vector<{CXX[item.name]}>", item, True)
+        return _collection_over(inner, seen, head)
+    return FieldType(f"{head}<{CXX[item.name]}>", item, True)
 
 
-def _collection_over(inner: str, seen: frozenset[str]) -> FieldType:
+def _collection_over(inner: str, seen: frozenset[str], head: str = "std::vector") -> FieldType:
     """A vector whose items are a field of their own, under the collection that holds them.
 
-    ``ROOT::RVec<T>`` is the field a ``std::vector<T>`` is, as the numbers' branch is:
-    the kit writes one name for both, so a file keeps the type ROOT reads either by.
+    A ``std::vector`` and an ``ROOT::RVec`` are stored alike - an offset column and the
+    items' own field under it - but ROOT has a field class for each, so the name the file
+    keeps is the one the macro's type spelled: ``ROOT::VecOps::RVec<double>`` for an
+    ``RVec``, which is what ROOT writes and what a file written by ROOT says.
     """
     item = field_type(inner, seen)
-    return FieldType(f"std::vector<{item.cxx}>", None, False, item=item)
+    return FieldType(f"{head}<{item.cxx}>", None, False, item=item)
 
 
 def _collection(text: str) -> tuple[str, list[str]] | None:
@@ -1158,8 +1183,7 @@ def _store_variant(kind: FieldType, held: Any, value: Any) -> None:
     copies - which is how the file's own tag survives a read.
 
     The ``(index, value)`` pair an entry hands out for a variant is the same tagged
-    alternative, so that what an entry gives can be given back to it; an alternative that
-    is no alternative of this field is refused, as ``std::get`` refuses it.
+    alternative, so that what an entry gives can be given back to it.
     """
     if value is None:
         held.assigned_at(std.variant.valueless_index)

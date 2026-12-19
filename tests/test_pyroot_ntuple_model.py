@@ -25,7 +25,14 @@ from xrdroot.rntuple.writer import RecordSpec
         ("bool", "bool", "bool"),
         ("std::string", "std::string", str),
         ("std::vector<float>", "std::vector<float>", "std::vector<float>"),
-        ("ROOT::RVec<int>", "std::vector<std::int32_t>", "std::vector<std::int32_t>"),
+        # ROOT has a field class of its own for an RVec, so the name a file keeps is the
+        # RVec's: `ntuple_type_name.PropagateTypeAlias` and `ntuple_show.RVecTypeErased`
+        # both hold ROOT to that name, and ROOT 6.40 answers `ROOT::VecOps::RVec<int32_t>`.
+        (
+            "ROOT::RVec<int>",
+            "ROOT::VecOps::RVec<std::int32_t>",
+            "ROOT::VecOps::RVec<std::int32_t>",
+        ),
     ],
 )
 def test_a_field_type_is_kept_by_the_name_roots_files_use(cxx, kept, spec) -> None:
@@ -43,15 +50,16 @@ def test_a_field_of_a_record_or_a_nested_collection_is_refused(cxx) -> None:
     ("cxx", "kept"),
     [
         ("std::vector<std::string>", "std::vector<std::string>"),
-        ("ROOT::RVec<TVector3>", "std::vector<TVector3>"),
+        ("ROOT::RVec<TVector3>", "ROOT::VecOps::RVec<TVector3>"),
         ("std::vector<std::array<float,2>>", "std::vector<std::array<float,2>>"),
-        ("ROOT::RVec<std::vector<float>>", "std::vector<std::vector<float>>"),
+        ("ROOT::RVec<std::vector<float>>", "ROOT::VecOps::RVec<std::vector<float>>"),
     ],
 )
 def test_a_vector_of_a_field_of_its_own_is_a_collection_over_that_field(cxx, kept) -> None:
     """A vector of numbers is a column of the numbers; an item that has a field of its
     own - a string, an array, a record, another vector - is a collection over that
-    field, as ROOT writes it, and ``ROOT::RVec`` is the same field a ``std::vector`` is."""
+    field, as ROOT writes it, and an ``ROOT::RVec`` is stored alike under the name of the
+    field class ROOT keeps for it."""
     found = field_type(cxx)
     assert found.cxx == kept and not found.vector and found.item is not None
     assert found.spec.cxx == kept
