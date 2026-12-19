@@ -21,6 +21,7 @@ from typing import Any, ClassVar, cast
 from weakref import WeakKeyDictionary
 
 from ...cppstd import typenames
+from ...pycxx.runtime.namespace import DECLARED
 from ...wdeclared import ROOT_TYPEDEFS as TYPEDEFS
 from ...winfo import INFOS, Element
 from . import datatypes as _datatypes
@@ -1196,10 +1197,29 @@ def _declared(name: str) -> type | None:
     """
     from .declared import find_class
 
-    return (
-        NATIVE_CLASSES.get(name) or find_class(name) or find_class(_plain_spelling(name))
-        or PCM_CLASSES.get(name)
-    )
+    native = NATIVE_CLASSES.get(name)
+    pcm = PCM_CLASSES.get(name)
+    declared = (len(DECLARED), id(native), id(pcm), id(DECLARED.get(name)))
+    known = _DECLARED_FOUND.get(name)
+    if known is not None and known[0] == declared:
+        return known[1]  # settled on, and neither dictionary nor a declaration has changed
+    found = native or find_class(name) or find_class(_plain_spelling(name)) or pcm
+    known = _DECLARED_FOUND[name] = (declared, found)
+    return known[1]
+
+
+#: The answer ``_declared`` settled on for a name, with what it was worked out from: how many
+#: classes the interpreter had declared, the identity of the two dictionaries' entries for the
+#: name, and the identity of the class the interpreter holds under the name itself - the guard
+#: :func:`~.declared.find_class` keeps, because a macro's second declaration of a name replaces
+#: the first without changing how many are declared.
+#:
+#: Every class a file's streamer information names is asked for again at every file open, and
+#: for a case that opens five files that is a thousand walks over every class declared. A class
+#: declared since - a macro's, a library's - can be the answer to a name that had none, and a
+#: dictionary may *replace* an entry without changing how many it holds, so what the answer was
+#: worked out from is kept beside it.
+_DECLARED_FOUND: dict[str, tuple[tuple[int, int, int, int], type | None]] = {}
 
 
 def _plain_spelling(name: str) -> str:

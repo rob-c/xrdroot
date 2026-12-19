@@ -49,6 +49,7 @@ from ...wdobjects import Clones, DeclaredObject, Instance, written_flat
 from ...winfo import INFOS
 from ...writer import WBuffer
 from .objects import HEAP_BITS, TNamed, TObject
+from .reflection import NATIVE_CLASSES
 
 __all__ = [
     "declared_class",
@@ -128,8 +129,6 @@ def find_class(name: str) -> type | None:
     before they are compared - the bigevent roottest's ``Event::fTemplateMember``
     is reached only by the first and asked for only by the second.
     """
-    from .reflection import NATIVE_CLASSES
-
     if name == "TStatistic":
         from .randoms import TStatistic
 
@@ -138,21 +137,22 @@ def find_class(name: str) -> type | None:
     if getattr(native, "_stream_session", None) is not None:
         return native
     held = DECLARED.get(name)
+    declared = len(DECLARED)
     known = _FOUND.get(name)
-    if known is not None and known[0] is held:
-        return cast(type, known[1])  # settled on, and nothing has replaced the entry
+    if known is not None and known[0] is held and known[1] == declared:
+        return cast(type, known[2])  # settled on, and nothing has been declared since
     found = _searched(name, DECLARED)
-    if found is not None and found is held:
-        # the name as C++ declared it, which is the answer a bulk read asks for again
-        _FOUND[name] = (held, found)
+    _FOUND[name] = (held, declared, found)
     return found
 
 
 #: The classes ``find_class`` has settled on by the name it was asked for, with the entry
-#: ``DECLARED`` held at the time. A name declared again is another object, so a cached answer
-#: is only given back while that object is still the one under the name - which is the case
-#: a bulk write or read asks about, ten million times over.
-_FOUND: dict[str, tuple[Any, Any]] = {}
+#: ``DECLARED`` held at the time and how many classes it held then. A name declared again is
+#: another object, and a class declared since can be the answer to a name that had none - so a
+#: cached answer is given back while both are as they were. A class name is asked for by every
+#: class a file's streamer information mentions, at every file opened: a walk over every class
+#: declared, made once per name rather than once per open, is what this keeps.
+_FOUND: dict[str, tuple[Any, int, type | None]] = {}
 
 
 def _searched(name: str, declared: dict[str, Any]) -> type | None:
