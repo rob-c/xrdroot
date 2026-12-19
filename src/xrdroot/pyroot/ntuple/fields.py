@@ -578,7 +578,7 @@ def _record_holder(kind: FieldType) -> Any:
     return {name: _member_holder(name, member, made) for name, member in kind.members}
 
 
-class _ArrayItems(list):
+class _ArrayItems(list[Any]):
     """A ``std::array<T, N>`` whose items are holders rather than plain numbers.
 
     A list, because that is what the items are here, and with the ``value`` a macro writes
@@ -983,15 +983,6 @@ class RFieldPtr:
         """``*p``: what the object pointed at holds now."""
         return self._value
 
-    def reset(self) -> None:
-        """``p->reset()``: the pointer the field points at is let go - ``unique_ptr::reset``.
-
-        A macro writes ``fielduniqueptr->reset()`` for the pointer a field of
-        ``std::unique_ptr<T>`` holds, which is this holder's value; what it holds becomes
-        nothing, and the entry reads the field as empty until it is stored again.
-        """
-        self._value = self.kind.zero()
-
     @value.setter
     def value(self, value: Any) -> None:
         """``*p = value``: stored into the object pointed at, as C++ stores it.
@@ -1004,6 +995,15 @@ class RFieldPtr:
             _store_variant(self._value, value)
             return
         self._value = value
+
+    def reset(self) -> None:
+        """``p->reset()``: the pointer the field points at is let go - ``unique_ptr::reset``.
+
+        A macro writes ``fielduniqueptr->reset()`` for the pointer a field of
+        ``std::unique_ptr<T>`` holds, which is this holder's value; what it holds becomes
+        nothing, and the entry reads the field as empty until it is stored again.
+        """
+        self._value = self.kind.zero()
 
     def assigned(self, value: Any) -> Any:
         """``*p = v`` where ``p`` points at a value that keeps its identity, as an atomic's.
@@ -1020,6 +1020,7 @@ class RFieldPtr:
         if name.startswith("_"):
             raise AttributeError(name)
         return getattr(self._value, name)
+
     def c_str(self) -> str:
         return str(self.value)
 
@@ -1039,7 +1040,7 @@ class RFieldPtr:
 @cache
 def _variant_class(kind: FieldType) -> Any:
     """The ``std::variant`` class an entry of this field holds its alternative in."""
-    return std.variant[tuple(choice.cxx for choice in kind.choices)]
+    return cast(Any, std.variant)[tuple(choice.cxx for choice in kind.choices)]
 
 
 def _store_variant(held: Any, value: Any) -> None:
@@ -1398,6 +1399,7 @@ def _resolve(bare: str, typedefs: bool) -> str | None:
 
 def _known_typedef(name: str) -> str | None:
     """A typedef of ROOT's own from the table of them the interpreter keeps."""
-    from ..core.reflection import TYPEDEFS
+    from ..core import reflection
 
-    return TYPEDEFS.get(name)
+    found = getattr(reflection, "TYPEDEFS", None)
+    return None if found is None else found.get(name)

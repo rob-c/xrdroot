@@ -10,7 +10,7 @@ override falls back to :meth:`RFieldVisitor.VisitField`.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 from ...cppstd.streams import cout, ostream
 
@@ -147,7 +147,7 @@ def accept(visitor: Any, field: Any) -> None:
 def _children(field: Any) -> list[Any]:
     """The fields right under ``field``: a record's members, a vector's items, and none
     under the fields of one value."""
-    return field._child_fields()
+    return cast("list[Any]", field._child_fields())
 
 
 class RPrepareVisitor(RFieldVisitor):

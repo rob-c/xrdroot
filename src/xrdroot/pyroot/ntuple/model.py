@@ -987,8 +987,10 @@ class _Projection:
 
     __slots__ = ("field", "sources")
 
-    def __init__(self, field: Any, sources: dict[str, str]) -> None:
-        self.field, self.sources = field, sources
+    def __init__(self, field: RField, sources: dict[str, str]) -> None:
+        #: The projected field itself, made from the field it projects.
+        self.field: RField = field
+        self.sources = sources
 
     def __repr__(self) -> str:
         return f"<projection of {self.field.GetFieldName()!r} onto {self.sources}>"
