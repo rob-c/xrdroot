@@ -535,7 +535,8 @@ ROOT = Dialect(
     buffer_methods=frozenset(
         # ``Recv`` and ``ReadString`` write a C string into the ``char`` array a macro hands
         # them, which is memory to fill rather than text: ``char str[32]`` is a buffer here.
-        {"Branch", "SetBranchAddress", "DecodeNameCycle", "Recv", "ReadString"}
+        # ``getline`` is the stream's own writer into one, which the engine's runtime fills.
+        {"Branch", "SetBranchAddress", "DecodeNameCycle", "Recv", "ReadString", "getline"}
     ),
     buffer_functions=frozenset({"memset", "memcpy"}),
     string_methods={"Data": _data},
