@@ -39,6 +39,7 @@ __all__ = [
     "kFatal",
     "gErrorIgnoreLevel",
     "DefaultErrorHandler",
+    "print_message",
     "SetErrorHandler",
     "GetErrorHandler",
 ]
@@ -95,7 +96,25 @@ _ERROR_HANDLER: Any = None
 
 
 def DefaultErrorHandler(level: int, abort: bool, location: Any, text: Any) -> None:
-    """``DefaultErrorHandler``: ROOT's standard error message sink to ``stderr``."""
+    """``DefaultErrorHandler``: ROOT's standard error message sink to ``stderr``.
+
+    This is where ``gErrorIgnoreLevel`` is read, as ROOT reads it inside its handler rather
+    than before calling one: every message is given to the handler in place, and it is this
+    one - the default - that leaves out those below the level. A test's handler in its place
+    is therefore given them too (see :func:`muffled`).
+    """
+    if level < ignore_level():
+        return
+    print_message(level, abort, location, text)
+
+
+def print_message(level: int, abort: bool, location: Any, text: Any) -> None:
+    """A message printed as ROOT's default handler prints it, whatever the ignore level.
+
+    Not one of ROOT's names: a check of the diagnostics a statement prints stands in the
+    default handler's place and is given the messages that one would not print, so it prints
+    them with this, which asks no level.
+    """
     kind = next((name for name, value in LEVELS.items() if value == level), "Error")
     if level == kWarning and PYROOT_SCRIPT:
         warnings.warn_explicit(str(text), RuntimeWarning, str(location or ""), 0)
@@ -121,10 +140,13 @@ def GetErrorHandler() -> Any:
 
 
 def message(kind: str, location: Any, fmt: Any, *args: Any) -> None:
-    """One of ROOT's messages, unless its level is below the one ignored."""
+    """One of ROOT's messages, given to the handler in place whatever its level.
+
+    ROOT gives every message to ``gErrorHandler`` and it is the handler that drops those
+    below ``gErrorIgnoreLevel`` (see :func:`DefaultErrorHandler`), so that a handler a test
+    put in its place sees them all.
+    """
     level = LEVELS[kind]
-    if level < ignore_level():
-        return
     text = c_format(str(fmt), *args) if args else str(fmt)
     GetErrorHandler()(level, level >= kFatal, location, text)
 
@@ -133,9 +155,9 @@ def muffled(kind: str, location: Any, text: Any) -> None:
     """A message ROOT makes with ``gErrorIgnoreLevel`` raised over it, as ``RDataFrame``
     makes its own inside an ``RIgnoreErrorLevelRAII``.
 
-    ROOT gives every message to the handler, and it is its own handler that leaves out
-    those below the level: so of this one nothing is printed, and a handler put in the
-    default's place - a test's, checking the diagnostics a statement makes - is given it.
+    ROOT gives every message to the handler, and it is its own handler that leaves out those
+    below the level: so of this one the default handler prints nothing, and a handler put in
+    the default's place - a test's, checking the diagnostics a statement makes - is given it.
     """
     handler = GetErrorHandler()
     if handler is not DefaultErrorHandler:

@@ -67,6 +67,10 @@ WORDS = {level: word for word, level in LEVELS.items()}
 WARNING = 2000
 #: The least level that makes a diagnostic an error, which a filter is told of.
 ERROR = 3000
+#: The severities a check may be asked to expect: ROOT's ``requiredDiag`` and ``optionalDiag``
+#: take these four and raise ``std::invalid_argument`` at any other, ``kBreak`` and ``kFatal``
+#: included, since a test cannot go on past them.
+CHECKED = frozenset({LEVELS["Info"], LEVELS["Warning"], LEVELS["Error"], LEVELS["SysError"]})
 
 
 @dataclass
@@ -81,7 +85,13 @@ class Diagnostic:
     seen: int = 0
 
     def matches(self, level: int, where: str, message: str) -> bool:
-        if level != self.level or where != self.where:
+        """Is a diagnostic made at ``where`` the one this check expects?
+
+        The place matches when the one the check names is in it, as ROOT's ``strstr`` matches
+        it: a check of ``"TreeReader"`` takes what ``TreeReaderValueBase`` makes, and one
+        that names no place at all - ``optionalDiag(kWarning, "", ...)`` - takes any of them.
+        """
+        if level != self.level or self.where not in where:
             return False
         return message == self.message if self.full else self.message in message
 
@@ -95,6 +105,16 @@ ACTIVE: list[CheckDiagsRAII] = []
 FILTERS: list[FilterDiagsRAII] = []
 #: The handler ROOT's messages had before the first check or filter alive, to be put back.
 HANDLER: list[Any] = []
+
+
+def _checked(level: Any, asked: str) -> int:
+    """The severity a check is asked for, which must be one ROOT's can be told to expect."""
+    severity = int(level)
+    if severity not in CHECKED:
+        raise ValueError(
+            f"ExpectedDiagRAII::{asked}(): severity is none of kInfo, kWarning, kError, kSysError"
+        )
+    return severity
 
 
 class CheckDiagsRAII:
@@ -112,11 +132,13 @@ class CheckDiagsRAII:
 
     def requiredDiag(self, level: Any, where: Any, message: Any, full: Any = True) -> None:
         """A diagnostic that must be printed before the check ends."""
-        self.expected.append(Diagnostic(int(level), str(where), str(message), bool(full)))
+        self.expected.append(Diagnostic(_checked(level, "requiredDiag"), str(where), str(message),
+                                        bool(full)))  # fmt: skip
 
     def optionalDiag(self, level: Any, where: Any, message: Any, full: Any = True) -> None:
         """A diagnostic that may be printed, and is taken if it is."""
-        self.expected.append(Diagnostic(int(level), str(where), str(message), bool(full), True))
+        self.expected.append(Diagnostic(_checked(level, "optionalDiag"), str(where), str(message),
+                                        bool(full), True))  # fmt: skip
 
     def take(self, level: int, where: str, message: str) -> bool:
         """Is this diagnostic one the check expects? Counted as seen if so."""
@@ -231,7 +253,7 @@ def _heard(level: int, abort: bool, where: Any, message: Any) -> None:
     # stderr sees it as a sequence of separate messages.
     if "\n" in str(message) and (_filtered(level, where, message) or _taken(level, where, message)):
         return
-    _messages().DefaultErrorHandler(level, abort, where, message)
+    _messages().print_message(level, abort, where, message)
 
 
 def _watch() -> None:
