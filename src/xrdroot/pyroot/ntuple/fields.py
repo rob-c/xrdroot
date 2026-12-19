@@ -598,10 +598,10 @@ class _ArrayItems(list[Any]):
     def value(self, given: Any) -> None:
         items = list(given)
         if len(items) != len(self):
-            raise _refusal(
-                f"a std::array of {len(self)} items is given {len(items)}: "
-                f"the length of a std::array is part of its type, and an assignment "
-                f"of another number of items is no assignment C++ makes"
+            raise ValueError(
+                f"a std::array of {len(self)} items is given {len(items)}: the length of a "
+                f"std::array is part of its type, and C++ has no assignment of another "
+                f"number of items"
             )
         for at, one in enumerate(items):
             self[at] = one
