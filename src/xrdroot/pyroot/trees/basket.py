@@ -59,10 +59,10 @@ class TBasket(_TObjectLike):
         self._branch = branch
         #: ``fIOBits``: which IO features wrote it - the map of where each entry begins,
         #: where the file's writer generated one and did not just record it.
-        self.fIOBits = 0
+        self.fIOBits = int(getattr(basket, "io_bits", 0))
         #: ``fReadEntryOffset``: whether the table of where each entry begins was read from
         #: the file, rather than generated here from the entry sizes the basket holds.
-        self.fReadEntryOffset = False
+        self.fReadEntryOffset = bool(getattr(basket, "read_offsets", False))
 
     def GetBranch(self) -> Any:
         return self._branch

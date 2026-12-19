@@ -94,6 +94,17 @@ MIN_BASKETS = 10
 #: The smallest table of entry offsets ROOT shrinks a branch's guess to.
 MIN_OFFSET_LEN = 10
 
+#: ``TBasket::EIOBits::kGenerateOffsetMap``: the one IO feature ROOT 6.40 defines, which says a
+#: basket carries no table of where each entry begins because a reader works one out - the entry
+#: sizes of a counted leaf come from the counter's own values.
+GENERATE_OFFSET_MAP = 1
+
+#: What ``TBasket``'s flag byte holds, digit by digit, as ROOT writes it: the ten says the
+#: entries' bytes follow the key in this record, a two says the entries need no table of where
+#: each begins, and a one says the table is there after them; eighty more says the table was left
+#: out for a reader to work out.
+_BUFFERED, _TABLED, _SIZED, _GENERATED = 10, 1, 2, 80
+
 #: What ROOT calls a column of each :mod:`array` type code: the leaf class,
 #: the letter a branch title spells the type with, how wide one value is, and
 #: whether the values are unsigned.
@@ -522,6 +533,17 @@ class _Column:
         """What a basket carries after its entries: nothing, for a fixed column."""
         return b""
 
+    def row_shape(self) -> tuple[int, int] | None:
+        """The bytes one entry takes, as ``(the bytes in front of the values, a value's width)``,
+        for a column whose entries are as long as the leaf counting them says.
+
+        A basket of such a column may leave out the table of where each entry begins - ROOT's
+        ``kGenerateOffsetMap`` - because a reader told the counter's values works the table out
+        entry by entry. ``None`` is the answer for a column no counter can size, whose table the
+        basket therefore has to carry.
+        """
+        return None
+
     def pack(self, value: Any) -> bytes:
         """One entry's bytes, or a ``ValueError`` saying what was wrong with it."""
         if self.typecode == "B" and isinstance(value, (bytes, bytearray, memoryview)):
@@ -853,6 +875,11 @@ class _Rows(_Variable):
     @property
     def leaf_title(self) -> str:
         return f"{self.name}[{self.counter.name}]"
+
+    def row_shape(self) -> tuple[int, int] | None:
+        """A row of numbers and nothing in front of them: ROOT writes no count per entry for a
+        plain leaf, the counter's own values being where the count comes from."""
+        return 0, self.itemsize
 
     def pack(self, value: Any) -> bytes:
         return _cast(self, _as_row(self.name, value))
@@ -1455,6 +1482,10 @@ class WritableTree:
         #: ``TTree::kOnlyFlushAtCluster``: baskets close only where a cluster ends, however
         #: full they are - ROOT's one-basket-per-cluster mode.
         self.only_at_cluster = False
+        #: ``TTree::SetIOFeatures``'s bits: every basket this tree writes from here on carries
+        #: them, and a basket of a counted column leaves its table of entry offsets out when they
+        #: say ``kGenerateOffsetMap``.
+        self.io_features = 0
         #: The compressed bytes whose passing ``TTree::Fill`` first flushes at - its default
         #: ``fAutoFlush``, negated - when that is watched for; 0 when it is not. ``crossed``
         #: is how many entries the tree held when its baskets first passed them.
@@ -1820,13 +1851,28 @@ class WritableTree:
                 yield done
                 self._flush(column, start + done)
 
+    def _generates(self, column: _Column) -> bool:
+        """Whether this column's basket leaves out the table of where each entry begins.
+
+        Only a tree told ``kGenerateOffsetMap`` may, and only for a column whose entries are as
+        long as the leaf counting them says: ROOT's ``TBasket::CanGenerateOffsetArray``, which a
+        reader reproduces from the counter's own values.
+        """
+        return bool(self.io_features & GENERATE_OFFSET_MAP) and column.row_shape() is not None
+
     def _basket_keylen(self, column: _Column) -> int:
         """How long the key of each of a column's baskets is: the wide key ROOT gives them."""
         return self._basket_key(column.name)
 
     def _basket_key(self, branch: str) -> int:
-        """How long the key of a basket of the branch ``branch`` is."""
-        return self._file._key_length("TBasket", branch, self.basket_tree, extra=19, wide=True)
+        """How long the key of a basket of the branch ``branch`` is.
+
+        A tree told IO features writes a byte of them into each basket's header, and ROOT's key
+        length counts that byte - which is why a basket of a branch of a tree with the feature is
+        a byte longer than the same branch's basket without it.
+        """
+        extra = 20 if self.io_features else 19
+        return self._file._key_length("TBasket", branch, self.basket_tree, extra=extra, wide=True)
 
     def filling(self) -> Filling:
         """What ROOT holds of this tree while it is still being filled: what ``TTree::Print``
@@ -1885,19 +1931,24 @@ class WritableTree:
                 self.crossed = filled
 
     def _send(self, column: _Column) -> None:
-        """The basket ``column`` has gathered, on file."""
+        """The basket ``column`` has gathered, on file.
+
+        A tree told IO features writes them as a byte of each basket's header, and a column whose
+        entries a counter can size leaves the table of where each entry begins out altogether, so
+        that a reader works one out from the counter's own values.
+        """
         payload = bytes(column.buffer)
+        bits = self.io_features & 0xFF
+        generate = self._generates(column)
         keylen = self._basket_keylen(column)
-        table = column.table(keylen)
-        extra = struct.pack(
-            ">hiiiiB",
-            BASKET_VERSION,
-            column.basket_size,
-            column.nevbuf_size,
-            column.pending,
-            keylen + len(payload),  # fLast: where the entries end
-            0,  # the entries are in the record behind this key, not in the key
-        )
+        table = b"" if generate else column.table(keylen)
+        flag = _BUFFERED + (_TABLED if table else _SIZED)
+        head = struct.pack(">hii", BASKET_VERSION, column.basket_size,
+                           -column.nevbuf_size if bits else column.nevbuf_size)  # fmt: skip
+        if bits:
+            head += struct.pack(">B", bits)
+        head += struct.pack(">iiB", column.pending, keylen + len(payload),
+                            _GENERATED + flag if generate else flag)  # fmt: skip
         seek, nbytes = self._file._put(
             "TBasket",
             column.name,
@@ -1905,7 +1956,7 @@ class WritableTree:
             payload + table,
             0,
             listed=False,
-            extra=extra,
+            extra=head,
             wide=True,
             codes=column.compress,
         )

@@ -257,7 +257,9 @@ def test_a_basket_of_rows_ends_in_the_table_root_writes_after_fLast():
     raw, keylen = basket_bytes(data, "x")
     assert keylen == BASKET_KEYLEN
     _version, _size, nevsize, nevbuf, last, flag = struct.unpack_from(">hiiiiB", raw, keylen - 19)
-    assert (nevsize, nevbuf, flag) == (OFFSET_LEN, 5, 0)
+    # ROOT's own flag for a basket whose entries follow its key and whose table of where
+    # each begins comes after them: ten for the entries, one for the table.
+    assert (nevsize, nevbuf, flag) == (OFFSET_LEN, 5, 11)
     assert last == keylen + 8 * 7
     count = struct.unpack_from(">i", raw, last)[0]
     table = struct.unpack_from(f">{count}i", raw, last + 4)

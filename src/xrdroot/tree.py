@@ -53,6 +53,14 @@ REMEMBERED = 100_000
 #: held for a page nobody scrolled; a basket of a few hundred kilobytes costs little either way.
 SMALL_BASKET = 1 << 18
 
+#: ``TBasket::EIOBits::kGenerateOffsetMap``: the one IO feature ROOT 6.40 defines, which says a
+#: basket's writer left out the table of where each entry begins and left it to be worked out.
+GENERATE_OFFSET_MAP = 1
+
+#: What ``TBasket``'s flag byte adds to itself for a basket that holds no such table: ROOT's own
+#: ``flag += 80``, the rest of the byte saying what else the basket carries.
+_GENERATED = 80
+
 
 def _ahead_run(
     seeks: Sequence[int], sizes: Sequence[int], index: int, count: int, span: int
@@ -90,7 +98,8 @@ class Basket:
     arrive with their bytes already in hand.
     """
 
-    __slots__ = ("keylen", "nevsize", "nevbuf", "last", "data", "offsets")
+    __slots__ = ("keylen", "nevsize", "nevbuf", "last", "data", "offsets",
+                 "io_bits", "generated", "read_offsets")  # fmt: skip
 
     def __init__(
         self,
@@ -100,6 +109,9 @@ class Basket:
         last: int,
         data: bytes,
         offsets: np.ndarray[Any, Any],
+        io_bits: int = 0,
+        generated: bool = False,
+        read_offsets: bool = False,
     ) -> None:
         self.keylen = keylen
         self.nevsize = nevsize
@@ -112,6 +124,17 @@ class Basket:
         #: a list, three megabytes for a table the file wrote in four bytes each, and a tree keeps
         #: one basket per branch for the rest of the session.
         self.offsets = offsets
+        #: ``fIOBits``: the IO features the basket's writer used, which is one bit in ROOT 6.40 -
+        #: ``kGenerateOffsetMap``, saying the table of where each entry begins was left to the
+        #: reader to work out.
+        self.io_bits = io_bits
+        #: Whether the file left that table out, so that one has to be worked out from the entries
+        #: themselves - which a :class:`Branch` does once it knows the leaf counting them.
+        self.generated = generated
+        #: Whether the file wrote the table of where each entry begins and this read took it - ROOT's
+        #: ``fReadEntryOffset``, which is false for a basket whose offsets were left to be worked
+        #: out and for one whose entries are all one size.
+        self.read_offsets = read_offsets
 
     @classmethod
     def keyed(cls, source: Source, seek: int, nbytes: int, has_offsets: bool) -> Basket:
@@ -128,19 +151,23 @@ class Basket:
         head.i16()  # the basket's own version, which adds nothing we use
         head.i32()  # the buffer size it was built with
         nevsize = head.i32()
-        if nevsize < 0:  # a negative size means feature bits follow
+        io_bits = 0
+        if nevsize < 0:  # a negative size means a byte of IO-feature bits follows it
             nevsize = -nevsize
-            head.skip_record()
+            io_bits = head.u8()
         nevbuf, last = head.i32(), head.i32()
+        flag = head.u8()
+        generated = flag >= _GENERATED
+        kept = has_offsets and not generated and flag % 10 != 2
 
         payload = raw[key.keylen :]
         data = decompress(payload, key.objlen) if key.compressed else payload
         offsets = np.zeros(0, dtype=np.int32)
-        if has_offsets:
+        if kept:
             at = Buffer(data, key.keylen)
             at.pos = last
             offsets = at.run(at.i32(), "int32")
-        return cls(key.keylen, nevsize, nevbuf, last, data, offsets)
+        return cls(key.keylen, nevsize, nevbuf, last, data, offsets, io_bits, generated, kept)
 
     @classmethod
     def inline(cls, buf: Buffer) -> Basket | None:
@@ -156,16 +183,20 @@ class Basket:
         version = buf.i16()
         buf.i32()  # the buffer size it was built with
         nevsize = buf.i32()
+        io_bits = 0
         if nevsize < 0:
             nevsize = -nevsize
-            buf.skip_record()
+            io_bits = buf.u8()
         nevbuf, last = buf.i32(), buf.i32()
-        flag, offsets = _inline_offsets(buf, buf.u8(), nevbuf)
+        written = buf.u8()
+        generated = bool(written >= _GENERATED)
+        flag, offsets = _inline_offsets(buf, written, nevbuf)
         if flag != 1 and flag <= 10:
             return None
         size = last if version > 1 else buf.i32()
         payload = buf.take(size)
-        return cls(key.keylen, nevsize, nevbuf, last, payload[key.keylen :], offsets)
+        return cls(key.keylen, nevsize, nevbuf, last, payload[key.keylen :], offsets,
+                   io_bits, generated, bool(len(offsets)))  # fmt: skip
 
     def start_of(self, entry: int, offset: int) -> int:
         """Where a leaf's bytes for one entry begin, in the payload."""
@@ -245,8 +276,8 @@ class Branch:
     ``branch.leaf``, which is how ROOT itself writes such a name.
     """
 
-    __slots__ = ("name", "record", "leaf", "column", "_source", "_cached", "_ahead",
-                 "_whole", "_share")  # fmt: skip
+    __slots__ = ("name", "record", "leaf", "column", "counter", "_source", "_cached",
+                 "_ahead", "_whole", "_share")  # fmt: skip
 
     def __init__(
         self,
@@ -261,6 +292,9 @@ class Branch:
         self.leaf = leaf
         #: How this column's bytes turn into values.
         self.column = column
+        #: The branch whose leaf counts this one's rows, which a basket with no table of entry
+        #: offsets is read with; ``None`` for a column no counter sizes. The tree wires it up.
+        self.counter: Branch | None = None
         self._source = source
         self._cached: tuple[int, Basket] | None = None
         #: The baskets the last read brought along with the one asked for.
@@ -379,10 +413,29 @@ class Branch:
             found = streamed.take(self.record, index)
             if found is not None:
                 self._ahead = {}
-                return cast(Basket, found)
+                return self._mapped(cast(Basket, found), index)
         basket = self._read_run(source, index)
         if streamed is not None:
             streamed.served(self.record, max(self._ahead, default=index))
+        return basket
+
+    def _mapped(self, basket: Basket, index: int) -> Basket:
+        """A basket with its table of where each entry begins filled in, if the file left it out.
+
+        ``TBasket::EIOBits::kGenerateOffsetMap`` says a basket carries no such table because one
+        can be worked out: each entry is as long as the leaf counting it says, and the counter is
+        a branch of the same tree, whose values are read as any other's are.
+        """
+        column, counter = self.column, self.counter
+        if not basket.generated or not isinstance(column, Rows) or counter is None:
+            return basket
+        start, stop = self.record.basket_entry[index], self.record.basket_entry[index + 1]
+        counts = np.asarray(counter.array(start, stop), dtype=np.int64).reshape(-1)
+        lengths = counts[: stop - start - 1] * column.itemsize + column.header
+        offsets = np.empty(stop - start, dtype=np.int32)
+        offsets[0] = basket.keylen
+        offsets[1:] = basket.keylen + np.cumsum(lengths)
+        basket.offsets = offsets
         return basket
 
     def _read_run(self, source: Source, index: int) -> Basket:
@@ -392,14 +445,18 @@ class Branch:
         run = _ahead_run(seeks, sizes, index, self.num_baskets, _remote(source))
         self._ahead = {}
         if len(run) == 1:
-            return Basket.keyed(source, seeks[index], sizes[index], has_offsets)
+            return self._mapped(
+                Basket.keyed(source, seeks[index], sizes[index], has_offsets), index
+            )
         start, end = seeks[index], seeks[run[-1]] + sizes[run[-1]]
         raw = source.window(start, end - start, WINDOW)
         self._ahead = {
-            other: Basket.parsed(raw[seeks[other] - start : seeks[other] - start + sizes[other]],
-                                 has_offsets)
+            other: self._mapped(
+                Basket.parsed(raw[seeks[other] - start : seeks[other] - start + sizes[other]],
+                              has_offsets), other
+            )  # fmt: skip
             for other in run
-        }  # fmt: skip
+        }
         return self._ahead[index]
 
     def array(
@@ -769,6 +826,23 @@ class TTree(Drawable):
         self.qualified: dict[str, str] = {}
         for top in records:
             self._add(top, source)
+        self._wire_counters()
+
+    def _wire_counters(self) -> None:
+        """Give every branch whose rows a counter sizes the branch holding that counter.
+
+        A basket that carries no table of where each entry begins has its offsets worked out from
+        the counter's own values, and the counter is a leaf and so a branch of this same tree - a
+        bare name for a leaf of its own branch, ``sample.d`` counted by ``sample.i`` for one split
+        out of an object. ROOT relinks the two leaves by name when it reads the tree; the leaf
+        the file writes inside each member is the same object the counter's branch holds, so the
+        two are matched up here by that identity.
+        """
+        counters = {id(branch.leaf): branch for branch in self.branches.values()}
+        for branch in self.branches.values():
+            counted = branch.leaf.count
+            if counted is not None:
+                branch.counter = counters.get(id(counted))
 
     def _label(self, name: str, top: str) -> str:
         """What a branch named ``name`` under the top branch ``top`` is kept under: its name,

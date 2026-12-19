@@ -17,6 +17,7 @@ import numpy as np
 
 from ...compression import CODES
 from ..core.hooks import update_pad
+from ..core.messages import Error
 from ..core.references import IS_REFERENCED, NUMBER_MASK
 from ._base import ListOf, _TObjectLike
 from .layout import BranchInfo, LeafInfo
@@ -353,6 +354,28 @@ class TBranch(_TObjectLike):
         """Include each branch record and its baskets, recursively when requested."""
         branches = self._info.walk() if "*" in option else [self._info]
         return sum(branch.tot_bytes + branch.streamed for branch in branches)
+
+    def GetExpectedType(self, expectedClass: Any = None, expectedType: Any = None) -> int:
+        """``GetExpectedType``: ROOT's 0 when it can name the type of what this branch holds.
+
+        ROOT's two arguments are out-parameters - the class a branch of objects holds, never one
+        for a branch of numbers, and the ``EDataType`` of its leaf's own type - which a macro
+        here passes as variables it cannot see change; what a program reads is the answer, 0 for
+        a branch whose leaves name a type and 1 for one with no leaf to name, after ROOT's own
+        ``Error`` about it.
+        """
+        if self._info.leaves:
+            return 0
+        Error("GetExpectedType", f"Did not find any leaves in {self.GetName()}")
+        return 1
+
+    def FindLeaf(self, name: str) -> TLeaf | None:
+        """``FindLeaf``: the leaf of this branch called ``name``, or ``None`` for none.
+
+        A branch of objects names its members' leaves after the members - the branch
+        ``sample.d`` holds the leaf ``d`` - which is what a program looks one up by.
+        """
+        return self.GetLeaf(name)
 
     def GetTotBytes(self) -> int:
         return self._info.tot_bytes
