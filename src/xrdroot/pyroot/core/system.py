@@ -133,6 +133,14 @@ class _RDFNamespace:
     Testing = _TestingNamespace()
 
     @staticmethod
+    def GetNSlots() -> int:
+        """``Internal::RDF::GetNSlots()``: the slots an event loop runs with - one, or the
+        thread pool's size when implicit MT is on, which is what ``RDataFrame`` asks of it."""
+        from ...rdf import GetThreadPoolSize, IsImplicitMTEnabled
+
+        return int(GetThreadPoolSize()) if IsImplicitMTEnabled() else 1
+
+    @staticmethod
     def GetBranchOrLeafTypeName(tree: Any, colName: Any) -> str:
         """Object branches report their class, numeric branches their leaf type."""
         name = str(colName)
