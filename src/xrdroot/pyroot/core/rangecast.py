@@ -192,6 +192,10 @@ class _DetailRDF:
             from ..rdf.treeutils import RLoopManager
 
             return RLoopManager
+        if name == "RColumnReaderBase":
+            from ..rdf.readers import RColumnReaderBase
+
+            return RColumnReaderBase
         raise AttributeError(f"ROOT has Detail.RDF.{name}; xrdroot.pyroot does not yet")
 
 

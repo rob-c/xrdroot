@@ -96,6 +96,15 @@ NUMBERS.update({
 STRINGS = (*_generic.STRINGS, "TString")
 _generic.TYPE_ALIASES["TString"] = "string"
 
+#: ROOT's RVec typedefs, which a C++ program may hold in a container. The alias table is
+#: consulted before an unknown name becomes an opaque stand-in, so these five are what let
+#: ``std::array<ROOT::RVecI, 3>`` be the array of ints ROOT's own is.
+_generic.TYPE_ALIASES.update({
+    f"ROOT::{name}": f"RVec<{inner}>"
+    for name, inner in {"RVecI": "int", "RVecF": "float", "RVecD": "double",
+                        "RVecL": "long long", "RVecB": "bool"}.items()
+})
+
 
 def _split_outside(text: str, separator: str) -> list[str]:
     """Split where the separator is outside every template argument."""
