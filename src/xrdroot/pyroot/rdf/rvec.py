@@ -9,8 +9,9 @@
 An ``RVec`` is a ``std::vector`` - ``push_back``, ``size``, ``[]`` - that does
 arithmetic element by element and is indexed by a mask, as ROOT's is. Here it
 is kept in NumPy, so anything NumPy does to an array it does to one, and
-what comes back is an ``RVec`` again. ``RVecF``, ``RVecD``, ``RVecI``,
-``RVecL`` and ``RVecB`` are ROOT's short names for the usual types.
+what comes back is an ``RVec`` again. ``RVecB``, ``RVecC``, ``RVecD``,
+``RVecF``, ``RVecI``, ``RVecL``, ``RVecLL``, ``RVecU``, ``RVecUL`` and
+``RVecULL`` are ROOT's short names for the usual types, as ``RVec.hxx`` spells them.
 
 ``VecOps`` has ROOT's functions of one collection. They are
 :mod:`xrdroot.rdf.vecops`'s - the functions a ``Define`` string calls, over
@@ -39,7 +40,8 @@ from ..stl import (
 from ..vectorassign import register as _register_vector_assignment
 from ..vectorvalue import register as _register_vector_value
 
-__all__ = ["RVec", "RVecF", "RVecD", "RVecI", "RVecL", "RVecB", "VecOps"]
+__all__ = ["RVec", "RVecB", "RVecD", "RVecF", "RVecI", "RVecL", "RVecLL",
+           "RVecU", "RVecUL", "RVecULL", "VecOps"]
 
 
 class _RVec(np.lib.mixins.NDArrayOperatorsMixin, _Vector):  # type: ignore[misc]
@@ -176,11 +178,15 @@ def _rvec_class(kind: Any) -> type:
 
 #: ``ROOT.RVec``, and ``ROOT.VecOps.RVec``: ``RVec['float']`` is ``RVec<float>``.
 RVec = _Template("RVec", 1, _rvec_class)
-RVecF = RVec["float"]
+RVecB = RVec["bool"]
 RVecD = RVec["double"]
+RVecF = RVec["float"]
 RVecI = RVec["int"]
 RVecL = RVec["long"]
-RVecB = RVec["bool"]
+RVecLL = RVec["long long"]
+RVecU = RVec["unsigned int"]
+RVecUL = RVec["unsigned long"]
+RVecULL = RVec["unsigned long long"]
 
 
 def _made(values: Any) -> Any:

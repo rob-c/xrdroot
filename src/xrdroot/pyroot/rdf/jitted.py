@@ -29,6 +29,10 @@ JIT_METHODS = {"Filter": 0, "Define": 1, "Redefine": 1}
 #: A name a C++ expression uses: a word not after a ``.``, ``->`` or ``::``.
 NAME = re.compile(r"(?<![\w.>])(?<!::)([A-Za-z_]\w*)")
 
+#: ``#var`` in a jitted expression: ROOT's spelling of the column counting a collection's
+#: elements, which is ``R_rdf_sizeof_var`` - no C++ expression holds a ``#``.
+SHORT_NAME = re.compile(r"#([A-Za-z_]\w*)")
+
 
 def translatable(why: Exception) -> bool:
     """Is ``why`` the batch evaluator refusing C++, which a translation could still run?"""
@@ -59,11 +63,25 @@ def _body(text: str) -> str:
     return stated if stated.endswith((";", "}")) else _ended(stated, ";")
 
 
+def expanded(frame: Any, text: str) -> str:
+    """``text`` with ``#var`` written out as the column a data source counts collections in.
+
+    ROOT's frame resolves ``#jets`` to ``R_rdf_sizeof_jets`` before it compiles an
+    expression, so ``Define("n", "#jets")`` is a function of the counting column.
+    """
+    return SHORT_NAME.sub(
+        lambda found: (f"R_rdf_sizeof_{found.group(1)}"
+                       if frame.HasColumn(f"R_rdf_sizeof_{found.group(1)}")
+                       else found.group(0)),
+        text)
+
+
 def jitted(frame: Any, text: str) -> tuple[Any, list[str]]:
     """The C++ ``text`` as a function of the frame's columns it names, and those columns."""
     from .batched import compiled
 
     run_source = plugins.require("interpreter.run_source")
+    text = expanded(frame, text)
 
     used = asked(n for n in NAME.findall(text) if frame.HasColumn(n))
     parameters = ", ".join(f"{frame.GetColumnType(name)} {name}" for name in used)

@@ -41,6 +41,9 @@ SEQUENCES = ("std::vector<", "ROOT::VecOps::RVec<", "RVec<", "ROOT::RVec<",
 #: What ROOT's name of a projected count starts with: the type of the count it holds.
 CARDINALITY = "ROOT::RNTupleCardinality<"
 
+#: The type ROOT gives a counting column: ``std::size_t`` renormalised, as ``typeid`` names it.
+SIZE_TYPE = "std::uint64_t"
+
 #: The element types that are a value of their own, so a sequence of them holds no member to
 #: project: everything else a collection holds is a record.
 PLAIN = ("bool", "char", "std::string", "std::byte")  # fmt: skip
@@ -106,6 +109,59 @@ def _renamed(kind: Any) -> str:
     return text
 
 
+def _converted(kind: str, rows: Any) -> Any:
+    """Rows as ROOT reads them: a record as an object of its class, and a collection's
+    elements too.
+
+    The file holds a record's members, and ROOT hands a program the class's own object to
+    read them from - ``e.pt``, not ``e["pt"]``. A class nobody here declared keeps its
+    members alone, which is what the reader gives.
+    """
+    if _record_members(kind) is not None:
+        return [row if (made := _object(kind, row)) is None else made for row in rows]
+    element = _element_of(kind)
+    if element and _record_members(element) is not None:
+        return [[_object(element, item) for item in row] for row in rows]
+    return rows
+
+
+def _object(kind: str, row: Any) -> Any:
+    """One record's members as an object of its class, default-constructed."""
+    if not isinstance(row, dict):
+        return row
+    from ..ntuple.fields import _default_object
+
+    made = _default_object(kind)
+    if made is None:
+        return None
+    for name, member in (_record_members(kind) or ()):
+        if name in row:
+            setattr(made, name, _values_as(member, row[name]))
+    return made
+
+
+def _values_as(kind: str, value: Any) -> Any:
+    """One member's value as its own field's type reads it: a record as its object too."""
+    if isinstance(value, list):
+        return [_object(kind, item) for item in value]
+    return _object(kind, value)
+
+
+def _record_members(kind: str) -> tuple[tuple[str, str], ...] | None:
+    """The members of a record's C++ type, and each one's type; ``None`` when it is no record."""
+    if not kind or counted(kind):
+        return None
+    from ..ntuple.fields import field_type
+
+    try:
+        found = field_type(kind)
+    except Exception:  # a type no field can be made of holds no record here
+        return None
+    if found.members is None:
+        return None
+    return tuple((str(name), member.cxx) for name, member in found.members)
+
+
 def _member_of(item: Any, member: str) -> Any:
     """One element of a collection of records, read for the member ``member``."""
     if isinstance(item, dict):
@@ -144,6 +200,64 @@ def _lengths(rows: Any) -> np.ndarray:
     return np.asarray([len(row) for row in rows], dtype=np.uint64)
 
 
+def _variable(kind: Any) -> bool:
+    """Whether a field's type is, or holds, a sequence the file does not fix the length of."""
+    if kind is None:
+        return False
+    return bool(kind.vector or kind.collection or (kind.array and _variable(kind.item)))
+
+
+def _counted(kind: Any, row: Any) -> Any:
+    """One entry's counts: the lengths of the innermost varying level, nested as ROOT nests.
+
+    ROOT counts the level whose length the file does not fix - a ``std::vector``'s or an
+    ``RVec``'s items - and nests that count under each element of the levels above it, so a
+    ``std::vector<std::vector<float>>`` is counted by its rows' inner lengths and a
+    ``std::array<RVec<int>,3>`` by its three ``RVec``s' lengths. A field with no such level
+    is counted by its own length, which is its type's.
+    """
+    item = None if kind.vector else kind.item
+    if _variable(item):
+        return [_counted(item, each) for each in row]
+    return len(row)
+
+
+def _counts_inside(kind: Any) -> bool:
+    """Whether a count of this field's items is itself a row of counts, as a nested one is."""
+    return _variable(None if kind is None or kind.vector else kind.item)
+
+
+def _counting_column(kind: Any, rows: Any) -> Any:
+    """A counting column's values for a column's rows, as a frame reads a collection."""
+    if not _counts_inside(kind):
+        return _lengths(rows)
+    counted = [_counted(kind, row) for row in rows]
+    depth = _depth(counted[0]) if counted else 1
+    if depth == 1:
+        elements = [each for row in counted for each in row]
+        offsets = np.concatenate([[0], np.cumsum([len(row) for row in counted])])
+        return Jagged(np.asarray(elements, dtype=np.uint64),
+                      offsets.astype(np.int64))
+    return [_leaves(row) for row in counted]
+
+
+def _depth(values: Any) -> int:
+    """How many levels of rows one entry's counts hold: one for a row of numbers, two for a
+    row of rows of them, ``std::vector<std::vector<float>>``'s counts."""
+    found = 1
+    while isinstance(values, list) and values and isinstance(values[0], list):
+        found += 1
+        values = values[0]
+    return found
+
+
+def _leaves(values: Any) -> Any:
+    """A nested count with every innermost row an array, as a reader gives a nested collection."""
+    if values and isinstance(values[0], list):
+        return [_leaves(each) for each in values]
+    return np.asarray(values, dtype=np.uint64)
+
+
 class RNTupleSource(Source):
     """An RNTuple read with ROOT's data-source columns beside the fields the file declares.
 
@@ -160,6 +274,7 @@ class RNTupleSource(Source):
         self._fields = list(source.names())
         self._types = {name: _renamed(source.cxx_type(name)) for name in self._fields}
         self._projected: dict[str, str] = {}
+        self._kinds: dict[str, Any] = {}
         self._counted: list[str] = []
         for name in self._fields:
             if not counted(self._types[name]):
@@ -177,6 +292,23 @@ class RNTupleSource(Source):
             found = np.asarray(_project(rows, member).content).dtype.str[1:]
             element = members.get(member) or ELEMENTS.get(found, "float")
             self._projected[f"{name}.{member}"] = f"ROOT::VecOps::RVec<{element}>"
+
+    def _counting_type(self, name: str) -> str:
+        """The type of a counting column: the count itself, or an ``RVec`` of the counts of a
+        field whose own items are sequences."""
+        counted = _counts_inside(self._kind(name))
+        return f"ROOT::VecOps::RVec<{SIZE_TYPE}>" if counted else SIZE_TYPE
+
+    def _kind(self, name: str) -> Any:
+        """The field type of a column, for the counts its length decides."""
+        if name not in self._kinds:
+            from ..ntuple.fields import field_type
+
+            try:
+                self._kinds[name] = field_type(self._types.get(name, ""))
+            except Exception:  # a column of no field type is counted by its rows alone
+                self._kinds[name] = None
+        return self._kinds[name]
 
     def names(self) -> list[str]:
         return [*self._fields, *self._projected,
@@ -216,17 +348,19 @@ class RNTupleSource(Source):
         if name in self._projected:
             return self._projected[name]
         if name.startswith((SIZE_PREFIX, "#")):
-            return "std::size_t"
+            return self._counting_type(name.removeprefix(SIZE_PREFIX).removeprefix("#"))
         return _renamed(self.source.cxx_type(name))
 
     def read(self, name: str, start: int, stop: int) -> Any:
         if name.startswith((SIZE_PREFIX, "#")):
             counted_name = name.removeprefix(SIZE_PREFIX).removeprefix("#")
-            return _lengths(self.read(counted_name, start, stop))
+            kind = self._kind(counted_name)
+            rows = self.read(counted_name, start, stop)
+            return _counting_column(kind, rows)
         if name in self._projected:
             collection, _, member = name.partition(".")
             return _project(self.source.read(collection, start, stop), member)
-        return self.source.read(name, start, stop)
+        return _converted(self._types.get(name, ""), self.source.read(name, start, stop))
 
     def describe(self) -> str:
         return self.source.describe()

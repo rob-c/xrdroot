@@ -96,7 +96,8 @@ def test_a_data_source_over_an_ntuple_lists_root_s_columns_and_types(ntuple: Pat
            (source.HasColumn("#jets"), False),  # ROOT lists the long name alone
            (source.HasColumn("Address"), False),
            (source.GetTypeName("pt"), "float"),
-           (source.GetTypeName("R_rdf_sizeof_jets"), "std::size_t"),
+           # ROOT names a count as `GetRenormalizedTypeName(typeid(std::size_t))` does
+           (source.GetTypeName("R_rdf_sizeof_jets"), "std::uint64_t"),
            (source.GetNFiles(), 1))  # fmt: skip
     with pytest.raises(RuntimeError) as raised:
         source.GetTypeName("Address")

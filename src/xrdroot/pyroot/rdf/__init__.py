@@ -18,7 +18,19 @@ from ...rdf import (
 from .experimental import RDatasetSpec, RMetaData, RSample
 from .frame import RDF, RDataFrame, RDisplay, RInterface
 from .printvalue import cling
-from .rvec import RVec, RVecB, RVecD, RVecF, RVecI, RVecL, VecOps
+from .rvec import (
+    RVec,
+    RVecB,
+    RVecD,
+    RVecF,
+    RVecI,
+    RVecL,
+    RVecLL,
+    RVecU,
+    RVecUL,
+    RVecULL,
+    VecOps,
+)
 
 # ``RDatasetSpec::REntryRange`` - the C++ type name a ``std::vector`` of ranges is made of -
 # is resolved by walking ROOT's namespaces from the top, as every type name a translation
@@ -35,6 +47,10 @@ __all__ = [
     "RVecF",
     "RVecD",
     "RVecI",
+    "RVecLL",
+    "RVecU",
+    "RVecUL",
+    "RVecULL",
     "RVecL",
     "RVecB",
     "VecOps",

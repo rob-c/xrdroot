@@ -59,12 +59,32 @@ _NO_START: Any = object()
 def _accumulated(aggregator: Any) -> Any:
     """An aggregator as the batch-at-a-time loop calls it: ROOT calls one once for each entry,
     with the accumulator as it stands - ``std::plus<int>`` adds one value to one, it does not
-    add a whole column to a number - so a batch is folded entry by entry, in order."""
+    add a whole column to a number - so a batch is folded entry by entry, in order.
+
+    ROOT takes the next accumulator from what the aggregator answers, unless what it answers
+    is ``void``: an aggregator of ``T &acc`` writes through the reference instead, which a
+    translated one spells ``acc.value``. Which of the two it is shows on the first entry -
+    a number has no ``.value`` to write - and the cell is kept for the rest of the batch, as
+    C++ keeps the one accumulator the slot has.
+    """
+    from ...cppstd.cells import Cell
 
     def fold(acc: Any, values: Any) -> Any:
+        held, through = acc, None
         for value in values:
-            acc = aggregator(acc, value)
-        return acc
+            if through is True:
+                aggregator(held, value)  # written through: the slot's accumulator itself
+                continue
+            try:
+                made = aggregator(held, value)
+            except AttributeError:
+                if through is False:  # an aggregator that already answers by value
+                    raise
+                through, held = True, Cell(held)
+                aggregator(held, value)
+                continue
+            through, held = False, made
+        return held.value if through else held
 
     return fold
 
@@ -938,13 +958,18 @@ class RDataFrame:
         left out. ROOT hides them: ``#var`` is a way of asking for the size of the collection,
         and a ``Snapshot`` of every column writes the collection, never a count of its rows.
         """
-        found = [_listed(name) for name in self._inner.GetColumnNames()]
-        return [name for name in found if name is not None]
+        from ..stl import std
 
-    def GetDefinedColumnNames(self) -> list[str]:
+        found = [_listed(name) for name in self._inner.GetColumnNames()]
+        return std.vector("string")([name for name in found if name is not None])
+
+    def GetDefinedColumnNames(self) -> Any:
         """The columns a ``Define``, ``Redefine`` or ``Alias`` made, ``tdfDummy_`` left out."""
+        from ..stl import std
+
         found = self._inner.GetDefinedColumnNames()
-        return [name for name in (str(each) for each in found) if name != DUMMY_COLUMN]
+        return std.vector("string")([name for name in (str(each) for each in found)
+                                     if name != DUMMY_COLUMN])
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):
