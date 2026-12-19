@@ -21,7 +21,7 @@ from .fill_loops import VectorDraw, vector_fill
 from .tree_loops import ArrayFill, NtupleFill, array_fill, ntuple_fill, reader_fill
 
 __all__ = ["formatted", "class_version", "changing", "counted_loop", "range_loop",
-            "while_loop", "SEQUENCES", "CLASS_VERSION"]
+            "while_loop", "text_from_pointer", "SEQUENCES", "CLASS_VERSION"]
 
 #: The function ``RootClassVersion`` is written as: not one a program calls, so that the
 #: class it names keeps the version as a class of the translation rather than as a call.
@@ -36,6 +36,27 @@ def formatted(emitter: Any, func: Name, node: Call) -> Out | None:
     if func.parts != ["TString", "Format"]:
         return None
     return f"ROOT.TString(cformat({emitter.arguments(node)}))", P.POSTFIX
+
+
+def text_from_pointer(emitter: Any, func: Name, node: Call) -> Out | None:
+    """``std::string_view(p, n)`` and ``std::string(p, n)``: the ``n`` characters at ``p``.
+
+    A page of bytes is read back as text this way - ``std::string_view(buffer.get(),
+    sealedSize)``, which is how a sealed page is compared with what it was sealed from -
+    and the global string constructor is Python's ``str``, whose second argument is an
+    encoding: ``str(p, n)`` reads ``n`` as one and refuses. The characters at a pointer
+    are the runtime's ``text_of``, and the other two-argument form C++ has -
+    ``std::string(count, character)`` - is not this one: there the first argument is the
+    count and the second a character, so the hook leaves it to the translator.
+    """
+    if len(node.args) != 2:
+        return None
+    where = emitter.typeof(node.args[0])
+    if where is None or not (where.pointer or where.dims):
+        return None  # the characters come from a number, which is the (count, char) form
+    given = emitter.value(node.args[0])
+    count = emitter.value(node.args[1])
+    return f"text_of({given}, {count})", P.POSTFIX
 
 
 def class_version(emitter: Any, func: Name, node: Call) -> Out | None:

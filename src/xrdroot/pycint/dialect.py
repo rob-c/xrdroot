@@ -332,7 +332,8 @@ RETURNED = {
     **{(kind, "CreateFillContext"): "RNTupleFillContext"
        for kind in ("RNTupleWriter", "RNTupleParallelWriter")},
     ("RField", "CreateObject"): "RFieldObject",
-    **{(kind, name): "ROOT::Internal::RPageRef" for kind in ("RPagePool", "ROOT::Internal::RPagePool")
+    **{(kind, name): "ROOT::Internal::RPageRef"
+       for kind in ("RPagePool", "ROOT::Internal::RPagePool")
        for name in ("GetPage", "RegisterPage")},
     **{("RFile", name): "RFile" for name in ("Open", "Update", "Recreate")},
     #: Where a base class's part of an object starts, in bytes - so ``((char*)obj) + offset`` is
@@ -534,7 +535,15 @@ ROOT = Dialect(
     # the functions of the same names in ``TError.h`` say what they are given.
     member_functions=frozenset({"Info", "Warning", "Error"}),
     member_types=_dnn_members,
-    calls={"Format": emit.formatted, emit.CLASS_VERSION: emit.class_version},
+    # ``std::string_view(p, n)`` and ``std::string(p, n)`` are the ``n`` characters at a
+    # pointer - a page of bytes read back as text - which the runtime's ``text_of`` takes.
+    calls={
+        "Format": emit.formatted,
+        emit.CLASS_VERSION: emit.class_version,
+        "string": emit.text_from_pointer,
+        "string_view": emit.text_from_pointer,
+        "basic_string": emit.text_from_pointer,
+    },
     call_classes=frozenset({"TString"}),
     member_statement=emit.changing,
     out_parameters=OUT_PARAMETERS,
@@ -559,8 +568,8 @@ ROOT = Dialect(
     string_methods={"Data": _data},
     guards=frozenset({"TFile", "TMemFile", "FileRaii", "ROOT::TestSupport::FileRaii",
                      "TIter", "RNTupleWriter", "RFieldObject", "RFile",
-                     "RPageSourceFile", "RPageSinkFile", "ROOT::Internal::RPageRef", "RNTupleParallelWriter",
-                     "RNTupleFillContext",
+                     "RPageSourceFile", "RPageSinkFile", "ROOT::Internal::RPageRef",
+                     "RNTupleParallelWriter", "RNTupleFillContext",
                      "TServerSocket", "TTaskGroup", "TThread", "ROOT::Experimental::TTaskGroup",
                      "ofstream", "std::ofstream"}),  # TIter deletes the iterator it holds
     value_readers=frozenset({"TTreeReaderValue", "TTreeReaderValueFast",

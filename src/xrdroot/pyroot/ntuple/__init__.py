@@ -70,6 +70,12 @@ from .writing import (
     RNTupleWriter,
     RPageSinkFile,
 )
+from .zip import (
+    MakeUninitArray,
+    RNTupleCompressor,
+    RNTupleDecompressor,
+    kMAXZIPBUF,
+)
 
 __all__ = [
     "RException",
@@ -122,6 +128,7 @@ __all__ = [
     "RPage",
     "NTupleSize_t",
     "kInvalidNTupleIndex",
+    "kMAXZIPBUF",
 ]
 
 #: What of the above ROOT 6.40 still keeps under ``ROOT::Experimental``.
@@ -150,6 +157,9 @@ kInvalidNTupleIndex = 2**64 - 1
 #: wants a source without a file builds one with.
 INTERNAL: dict[str, Any] = {
     **_pages.INTERNAL,
+    "RNTupleCompressor": RNTupleCompressor,
+    "RNTupleDecompressor": RNTupleDecompressor,
+    "MakeUninitArray": MakeUninitArray,
     "RFieldVisitor": RFieldVisitor,
     "RPrepareVisitor": RPrepareVisitor,
     "RPrintSchemaVisitor": RPrintSchemaVisitor,
