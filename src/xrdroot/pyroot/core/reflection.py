@@ -2160,6 +2160,23 @@ class TClass(TNamed):
         return next((m for m in self.GetListOfAllPublicDataMembers() if m.GetName() == wanted),
                     None)
 
+    def GetDataMemberOffset(self, name: Any) -> int:
+        """``GetDataMemberOffset(name)``: where a data member starts in the object, in bytes.
+
+        ``0`` is what ROOT answers for a member it cannot place, which a program checks before
+        it steps an object by that offset; the numbers here are the class's own
+        ``_cxx_offsets_`` - the translation's for a class a macro declared, and ROOT's own
+        layout for the classes this kit ships that a program writes through, such as
+        ``TBasket`` and the byte it keeps its IO features in.
+        """
+        wanted = str(name).split("[")[0]
+        started = _member_offsets(self)
+        if started is None:
+            cls = self._class()
+            found = cls.__dict__.get("_cxx_offsets_") if cls is not None else None
+            started = dict(found) if found is not None else {}
+        return int(started.get(wanted, 0))
+
     def GetMissingDictionaries(self, result: Any, recurse: bool = False) -> None:
         """``GetMissingDictionaries``: fill ``result`` - a ``THashTable`` - with the ``TClass``es
         of the classes no dictionary describes.
