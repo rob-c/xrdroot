@@ -578,11 +578,40 @@ def _record_holder(kind: FieldType) -> Any:
     return {name: _member_holder(name, member, made) for name, member in kind.members}
 
 
+class _ArrayItems(list):
+    """A ``std::array<T, N>`` whose items are holders rather than plain numbers.
+
+    A list, because that is what the items are here, and with the ``value`` a macro writes
+    through: ``*p = {...}`` copies into the array element by element, which is what C++
+    does - the array the entry holds stays the same array, as an array the length of which
+    is part of its type must. Without it the assignment would land on the list itself, and
+    a ``std::array`` would hold the object that was assigned to it rather than its items.
+    """
+
+    __slots__ = ()
+
+    @property
+    def value(self) -> _ArrayItems:
+        return self
+
+    @value.setter
+    def value(self, given: Any) -> None:
+        items = list(given)
+        if len(items) != len(self):
+            raise _refusal(
+                f"a std::array of {len(self)} items is given {len(items)}: "
+                f"the length of a std::array is part of its type, and an assignment "
+                f"of another number of items is no assignment C++ makes"
+            )
+        for at, one in enumerate(items):
+            self[at] = one
+
+
 def _array_holder(item: FieldType, size: int) -> Any:
     """A fresh ``std::array<T, N>`` holder for a fixed-size array field."""
     if item.dtype is not None and not item.vector:
         return std.array[CPP_ITEMS[str(item.dtype)], size]()
-    return [item.holder() for _ in range(size)]
+    return _ArrayItems(item.holder() for _ in range(size))
 
 
 def _array_value(kind: FieldType, data: Any) -> Any:
