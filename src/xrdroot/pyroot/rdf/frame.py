@@ -842,7 +842,7 @@ class RDataFrame:
         entries start again at nought. ``Cache<TH1F>({"c0"})``'s type is not needed: a
         column keeps the type it had, an object column among them (see :func:`_cached_frame`).
         """
-        return _Method("Cache", functools.partial(_cached_frame, self._inner))
+        return _Method("Cache", functools.partial(_cached_frame, self))
 
     @property
     def HistoND(self) -> _Method:
@@ -901,28 +901,70 @@ def _snapshot_with_friends(inner: Any) -> tuple[Any, list[str]]:
     return inner, cols
 
 
-def _cached_frame(inner: Any, columns: Any = None, exclude: Any = None) -> Any:
-    """``Cache``: a frame over the columns of ``inner``, read once and kept in memory."""
+def _cached_frame(frame: Any, columns: Any = None, exclude: Any = None) -> Any:
+    """``Cache``: a frame over the columns of ``frame``, read once and kept in memory.
+
+    ROOT books a ``Take`` of each column - which runs no loop by itself - and reads the
+    caches through a data source of its own that asks the takes for their values the first
+    time an entry is read: the loop runs then, not when the cache is made, and a loop run
+    for any other result of the frame fills the cache in the same pass, as ROOT's does.
+    """
+    inner = frame._inner
     names = inner._names(_unwrapped(columns), _unwrapped(exclude), "Cache")
-    types = {name: inner.GetColumnType(name) for name in names}
-    held = _kept_columns(inner.AsNumpy(names).GetValue(), names, inner)
-    made = _rdf.RDataFrame(Columns(held, types, "a cache of columns in memory", "LazyDS"))
+    types = {name: frame.GetColumnType(name) for name in names}
+    taken = {name: inner.Take(_taken_column(inner, name)) for name in names}
+    made = _rdf.RDataFrame(_CacheSource(taken, types))
     #: A data source of columns already read holds no branch to write the columns back into.
     made._graph.whole = False
     return made
 
 
-def _kept_columns(read: dict[str, Any], names: list[str], inner: Any) -> dict[str, Any]:
-    """What each column was asked for by - an alias carries the name of the column it points
-    at, so a cache keyed by that name alone would lose the alias's - and its values as an
-    object column still an array of objects (see :func:`_object_column`)."""
+def _taken_column(inner: Any, name: str) -> str:
+    """The column a cache takes for the name it was asked for: an alias carries the name of
+    the column it points at, so a ``Take`` of the alias alone would find no column."""
     from ...rdf.graph import plain
 
-    kept: dict[str, Any] = {}
-    for name in names:
-        key = name if name in read else str(getattr(plain(inner._columns[name]), "name", name))
-        kept[name] = _object_column(read[key])
-    return kept
+    if name in inner._columns:
+        return name
+    return str(getattr(plain(inner._columns[name]), "name", name))
+
+
+class _CacheSource(Columns):
+    """``RCacheDS``: a cache's columns, made of the takes read for the first time.
+
+    ROOT's cache is a data source of the results of a ``Take`` of each column, read when
+    its first entry is - so a ``Define`` the cache holds runs then, once, and a loop run
+    for another result of the same frame fills the cache in that very pass. Until then the
+    source knows the names and types of its columns and nothing of their values, and the
+    number of its entries is the first thing asked of them.
+    """
+
+    def __init__(self, taken: dict[str, Any], types: dict[str, str]) -> None:
+        self._taken = taken
+        super().__init__(_unread(types), types, "a cache of columns in memory", "LazyDS")
+
+    def _read(self) -> Columns:
+        """The takes' values, as the columns of a source of their own - once."""
+        taken, self._taken = self._taken, {}
+        held = {name: _object_column(result.GetValue()) for name, result in taken.items()}
+        filled = Columns(held, self.types, "a cache of columns in memory", "LazyDS")
+        self.columns, self.types, self.entries = filled.columns, filled.types, filled.entries
+        return filled
+
+    def __len__(self) -> int:
+        if self._taken:
+            self._read()
+        return int(self.entries)
+
+    def read(self, name: str, start: int, stop: Any) -> Any:
+        if self._taken:
+            self._read()
+        return self.columns[name][start:stop]
+
+
+def _unread(types: dict[str, str]) -> dict[str, Any]:
+    """A column of no values, for a source that knows only its columns' names so far."""
+    return {name: np.zeros(0) for name in types}
 
 
 def _object_column(values: Any) -> Any:
