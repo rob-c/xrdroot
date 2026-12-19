@@ -23,7 +23,7 @@ from weakref import WeakKeyDictionary
 
 from ...cppstd import typenames
 from ...pycxx.runtime.namespace import DECLARED
-from ...wdeclared import ROOT_TYPEDEFS as TYPEDEFS
+from ...wdeclared import ROOT_TYPEDEFS
 from ...winfo import INFOS, Element
 from . import datatypes as _datatypes
 from .classedit import TClassEdit
