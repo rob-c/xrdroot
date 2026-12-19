@@ -23,6 +23,9 @@ def _calls(source: str) -> list[ast.Call]:
 @pytest.mark.parametrize(("cpp", "maker"), [
     ("std::vector<unsigned long>", ROOT.std.vector),
     ("ROOT::VecOps::RVec<unsigned long>", ROOT.RVec),
+    # The allocator spelling is the same type as std::vector<unsigned long>, which the
+    # defaulted-argument resolution now reads; its assignment takes the same route.
+    ("std::vector<unsigned long, std::allocator<unsigned long>>", ROOT.std.vector),
 ])
 @pytest.mark.parametrize("route", ["target = source;", "V& alias = target; alias = source;",
                                    "V* pointer = &target; *pointer = source;"])
@@ -114,8 +117,7 @@ def test_long_double_assignment_keeps_the_existing_factory_dtype_and_numeric_val
 
 
 @pytest.mark.parametrize("cpp", ["std::vector<bool>", "ROOT::RVec<bool>",
-                                  "std::vector<std::vector<double>>",
-                                  "std::vector<double, std::allocator<double>>"])
+                                  "std::vector<std::vector<double>>"])
 def test_noneligible_cpp_container_types_keep_the_original_assignment_route(cpp: str) -> None:
     assert not _calls(f"void f({cpp}& target, const {cpp}& source) {{ target = source; }}")
 

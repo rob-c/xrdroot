@@ -391,6 +391,7 @@ VIEWS = ("Row", "Column", "Diag", "Sub", "Flat", "Row_const", "Column_const", "D
 #: the angles of that rotation.
 ASSIGNED = re.compile(
     rf"^(?:TRef|TMatrix.*(?:{'|'.join(VIEWS)})|TMatrix[DFS](?:Sym)?|RooRealVar|RooCategory"
+    r"|optional|variant"
     r"|Rotation(?:3D|X|Y|Z|ZYX)|EulerAngles|AxisAngle|Quaternion|LorentzRotation|Boost[XYZ]?"
     r"|(?:Transform|Translation|Plane)3D)$",
     re.S,
