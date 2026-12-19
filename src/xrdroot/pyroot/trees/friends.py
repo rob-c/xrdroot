@@ -226,6 +226,19 @@ def _has_friend(start: Any, target: Any) -> bool:
     return False
 
 
+def _attached(node: Any) -> list[tuple[str, Any]]:
+    """The friends ``node`` holds: its own, and - for a ``TChain`` - those of every tree it
+    has loaded, which is where ``chain->GetTree()->AddFriend(f)`` puts one.
+
+    A chain's friends live one level down in ROOT too: the chain reads entry by entry
+    through its current tree, and the address bound on the chain reaches that tree.
+    """
+    found = list(getattr(node, "_friends", ()))
+    for sub in getattr(node, "_loaded_trees", {}).values():
+        found.extend(getattr(sub, "_friends", ()))
+    return found
+
+
 class _Friends(_Reading):
     """``AddFriend``, ``BuildIndex`` and ``SetEntryList``."""
 
@@ -266,16 +279,14 @@ class _Friends(_Reading):
         """Friends attached directly, via loaded subtrees, or transitively (cycle-safe)."""
         found: list[tuple[str, Any]] = []
         seen: set[int] = {id(self)}
-        queue: list[tuple[str, Any]] = list(self._friends)
-        for sub in getattr(self, "_loaded_trees", {}).values():
-            queue.extend(sub._friends)
+        queue: list[tuple[str, Any]] = _attached(self)
         while queue:
             alias, friend = queue.pop(0)
             if id(friend) in seen:
                 continue
             seen.add(id(friend))
             found.append((alias, friend))
-            queue.extend(getattr(friend, "_friends", ()))
+            queue.extend(_attached(friend))
         return found
 
     def _load_friends(self, entry: int) -> None:
