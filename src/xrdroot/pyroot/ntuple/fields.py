@@ -496,6 +496,8 @@ def field_type(cxx: Any, seen: frozenset[str] = frozenset()) -> FieldType:
     text = _spelled(str(cxx))
     if text.startswith(("variant<", "optional<", "unique_ptr<")):
         return _alternative_type(text, seen)
+    if text.startswith("ROOT::RNTupleCardinality<") and text.endswith(">"):
+        return field_type(text.partition("<")[2][:-1], seen)
     bits = _bitset(text)
     if bits is not None:
         return FieldType(f"std::{BITSETS}{bits}>", None, False, bits=bits)

@@ -459,7 +459,7 @@ def _ctypes_view(given: Any) -> np.ndarray[Any, Any]:
     return np.frombuffer(given, dtype=np.dtype(type(given))).reshape(-1)
 
 
-def address_of(given: Any, what: str = "the branch") -> Address:
+def address_of(given: Any, what: str = "the branch", c_string: bool = False) -> Address:
     """What a tree keeps for the thing it was handed, or a refusal naming it."""
     if isinstance(given, Address):
         return given
@@ -472,6 +472,12 @@ def address_of(given: Any, what: str = "the branch") -> Address:
         return Map(given)
     if _is_set(given):
         return Collection(given)
+    return _scalar_address(given, what, c_string)
+
+
+def _scalar_address(given: Any, what: str, c_string: bool) -> Address:
+    if c_string and isinstance(given, str):
+        return Text(bytearray(given.encode() + b"\0"))
     if isinstance(given, (string, bytearray)):
         return Text(given)
     held = _held(given)

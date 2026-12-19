@@ -900,7 +900,9 @@ For a `RooDataSet` and a RooFit model there is `RooStats.SPlot`.
 A `TMultiGraph` comes back as a `MultiGraph`, which is the sequence of the
 graphs it holds, and a `THStack` as a `Stack`, the sequence of its histograms,
 each in the order they were added; the frame they were drawn in is under
-`.members` with everything else.
+`.members` with everything else. Writing a stack preserves its drawing
+options and axis limits. File merging adds histograms with matching names,
+appends new ones and combines multidimensional histogram bins by coordinate.
 
 ```python
 [g.classname for g in f["mg"]]  # ['TGraph', 'TGraphErrors', 'TGraphAsymmErrors']
@@ -2092,6 +2094,12 @@ copies a tree into an RNTuple as ROOT's importer lays it out: each branch of
 one number a field, and the arrays a leaf counts gathered into untyped
 collections, projected back to their names as `RVec`s, the count leaf as an
 `RNTupleCardinality`. Use `Create(chain, out)` to import a live `TChain`.
+Leaf lists become anonymous records. Read a member with
+`reader.GetView["int"]("point.x")`. For dots in the branch names themselves,
+use `importer.SetConvertDotsInBranchNames(True)` to replace them with underscores.
+A collection view's `GetCollectionRange(entry)` gives the indices accepted by
+its member views, including after empty entries.
+
 For ordinary chain traversal,
 inspect each element of `chain.GetListOfFiles()` after `LoadTree` or `Draw`.
 `GetEntries()` reports its entry count and `GetLoadResult()` returns 0 for
@@ -4130,6 +4138,13 @@ call `Initialize()`. Each `GetEntryRanges()` gives the next batch of
 half-open ranges. When `SetEntry(slot, entry)` succeeds, read the value
 with `reader.TryGet[typeName](entry)`. Slots keep independent positions.
 
+`ROOT.Internal.RDF.RRootDS("events", "part*.root")` exposes a tree or chain
+through this interface. Use `source.GetColumnReaders["int"]("x")` for a reader
+per slot, and `source.close()` to release the files after use.
+`TGraph` and its error subclasses can be read and written as individual
+objects in tree branches and frame snapshots. Numeric `RResultPtr` objects
+run the booked operations on first use in arithmetic expressions.
+
 `ROOT.RDF.MakeTrivialDataFrame(10)` supplies the numbers 0 through 9 in
 `col0`. For a counter without a size, start with a bounded range such as
 `ROOT.RDF.MakeTrivialDataFrame().Range(10)`.
@@ -4638,6 +4653,11 @@ version, `Class()` and `Class_Name()`. A `TNamed`'s name and title are the
 `GetListOfBases`, `GetBaseClass`, `New`, and `GetStreamerInfo()`, whose `ls()`
 lists the layout as ROOT 6.40 does. `GetStreamerInfos()` adds each layout a
 file opened since describes the class with.
+
+`TClass.GetState()` distinguishes a forward declaration, an on-file layout,
+an interpreted definition and a loaded dictionary. A `TListOfDataMembers`
+obtained before a definition can be refreshed with `Load()` after including
+the header. Selecting a class via a typedef in a LinkDef registers its target.
 
 A class known only from a file exposes its stored members and bases through
 `GetListOfDataMembers()` and `GetListOfBases()`. `ForceWriteInfo(file)`

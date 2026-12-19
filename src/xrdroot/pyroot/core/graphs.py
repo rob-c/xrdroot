@@ -139,6 +139,8 @@ class TGraph(TNamed, TAttLine, TAttFill, TAttMarker):
     """``TGraph``: points, joined or marked."""
 
     CLASS_TITLE = "Graph graphics class"
+    #: An RDF column can stream each graph by value using its own dictionary.
+    __rdf_object__ = True
     #: ``TGraph::EStatusBits``: set by a ``Sort`` that put the points in x order, and by
     #: ``TGraph::Eval`` when it sorts them itself.
     kIsSortedX = 1 << 19

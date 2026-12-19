@@ -59,6 +59,7 @@ __all__ = [
     "TMethod",
     "TMethodArg",
     "TListOfFunctions",
+    "TListOfDataMembers",
     "TProtoClass",
     "TFunctionTemplate",
     "kIsClass",
@@ -210,6 +211,12 @@ NUMBERS = frozenset({
 #: The dictionaries generated while the program ran, which ``gInterpreter->GenerateDictionary``
 #: names: their classes have a ``TClass`` bootstrap from then on, as a loaded library's would.
 GENERATED: set[str] = set()
+#: Classes known by name until a file, an included header or a dictionary supplies the layout.
+FORWARD: set[str] = set()
+#: Definitions seen by the interpreter independently of loaded class dictionaries.
+INTERPRETED: set[str] = set()
+#: Multiple libraries may supply the same dictionary.
+PROVIDERS: dict[str, set[str]] = {}
 
 #: The ``TMethod`` objects made for each class of a program's, by the class, and its member
 #: function templates: made once, so the one a search answers with is still the one its list
@@ -312,7 +319,25 @@ def _thaw(name: str) -> None:
         del FROZEN_OFFSETS[key]
 
 
-def note_generated_dictionary(classes: Any) -> None:
+def note_declarations(source: str, module: dict[str, Any]) -> None:
+    """Record a successful interpreter declaration independently of dictionary loading."""
+    FORWARD.update(re.findall(r"(?m)^\s*(?:class|struct)\s+(\w+)\s*;", source))
+    for name, cls in module.items():
+        if isinstance(cls, type) and "_cxx_layout_" in vars(cls):
+            INTERPRETED.add(_known_as(str(getattr(cls, "__cpp_name__", name))))
+
+
+def remove_provider(provider: str) -> None:
+    """Unloading the last provider returns an included class to interpreted state."""
+    for name in list(PROVIDERS):
+        owners = PROVIDERS[name]
+        owners.discard(provider)
+        if not owners:
+            GENERATED.discard(name)
+            del PROVIDERS[name]
+
+
+def note_generated_dictionary(classes: Any, provider: str = "") -> None:
     """Note the classes ``gInterpreter->GenerateDictionary`` was asked for - a semicolon
     separated list of names - as having a dictionary from then on.
 
@@ -329,6 +354,7 @@ def note_generated_dictionary(classes: Any) -> None:
         if name.strip():
             known = _known_as(name)
             GENERATED.add(known)
+            PROVIDERS.setdefault(known, set()).add(provider)
             _post_load_check(known)
 
 
@@ -409,6 +435,9 @@ def _known_as(name: str) -> str:
 def forget_dictionaries() -> None:
     """A fresh session's state: the dictionaries a library gave are not there any more."""
     GENERATED.clear()
+    FORWARD.clear()
+    INTERPRETED.clear()
+    PROVIDERS.clear()
     NATIVE_CLASSES.clear()
     PCM_CLASSES.clear()
     _FOUND_CLASSES.clear()
@@ -1381,6 +1410,17 @@ CUSTOM_STREAMER_CLASSES = frozenset({
 LOADED_CLASSES: dict[str, TClass] = {}
 
 
+def _vector_dictionary(name: str) -> bool:
+    """The GenVector templates with built-in ROOT coordinate dictionaries."""
+    head, _, coords = name.partition("<")
+    return head in {
+        "ROOT::Math::DisplacementVector3D", "ROOT::Math::PositionVector3D",
+    } and coords.replace(" ", "") in {
+        "ROOT::Math::Cartesian3D<double>>", "ROOT::Math::Polar3D<double>>",
+        "ROOT::Math::Cylindrical3D<double>>", "ROOT::Math::CylindricalEta3D<double>>",
+    }
+
+
 class TClass(TNamed):
     """``TClass``: what ``IsA`` answers - a class's name, version, bases, members and layout."""
 
@@ -1526,8 +1566,12 @@ class TClass(TNamed):
         generated, which makes it ``kHasTClassInit``. A class only a file describes is
         ``kEmulated``.
         """
-        if _template(self._name) and self._name not in GENERATED:
+        if _dictionaried(self._name) or _vector_dictionary(self._name):
+            return K_HAS_TCLASS_INIT
+        if _template(self._name) or self._name in INTERPRETED:
             return K_INTERPRETED
+        if self._name in FORWARD and self._name not in FILE_INFOS:
+            return self.kForwardDeclared
         return K_HAS_TCLASS_INIT if self.HasDictionary() else self.kEmulated
 
     def IsForeign(self) -> bool:
@@ -2066,14 +2110,7 @@ class TClass(TNamed):
     def GetListOfDataMembers(self, load: bool = True) -> Any:
         """``GetListOfDataMembers``: the class's members - and its enum constants, which C++
         lists as members too (``TObject::kZombie`` is one of ``TNamed``'s)."""
-        from .collections import TList
-
-        made = TList()
-        for field in self._fields():
-            made.Add(TDataMember(self, *field))
-        for name in self._constants():
-            made.Add(TDataMember(self, name, "int", "", ()))
-        return made
+        return TListOfDataMembers(self)
 
     def _constants(self) -> list[str]:
         """The enum constants the class declares itself: the names a dictionary lists beside
@@ -3613,6 +3650,25 @@ _CUSTOM_STREAMER_CLASSES: frozenset[str] = frozenset({
     "TFormula", "TF1", "TF2", "TF3",
     "TClonesArray", "TObjArray", "TList", "THashList", "TString",
 })
+
+
+class TListOfDataMembers(TList):
+    """A member list can be refreshed after a forward declaration becomes complete."""
+
+    def __init__(self, owner: TClass) -> None:
+        super().__init__()
+        self._class_owner = owner
+        self.Load()
+
+    def Load(self) -> None:
+        owner = self._class_owner
+        self.Clear()
+        if owner.GetState() == TClass.kForwardDeclared:
+            return
+        for field in owner._fields():
+            self.Add(TDataMember(owner, *field))
+        for name in owner._constants():
+            self.Add(TDataMember(owner, name, "int", "", ()))
 
 
 class TListOfFunctions(TList):

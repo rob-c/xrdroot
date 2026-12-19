@@ -332,7 +332,8 @@ def _counted_function(function: Any) -> Any:
         value = function()
         if type(value) is int and -(1 << 31) <= value < (1 << 31):
             return np.int32(value)
-        return value
+        # A translated lambda returning a captured graph by value makes a copy.
+        return value.Clone() if getattr(type(value), "__rdf_object__", False) else value
 
     return counted
 

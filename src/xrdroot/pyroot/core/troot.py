@@ -1051,7 +1051,10 @@ class TInterpreter:
 
         record_declared_sources(str(code))
         before = dict(DECLARED)
+        from .reflection import note_declarations
+
         declared = running(str(code), "<Declare>", call=False)
+        note_declarations(str(code), declared)
         keep_strings([one for name, one in DECLARED.items() if before.get(name) is not one])
         if not _PRELUDE:
             _PRELUDE.update(running("", "<Declare>", call=False))

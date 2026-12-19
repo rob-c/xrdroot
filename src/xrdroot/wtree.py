@@ -158,10 +158,11 @@ def _require_branch_name(name: Any) -> None:
         raise ValueError(f"{name!r} is not a name a branch can have: it is empty, or holds a NUL")
 
 
-def _require_name(name: Any, what: str) -> None:
+def _require_name(name: Any, what: str, allow_dots: bool = False) -> None:
     """A name a branch can carry, and that a reader will not take for syntax."""
     _checked(name, f"{what} name")
-    if not name or any(bad in name for bad in "./;[] "):
+    forbidden = "/;[] " if allow_dots else "./;[] "
+    if not name or any(bad in name for bad in forbidden):
         raise ValueError(
             f"{name!r} is not a name a {what} can have: a name is not empty, "
             f"and holds none of . / ; [ ] or a space, all of which mean "
@@ -1187,6 +1188,7 @@ def _declared(
     counters: dict[str, _Counter],
     types: Mapping[str, Any],
     part: tuple[str, str] | None = None,
+    allow_dots: bool = False,
 ) -> _Column:
     """The column a declaration asks for, sharing a counter already made if named.
 
@@ -1203,7 +1205,7 @@ def _declared(
         return _Column(name, typecode, length, basket_size, part)
     if isinstance(length, tuple):
         return _Record(name, typecode, length, basket_size)
-    _require_name(length, "counter")
+    _require_name(length, "counter", allow_dots)
     if length not in counters:
         counters[length] = _Counter(length, basket_size, _counter_code(length, types))
     return _Rows(name, typecode, basket_size, counters[length])
@@ -1282,6 +1284,7 @@ class WritableTree:
         empty: bool = False,
         basket_sizes: Mapping[str, int] | None = None,
         leaf_parts: Mapping[str, tuple[str, str]] | None = None,
+        allow_dots: bool = False,
     ) -> None:
         _check_declared(classname, columns, basket_size, empty)
         self._file = file
@@ -1335,6 +1338,7 @@ class WritableTree:
         self._specs: list[Any] = []
         types = counters or {}
         own = dict(basket_sizes or {})
+        self._allow_dots = allow_dots
         parts = dict(leaf_parts or {})
         for column, spec in columns.items():
             self._declare(column, spec, own.get(column, basket_size), types, parts.get(column))
@@ -1353,8 +1357,8 @@ class WritableTree:
             _require_branch_name(column)
             self._objects(column, spec, basket_size)
             return
-        _require_name(column, "column")
-        made = _declared(column, spec, basket_size, self._counters, types, part)
+        _require_name(column, "column", self._allow_dots)
+        made = _declared(column, spec, basket_size, self._counters, types, part, self._allow_dots)
         self._columns[column] = made
         self._tops.append(made)
 

@@ -105,9 +105,10 @@ class _Plan:
         self.plain: dict[str, tuple[str, str]] = {}
         self.collections: dict[str, dict[str, tuple[str, str]]] = {}
         self.records: dict[str, _Record] = {}
-        leaves = _named_leaves(tree, self.records)
+        self.groups: dict[str, dict[str, tuple[str, str]]] = {}
+        leaves = self._group(tree, convert_dots)
         counters = {count for _, count, _ in leaves}
-        names: set[str] = set()
+        names = set(self.groups)
         for branch, count, cxx in leaves:
             field = _field_name(branch, convert_dots)
             if field in names:
@@ -120,12 +121,30 @@ class _Plan:
                 self.plain[field] = (branch, cxx)
         self.collections = dict(sorted(self.collections.items()))
 
+    def _group(self, tree: Any, convert: bool) -> list[tuple[str, str | None, str]]:
+        """Keep a leaf list together under its branch name as an anonymous record."""
+        single = []
+        for name, count, cxx in _named_leaves(tree, self.records):
+            branch = tree.branches[name]
+            if len(branch.record.leaves) < 2:
+                single.append((name, count, cxx))
+                continue
+            field = _field_name(branch.record.name, convert)
+            member = _field_name(branch.leaf.name, convert)
+            group = self.groups.setdefault(field, {})
+            if count is not None or member in group:
+                raise RException(f"Cannot import duplicate or counted leaf '{name}' in a record.")
+            group[member] = (name, cxx)
+        return single
+
     def fields(self) -> dict[str, Any]:
         """Every field the RNTuple is declared with, projections apart."""
         declared: dict[str, Any] = {name: cxx for name, (_branch, cxx) in self.plain.items()}
         for name, (source, _) in self.plain.items():
             if source in self.records:
                 declared[name] = self.records[source].spec()
+        for key, group in self.groups.items():
+            declared[key] = RecordSpec("", [(name, kind) for name, (_, kind) in group.items()])
         for at, members in enumerate(self.collections.values()):
             record = RecordSpec("", [(name, cxx) for name, (_branch, cxx) in members.items()])
             declared[f"_collection{at}"] = CollectionSpec("", record)
@@ -134,6 +153,8 @@ class _Plan:
     def batch(self, arrays: dict[str, Any]) -> dict[str, Any]:
         """One batch of the tree's branches as the fields' values."""
         values = {name: arrays[branch] for name, (branch, _cxx) in self.plain.items()}
+        for key, group in self.groups.items():
+            values[key] = {name: arrays[branch] for name, (branch, _) in group.items()}
         for at, members in enumerate(self.collections.values()):
             values[f"_collection{at}"] = {name: arrays[branch]
                                          for name, (branch, _cxx) in members.items()}  # fmt: skip
@@ -141,13 +162,15 @@ class _Plan:
 
     def branches(self) -> list[str]:
         named = [branch for branch, _cxx in self.plain.values()]
-        for members in self.collections.values():
+        for members in (*self.groups.values(), *self.collections.values()):
             named += [branch for branch, _cxx in members.values()]
         return named
 
 
 def _field_name(name: str, convert: bool) -> str:
-    return name.replace(".", "_") if convert else name
+    if "." in name and not convert:
+        raise RException(f"Branch '{name}' contains a dot. Use SetConvertDotsInBranchNames(true).")
+    return name.replace(".", "_")
 
 
 def _field_type(name: str, branch: Any) -> str:
@@ -261,7 +284,7 @@ class RNTupleImporter:
         self._convert_dots = bool(convert)
 
     def SetMaxEntries(self, entries: Any) -> None:
-        self._max_entries = int(entries)
+        self._max_entries = int(entries) if int(entries) >= 0 else None
 
     def _say(self, text: str) -> None:
         if not self._quiet:
@@ -299,8 +322,8 @@ class RNTupleImporter:
         first = _Plan(tree.tree(0), self._convert_dots)
         for index in range(1, len(tree.counts)):
             other = _Plan(tree.tree(index), self._convert_dots)
-            if (first.plain, first.collections, first.records) != (
-                other.plain, other.collections, other.records
+            if (first.plain, first.collections, first.records, first.groups) != (
+                other.plain, other.collections, other.records, other.groups
             ):
                 raise RException(f"Tree {index} has a different schema from the first tree.")
         return first

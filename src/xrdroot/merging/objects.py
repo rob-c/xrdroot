@@ -22,10 +22,12 @@ from typing import Any
 
 import numpy as np
 
+from ..buffer import Listed
 from ..efficiency import Efficiency
 from ..graph import Graph, _core
 from ..hist import Histogram
-from ..stacks import MultiGraph
+from ..ndhist import NDHistogram
+from ..stacks import MultiGraph, Stack
 from ..winfo import INFOS
 
 __all__ = ["MERGERS", "mergeable"]
@@ -101,12 +103,73 @@ def merge_multigraphs(first: MultiGraph, other: MultiGraph) -> MultiGraph:
     return MultiGraph(first.classname, members)
 
 
+def merge_stacks(first: Stack, other: Stack) -> Stack:
+    """Add matching histogram names, keeping the order and draw options of the first copy."""
+    kept = list(first)
+    options = _options(first)
+    indices = {hist.name: index for index, hist in enumerate(kept)}
+    for hist, option in zip(other, _options(other), strict=True):
+        if hist.name in indices:
+            at = indices[hist.name]
+            kept[at] = merge_histograms(kept[at], hist)
+        else:
+            indices[hist.name] = len(kept)
+            kept.append(hist)
+            options.append(option)
+    members = dict(first.members, fHists=Listed(kept, options), fHistogram=None)
+    return Stack(first.classname, members)
+
+
+def _options(stack: Stack) -> list[str]:
+    given = getattr(stack.members.get("fHists"), "options", ())
+    return [*given, *([""] * (len(stack) - len(given)))]
+
+
+def merge_nd(first: NDHistogram, other: NDHistogram) -> NDHistogram:
+    """Combine dense and sparse bins by coordinates, including underflow and overflow."""
+    if [a["fNbins"] for a in first.rows] != [a["fNbins"] for a in other.rows]:
+        raise ValueError("The multidimensional histograms have different bin counts.")
+    result = _copy.deepcopy(first)
+    add_nd(result, other, 1.0)
+    return result
+
+
+def add_nd(engine: Any, theirs: Any, c: float) -> None:
+    """Use the same bin and error accumulation for THnBase.Add and file merging."""
+    if not engine.errors and theirs.errors:
+        engine.enable_errors()
+    errors = engine.errors
+    sparse = hasattr(engine, "chunks")
+    coordinates, values, _ = theirs.filled()
+    for bin, (where, value) in enumerate(zip(coordinates.tolist(), values.tolist(), strict=True)):
+        err2 = theirs.error2(bin) * c * c if errors else 0.0
+        if sparse and value == 0 and err2 == 0:
+            continue
+        mine = engine.bin(where, allocate=True)
+        if errors:
+            engine.add_error2(mine, err2)
+        engine.add_content(mine, c * value)
+    _add_sums(engine, theirs, c, errors)
+
+
+def _add_sums(engine: NDHistogram, theirs: NDHistogram, c: float, errors: bool) -> None:
+    engine.tsumw += c * theirs.tsumw
+    if errors:
+        engine.tsumw2 += c * c * theirs.tsumw2
+        for d in range(engine.dimensions):
+            engine.tsumwx[d] += c * theirs.tsumwx[d]
+            engine.tsumwx2[d] += c * theirs.tsumwx2[d]
+    engine.entries += c * theirs.entries
+
+
 #: How each kind of object is merged with the next, by the class it comes back as.
 MERGERS: dict[type, Any] = {
     Histogram: merge_histograms,
     Efficiency: merge_efficiencies,
     Graph: merge_graphs,
     MultiGraph: merge_multigraphs,
+    Stack: merge_stacks,
+    NDHistogram: merge_nd,
 }
 
 #: The graphs this kit does not merge even though it can write them again: a

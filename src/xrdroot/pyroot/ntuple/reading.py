@@ -412,12 +412,21 @@ class RNTupleReader(Guarded):
     def _read(self, name: str) -> Any:
         """A field's values, every entry's, read the first time they are asked for."""
         if name not in self._columns:
-            head, _, rest = name.rpartition(".")
-            if rest == "_0" and head:  # a vector's items, numbered on their own
-                self._columns[name] = self._read(head).flat
-            else:
-                self._columns[name] = self._ntuple[name].array(tagged=True)
+            self._columns[name] = self._items(name)
         return self._columns[name]
+
+    def _items(self, name: str) -> Any:
+        """A collection's item views use flat indices even across empty entries."""
+        if "._0." in name:
+            prefix, member = name.rsplit("._0.", 1)
+            return [item[member] for item in self._read(prefix + "._0")]
+        head, _, rest = name.rpartition(".")
+        if head and rest == "_0":
+            rows = self._read(head)
+            if isinstance(rows, list):
+                return [item for row in rows for item in row]
+            return rows.flat
+        return self._ntuple[name].array(tagged=True)
 
     def EnableMetrics(self) -> None:
         """``EnableMetrics()``: the reader counts what it reads from now on."""

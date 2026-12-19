@@ -485,6 +485,7 @@ class Store:
         tree = directory.tree(
             name, self.specs(), title=title, counters=self.counters(), classname=classname,
             empty=empty, basket_sizes=self.basket_sizes, leaf_parts=self.leaf_parts(),
+            allow_dots=True,
         )  # fmt: skip
         tree.only_at_cluster = self.only_at_cluster
         tree.basket_tree = self.basket_tree or tree.name

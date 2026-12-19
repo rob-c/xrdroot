@@ -382,7 +382,7 @@ class TTree(_Player):
 
     def _addressed(self, address: Any, leaves: list[Leaf], what: str) -> list[Any]:
         if len(leaves) == 1:
-            return [address_of(address, what)]
+            return [address_of(address, what, leaves[0].code == "C")]
         taken = [slot.name for slot in self._writable("Branch").slots.values()]
         clash = [leaf.name for leaf in leaves if leaf.name in taken]
         if clash:

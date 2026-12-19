@@ -30,6 +30,7 @@ from typing import Any, NamedTuple
 import numpy as np
 
 from ...errors import UnsupportedFeatureError
+from ...graph import GRAPHS
 from ...interp import PID_OFFSET
 from ...tree import Jagged
 from ...wbranch import (
@@ -987,7 +988,9 @@ def _root_layout(obj: Any) -> Layout | None:
 
 def _histogram(obj: Any) -> bool:
     name = obj.ClassName() if hasattr(obj, "ClassName") else ""
-    return getattr(obj, "_xrd", None) is not None and name.startswith(("TH1", "TH2", "TH3", "TPr"))
+    return getattr(obj, "_xrd", None) is not None and (
+        name.startswith(("TH1", "TH2", "TH3", "TPr")) or name in GRAPHS
+    )
 
 
 def _named(obj: Any) -> bool:
@@ -1560,6 +1563,10 @@ def row_object(row: dict[str, Any], classname: str) -> Any:
     """
     from ..core.declared import find_class
 
+    if classname in GRAPHS:
+        from .rebuild import rebuilt
+
+        return rebuilt(classname, row, None)
     kept = BY_ROW.get(classname)
     if kept is not None:
         return kept(row)

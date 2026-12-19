@@ -103,7 +103,9 @@ class TFileMerger:
                 self._staged.append(tmp.name)
                 self._inputs.append(tmp.name)
             return True
-        opened = getattr(source, "GetName", None)
+        from .strings import TString
+
+        opened = None if isinstance(source, TString) else getattr(source, "GetName", None)
         self._inputs.append(str(opened() if callable(opened) else source))
         return True
 

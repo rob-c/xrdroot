@@ -27,7 +27,7 @@ from ...pycxx.errors import CxxError
 from ..dialect import LIBRARY as DIALECT
 from . import checks
 from .manifest import SUFFIX, Library, read, write, write_rootmap
-from .selection import linkdef_rules, requested, selected, selection_metadata
+from .selection import linkdef_rules, parse_linkdef, requested, selected, selection_metadata
 from .translate import Declared, declared_in, digest, rename_rules, translated_unit
 
 __all__ = [
@@ -190,6 +190,17 @@ def generate_dictionary(classes: str, headers: str) -> int:
     return 0
 
 
+def _select_alias_targets(library: Library, text: str) -> None:
+    """Selecting a class through a typedef gives the underlying type a dictionary.
+    Selecting just the typedef leaves the underlying type interpreted.
+    """
+    for rule in parse_linkdef(text):
+        if rule.kind in ("class", "struct") and rule.name in library.selected:
+            target = library.aliases.get(rule.name)
+            if target and target not in library.selected:
+                library.selected.append(target)
+
+
 def _finish_dictionary(
     library: Library,
     place: Path,
@@ -205,7 +216,9 @@ def _finish_dictionary(
     library.selected = [item for item in selected(linkdef, selection) if item not in excluded]
     library.attributes = attrs
     if linkdef is not None:
-        for rule in rename_rules(linkdef.read_text(encoding="utf-8")):
+        text = linkdef.read_text(encoding="utf-8")
+        _select_alias_targets(library, text)
+        for rule in rename_rules(text):
             if rule not in library.rules:
                 library.rules.append(rule)
     written = write(library, place)

@@ -524,7 +524,10 @@ def _at_top(text: str, root: Any) -> bool:
     """Was the line declarations, which cling runs at the top - ``#include "Foo.h"``, a class,
     a namespace, a global variable - rather than statements in a block of their own?"""
     if text.startswith("#"):
-        run_source(text + "\n", "<ProcessLine>", root=root, call=False)
+        from ..pyroot.core.reflection import note_declarations
+
+        module = run_source(text + "\n", "<ProcessLine>", root=root, call=False)
+        note_declarations(text, module)
         return True
     if DECLARATION.match(text) and _declared_at_top(text, root):
         return True

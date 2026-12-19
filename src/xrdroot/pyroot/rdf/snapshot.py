@@ -60,6 +60,8 @@ def keywords_of(options: Any) -> dict[str, Any]:
     """What ``options`` asks of xrdroot's ``Snapshot``, as its keywords; nothing for none."""
     if options is None:
         return {}
+    if isinstance(options, (list, tuple)):
+        options = RSnapshotOptions(*options)
     found: dict[str, Any] = {
         "mode": str(options.fMode).upper(),
         "lazy": bool(options.fLazy),

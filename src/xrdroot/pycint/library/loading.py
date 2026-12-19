@@ -392,9 +392,10 @@ def _dictionaried(loaded: Loaded) -> None:
     classes = [*selected, *(name for name in declared if not wanted or name in wanted)]
     if not classes:
         return
-    from ...pyroot.core.reflection import note_generated_dictionary
+    from ...pyroot.core.reflection import FORWARD, note_generated_dictionary
 
-    note_generated_dictionary(";".join(classes))
+    FORWARD.update(set(declared).difference(classes))
+    note_generated_dictionary(";".join(classes), loaded.library.name)
 
 
 def _namespace(
@@ -472,6 +473,9 @@ def unload(name: str) -> None:
     ROOT_LOADED.discard(stem)
     for key, loaded in list(LOADED.items()):
         if loaded.library.name == stem:
+            from ...pyroot.core.reflection import remove_provider
+
+            remove_provider(stem)
             del LOADED[key]
 
 

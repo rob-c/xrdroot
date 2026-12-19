@@ -16,7 +16,8 @@ from typing import Any
 import numpy as np
 
 from ...errors import UnsupportedFeatureError
-from ...ndhist import DENSE, DenseHistogram, NDHistogram, Projected, booked_axis
+from ...merging.objects import add_nd
+from ...ndhist import DENSE, DenseHistogram, Projected, booked_axis
 from .axes import TAxis
 from .messages import Error, Warning
 from .objects import TNamed, TObject
@@ -333,7 +334,7 @@ class THnBase(TNamed):
         """``Add(h, c)``: ``h`` scaled by ``c`` added bin by bin - their axes the same - and
         its sums with it."""
         if self._consistent(h, "Add"):
-            _add(self, h, float(c))
+            add_nd(self._xrd, h._xrd, float(c))
 
     def _consistent(self, h: Any, tag: str) -> bool:
         """``CheckConsistency``: as many axes, each of as many bins - else ROOT's warning."""
@@ -389,36 +390,6 @@ class THnBase(TNamed):
 def _g(value: float) -> str:
     """A number as ``printf``'s ``%g`` writes it."""
     return f"{value:g}"
-
-
-def _add(target: THnBase, other: THnBase, c: float) -> None:
-    """``AddInternal`` with the same binning: each of ``other``'s bins added at the same
-    coordinates, a sparse target skipping the empty ones, and then the sums."""
-    if not target.GetCalculateErrors() and other.GetCalculateErrors():
-        target.Sumw2()
-    errors = target.GetCalculateErrors()
-    sparse = hasattr(target._xrd, "chunks")
-    engine, theirs = target._xrd, other._xrd
-    coordinates, values, _ = theirs.filled()
-    for bin, (where, value) in enumerate(zip(coordinates.tolist(), values.tolist(), strict=True)):
-        err2 = theirs.error2(bin) * c * c if errors else 0.0
-        if sparse and value == 0 and err2 == 0:
-            continue
-        mine = engine.bin(where, allocate=True)
-        if errors:
-            engine.add_error2(mine, err2)
-        engine.add_content(mine, c * value)
-    _add_sums(engine, theirs, c, errors)
-
-
-def _add_sums(engine: NDHistogram, theirs: NDHistogram, c: float, errors: bool) -> None:
-    engine.tsumw += c * theirs.tsumw
-    if errors:
-        engine.tsumw2 += c * c * theirs.tsumw2
-        for d in range(engine.dimensions):
-            engine.tsumwx[d] += c * theirs.tsumwx[d]
-            engine.tsumwx2[d] += c * theirs.tsumwx2[d]
-    engine.entries += c * theirs.entries
 
 
 def _histogram(

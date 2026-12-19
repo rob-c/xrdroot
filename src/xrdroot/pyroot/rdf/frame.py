@@ -180,6 +180,10 @@ def _wrong_reader_type(name: str, stored: str, requested: str) -> None:
     raise RuntimeError(text)
 
 
+def _operand(value: Any) -> Any:
+    return value.GetValue() if isinstance(value, RResultPtr) else value
+
+
 class RResultPtr:
     """``RResultPtr``: a booked result; its value, when asked for, as a PyROOT object.
 
@@ -295,6 +299,42 @@ class RResultPtr:
 
     def __int__(self) -> int:
         return int(self.GetValue())
+
+    def __add__(self, other: Any) -> Any:
+        return self.GetValue() + _operand(other)
+
+    def __radd__(self, other: Any) -> Any:
+        return _operand(other) + self.GetValue()
+
+    def __sub__(self, other: Any) -> Any:
+        return self.GetValue() - _operand(other)
+
+    def __rsub__(self, other: Any) -> Any:
+        return _operand(other) - self.GetValue()
+
+    def __mul__(self, other: Any) -> Any:
+        return self.GetValue() * _operand(other)
+
+    def __rmul__(self, other: Any) -> Any:
+        return _operand(other) * self.GetValue()
+
+    def __truediv__(self, other: Any) -> Any:
+        return self.GetValue() / _operand(other)
+
+    def __rtruediv__(self, other: Any) -> Any:
+        return _operand(other) / self.GetValue()
+
+    def __mod__(self, other: Any) -> Any:
+        return self.GetValue() % _operand(other)
+
+    def __rmod__(self, other: Any) -> Any:
+        return _operand(other) % self.GetValue()
+
+    def __floordiv__(self, other: Any) -> Any:
+        return self.GetValue() // _operand(other)
+
+    def __rfloordiv__(self, other: Any) -> Any:
+        return _operand(other) // self.GetValue()
 
     def __index__(self) -> int:
         return int(self.GetValue())

@@ -52,7 +52,7 @@ from .interp import MEMBER_WISE, OFFSET_L, OFFSET_P
 from .ndhist import NDHistogram
 from .profile import PROFILES
 from .rootarrays import ARRAYS
-from .stacks import MultiGraph
+from .stacks import MultiGraph, Stack
 from .transport import parse
 from .winfo import ARRAY_LAYOUTS, INFOS, SUBVERSIONS, WRITER_VERSION, Element
 
@@ -181,8 +181,8 @@ PAIR_CHECKSUM = 0xD7BED200
 STL_VERSION = 9
 
 #: The objects this writer writes by their members, and the classes they are.
-WRITABLE = (Histogram, Graph, Efficiency, Function, MultiGraph, NDHistogram)
-OBJECTS = (*HISTOGRAMS, *PROFILES, *EFFICIENCIES, *GRAPHS, *FUNCTIONS, "TMultiGraph")
+WRITABLE = (Histogram, Graph, Efficiency, Function, MultiGraph, Stack, NDHistogram)
+OBJECTS = (*HISTOGRAMS, *PROFILES, *EFFICIENCIES, *GRAPHS, *FUNCTIONS, "TMultiGraph", "THStack")
 
 
 def packed_now() -> int:
@@ -2115,7 +2115,7 @@ def embedded_payload(obj: Any) -> tuple[str, bytes, tuple[str, ...]]:
 
 
 def _object_payload(
-    value: Histogram | Graph | Efficiency | Function | MultiGraph | NDHistogram,
+    value: Histogram | Graph | Efficiency | Function | MultiGraph | Stack | NDHistogram,
 ) -> tuple[str, bytes, tuple[str, ...]]:
     classname = value.classname
     if classname not in INFOS:
@@ -2388,6 +2388,7 @@ class WritableDirectory:
         empty: bool = False,
         basket_sizes: Mapping[str, int] | None = None,
         leaf_parts: Mapping[str, tuple[str, str]] | None = None,
+        allow_dots: bool = False,
     ) -> WritableTree:
         """A tree in this directory, to be filled entry by entry.
 
@@ -2420,6 +2421,7 @@ class WritableDirectory:
         tree = WritableTree(
             here, leaf, title or "", columns, basket_size, cycle, counters, classname=classname,
             empty=empty, basket_sizes=basket_sizes, leaf_parts=leaf_parts,
+            allow_dots=allow_dots,
         )  # fmt: skip
         self._file._trees.append(tree)
         #: A tree's branch of objects is written into its baskets before the tree's own

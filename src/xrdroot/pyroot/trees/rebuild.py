@@ -40,10 +40,20 @@ def rebuilt(classname: str, value: Any, current: Any, clones: str = "") -> Any:
     declared = _declared(classname, value, current)
     if declared is not None:
         return declared
+    return _streamed(classname, value, current)
+
+
+def _streamed(classname: str, value: Any, current: Any) -> Any:
+    """A graph read through SetBranchAddress must retain the caller's object identity."""
     from ...kinds import dress
+    from ..core.graphs import TGraph
     from ..core.wrapping import wrap
 
-    return wrap(dress(classname, value))
+    obj = dress(classname, value)
+    if isinstance(current, TGraph):
+        current._adopted(obj)
+        return current
+    return wrap(obj)
 
 
 def _pair(classname: str, value: Any, current: Any) -> Any:

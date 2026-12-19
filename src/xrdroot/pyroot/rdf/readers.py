@@ -33,6 +33,13 @@ class _Reader:
     def __init__(self, source: RDataSource, slot: int, name: str) -> None:
         self._source, self._slot, self._name = source, slot, name
 
+    #: Translated GetColumnReaders<T> dereferences a pointer to the slot value.
+    _cint_cell = True
+
+    @property
+    def value(self) -> Any:
+        return self.TryGet(0)
+
     @typed
     def TryGet(self, kind: Any, entry: int) -> Any:
         row = self._source._positions.get(self._slot, int(entry))
@@ -114,11 +121,58 @@ class RDataSource:
         return (f'The type selected for column "{name}" does not correspond to column type, '
                 f'which is {expected}')
 
-    def GetColumnReaders(self, slot: int, name: str, kind: Any) -> _Reader:
+    @typed
+    def GetColumnReaders(self, template: Any, slot: Any, name: Any = None, kind: Any = None) -> Any:
+        if template is not None:
+            return [self._reader(i, str(slot), template) for i in range(self._slots)]
+        return self._reader(slot, str(name), kind)
+
+    def _reader(self, slot: int, name: str, kind: Any) -> _Reader:
         expected = str(self.GetTypeName(name))
         if _canonical(expected) != _canonical(str(kind)):
             raise RuntimeError(self._wrong_type(name, expected))
         return _Reader(self, slot, str(name))
+
+
+class RRootDS(RDataSource):
+    """Expose a tree or chain through ROOT's slot-based data source interface."""
+
+    def __init__(self, tree: str, files: Any) -> None:
+        from ...rdf import _schema
+        from .frame import RDataFrame
+
+        super().__init__()
+        self._frame = RDataFrame(str(tree), files)
+        self._files_count = self._frame.GetNFiles()
+        self._branches = [record.name for record in _schema(self._xrd.table).records]
+        self._configured = False
+
+    @property
+    def _xrd(self) -> Any:
+        return self._frame._inner._graph.source
+
+    def close(self) -> None:
+        self._frame.close()
+
+    def _types(self) -> dict[str, str]:
+        return {name: self._frame.GetColumnType(name) for name in self._branches}
+
+    def SetNSlots(self, slots: int) -> None:
+        if self._configured:
+            raise AssertionError(
+                "Setting the number of slots even if the number of slots is different from zero."
+            )
+        super().SetNSlots(slots)
+        self._configured = True
+
+    def _value(self, name: str, row: int) -> Any:
+        from ...rdf.values import Objects
+
+        rows = self._xrd.read(name, row, row + 1)
+        return rows.rows[0] if isinstance(rows, Objects) else rows[0]
+
+    def _wrong_type(self, name: str, expected: str) -> str:
+        return f'The type of column "{name}" is {expected} but a different one has been selected.'
 
 
 class _Counter(Columns):

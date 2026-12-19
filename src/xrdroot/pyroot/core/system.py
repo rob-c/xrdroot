@@ -133,6 +133,10 @@ class _RDFNamespace:
     Testing = _TestingNamespace()
 
     def __getattr__(self, name: str) -> Any:
+        if name == "RRootDS":
+            from ..rdf.readers import RRootDS
+
+            return RRootDS
         if name in CLONING:
             from ..rdf import cloning
 
