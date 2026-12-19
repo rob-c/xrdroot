@@ -111,8 +111,10 @@ kInvalidDescriptorId = 2**64 - 1
 class RFieldDescriptor:
     """``ROOT::RFieldDescriptor``: metadata of one field inside an :class:`RNTupleDescriptor`."""
 
-    def __init__(self, field: Any) -> None:
+    def __init__(self, field: Any, columns: list[Any] | None = None) -> None:
         self._field = field
+        #: The RNTuple's columns, which a field's type of storage is looked up in.
+        self._columns = columns or []
 
     def GetFieldName(self) -> str:
         return str(self._field.name)
@@ -142,6 +144,60 @@ class RFieldDescriptor:
     def GetProjectionSourceId(self) -> int:
         """The field a projected field's values come from."""
         return int(getattr(self._field, "projection", None) or kInvalidDescriptorId)
+
+    def GetColumnCardinality(self) -> int:
+        """``GetColumnCardinality()``: how many columns the field's default representation
+        is stored in - zero for a field that holds one of its own, a record's members."""
+        return len(self._representatives()[0])
+
+    def GetColumnRepresentatives(self) -> list[list[int]]:
+        """``GetColumnRepresentatives()``: how each of the field's representations is stored,
+        as ``ROOT::ENTupleColumnType`` values - the codes a program compares by."""
+        return [
+            [RColumnDescriptor(self._column_of(column)).GetType() for column in group]
+            for group in self._representatives()
+        ]
+
+    def _column_of(self, column: int) -> Any:
+        """A schema column by its number."""
+        return self._columns[int(column)]
+
+    def GetLogicalColumnIds(self) -> list[int]:
+        """``GetLogicalColumnIds()``: the ids of the default representation's columns."""
+        groups = self._representatives()
+        return list(groups[0]) if groups else []
+
+    def GetLogicalColumnId(self, columnIndex: Any, representationIndex: Any = 0) -> int:
+        """One column's logical id, by which column of which representation it is."""
+        groups = self._representatives()
+        rep = int(representationIndex)
+        if rep >= len(groups) or int(columnIndex) >= len(groups[rep]):
+            return kInvalidDescriptorId
+        return int(groups[rep][int(columnIndex)])
+
+    def GetPhysicalColumnId(self, columnIndex: Any, representationIndex: Any = 0) -> int:
+        """``GetPhysicalColumnId(i)``: where the ``i``-th column is stored.
+
+        A column here is stored once, whatever names it answers to, so the physical id is
+        the logical one: an alias column reads another field's page rather than a copy.
+        """
+        return self.GetLogicalColumnId(columnIndex, representationIndex)
+
+    def _representatives(self) -> list[list[int]]:
+        """The field's columns, grouped by representation, as the descriptor holds them."""
+        return [
+            [int(column) for column in group]
+            for group in getattr(self._field, "columns", None) or []
+        ]
+
+    def GetLinkIds(self) -> list[int]:
+        """``GetLinkIds()``: the fields this one links to - its children, in schema order.
+
+        A record links to each of its members, the base classes first: ROOT names those
+        ``:_0``, ``:_1``, and it is the id of one of those a program asks for to find a
+        member the base class declares.
+        """
+        return [int(field) for field in getattr(self._field, "children", ())]
 
 
 class RNTupleDescriptor:
@@ -213,10 +269,14 @@ class RNTupleDescriptor:
     def GetTopLevelFields(self) -> list[RFieldDescriptor]:
         """``GetTopLevelFields()``: descriptors of top-level fields in schema order."""
         return [
-            RFieldDescriptor(field)
+            self._field_descriptor(field)
             for field in self._ntuple._store.schema.fields
             if getattr(field, "top", True)
         ]
+
+    def _field_descriptor(self, field: Any) -> RFieldDescriptor:
+        """A field's descriptor, with the columns its type of storage is looked up in."""
+        return RFieldDescriptor(field, self._ntuple._store.schema.columns)
 
     def FindFieldId(self, name: Any, parent: Any = None) -> int:
         """``FindFieldId(name[, parent])``: the field's logical id, or ``kInvalidDescriptorId``.
@@ -275,11 +335,32 @@ class RNTupleDescriptor:
         """``GetFieldDescriptor(id)``, by a field's logical id or by its name."""
         fields = self._ntuple._store.schema.fields
         if isinstance(which, str):
-            return RFieldDescriptor(fields[self.FindFieldId(which)])
+            return self._field_descriptor(fields[self.FindFieldId(which)])
         for field in fields:
             if int(field.id) == int(which):
-                return RFieldDescriptor(field)
+                return self._field_descriptor(field)
         raise KeyError(f"there is no field {which} in this RNTuple")
+
+    def GetColumnDescriptor(self, which: Any) -> RColumnDescriptor:
+        """``GetColumnDescriptor(id)``: one physical column of the RNTuple, by its number."""
+        columns = self._ntuple._store.schema.columns
+        wanted = int(which)
+        if 0 <= wanted < len(columns) and int(columns[wanted].id) == wanted:
+            return RColumnDescriptor(columns[wanted])
+        for column in columns:
+            if int(column.id) == wanted:
+                return RColumnDescriptor(column)
+        raise KeyError(f"there is no column {wanted} in this RNTuple")
+
+    def FindLogicalColumnId(self, fieldId: Any, columnIndex: Any = 0,
+                            representationIndex: Any = 0) -> int:  # fmt: skip
+        """``FindLogicalColumnId(fieldId, column, rep)``: the field's ``column``-th column of
+        its ``rep``-th representation, or ``kInvalidDescriptorId`` where it holds none."""
+        for field in self._ntuple._store.schema.fields:
+            if int(field.id) == int(fieldId):
+                found = self._field_descriptor(field)
+                return found.GetLogicalColumnId(columnIndex, representationIndex)
+        return kInvalidDescriptorId
 
     def GetClusterDescriptor(self, index: int) -> RClusterDescriptor:
         """The ``index``-th cluster, in the order the groups list them."""
@@ -296,6 +377,64 @@ class RNTupleDescriptor:
                     return cluster
                 seen += 1
         raise IndexError(f"this RNTuple has {seen} clusters, so there is no cluster {index}")
+
+
+class RColumnDescriptor:
+    """``ROOT::RColumnDescriptor``: one physical column's encoding and the field it holds.
+
+    The column is stored once whichever fields answer to it - an alias column is the page
+    of the field it projects - so a column has one physical number here, its own.
+    """
+
+    def __init__(self, column: Any) -> None:
+        self._column = column
+
+    def GetPhysicalId(self) -> int:
+        return int(self._column.id)
+
+    def GetLogicalId(self) -> int:
+        return int(self._column.id)
+
+    def GetFieldId(self) -> int:
+        return int(self._column.field)
+
+    def GetRepresentationIndex(self) -> int:
+        """``GetRepresentationIndex()``: which of the field's representations this column is."""
+        return int(getattr(self._column, "rep", 0))
+
+    def GetType(self) -> int:
+        """``GetType()``: the column's encoding, ``ROOT::ENTupleColumnType``.
+
+        The number a file keeps for an encoding is not the number the C++ enumeration
+        gives it, so the file's is looked up in the table of encodings by name.
+        """
+        from ...rntuple.columns import ENCODINGS
+
+        found = ENCODINGS.get(int(self._column.type))
+        if found is None:
+            return ENTupleColumnType.kUnknown
+        return int(getattr(ENTupleColumnType, "k" + found.name, ENTupleColumnType.kUnknown))
+
+    def GetBitsOnStorage(self) -> int:
+        return int(self._column.bits)
+
+    def GetElementSize(self) -> int:
+        """``GetElementSize()``: the bytes one element takes on disk, one bit rounded up."""
+        return (int(self._column.bits) + 7) // 8
+
+    def GetValueSize(self) -> int:
+        return self.GetElementSize()
+
+    def IsDeferred(self) -> bool:
+        """Whether the column starts partway through the file, its first elements zero."""
+        return bool(int(getattr(self._column, "flags", 0)) & 0x01)
+
+    def IsSuppressed(self) -> bool:
+        """A column is never suppressed here: every page written holds its values."""
+        return False
+
+    def __repr__(self) -> str:
+        return f"<RColumnDescriptor {self.GetPhysicalId()} of type {self.GetType():#x}>"
 
 
 class RClusterDescriptor:
