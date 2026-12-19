@@ -31,7 +31,7 @@ JIT_METHODS = {"Filter": 0, "Define": 1, "Redefine": 1}
 NAME = re.compile(r"(?<![\w.>])(?<!::)([A-Za-z_]\w*)")
 
 #: A name assigned to: ``name = …`` and not the ``name ==``, ``name <=``, ``name +=`` of a
-#: comparison or a compound assignment, which name a value rather than overwrite one.
+#: comparison or a compound assignment, neither of which overwrites the name.
 ASSIGNMENT = re.compile(r"(?<![\w.>])(?<!::)([A-Za-z_]\w*)\s*=(?!=)")
 
 #: ROOT's sentence for an expression its jit cannot compile, which every refusal of one ends
