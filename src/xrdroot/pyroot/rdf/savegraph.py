@@ -88,7 +88,14 @@ def _made(result: Any) -> str:
         made = result.GetValue() if result.IsReady() else action.model  # type: ignore[union-attr]
         return _called(made)
     if isinstance(action, FillObject):
-        return _called(action.target)
+        # A ROOT object a ``Fill`` is given - a ``TEfficiency``, a ``TStatistic`` - is drawn as
+        # its class and its name. A program's own helper has neither of ROOT's names, and ROOT
+        # draws the custom action it makes one of with this label
+        # (``RCustomActionBase::GetActionName``).
+        target = action.target
+        if hasattr(target, "ClassName") or hasattr(target, "classname"):
+            return _called(target)
+        return "Fill custom object"
     if action.kind == "Stats":
         return "TStatistic\\n"
     named = getattr(getattr(action, "helper", None), "GetActionName", None)

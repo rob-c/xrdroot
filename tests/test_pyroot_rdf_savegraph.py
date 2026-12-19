@@ -177,3 +177,20 @@ def test_a_graph_with_varied_results_is_refused() -> None:
     with pytest.raises(UnsupportedFeatureError, match="before asking for the variations"):
         save(head)
     assert varied
+
+
+def test_a_programs_own_helper_is_drawn_as_root_draws_a_custom_action() -> None:
+    """ROOT labels the action it makes of a helper a ``Fill`` is given - not a ROOT object -
+    with the name of its custom action, whatever the helper is called."""
+
+    class Helper:
+        def Fill(self, x: float) -> None:
+            pass
+
+        def Reset(self) -> None:
+            pass
+
+    frame = ROOT.RDataFrame(2).Define("x", "1.")
+    assert labels(save(frame.Fill(Helper(), ["x"]))) == [
+        "Fill custom object", r"Define\nx", r"Empty source\nEntries: 2"
+    ]  # fmt: skip

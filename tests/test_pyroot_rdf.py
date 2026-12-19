@@ -340,3 +340,13 @@ def test_stats_refuses_a_weight_column_when_only_one_of_the_two_types_is_named()
     )
     with pytest.raises(RuntimeError, match="The value column type is explicit, while the weight "):
         frame.Stats["double"]("x", "one")
+
+
+def test_a_graph_of_columns_of_different_shapes_is_refused_when_the_loop_reads_it():
+    """ROOT's graph action throws a ``std::runtime_error`` when one entry's two columns hold
+    different numbers of values - a graph has one point per value of each."""
+    frame = ROOT.RDataFrame(1).Define("xx", "ROOT::RVecD{-0.22}")
+    frame = frame.Define("yy", "ROOT::RVecD{1., 2.9}")
+    booked = frame.Graph("xx", "yy")
+    with pytest.raises(RuntimeError, match="RDataFrame::Graph: entry 0 holds 1 values"):
+        booked.GetValue()

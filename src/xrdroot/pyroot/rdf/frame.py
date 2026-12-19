@@ -16,6 +16,7 @@ import inspect
 import re
 from collections.abc import Callable, Iterable, Iterator
 from typing import Any
+from weakref import WeakSet
 
 import numpy as np
 
@@ -289,8 +290,13 @@ class RResultPtr:
         if not self._given:
             result = self._booked()
             _check_histogram_types(result, self._kinds)
-            self._given.append(self._shown(result.GetValue()))
+            try:
+                value = result.GetValue()
+            except Exception as why:
+                raise _refused_shape(getattr(result, "_action", None), why) from why
+            self._given.append(self._shown(value))
             bind(type(self._given[0]))
+            _draw_progress(result)
         return self._given[0]
 
     def _booked(self) -> Any:
@@ -1071,6 +1077,61 @@ def _model(*parts: Any) -> Any:
     if len(parts) == 1 and hasattr(parts[0], "_xrd"):
         return parts[0]
     return tuple(list(part) if isinstance(part, np.ndarray) else part for part in parts)
+
+
+#: The frames ROOT draws a progress bar for (see ``ROOT.RDF.Experimental.AddProgressBar``),
+#: by the graph whose next loop draws it: a bar is drawn once, as ROOT draws one per run.
+PROGRESS: WeakSet[Any] = WeakSet()
+
+#: How wide a bar's filled part may be, as ROOT's is: seventy cells, then the counts.
+BAR = 70
+
+
+def progress_bar(graph: Any) -> None:
+    """Note that the loops of ``graph`` are drawn with a bar, as ROOT's are on ``std::cout``:
+    the line such a run ends with - a full bar and the entries - is printed when its first
+    result is computed, which is all a run nobody watches on a terminal needs."""
+    PROGRESS.add(graph)
+
+
+def draws_progress(graph: Any) -> bool:
+    """Whether this frame's next loop is to end with a line of progress - which is drawn once,
+    as ROOT's bar is one run's."""
+    found = graph in PROGRESS
+    PROGRESS.discard(graph)
+    return found
+
+
+def _refused_shape(action: Any, why: Exception) -> Exception:
+    """ROOT's ``std::runtime_error`` for a graph whose columns hold different numbers of
+    elements in one entry - ``Graph<std::vector<double>, std::vector<double>>`` of columns of
+    one and two - which ROOT throws when the loop reads the entry and a graph cannot hold."""
+    from ...rdf.values import Mismatch
+
+    if getattr(action, "kind", None) not in GRAPHS or not isinstance(why, Mismatch):
+        return why
+    return RuntimeError(
+        f"RDataFrame::Graph: entry {why.row} holds {why.sizes[0]} values of one column and "
+        f"{why.sizes[1]} of the other, and a graph's points are one per entry of each."
+    )
+
+
+def _drawn_bar(entries: int) -> str:
+    """The line ROOT's bar leaves on the terminal when a run of ``entries`` entries ends."""
+    return f"[{'=' * BAR}] {100.0 if entries else 0.0:6.2f}% ({entries}/{entries})\n"
+
+
+def _draw_progress(result: Any) -> None:
+    """The end of a run ROOT has been asked to draw a bar for, on ``std::cout`` as ROOT's is -
+    which a macro's ``std::cout.rdbuf(...)`` captures, as the ROOT tests' does."""
+    graph = getattr(result, "_graph", None)
+    if graph is None or not draws_progress(graph):
+        return
+    from ...cppstd.streams import cout
+
+    source = getattr(graph, "source", None)
+    entries = len(source) if hasattr(source, "__len__") else 0
+    cout << _drawn_bar(entries)
 
 
 def _run_graphs(results: Iterable[Any]) -> int:
