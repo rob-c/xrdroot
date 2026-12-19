@@ -234,19 +234,24 @@ class _ReaderIterator:
         return _ReaderIterator(self._reader, self._entry - int(other))
 
     def __add__(self, delta: int) -> _ReaderIterator:
-        return _ReaderIterator(self._reader, self._entry + int(delta))._read()
+        return _ReaderIterator(self._reader, self._entry + int(delta))._checked()
 
     def __iadd__(self, delta: int) -> _ReaderIterator:
         # ``it += n`` answers a new iterator, as C++'s copy would: a name another name also
         # holds must not be moved under it.
         return self.__add__(delta)
 
-    def _read(self) -> _ReaderIterator:
-        """``operator*``: an entry the reader cannot go to makes the iterator a spent one."""
-        if self._valid() and self._reader.GetTree() is not None:
-            if self._reader.SetEntry(self._entry) != ENTRY_VALID:
-                self._entry = -1
+    def _checked(self) -> _ReaderIterator:
+        """An entry the reader cannot go to makes the iterator a spent one, as C++'s ``++``
+        reaching the last entry does - and the reader is left at the entry it was at, because
+        C++'s ``operator+`` only moves the iterator."""
+        if self._valid() and not self._readable(self._entry):
+            self._entry = -1
         return self
+
+    def _readable(self, entry: int) -> bool:
+        tree = self._reader.GetTree()
+        return tree is not None and 0 <= entry < self._reader.GetEntries()
 
     def _deref(self) -> int:
         return self._entry
