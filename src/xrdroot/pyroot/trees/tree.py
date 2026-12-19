@@ -21,7 +21,15 @@ from typing import Any, NoReturn
 
 from ...objects import DEFAULT_CACHE
 from ...wtree import Friendship
-from .addresses import Collection, Map, Vector, address_of, is_member, members_of
+from .addresses import (
+    Collection,
+    Map,
+    Vector,
+    address_of,
+    is_member,
+    members_of,
+    storage_of,
+)
 from .branches import TBranch, TBranchRef
 from .cache import TTreeCache
 from .copying import clone
@@ -135,6 +143,13 @@ def _single_leaf(address: Any, what: str, leaf: Leaf) -> Any:
         address = np.asarray(address)
     if is_member(address, leaf.name):
         return members_of(address, [leaf.name], [leaf.size], what)[0]
+    if leaf.counter is not None or leaf.size > 1:
+        # A counted or fixed leaf list reads its numbers from the address itself, whatever
+        # class of container the address is: ROOT is handed a pointer to the container's own
+        # buffer, not to the container.
+        memory = storage_of(address, what)
+        if memory is not None:
+            return memory
     return address_of(address, what, leaf.code == "C")
 
 
@@ -357,11 +372,16 @@ class TTree(_Player):
             title = name
             addresses = [address_of(address, what)]
             leaves = _declared(addresses[0], name)
+        # A leaf list that repeats a name the tree has already is a branch whose leaves are
+        # named after it - ROOT-10397's ``n/I:z[n]/F`` beside a branch ``n`` - and then every
+        # leaf of the list is, ``z.n`` and ``z.z``, which is what a reader asks for.
+        listed = len(leaves) > 1 and any(leaf.name in store.slots for leaf in leaves)
         for leaf, one in zip(leaves, addresses, strict=False):
-            self._check_counter(leaf, name)
+            self._check_counter(leaf, name, listed)
             slot = _slot(name, leaf, one, title if len(leaves) == 1 else None)
-            if slot.name in store.slots and len(leaves) > 1:
+            if listed:
                 slot.name = f"{name}.{leaf.name}"
+                slot.counter = None if leaf.counter is None else f"{name}.{leaf.counter}"
             slot.split, slot.basket_size = splitlevel, bufsize
             store.add(slot)
             # A tree filled in memory is read back into the same address it was filled from, as
@@ -432,20 +452,21 @@ class TTree(_Player):
     def _addressed(self, address: Any, leaves: list[Leaf], what: str) -> list[Any]:
         if len(leaves) == 1:
             return [_single_leaf(address, what, leaves[0])]
-        taken = self._writable("Branch").slots
-        clash = [leaf.name for leaf in leaves if leaf.name in taken]
-        if clash and not _named_members(address, leaves):
-            raise ValueError(
-                f"{what} has leaves {', '.join(clash)}, which this tree has already; a leaf "
-                f"list is written a leaf to a column, so its leaves' names have to be new"
-            )
         return members_of(address, [leaf.name for leaf in leaves], [l.size for l in leaves], what)
 
-    def _check_counter(self, leaf: Leaf, name: str) -> None:
+    def _check_counter(self, leaf: Leaf, name: str, listed: bool = False) -> None:
+        """The counter a counted leaf is read by, which is an integer leaf of this tree.
+
+        A leaf list counts its own leaf by a leaf of the same list - ``n/I:z[n]/F`` counts
+        ``z`` by the branch's own ``n``, whose column is ``z.n`` when the list is named after
+        its branch - and anything else by a leaf another branch declared.
+        """
         if leaf.counter is None:
             return
         slots = self._writable("Branch").slots
-        counter = slots.get(leaf.counter)
+        counter = (slots.get(f"{name}.{leaf.counter}") if listed else None) or slots.get(
+            leaf.counter
+        )
         if counter is None or counter.kind != "scalar" or counter.code not in INTEGERS:
             raise ValueError(
                 f"{leaf.title!r} of the branch {name!r} is counted by {leaf.counter!r}, which "

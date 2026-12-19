@@ -335,6 +335,10 @@ class TTreeReader(_TObjectLike):
         #: nothing: ROOT's ``SetProxies`` finds a branch once and hands out its address on
         #: every entry after, and a loop over a reader asks this ten million times.
         self._settled = False
+        #: Whether ``SetProxies`` has run at all: ROOT's ``SetEntryBase`` sets the proxies of
+        #: a reader that has a tree before it reads, so a value asks for its branch only
+        #: once an entry is set, and before that its setup is ``kSetupNotSetup``.
+        self._proxies_set = False
 
     def __iter__(self) -> Iterator[int]:
         while self.Next():
@@ -378,6 +382,7 @@ class TTreeReader(_TObjectLike):
         """``SetEntryBase``: the status of the entry just given, and the read it sets up."""
         if self._tree is None:
             return ENTRY_NO_TREE
+        self._proxies_set = True  # ROOT's SetProxies, which finds every branch the first time
         if self._end >= 0 and self._entry >= self._end:
             return ENTRY_BEYOND_END
         self._resolve_reads()
@@ -544,6 +549,7 @@ class TTreeReader(_TObjectLike):
         tree, where, entrylist = _arguments(tree, where, entrylist)
         self._tree = None if tree is None else _tree_of(tree, where)  # a worker's, at first
         self._settled = False
+        self._proxies_set = False  # ROOT's SetTree forgets the proxies of the tree it had
         self._list = entrylist
         self._entry = self._begin - 1
         self._status = ENTRY_NOT_LOADED if self._tree is not None else ENTRY_NO_TREE
@@ -599,23 +605,52 @@ class _Read:
     #: The C++ type asked for, when the class was made for one.
     _type: Any = None
 
-    kSetupMatchButEntryBeyondEnd = -10
-    kSetupMakeClassModeMismatch = -9
-    kSetupTreeDestructed = -8
-    kSetupNotSetup = -7
-    kSetupMissingCounterBranch = -6
-    kSetupMissingBranch = -5
-    kSetupInternalError = -4
-    kSetupMissingDictionary = -3
-    kSetupMismatch = -2
-    kSetupNotACollection = -1
-    kSetupMatch = 0
-    kSetupNoCheck = 5
-    kSetupMatchLeaf = 6
-    kSetupMatchBranch = 7
-    kReadSuccess = 0
-    kReadNothingYet = 1
-    kReadError = 2
+    class ESetupStatus:
+        """ROOT's ``ESetupStatus``: the type of the ``kSetup*`` values a macro compares against.
+
+        A C++ unscoped enum of a class is reached as ``TTreeReaderValueBase::ESetupStatus``,
+        so the type has to be there as well as the values: ``kSetupMatch`` is a name of both.
+        """
+
+        kSetupMatchButEntryBeyondEnd = -10
+        kSetupMakeClassModeMismatch = -9
+        kSetupTreeDestructed = -8
+        kSetupNotSetup = -7
+        kSetupMissingCounterBranch = -6
+        kSetupMissingBranch = -5
+        kSetupInternalError = -4
+        kSetupMissingDictionary = -3
+        kSetupMismatch = -2
+        kSetupNotACollection = -1
+        kSetupMatch = 0
+        kSetupNoCheck = 5
+        kSetupMatchLeaf = 6
+        kSetupMatchBranch = 7
+
+    class EReadStatus:
+        """ROOT's ``EReadStatus``: ``kReadJustRight`` in ROOT 6.32, and these before it."""
+
+        kReadSuccess = 0
+        kReadNothingYet = 1
+        kReadError = 2
+
+    kSetupMatchButEntryBeyondEnd = ESetupStatus.kSetupMatchButEntryBeyondEnd
+    kSetupMakeClassModeMismatch = ESetupStatus.kSetupMakeClassModeMismatch
+    kSetupTreeDestructed = ESetupStatus.kSetupTreeDestructed
+    kSetupNotSetup = ESetupStatus.kSetupNotSetup
+    kSetupMissingCounterBranch = ESetupStatus.kSetupMissingCounterBranch
+    kSetupMissingBranch = ESetupStatus.kSetupMissingBranch
+    kSetupInternalError = ESetupStatus.kSetupInternalError
+    kSetupMissingDictionary = ESetupStatus.kSetupMissingDictionary
+    kSetupMismatch = ESetupStatus.kSetupMismatch
+    kSetupNotACollection = ESetupStatus.kSetupNotACollection
+    kSetupMatch = ESetupStatus.kSetupMatch
+    kSetupNoCheck = ESetupStatus.kSetupNoCheck
+    kSetupMatchLeaf = ESetupStatus.kSetupMatchLeaf
+    kSetupMatchBranch = ESetupStatus.kSetupMatchBranch
+    kReadSuccess = EReadStatus.kReadSuccess
+    kReadNothingYet = EReadStatus.kReadNothingYet
+    kReadError = EReadStatus.kReadError
 
     def __class_getitem__(cls, kind: Any) -> type:
         return type(f"{cls.__name__}<{kind}>", (cls,), {"_type": kind})
@@ -846,10 +881,12 @@ class _Read:
         return self._setup_status()
 
     def _setup_status(self) -> int:
+        if self._resolved and self._reader.GetTree() is None:
+            return self.kSetupTreeDestructed
+        if not self._reader._proxies_set:
+            return self.kSetupNotSetup  # ROOT finds the branch when the first entry is set
         if not self._resolved:
             return self.kSetupNotSetup  # no tree yet, or a branch the reader could not find
-        if self._reader.GetTree() is None:
-            return self.kSetupTreeDestructed
         if not self._reader.GetEntries():
             return self.kSetupMatchButEntryBeyondEnd
         return self._kind_status()
@@ -989,13 +1026,16 @@ class _ArrayIterator:
     last is *invalid* rather than a number: ``end()`` of an empty array is the same invalid
     iterator as ``begin()``, and every ``end()`` equals every other. Two invalid iterators
     are equal and neither is before or after the other, which is what ``<`` and ``>`` answer.
+
+    ``_position`` is the name the C++ runtime reads a container iterator's place off, so a
+    translated ``*it`` is the element there rather than the iterator itself.
     """
 
     def __init__(self, array: Any, index: int) -> None:
         self._array = array
-        self._index = int(index)
+        self._position = int(index)
         self._size = 0 if array is None else int(array.GetSize())
-        if self._index >= self._size:
+        if self._position >= self._size:
             self._array = None  # ROOT marks a place past the last element as no array at all
 
     def _valid(self) -> bool:
@@ -1009,7 +1049,7 @@ class _ArrayIterator:
             return NotImplemented
         if not self._valid() and not other._valid():
             return True
-        return self._array is other._array and self._index == other._index
+        return self._array is other._array and self._position == other._position
 
     def __ne__(self, other: object) -> bool:
         same = self.__eq__(other)
@@ -1031,18 +1071,18 @@ class _ArrayIterator:
         """ROOT's ``<`` and ``>``: two spent iterators are equal, so neither is ahead."""
         if not self._valid() and not other._valid():
             return False
-        return bool(compare(self._index, other._index))
+        return bool(compare(self._position, other._position))
 
     def __add__(self, delta: int) -> _ArrayIterator:
-        return _ArrayIterator(self._array, self._index + int(delta))
+        return _ArrayIterator(self._array, self._position + int(delta))
 
     __radd__ = __add__
 
     def __sub__(self, other: Any) -> Any:
         """``it - j`` of two is how far apart they are; ``it - n`` is ``n`` places back."""
         if isinstance(other, _ArrayIterator):
-            return self._index - other._index
-        wanted = self._index - int(other)
+            return self._position - other._position
+        wanted = self._position - int(other)
         return _ArrayIterator(self._array, wanted if wanted >= 0 else self._size)
 
     # C++'s ``it += n`` moves the iterator itself, which Python's ``x += n`` cannot do to a
@@ -1055,11 +1095,11 @@ class _ArrayIterator:
         return self.__sub__(delta)
 
     def __getitem__(self, index: int) -> Any:
-        return self._array[self._index + int(index)]
+        return self._array[self._position + int(index)]
 
     def __deref__(self) -> Any:
         """C++'s ``*it``: the element at this place, read from the tree's own block."""
-        return self._array[self._index]
+        return self._array[self._position]
 
     @property
     def value(self) -> Any:
@@ -1067,7 +1107,7 @@ class _ArrayIterator:
 
     @value.setter
     def value(self, value: Any) -> None:
-        self._array[self._index] = value
+        self._array[self._position] = value
 
 
 class TTreeReaderArray(_Read):

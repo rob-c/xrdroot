@@ -308,8 +308,11 @@ def test_a_leaf_list_that_is_not_one_is_refused_with_what_is_wrong_with_it():
     # the first; this store keeps one branch per name, so a re-branch hands that one back.
     assert t.Branch("n", np.zeros(1, "i"), "n/I").GetName() == "n"
     assert [b.GetName() for b in t.GetListOfBranches()] == ["f", "n"]
-    with pytest.raises(ValueError, match="which this tree has already"):
-        t.Branch("pair", np.zeros(2), "n/D:f/D")
+    # A leaf list whose names the tree already has is ROOT-10397's case: a leaf listed in a
+    # branch belongs to that branch, so its column is "pair.n" and the tree's own "n" is
+    # another column - a branch of two leaves, not a refusal.
+    assert t.Branch("pair", np.zeros(2), "n/D:f/D").GetName() == "pair"
+    assert {"pair.n", "pair.f"} <= set(t._store.slots)
 
 
 def test_a_counter_that_says_more_than_its_array_holds_refuses_the_whole_entry():

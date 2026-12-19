@@ -489,10 +489,10 @@ def test_a_reader_of_a_tree_it_does_not_have_yet_resolves_at_the_first_read(tmp_
         value = ROOT.TTreeReaderValue[np.float32](reader, "x")
         assert not value.IsValid()
         reader.SetTree(tree)
-        # ROOT's IsValid is set-up *and read*: the branch is found, nothing is read yet, so
-        # the reader is not valid until an entry has been read through it.
+        # ROOT's IsValid is set-up *and read*: SetTree forgets the proxies, so the branch is
+        # found only when an entry is set, and nothing has been read yet either way.
         assert (value.GetSetupStatus(), value.GetReadStatus()) == (
-            TTreeReaderValueBase.kSetupMatch, TTreeReaderValueBase.kReadNothingYet)
+            TTreeReaderValueBase.kSetupNotSetup, TTreeReaderValueBase.kReadNothingYet)
         assert not value.IsValid()
         reader.SetEntry(1)
         assert value.__deref__() == 1.0
@@ -510,6 +510,7 @@ def test_a_reader_of_a_leaf_name_two_branches_share_warns_and_reads_the_first(ca
     class FakeReader:
         _tree = tree
         _reads: ClassVar[list] = []
+        _proxies_set = True  # a reader that has set an entry, which found the branch
 
         def GetTree(self):
             return self._tree
