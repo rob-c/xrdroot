@@ -38,7 +38,7 @@ from ..stl import is_vector
 from ..trees import hooks
 from . import naming
 from .asnumpy import AsNumpyResult, column
-from .datasources import RCsvDS, RLazyDS, RSqliteDS, csv_source, lazy_source, sqlite_source
+from .datasources import RCsvDS, RLazyDS, RSqliteDS, csv_source, lazy_source
 from .entrywise import per_entry
 from .experimental import Experimental
 from .helpers import Not, PassAsVec
@@ -151,6 +151,53 @@ def _container(kinds: tuple[str, ...], std: Any) -> Any:
     outer = kinds[1] if len(kinds) > 1 else "std::vector"
     named = next((name for name in CONTAINERS if re.search(rf"std::{name}\b", outer)), "vector")
     return getattr(std, named)
+
+
+def _default_of(kind: str) -> Any:
+    """ROOT's ``T()`` for a column's C++ type: what ``Reduce(f, column)`` starts at.
+
+    ``Reduce(F f, columnName)`` is ``Reduce(f, columnName, T())`` with ``T`` the callable's
+    return type, which for a reduction of one column is the column's own: an empty
+    ``std::string``, not the ``0`` a sum of numbers starts at. Without it, adding the first
+    text to an integer is what the accumulator does - and a test's ``a + b`` fails on it.
+    """
+    from ..stl import std
+
+    inner = kind.removeprefix("std::vector<").removesuffix(">")
+    if kind == "std::string" or kind == "string":
+        return ""
+    if kind.startswith("std::vector<") and kind.endswith(">"):
+        return std.vector[inner]()
+    if kind == "bool":
+        return False
+    return 0.0 if kind in ("double", "float") else 0
+
+
+def _row_of(value: Any, kind: str) -> Any:
+    """One row of a collection column as the ``std::vector`` the column declares.
+
+    The engine hands a collection's row as the NumPy array it read, or as a list, and a
+    callable that ROOT's ``Reduce`` folds asks a row for ``.begin()`` and ``.insert()`` -
+    the ``std::vector``'s calls - so a collection's rows are given as ROOT holds them. A
+    row that is already a container of ROOT's is left alone, and so is a scalar.
+    """
+    from ..stl import std
+
+    if not isinstance(value, (list, tuple, np.ndarray)):
+        return value
+    return std.vector[kind.removeprefix("std::vector<").removesuffix(">")](value)
+
+
+def _folded(function: Any, kind: str) -> Any:
+    """``function`` given every value of a collection column as ROOT gives it: the row's own
+    ``std::vector``, so that adding a row to the accumulator is the C++ ``insert`` it is."""
+    if not kind.startswith("std::vector<"):
+        return function
+
+    def fold(accumulated: Any, row: Any) -> Any:
+        return function(_row_of(accumulated, kind), _row_of(row, kind))
+
+    return fold
 
 
 def _vector_of(values: Any, kinds: tuple[str, ...] = ()) -> Any:
@@ -621,6 +668,9 @@ class _Method:
         if self.name == "Stats":
             _check_stats(self.types, given)
         frame = getattr(self.found, "__self__", None)
+        if self.name == "Reduce" and len(given) == 2:
+            kind = str(frame.GetColumnType(given[1]))
+            given = [_folded(given[0], kind), given[1], _default_of(kind)]
         if self.name == "Display" and "columnList" not in options and "columns" not in options:
             _display_columns(frame, given)
         _check_script_signature(self.name, frame, given)
@@ -1091,8 +1141,15 @@ def _from_csv(*arguments: Any, **options: Any) -> RDataFrame:
 
 
 def _from_sqlite(fileName: Any, query: Any) -> RDataFrame:
-    """``RDF.FromSqlite``: a frame over the rows an SQL query gives."""
-    return RDataFrame(sqlite_source(fileName, query))
+    """``RDF.FromSqlite``: a frame over an ``RSqliteDS`` of the rows the query gives.
+
+    ROOT makes the source and lets the loop tell it how many slots it runs - which is where
+    the warning its own ``SetNSlots`` writes is emitted - so the frame is built over the
+    source and not over the columns alone.
+    """
+    source = RSqliteDS(fileName, query)
+    source.SetNSlots(max(1, int(_rdf.GetThreadPoolSize())))
+    return RDataFrame(source)
 
 
 def _from_results(*pairs: Any) -> RDataFrame:

@@ -52,6 +52,26 @@ def test_an_sqlite_query_and_taken_results_are_frames(tmp_path: Any) -> None:
            (lazy.GetColumnType("s"), "std::string"), (lazy.GetColumnType("d"), "double"))
 
 
+def test_a_reduce_of_a_collection_column_folds_the_vectors_root_gives(tmp_path: Any) -> None:
+    """``Reduce(f, column)`` of a collection gives ``f`` the row as the ``std::vector`` its
+    column declares, from that type's own ``T()``, which ROOT's does and a translated
+    lambda's ``a.insert(a.end(), b.begin(), b.end())`` asks for."""
+    path = str(tmp_path / "b.sqlite")
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("CREATE TABLE t (b BLOB)")
+        db.executemany("INSERT INTO t VALUES (?)", [(b"1",), (b"2",)])
+    frame = ROOT.RDF.FromSqlite(path, "SELECT * FROM t")
+
+    def join(a: Any, b: Any) -> Any:
+        assert isinstance(a, ROOT.std.vector["unsigned char"]), type(a)
+        assert isinstance(b, ROOT.std.vector["unsigned char"]), type(b)
+        a.insert(a.end(), b.begin(), b.end())
+        return a
+
+    total = frame.Reduce(join, "b").GetValue()
+    expect((total.size(), 2), (list(total), ["1", "2"]))  # an unsigned char is a letter
+
+
 def test_a_macros_lambdas_are_called_once_per_entry(tmp_path: Any, capsys: Any) -> None:
     (tmp_path / "m.csv").write_text("m,k\n3.0,1\n3.1,2\n5.0,3\n")
     macro = f"""
