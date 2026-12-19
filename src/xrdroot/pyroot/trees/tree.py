@@ -745,6 +745,27 @@ class TTree(_Player):
             if store is not None:
                 store.only_at_cluster = bool(value)
 
+    def SetIOFeatures(self, features: Any) -> None:
+        """``SetIOFeatures``: the bits every basket this tree writes from now on carries.
+
+        ROOT keeps a copy, so a set changed afterwards does not reach the tree - and only the
+        branches made after this are told of it, which here is the baskets written after it:
+        a basket already on file says how it was written and cannot be rewritten.
+        """
+        store = self._store_if_writable("SetIOFeatures")
+        if store is not None:
+            store.io_features = int(getattr(features, "GetFeatures", lambda: features)()) & 0xFF
+
+    def GetIOFeatures(self) -> Any:
+        """``GetIOFeatures``: a copy of the set ``SetIOFeatures`` gave, or ROOT's empty one."""
+        from ..core.tiofeatures import TIOFeatures
+
+        store = self._store_if_writable("GetIOFeatures")
+        bits = int(getattr(store, "io_features", 0)) if store is not None else 0
+        if store is None and self._wrote is not None:
+            bits = int(getattr(self._wrote, "io_features", 0))
+        return TIOFeatures(bits)
+
     def _store_if_writable(self, what: str) -> Any:
         """The writer this tree fills, or ``None`` for a tree read from a file."""
         store = getattr(self, "_store", None)

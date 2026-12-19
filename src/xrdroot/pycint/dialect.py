@@ -102,6 +102,8 @@ PREDEFINED = f"""
 #define CLRBIT(n, i) ((n) &= ~BIT(i))
 #define TESTBIT(n, i) ((bool)(((n) & BIT(i)) != 0))
 #define _R__UNIQUE_(X) X
+#define R__likely(expr) (expr)
+#define R__unlikely(expr) (expr)
 #define R__DEPRECATED(maj, min, reason)
 #define RQ_OBJECT(name)
 #define Q_OBJECT
