@@ -424,6 +424,15 @@ class _ProcessorIterator:
         self._at = (kInvalidNTupleIndex if entry == kInvalidNTupleIndex
                     else processor.LoadEntry(entry))  # fmt: skip
 
+    def __deref__(self) -> int:
+        """``*it``: the entry number the iterator is at."""
+        return self._at
+
+    @property
+    def _position(self) -> int:
+        """What tells the runtime's ``deref`` that this iterator is read through."""
+        return self._at
+
     def __iadd__(self, step: Any) -> _ProcessorIterator:
         if self._at != kInvalidNTupleIndex:
             self._at = self._processor.LoadEntry(self._at + int(step))

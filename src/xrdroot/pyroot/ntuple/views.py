@@ -337,9 +337,6 @@ class RNTupleBulkRead:
         """``AdoptBuffer(buffer, n)``: read into the program's own memory from now on."""
         self._buffer, self._size = buffer, int(size)
 
-    def GetValue(self, index: Any) -> Any:
-        return self._view(index)
-
 
 def _array_of(values: list[Any], dtype: Any) -> Any:
     """Values in the C array a bulk read hands out, as the view's own type."""
