@@ -1264,6 +1264,10 @@ class ObjectSlot:
     def columns(self) -> dict[str, Any]:
         """Every entry filled, a column per key: asked only of a branch with entries."""
         self.seal()
+        if not self.chunks:
+            # A branch of objects added after the tree had entries: the store pads it with
+            # the entries before it existed, and refuses, since it has no default object.
+            return {key: [] for key in self.keys}
         if len(self.chunks) > 1:
             self.chunks = [{key: _joined([c[key] for c in self.chunks]) for key in self.keys}]
         return self.chunks[0]

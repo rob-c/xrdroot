@@ -608,8 +608,20 @@ class TChain(TTree):
             # ROOT's tree of a chain is the tree the chain opened, and its ``GetCurrentFile``
             # is the file the chain is reading, which moves on with the entries.
             cached._current_file = self.GetCurrentFile
+            cached.SetImplicitMT(self._implicit_mt)
             self._loaded_trees[number] = cached
         return cached
+
+    def SetImplicitMT(self, enabled: bool = True) -> None:
+        """``TChain::SetImplicitMT``: the trees the chain reads are told so as it loads them.
+
+        A chain has a flag of its own and ROOT hands it to every tree it opens, which is what
+        ``GetTree()->GetImplicitMT()`` answers after ``LoadTree`` - ROOT-8720, which a program
+        asks to be sure a chain's threading reaches the trees it reads.
+        """
+        super().SetImplicitMT(enabled)
+        for tree in getattr(self, "_loaded_trees", {}).values():
+            tree.SetImplicitMT(self._implicit_mt)
 
     def GetTreeOffset(self) -> list[int]:
         return list(self._backing().starts())

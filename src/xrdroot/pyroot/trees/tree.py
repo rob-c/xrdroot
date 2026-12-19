@@ -397,13 +397,14 @@ class TTree(_Player):
         return branch_layout(self._store, name)
 
     def _require_new(self) -> None:
-        """A branch can be added before the first entry, which is the only time one can."""
-        store = self._writable("Branch")
-        if store.entries:
-            raise ValueError(
-                f"{self._name!r} already has {store.entries} entries, and a branch added now "
-                f"would have none for them; declare every branch before the first Fill"
-            )
+        """A branch of a tree being filled is made here, whether or not it has entries.
+
+        ROOT lets a branch be added after the tree has been filled - a program that fills,
+        writes and fills again makes one - and writes the new branch over every entry, the
+        ones before it existed as a default-constructed value. What is refused is a branch
+        of a tree that was read from a file, which :meth:`_writable` says.
+        """
+        self._writable("Branch")
 
     def _branch_taken(self, name: str) -> bool:
         """Is a branch of this name already there?

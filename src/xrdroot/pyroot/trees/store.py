@@ -28,6 +28,7 @@ from typing import Any
 
 import numpy as np
 
+from ...errors import UnsupportedFeatureError
 from ...jagged import take
 from ...tree import Jagged, concatenate
 from ...wbranch import Vector
@@ -199,6 +200,10 @@ class Slot:
     def column(self) -> Any:
         """Every entry filled, as one column."""
         self.seal()
+        if not self.chunks:
+            # A branch added after the tree had entries has nothing filled yet: it has one
+            # column of no entries, which the store pads with the entries before it existed.
+            return self._assembled([])
         if len(self.chunks) > 1:
             self.chunks = [concatenate(self.chunks)]
         return self.chunks[0]
@@ -273,6 +278,23 @@ def _newest(slot: Any, last: int | None) -> dict[str, Any]:
     whole = slot.columns()
     return {key: take(values, np.arange(len(values) - last, len(values)))
             for key, values in whole.items()}  # fmt: skip
+
+
+def _with_defaults(values: Any, short: int) -> Any:
+    """A column with the ``short`` default rows of the entries before its branch existed.
+
+    What a default-constructed value is follows from the column itself: no numbers for a
+    numeric column, no character for text, no values for a row of them - which is what ROOT
+    finds in the address of a branch before it was ever filled.
+    """
+    if isinstance(values, np.ndarray):
+        empty = np.zeros((short, *values.shape[1:]), dtype=values.dtype)
+        return np.concatenate([empty, values])
+    if isinstance(values, Jagged):
+        return Jagged(values.content, np.concatenate([np.zeros(short, np.int64), values.offsets]))
+    if len(values) and isinstance(values[0], str):
+        return [""] * short + list(values)
+    return [[] for _ in range(short)] + list(values)
 
 
 def _jagged(rows: list[Any], dtype: np.dtype[Any]) -> Jagged:
@@ -436,7 +458,41 @@ class Store:
             if name in counted or (slot.branch in joined and name != slot.branch):
                 continue  # a leaf of a leaf list is in that list's own column
             found.update(_newest(slot, last))
+        return self._padded(found, last)
+
+    def _padded(self, found: dict[str, Any], last: int | None) -> dict[str, Any]:
+        """Every column as long as the entries it is written over.
+
+        A branch made after the tree was filled has no values for the entries before it, and
+        ROOT writes every branch's baskets across the whole tree: the entries a branch was
+        not there for are the default-constructed value - a zero, an empty string, an empty
+        row - so its column is padded at the front with them. A tree whose branches were all
+        made before the first ``Fill`` needs nothing, which is every other tree of the suite.
+        """
+        count = self.entries if last is None else min(int(last), self.entries)
+        for name, values in found.items():
+            short = count - len(values)
+            if short > 0:
+                self._refuse_defaults(name)
+                found[name] = _with_defaults(values, short)
         return found
+
+    def _refuse_defaults(self, name: str) -> None:
+        """Refuse to make the default rows of a branch of objects added after the first entry.
+
+        A number's default rows are zeros and a text leaf's are empty, which this writer can
+        make; a class's would have to be a default-constructed object of a class the writer
+        is not given, so a branch of objects is refused rather than written as bytes that
+        mean something else - and a branch declared before the first ``Fill`` needs none.
+        """
+        for slot in self.slots.values():
+            if slot.kind == OBJECT and name in getattr(slot, "keys", ()):
+                raise UnsupportedFeatureError(
+                    f"the branch {name!r} holds objects and was added after the tree had "
+                    f"entries, so the entries before it would be a default-constructed "
+                    f"object this writer cannot make; declare its branch before the first "
+                    f"Fill"
+                )
 
     def specs(self) -> dict[str, Any]:
         counted = self.counters()

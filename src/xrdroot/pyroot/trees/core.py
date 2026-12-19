@@ -103,6 +103,17 @@ def as_root_reads(tree: Any) -> Any:
     return tree
 
 
+def _implicit_mt_enabled() -> bool:
+    """``ROOT::IsImplicitMTEnabled()``, which a tree made now takes its flag from.
+
+    A tree made while implicit multithreading is on is one ROOT fills from several threads;
+    a chain made then is one that starts out threaded too.
+    """
+    from ...rdf.frame import IsImplicitMTEnabled
+
+    return bool(IsImplicitMTEnabled())
+
+
 class _TreeCore(_TObjectLike):
     """A tree's name, where its entries are, and what its branches are."""
 
@@ -142,6 +153,10 @@ class _TreeCore(_TObjectLike):
         #: as it reads - none the read of an entry does not need, at 0 or more, and the as
         #: many clusters before the one being read as a negative size names.
         self._max_virtual_size = 0
+        #: ``TTree::fIMTEnabled``: whether implicit multithreading is on for this tree, which
+        #: a tree made now takes from ``ROOT::EnableImplicitMT`` and a chain hands the trees
+        #: it reads, as ``TChain::SetImplicitMT`` does.
+        self._implicit_mt = _implicit_mt_enabled()
         #: Which of each branch's baskets the reads so far left in memory, by basket number:
         #: what ``TBranch::GetListOfBaskets`` says, which ROOT's own tests of a tree's
         #: baskets and clusters ask.
@@ -440,6 +455,19 @@ class _TreeCore(_TObjectLike):
         before it as well: what ``TBranch::GetListOfBaskets`` then answers.
         """
         self._max_virtual_size = int(maxVirtualSize)
+
+    def SetImplicitMT(self, enabled: bool = True) -> None:
+        """``TTree::SetImplicitMT``: whether this tree's entries may be filled by many threads.
+
+        ROOT keeps the flag on the tree and hands it to each branch as the branch is made,
+        so that a program can ask a tree it is filling whether it is running threaded. What
+        is read here is the same flag: a branch is filled by this kit's own code either way.
+        """
+        self._implicit_mt = bool(enabled)
+
+    def GetImplicitMT(self) -> bool:
+        """``TTree::GetImplicitMT``: as ``SetImplicitMT`` left it, or as the tree was made."""
+        return bool(self._implicit_mt)
 
     def GetMaxVirtualSize(self) -> int:
         return int(self._max_virtual_size)
