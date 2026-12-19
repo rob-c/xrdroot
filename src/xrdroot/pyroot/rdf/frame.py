@@ -46,6 +46,23 @@ from .snapshot import ESnapshotOutputFormat, RSnapshotOptions
 
 __all__ = ["RDataFrame", "RResultPtr", "RDisplay", "RDF"]
 
+#: A default argument ROOT's own headers give a value: ``Aggregate`` given no initial value at
+#: all, which is not the same as one given ``0``.
+_NO_START: Any = object()
+
+
+def _accumulated(aggregator: Any) -> Any:
+    """An aggregator as the batch-at-a-time loop calls it: ROOT calls one once for each entry,
+    with the accumulator as it stands - ``std::plus<int>`` adds one value to one, it does not
+    add a whole column to a number - so a batch is folded entry by entry, in order."""
+
+    def fold(acc: Any, values: Any) -> Any:
+        for value in values:
+            acc = aggregator(acc, value)
+        return acc
+
+    return fold
+
 
 def _unwrapped(value: Any) -> Any:
     """What xrdroot takes for a PyROOT argument: a tree's own, a list for a vector of names."""
@@ -108,21 +125,38 @@ def _wrapped(value: Any) -> Any:
     return value
 
 
+#: The standard containers ``Take<V, U>`` may name for the collection it gives, as C++ names
+#: them; anything else is ROOT's default, ``std::vector<V>``.
+CONTAINERS = ("vector", "deque", "list", "forward_list")
+
+
+def _container(kinds: tuple[str, ...], std: Any) -> Any:
+    """The container ``Take`` was asked for: ``Take<V, U>`` gives a ``U`` - a vector,
+    deque, list or forward list of ``V`` - and ``Take<V>`` a ``std::vector<V>``."""
+    outer = kinds[1] if len(kinds) > 1 else "std::vector"
+    named = next((name for name in CONTAINERS if re.search(rf"std::{name}\b", outer)), "vector")
+    return getattr(std, named)
+
+
 def _vector_of(values: Any, kinds: tuple[str, ...] = ()) -> Any:
-    """What ``Take`` gives back: the ``std::vector`` of a column - numbers, or strings - as
+    """What ``Take`` gives back: the container of a column - numbers, or strings - as
     ROOT's does, so that ``Take['string']('name').at(0)`` reads one.
 
     ``Take<V>`` gives ``std::vector<V>``, so a column of *vectors* asked for as
     ``Take<std::vector<bool>>`` is a vector of vectors: each row a ``std::vector`` of its own.
     That is what ROOT's value is, and it is where ``vec.size()`` and ``vec[0].size()`` both
     answer - the ``Jagged`` a row arrives in is a NumPy array, whose ``size`` is a number and
-    not a call.
+    not a call. A column of fixed-size C arrays arrives as one array per row and is given
+    the same way, and ``Take<V, std::deque<V>>`` is a deque of those rows.
     """
     from ..stl import std
 
     if kinds and isinstance(values, Jagged):
-        inner = std.vector[values.content.dtype]
-        return std.vector[inner]([inner(row) for row in values])
+        rows = std.vector[values.content.dtype]
+        return _container(kinds, std)[rows]([rows(row) for row in values])
+    if isinstance(values, np.ndarray) and values.ndim == 2 and kinds:
+        rows = std.vector[values.dtype]
+        return _container(kinds, std)[rows]([rows(row) for row in values])
     if isinstance(values, np.ndarray) and values.ndim == 1:
         if values.dtype.kind in "biuf":
             return std.vector[values.dtype](values)
@@ -734,6 +768,23 @@ class RDataFrame:
         return _Method("Snapshot", inner.Snapshot)(str(treename), str(filename), columns,
                                                    **given)  # fmt: skip
 
+    def Aggregate(
+        self, aggregator: Any, merger: Any, columnName: Any = "", initValue: Any = _NO_START,
+        **keywords: Any,
+    ) -> Any:
+        """``Aggregate(aggregator, merger, column, init)``: given no initial value, ROOT starts
+        every slot's accumulator at ``U()`` - the default value of the aggregator's own
+        accumulator type - which for the arithmetical aggregators its tests use is zero, the
+        type they add up. An accumulator of a class - a ``TGraph`` a macro fills - is left to
+        the caller to start, since a translated function carries no type to make one of."""
+        if initValue is _NO_START:
+            return _Method("Aggregate", self._inner.Aggregate)(
+                _accumulated(aggregator), merger, columnName, 0, **keywords
+            )
+        return _Method("Aggregate", self._inner.Aggregate)(
+            _accumulated(aggregator), merger, columnName, initValue, **keywords
+        )
+
     def Vary(self, *arguments: Any, **keywords: Any) -> RDataFrame:
         """``Vary(column, expression, ...)``: other values for a column, one for each tag,
         which ``RDF.Experimental.VariationsFor`` books a result's variations from - by any
@@ -748,6 +799,17 @@ class RDataFrame:
         from .vary import described
 
         return described(self._inner)
+
+    @property
+    def Cache(self) -> _Method:
+        """``Cache``: the columns read now and held in memory, a frame of its own over them.
+
+        ROOT caches through a data source of its own, so the event loop runs when the cache
+        is made - the definitions it read are not read again - and the cached frame's
+        entries start again at nought. ``Cache<TH1F>({"c0"})``'s type is not needed: a
+        column keeps the type it had, an object column among them (see :func:`_cached_frame`).
+        """
+        return _Method("Cache", functools.partial(_cached_frame, self._inner))
 
     @property
     def HistoND(self) -> _Method:
@@ -806,6 +868,48 @@ def _snapshot_with_friends(inner: Any) -> tuple[Any, list[str] | None]:
                 cols.append(clean)
                 seen.add(clean)
     return inner, cols
+
+
+def _cached_frame(inner: Any, columns: Any = None, exclude: Any = None) -> Any:
+    """``Cache``: a frame over the columns of ``inner``, read once and kept in memory."""
+    names = inner._names(_unwrapped(columns), _unwrapped(exclude), "Cache")
+    types = {name: inner.GetColumnType(name) for name in names}
+    held = _kept_columns(inner.AsNumpy(names).GetValue(), names, inner)
+    made = _rdf.RDataFrame(Columns(held, types, "a cache of columns in memory", "LazyDS"))
+    #: A data source of columns already read holds no branch to write the columns back into.
+    made._graph.whole = False
+    return made
+
+
+def _kept_columns(read: dict[str, Any], names: list[str], inner: Any) -> dict[str, Any]:
+    """What each column was asked for by - an alias carries the name of the column it points
+    at, so a cache keyed by that name alone would lose the alias's - and its values as an
+    object column still an array of objects (see :func:`_object_column`)."""
+    from ...rdf.graph import plain
+
+    kept: dict[str, Any] = {}
+    for name in names:
+        key = name if name in read else str(getattr(plain(inner._columns[name]), "name", name))
+        kept[name] = _object_column(read[key])
+    return kept
+
+
+def _object_column(values: Any) -> Any:
+    """A column of objects kept as objects - an ``object`` array of them.
+
+    NumPy reads an array of iterables - a ``TH1F`` is its bins - as a table of their
+    numbers, so a cached column of them would lose its class; ``Take`` gives the values as
+    a list, and the class each is says whether the column is one of objects at all.
+    """
+    if not isinstance(values, list) or not values:
+        return values
+    first = type(values[0])
+    if not (getattr(first, "__rdf_object__", False) or hasattr(first, "_cxx_layout_")):
+        return values
+    held = np.empty(len(values), dtype=object)
+    for at, value in enumerate(values):
+        held[at] = value
+    return held
 
 
 def columns_of(found: dict[str, Any]) -> dict[str, Any]:
