@@ -331,6 +331,20 @@ class RPageRange:
     def GetNPages(self) -> int:
         return 0 if self._pages is None else len(self._pages.counts)
 
+    def Find(self, index: Any) -> RPageInfo:
+        """``Find(i)``: the ``i``-th page of this column, which is the page holding the
+        column's element number ``i`` - pages hold elements in order, one after another."""
+        started = 0
+        for at in range(self.GetNPages()):
+            page = RPageInfo(self._pages, at)
+            if started <= int(index) < started + page.GetNElements():
+                return page
+            started += page.GetNElements()
+        raise RException(
+            f"column {self._column} has no page holding element {index}: its pages hold "
+            f"{started} elements"
+        )
+
     def GetPageInfos(self) -> Any:
         """The pages as ROOT's ``std::vector<RPageInfo>``, which the macro indexes with ``at``."""
         from ..stl import std
@@ -362,9 +376,42 @@ class RPageInfo:
     def GetSize(self) -> int:
         return int(self._pages.sizes[self._index])
 
-    def GetLocator(self) -> tuple[int, int]:
-        """Where the page lies: its byte offset in the file and its size."""
-        return int(self._pages.offsets[self._index]), self.GetSize()
+    def GetLocator(self) -> RPageLocator:
+        """``GetLocator()``: where the page lies in the file, and how many bytes it takes."""
+        return RPageLocator(int(self._pages.offsets[self._index]), self.GetSize())
+
+
+class RPageLocator:
+    """``RPageStorage::RPageLocator``: a page's byte offset and how many bytes it has there.
+
+    A pair, for a caller that unpacks one - which is how a page's place was first read
+    here - and ROOT's two getters, which is how a program asks for it.
+    """
+
+    __slots__ = ("_offset", "_nbytes")
+
+    def __init__(self, offset: int, nbytes: int) -> None:
+        self._offset, self._nbytes = int(offset), int(nbytes)
+
+    def GetOffset(self) -> int:
+        return self._offset
+
+    def GetNBytesOnStorage(self) -> int:
+        return self._nbytes
+
+    def __iter__(self) -> Any:
+        """The pair itself: ``offset, size = page.GetLocator()`` unpacks as it always did."""
+        return iter((self._offset, self._nbytes))
+
+    def __eq__(self, other: object) -> bool:
+        return (isinstance(other, RPageLocator)
+                and (other._offset, other._nbytes) == (self._offset, self._nbytes))  # fmt: skip
+
+    def __hash__(self) -> int:
+        return hash((self._offset, self._nbytes))
+
+    def __repr__(self) -> str:
+        return f"<RPageLocator at {self._offset} for {self._nbytes} bytes>"
 
 
 def _columns(schema: Any) -> list[str]:
