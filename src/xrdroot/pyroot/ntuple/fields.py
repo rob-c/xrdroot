@@ -17,6 +17,8 @@ from typing import Any, cast
 import numpy as np
 
 from ...errors import UnsupportedFeatureError
+from ...pycxx.sizes import STANDARD as _STANDARD
+from ...pycxx.sizes import TAGGED as _TAGGED
 from ...rntuple.writer import (
     CXX,
     ArraySpec,
@@ -24,6 +26,7 @@ from ...rntuple.writer import (
     LowPrecisionSpec,
     RecordSpec,
     VariantSpec,
+    WrapperSpec,
 )
 from ..stl import _spelled, _split_arguments, element_type, std, string
 
@@ -105,6 +108,16 @@ class FieldType:
         return _field_width(self)
 
     @property
+    def value_size(self) -> int:
+        """``sizeof(T)``: the bytes one value of this type takes, as C++ lays it out."""
+        return _layout(self)[0]
+
+    @property
+    def alignment(self) -> int:
+        """``alignof(T)``: the alignment one value of this type needs in memory."""
+        return _layout(self)[1]
+
+    @property
     def spec(self) -> Any:
         """What :meth:`xrdroot.WritableFile.rntuple` declares a field of this type with."""
         return _field_spec(self)
@@ -140,9 +153,11 @@ class FieldType:
     def zero(self) -> Any:
         if self.nullable:
             return None
-        if self.choices:
-            held = self.choices[0].holder()
-            return (0, held.value if isinstance(held, RFieldPtr) else held)
+        if self.choices:  # a std::variant holds its first alternative, default-made
+            first = self.choices[0].holder()
+            held = _variant_class(self)()
+            held.assigned_at(0, first.value if isinstance(first, RFieldPtr) else first)
+            return held
         if self.bits:
             return std.bitset[self.bits]()
         return "" if self.dtype is None else self.dtype.type(0).item()
@@ -263,15 +278,23 @@ def part(held: Any, name: str) -> Any:
 
 
 def _selected(kind: FieldType, data: Any) -> Any:
-    """Retain the discriminator when two alternatives have the same Python type."""
-    if data is None:
-        return None
-    if kind.item is not None:
-        return kind.item.value(data)
+    """A variant as C++ holds it: the alternative the value's tag names, with its value.
+
+    The tag is kept rather than read back off the value, because two alternatives may be
+    one Python type - a ``float`` and a ``std::optional<int>`` holding nothing - which is
+    what makes ``ptr->index()`` the answer the file's column gave.
+    """
+    if kind.item is not None:  # an optional or a unique_ptr: its value, or nothing
+        return None if data is None else kind.item.value(data)
+    held = _variant_class(kind)()
+    if data is None:  # no alternative holds it: a copy that threw left it valueless
+        held.assigned_at(std.variant.valueless_index)
+        return held
     index, item = data
     if not isinstance(index, (int, np.integer)) or not 0 <= index < len(kind.choices):
         raise ValueError(f"Invalid alternative {index!r} for {kind.cxx}.")
-    return int(index), kind.choices[index].value(item)
+    held.assigned_at(int(index), kind.choices[index].value(item))
+    return held
 
 
 def _collection_value(kind: FieldType, data: Any) -> Any:
@@ -373,6 +396,72 @@ def _field_width(kind: FieldType) -> int | None:
     return int(kind.dtype.itemsize)
 
 
+def _align_up(size: int, align: int) -> int:
+    """``size`` rounded up to the next multiple of ``align``."""
+    return -(-size // align) * align
+
+
+def _struct_layout(parts: list[tuple[int, int]]) -> tuple[int, int]:
+    """A struct's fields laid out as C++ lays them: each at the next offset its alignment
+    allows, the whole rounded up to the strictest, and an empty one a single byte."""
+    offset, align = 0, 1
+    for size, own in parts:
+        offset = _align_up(offset, own) + size
+        align = max(align, own)
+    return _align_up(max(offset, 1), align), align
+
+
+def _tagged_layout(parts: list[tuple[int, int]], tag: tuple[int, int]) -> tuple[int, int]:
+    """``std::variant``'s and ``std::optional``'s: room for the largest alternative, then
+    the tag - libc++ keeps a four-byte ``int`` for a variant's and a byte for an optional's.
+    """
+    size = max((part[0] for part in parts), default=0)
+    align = max([part[1] for part in parts] + [tag[1]])
+    return _align_up(_align_up(size, tag[1]) + tag[0], align), align
+
+
+def _bitset_layout(bits: int) -> tuple[int, int]:
+    """libc++'s ``std::bitset<N>``: as many 64-bit words as the bits need, one at the least."""
+    word = _STANDARD["std::vector"][1]
+    return max(1, -(-bits // (word * 8))) * word, word
+
+
+def _standard_layout(cxx: str) -> tuple[int, int]:
+    """The size and alignment of a container, as libc++ holds its pointers: a vector, a
+    set and a map three of them, an unordered one five."""
+    return _STANDARD.get(cxx.split("<", 1)[0], _STANDARD["std::vector"])
+
+
+def _layout(kind: FieldType) -> tuple[int, int]:
+    """What ``sizeof(T)`` and ``alignof(T)`` answer for this field's C++ type.
+
+    libc++'s numbers, as :mod:`xrdroot.pycxx.sizes` has them - the same tables the
+    translator reads a ``sizeof`` in a macro from, so that a field's ``GetValueSize()``
+    and the ``sizeof`` beside it in a test agree: a number is its width, a ``std::string``
+    or a container the pointers libc++ holds, a record its members laid out as a struct's,
+    a ``std::variant`` its largest alternative with the tag beside it, and a
+    ``std::optional`` its value and a byte.
+    """
+    if kind.choices:
+        return _tagged_layout([_layout(choice) for choice in kind.choices],
+                              _TAGGED["std::variant"])
+    if kind.nullable:
+        inner = () if kind.item is None else (_layout(kind.item),)
+        return _tagged_layout(list(inner), _TAGGED["std::optional"])
+    if kind.members is not None:
+        return _struct_layout([_layout(member) for _name, member in kind.members])
+    if kind.array_size and kind.item is not None:
+        size, align = _layout(kind.item)
+        return size * kind.array_size, align
+    if kind.bits:
+        return _bitset_layout(kind.bits)
+    if kind.item is not None or kind.vector:
+        return _standard_layout(kind.cxx)
+    if kind.dtype is not None:
+        return int(kind.dtype.itemsize), int(kind.dtype.itemsize)
+    return _STANDARD["std::string"]
+
+
 def _item_spec(kind: FieldType) -> Any:
     """Writer spec for a fixed-size array or variable-length collection field."""
     assert kind.item is not None
@@ -397,12 +486,16 @@ def _field_spec(kind: FieldType) -> Any:
 
 def _leaf_spec(kind: FieldType) -> Any:
     if kind.cxx.startswith("std::atomic<"):
-        raise UnsupportedFeatureError(
-            f"an RNTuple field of type {kind.cxx} can be read here but not yet written: the "
-            "column is the number's, while the field's own type name must stay "
-            f"{kind.cxx}. Write the field as that number instead, or read an atomic field a "
-            "file already holds"
-        )
+        # ROOT writes an atomic as ``RAtomicField``: a field with no column of its own
+        # around the number's field ``_0``, named by the number it holds - so
+        # ``std::atomic<int>`` is ``std::atomic<std::int32_t>`` in the file.
+        if kind.dtype is None:
+            raise UnsupportedFeatureError(
+                f"an RNTuple field of type {kind.cxx} holds no number, and ROOT writes an "
+                "atomic only around a number. Declare the field as the type it wraps"
+            )
+        inner = FieldType(CXX[kind.dtype.name], kind.dtype, kind.vector, kind.members)
+        return WrapperSpec(f"std::atomic<{inner.cxx}>", _leaf_spec(inner))
     if kind.leaf is not None and kind.leaf.precision is not None:
         return [kind.leaf.precision]
     return kind.cxx if (kind.bits or kind.dtype is not None) else str
@@ -846,14 +939,39 @@ def _declared(cxx: str) -> bool:
 
 
 class RFieldPtr:
-    """``std::shared_ptr<T>`` to a number or a string an entry holds: ``*p`` is ``p.value``."""
+    """``std::shared_ptr<T>`` to a number, a string or a variant an entry holds: ``*p`` is
+    ``p.value``, and ``p->name`` asks the object pointed at."""
 
     #: What tells the macro runtime's ``deref`` that ``*p`` is this holder's value.
     _cint_cell = True
 
     def __init__(self, kind: FieldType) -> None:
         self.kind = kind
-        self.value: Any = kind.zero()
+        self._value: Any = kind.zero()
+
+    @property
+    def value(self) -> Any:
+        """``*p``: what the object pointed at holds now."""
+        return self._value
+
+    @value.setter
+    def value(self, value: Any) -> None:
+        """``*p = value``: stored into the object pointed at, as C++ stores it.
+
+        A ``std::variant`` is stored into in place - the holder stays the one variant, as
+        the object C++ writes through does - so the alternative is the value's type's, and
+        a copy that throws leaves the variant valueless.
+        """
+        if self.kind.choices:
+            _store_variant(self._value, value)
+            return
+        self._value = value
+
+    def __getattr__(self, name: str) -> Any:
+        """``p->name``: what the object pointed at answers - ``index()`` of a variant."""
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return getattr(self._value, name)
 
     def c_str(self) -> str:
         return str(self.value)
@@ -862,10 +980,33 @@ class RFieldPtr:
         return self
 
     def __repr__(self) -> str:
-        return f"<shared_ptr<{self.kind.cxx}> holding {self.value!r}>"
+        return f"<shared_ptr<{self.kind.cxx}> holding {self._value!r}>"
 
     def __getitem__(self, index: int) -> Any:
-        return self.value
+        return self._value
 
     def __setitem__(self, index: int, value: Any) -> None:
         self.value = value
+
+
+@cache
+def _variant_class(kind: FieldType) -> Any:
+    """The ``std::variant`` class an entry of this field holds its alternative in."""
+    return std.variant[tuple(choice.cxx for choice in kind.choices)]
+
+
+def _store_variant(held: Any, value: Any) -> None:
+    """``v = value``: C++'s ``std::variant::operator=`` into the variant already held.
+
+    ``None`` is a variant nothing holds - what a file's tag of nothing reads back as - and
+    any other value, a variant included, is copied in as the operator copies it.
+    """
+    if value is None:
+        held.assigned_at(std.variant.valueless_index)
+    else:
+        held.assigned(value)
+
+    def assigned(self, value: Any) -> Any:
+        """``*p = v`` where ``p`` points at a value that keeps its identity, as an atomic's."""
+        self.value = value
+        return value

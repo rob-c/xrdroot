@@ -1812,14 +1812,30 @@ class TMemFile(TFile):
 
     @templated
     def Get(self, namecycle: Any) -> Any:
-        """``Get``: refresh from any live external buffer before looking up ``namecycle``."""
+        """``Get``: refresh from any live external buffer before looking up ``namecycle``,
+        and answer from what has been written into this file so far.
+
+        A ``TMemFile`` a macro is writing into answers ``Get`` for what it holds before it
+        is closed, as ROOT's does - the writing side writes out what it has, and the file
+        is then a file open for reading too.
+        """
         if self._external is not None and not self._raw:
             self._memory = io.BytesIO(self._current_bytes())
             self._keys.clear()
             self._read.clear()
             self._list.Clear()
             self._read_file(self._name)
+        elif self._reading is None and self._writing is not None:
+            self._settled()
         return super().Get(namecycle)
+
+    def _settled(self) -> None:
+        """What has been written so far, read back as the file it is becoming."""
+        from ...file import open_root
+
+        self._writing.checkpoint()
+        self._reading = open_root(self._memory)
+        self._keys_from(self._reading)
 
     def IsOpen(self) -> bool:
         return self._raw_open or super().IsOpen()

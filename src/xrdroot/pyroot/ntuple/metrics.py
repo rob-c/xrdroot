@@ -474,6 +474,9 @@ class ReaderMetrics:
         #: The clusters whose pages are unsealed now, by number: a cluster the reading has
         #: moved past is dropped and costs reading again when the reading returns to it.
         self._resident: set[int] = set()
+        #: The pages in the page pool, by the cluster and column each belongs to - which is
+        #: what a second ``LoadCluster`` of a cluster already resident does not read again.
+        self._pool: dict[tuple[int, int], tuple[int, int, bool, Any, int, int]] = {}
         counters = [self._kept(*spec) for spec in COUNTED] + self._worked_out()
         pools = [
             RNTupleMetrics("RClusterPool", [self._cache("nCluster", "clusters")], []),
@@ -552,7 +555,7 @@ class ReaderMetrics:
         columns = list(_columns_of(self._store.schema, name))
         for cluster in _clusters(self._store):
             pages = [
-                (offset, size, checked, column, count)
+                (offset, size, checked, column, count, column.id)
                 for column in columns
                 if column.id < len(cluster.columns) and not cluster.columns[column.id].suppressed
                 for offset, size, checked, count in _pages(cluster.columns[column.id])
@@ -562,32 +565,40 @@ class ReaderMetrics:
         self.cached = {"nCluster": 1, "nPage": len(columns)}
 
     def _visit(self, found: int, cluster: Any) -> None:
-        """Unseal the cluster being read into the page pool, unless it is in it already."""
+        """Unseal the cluster being read into the page pool, reading the pages it lacks.
+
+        A view of a field attached later reads the cluster again - ROOT's source loads a
+        cluster whenever a page it wants is not in the pool, and the load counts once per
+        call - so the pages already unsealed are the ones left out of the reading.
+        """
         self._resident = {at for at in self._resident if at >= found}
-        if found in self._resident:
-            return
-        pages = self._pages_at(cluster)
+        self._pool = {key: page for key, page in self._pool.items() if key[0] >= found}
+        pages = [page for page in self._pages_at(cluster)
+                 if (found, page[5]) not in self._pool]  # fmt: skip
         if pages:
             self._resident.add(found)
+            for page in pages:
+                self._pool[(found, page[5])] = page
             self._loaded(pages)
 
-    def _pages_at(self, cluster: Any) -> list[tuple[int, int, bool, Any, int]]:
-        """The pages of every active field's columns in one cluster, by where they lie."""
-        found: list[tuple[int, int, bool, Any, int]] = []
+    def _pages_at(self, cluster: Any) -> list[tuple[int, int, bool, Any, int, int]]:
+        """The pages of every active field's columns in one cluster, by where they lie - each
+        with the column it belongs to, which is what the page pool keeps it by."""
+        pages: list[tuple[int, int, bool, Any, int, int]] = []
         for name in self._active:
-            found.extend(
-                (offset, size, checked, column, count)
+            pages.extend(
+                (offset, size, checked, column, count, column.id)
                 for column in _columns_of(self._store.schema, name)
                 if column.id < len(cluster.columns) and not cluster.columns[column.id].suppressed
                 for offset, size, checked, count in _pages(cluster.columns[column.id])
             )
-        return sorted(found, key=lambda page: page[0])
+        return sorted(pages, key=lambda page: page[0])
 
-    def _loaded(self, pages: list[tuple[int, int, bool, Any, int]]) -> None:
+    def _loaded(self, pages: list[tuple[int, int, bool, Any, int, int]]) -> None:
         """One partial cluster: its pages read in one vector read of their contiguous ranges."""
         v = self.values
         ranges, end = 0, -1
-        for offset, size, checked, column, count in pages:
+        for offset, size, checked, column, count, _column in pages:
             ranges += offset != end
             end = offset + size + (CHECKSUM if checked else 0)
             v["szReadPayload"] += end - offset

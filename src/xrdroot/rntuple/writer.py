@@ -135,6 +135,9 @@ from pyrootfile.rntuple.writer import (
     VariantSpec as VariantSpec,
 )
 from pyrootfile.rntuple.writer import (
+    WrapperSpec as WrapperSpec,
+)
+from pyrootfile.rntuple.writer import (
     WritableRNTuple as WritableRNTuple,
 )
 from pyrootfile.rntuple.writer import (
@@ -354,6 +357,7 @@ __all__ = [
     "VERSION",
     "WRITER",
     "WritableRNTuple",
+    "WrapperSpec",
     "checksum",
     "element_bytes",
     "encode",

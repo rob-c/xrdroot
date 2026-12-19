@@ -1024,7 +1024,17 @@ class RNTupleView:
         return RNTupleBulkRead(self)
 
     def GetFieldRange(self) -> _FieldRange:
-        """``GetFieldRange()``: every element's number - the entries, or a collection's items."""
+        """``GetFieldRange()``: every element's number - the entries, or a collection's items.
+
+        A field with no column of its own or under it - a class with no members, or one
+        whose members the file keeps nowhere - has no element to number, which is the
+        emptiness ROOT refuses to iterate.
+        """
+        if _is_empty(self._reader._ntuple, self._name):
+            raise RException(
+                "field iteration over empty fields is unsupported: "
+                f"{self._name.rpartition('.')[2]}"
+            )
         if "._0" not in self._name:
             count = self._reader.GetNEntries()
             if not count:
@@ -1054,6 +1064,29 @@ class RNTupleView:
                 "no element to name"
             )
         return numbers
+
+
+def _is_empty(ntuple: Any, name: str) -> bool:
+    """Whether a field, and everything under it, keeps no column at all.
+
+    ROOT's view refuses to number the elements of such a field, because there is no
+    column to number them from: a class of no members is written as a field and
+    nothing more, and its values are the nothing it holds.
+    """
+    try:
+        field = ntuple[name].node.field
+    except (KeyError, AttributeError):
+        return False
+    schema = getattr(getattr(ntuple, "_store", None), "schema", None)
+    if schema is None:
+        return not field.columns and not field.children
+    pending = [field.id]
+    while pending:
+        at = schema.fields[pending.pop()]
+        if at.columns:
+            return False
+        pending.extend(at.children)
+    return True
 
 
 def _is_collection(ntuple: Any, name: str) -> bool:
