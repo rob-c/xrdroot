@@ -33,7 +33,7 @@ from ...jagged import take
 from ...tree import Jagged, concatenate
 from ...wbranch import Vector
 from ...wpacking import DOUBLE32, FLOAT16
-from .addresses import Address
+from .addresses import Address, Value
 from .leaflist import LEAF_CLASSES, TYPE_NAMES
 
 __all__ = ["Slot", "Store", "memory_tree"]
@@ -65,6 +65,20 @@ BASKET_HEADER = 1024
 
 #: The type codes a counter can be: the integers.
 INTEGERS = "bBhHiIqQ"
+
+#: The entry no fill reaches, held as the next entry a fill has anything to look at when
+#: nothing can come: an integer compare, where the answer would be asked and be no.
+_NEVER = 1 << 62
+
+
+def _read_off_holder(address: Address) -> bool:
+    """Whether an address's value is its holder's ``.value``, read without a call of its own.
+
+    :meth:`~.addresses.Value.get` answers the holder's value for a number and the holder's
+    text for a string, so only a holder of a number is one whose ``value`` is what ``get``
+    would have answered.
+    """
+    return isinstance(address, Value) and not address.text
 
 
 class Slot:
@@ -204,10 +218,16 @@ class Slot:
         return int(np.size(value)) * self.itemsize
 
     def seal(self) -> None:
-        """Turn what has been filled so far into a column, joined to what went before."""
-        if self.pending:
-            self.chunks.append(self._assembled(self.pending))
-            self.pending = []
+        """Turn what has been filled so far into a column, joined to what went before.
+
+        The list the entries were kept in stays the same list, emptied: :meth:`Store.fill`
+        holds that list's own ``append`` for the millions of entries a fill comes to, and one
+        that kept a fresh list here would be appending to a list nothing reads.
+        """
+        pending = self.pending
+        if pending:
+            self.chunks.append(self._assembled(pending))
+            pending.clear()  # nothing `_assembled` answers is the list itself
 
     def _assembled(self, values: list[Any]) -> Any:
         if self.kind == TEXT:
@@ -394,9 +414,22 @@ class Store:
         #: it asks the file how long a basket's key is, which is not a thing to ask every
         #: entry of a fill of millions.
         self._live_every = 1
-        #: Every slot, when each leaf is one number and the fill can take :meth:`_fill_plain`;
+        #: Every slot's ``append`` and what hands it a value, when each leaf is one number -
+        #: the fill :meth:`Store.fill` takes without working out the kind of every leaf; and
         #: ``None`` until a branch is added, and while some leaf is not such a number.
-        self._plain: list[Slot] | None = None
+        self._plain: list[tuple[Any, Any]] | None = None
+        #: Whether :attr:`_plain`'s second half is the holder of an address - read off its
+        #: ``.value`` - rather than the address itself, read with its own ``get``.
+        self._held = False
+        #: What one entry of a tree of plain numbers takes: the same bytes at every entry.
+        self._plain_bytes = 0
+        #: The first entry at which the fill has work other than reading the addresses - a
+        #: circular tree's trimming, the tree in the file told what has been written - so
+        #: that a fill of millions asks no question whose answer cannot have changed yet.
+        self.stop = 0
+        #: Where the fill is laid out as it goes, and how the tree is named there: what
+        #: ``TTree`` tells when it is given a directory, and what ``advance`` is told.
+        self._laid: tuple[Any, tuple[str, str, str]] | None = None
 
     def initial_basket_sizes(self) -> dict[str, int]:
         """The basket size each branch had before its first entry.
@@ -412,6 +445,7 @@ class Store:
     def add(self, slot: Slot) -> None:
         self.slots[slot.name] = slot
         self._plain = None
+        self._rearm()  # an entry now takes other bytes: when an autoflush comes has moved
 
     def counters(self) -> dict[str, str]:
         """The leaves that count another's values, with the integer type each is."""
@@ -422,16 +456,54 @@ class Store:
         """Read every slot's address once, as one entry; the bytes it took come back.
 
         A tree whose every leaf is a single number - which is what a micro benchmark fills
-        and what a ntuple of plain columns is - takes :meth:`_fill_plain`, which is the
-        same read and the same keeping without the per-slot calls that work out which of
-        the kinds each leaf is: at ten million entries those calls were a third of the
-        fill.
+        and what a ntuple of plain columns is - takes the fast path here: one ``append`` and
+        one read of a holder for each leaf, no call working out which of the kinds it is, and
+        no question about the file until :attr:`stop` says one is due. At ten million entries
+        the calls that read the addresses, and the asks that found nothing to do, were most
+        of the fill.
         """
         plain = self._plain
         if plain is None:
-            plain = self._plain = self._plain_slots()
-        if plain is not None:
-            return self._fill_plain(plain)
+            plain = self._plain_slots()
+            if plain is None:
+                return self._fill_by_kind()
+        if self._held:
+            for append, holder in plain:
+                append(holder.value)
+        else:
+            for append, address in plain:
+                append(address.get())
+        self.entries += 1
+        self.raw += self._plain_bytes
+        return self._plain_bytes
+
+    def _plain_slots(self) -> list[tuple[Any, Any]] | None:
+        """Each slot's ``append`` and what hands it a value, if each slot is one number.
+
+        What is kept is read off the holder itself rather than through
+        :meth:`~.addresses.Address.get`, which is a call per leaf per entry for a value
+        nothing but the address's own kind can change: at ten million entries and seven
+        leaves that difference is half a minute of a fill. An address that is not a holder -
+        NumPy memory, whose ``get`` is nothing an attribute read can be - keeps its ``get``.
+        """
+        slots = list(self.slots.values())
+        if not slots or any(slot.kind != SCALAR or not slot.itemsize for slot in slots):
+            self._rearm()
+            return None
+        self._plain_bytes = sum(slot.itemsize for slot in slots)
+        self._held = all(_read_off_holder(slot.address) for slot in slots)
+        kept = (slot.address.holder if self._held else slot.address for slot in slots)
+        self._plain = list(zip((slot.pending.append for slot in slots), kept, strict=True))
+        self._rearm()
+        return self._plain
+
+    def _fill_by_kind(self) -> int:
+        """One entry of a tree of leaves that are not all one number: worked out by kind.
+
+        Nothing here can fail on one leaf after another has been read, so every address is
+        read before any is kept, and the bytes the entry takes are what each leaf says of the
+        value it was given.
+        """
         counts: dict[str, int] = {}
         read: list[tuple[Slot, Any]] = []
         for slot in self.slots.values():
@@ -439,38 +511,66 @@ class Store:
             if slot.kind == SCALAR and slot.code in INTEGERS:
                 counts[slot.name] = int(value)
             read.append((slot, value))
-        for slot, value in read:  # only once every address has been read without complaint
+        for slot, value in read:
             slot.keep(value)
         self.entries += 1
-        if self.circular and self.entries > self.circular:
-            self._keep_last(self.circular - self.circular // 10)
         taken = sum(slot.takes(value) for slot, value in read)
         self.raw += taken
         return taken
 
-    def _plain_slots(self) -> list[Slot] | None:
-        """Every slot, if each is one number, which is the fill that can skip the kinds."""
-        slots = list(self.slots.values())
-        if not slots or any(slot.kind != SCALAR or not slot.itemsize for slot in slots):
-            return None
-        return slots
+    def look(self) -> None:
+        """What a fill does once it is due: a circular tree's trimming, then the file.
 
-    def _fill_plain(self, slots: list[Slot]) -> int:
-        """One entry of a tree of plain numbers: each address read once, and kept.
-
-        Nothing here can fail on one leaf after another has been read, so the addresses are
-        read and kept as one pass, and the bytes one entry takes are the widths the slots
-        worked out when they were made.
+        ``TTree::Fill`` sends a basket as soon as it is full and saves the tree at its first
+        autoflush, so what :meth:`advance` does is part of the entry - but only from the
+        entry the last look worked out nothing can have changed before, which is why a fill
+        of a tree in no file, or of one that has not come near its autoflush, costs a
+        comparison an entry rather than an answer that is the same at every one.
         """
-        taken = 0
-        for slot in slots:
-            slot.pending.append(slot.address.get())
-            taken += slot.itemsize
-        self.entries += 1
         if self.circular and self.entries > self.circular:
             self._keep_last(self.circular - self.circular // 10)
-        self.raw += taken
-        return taken
+        laid = self._laid
+        if laid is not None and self._watched():
+            self.advance(laid[0], laid[1])
+        self._rearm()
+
+    def laying_out(self, directory: Any, named: tuple[str, str, str]) -> None:
+        """Tell the fill where a tree stands in a file, so that it is written as it fills."""
+        self._laid = None if directory is None else (directory, named)
+        self._rearm()
+
+    def _watched(self) -> bool:
+        """Whether ROOT writes any part of this tree before its ``Write`` - see ``advance``."""
+        if self.live_done or self.only_at_cluster or self.clusters or self.flushes:
+            return False
+        return self.auto_flush != 0 and not self.circular
+
+    def _rearm(self) -> None:
+        """Work out the next entry at which the fill has anything to look at.
+
+        Never later than the entry ROOT would first write one: the bytes a plain entry takes
+        are the same at every entry, so how many more of them come to the autoflush's share
+        is arithmetic - and a tree whose entries differ in size is left to say so at every
+        entry rather than have it guessed.
+        """
+        if self._plain is None:
+            self.stop = 0  # not the fast path: what the fill has to ask, it asks every entry
+            return
+        stop = self.circular + 1 if self.circular else _NEVER
+        if self._watched():
+            stop = min(stop, self._next_write)
+        self.stop = stop
+
+    @property
+    def _next_write(self) -> int:
+        """The first entry at which ROOT can write part of the tree: its autoflush's, or the
+        one the entries pass it at, which for a tree of plain entries is arithmetic."""
+        if self.live is not None:
+            return self.live_at + self._live_every
+        if self.auto_flush > 0:
+            return int(self.auto_flush)
+        wanted = -self.auto_flush / RAW_MARGIN - self.raw  # the bytes still to come
+        return self.entries + max(0, int(wanted)) // max(1, self._plain_bytes)
 
     def _keep_last(self, count: int) -> None:
         """``TTree::KeepCircular``: only the newest ``count`` entries stay.
@@ -498,6 +598,7 @@ class Store:
         (self.clusters if create_cluster else self.flushes).append(self.entries)
         if self.live is not None:
             self.live.flush()  # TTree::MarkEventCluster: a cluster of its own
+        self._rearm()  # a cluster of its own: the fill lays nothing out as it fills any more
 
     def _autoflushed(self, every: int) -> set[int]:
         """Where the autoflush's every ``every`` entries ended a cluster: none without one.
@@ -516,6 +617,7 @@ class Store:
             slot.seal()
             slot.chunks.append(columns[slot.name])
         self.entries += count
+        self._rearm()
 
     def joined(self) -> dict[str, list[Slot]]:
         """Each branch a leaf list of several leaves made, with the leaves it holds.
