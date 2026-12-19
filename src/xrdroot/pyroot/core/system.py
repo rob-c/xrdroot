@@ -222,6 +222,13 @@ class _Internal:
         return InternalExecutor(*args)
 
     def __getattr__(self, name: str) -> Any:
+        # The RNTuple's page-level names arrive with the RNTuple: a translated test asks
+        # for ``ROOT::Internal::RPageSource`` in a class's base list, before any other of
+        # its names has gathered the modules the namespace holds only some of.
+        from ..ntuple import INTERNAL as _ntuple_internal
+
+        if name in _ntuple_internal:
+            return _ntuple_internal[name]
         if name in ("RSlotStack", "RSlotStackRAII"):
             from ..rdf import treeutils
 

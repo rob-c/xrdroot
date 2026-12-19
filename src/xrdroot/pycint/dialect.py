@@ -263,8 +263,8 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     ("GetEntryAndTree", 2): (1,),
     # ``TLeaf::GetLeafCounter(countval)`` answers the leaf counting this one's values and
     # tells the macro's own local how many values an entry holds - ``arr[64]/d[0,100,32]``
-    # says 64 and no leaf counts it - which is what
-    # gtest/tree/tree/testTTreeTruncatedDatatypes reads back.
+    # says 64 and no leaf counts it - which is what gtest/tree/tree/testTTreeTruncatedDatatypes
+    # reads back.
     ("GetLeafCounter", 1): (0,),
     ("ShiftToNext", 2): (0,),
     ("GetAngles", 6): (0, 1, 2, 3, 4, 5),
@@ -328,6 +328,8 @@ RETURNED = {
     **{(kind, "CreateFillContext"): "RNTupleFillContext"
        for kind in ("RNTupleWriter", "RNTupleParallelWriter")},
     ("RField", "CreateObject"): "RFieldObject",
+    **{(kind, name): "ROOT::Internal::RPageRef" for kind in ("RPagePool", "ROOT::Internal::RPagePool")
+       for name in ("GetPage", "RegisterPage")},
     **{("RFile", name): "RFile" for name in ("Open", "Update", "Recreate")},
     #: Where a base class's part of an object starts, in bytes - so ``((char*)obj) + offset`` is
     #: the base's address, which is how roottest's ``datamodelevolution`` generator walks a
@@ -553,7 +555,7 @@ ROOT = Dialect(
     string_methods={"Data": _data},
     guards=frozenset({"TFile", "TMemFile", "FileRaii", "ROOT::TestSupport::FileRaii",
                      "TIter", "RNTupleWriter", "RFieldObject", "RFile",
-                     "RPageSourceFile", "RPageSinkFile", "RPageRef", "RNTupleParallelWriter",
+                     "RPageSourceFile", "RPageSinkFile", "ROOT::Internal::RPageRef", "RNTupleParallelWriter",
                      "RNTupleFillContext",
                      "TServerSocket", "TTaskGroup", "TThread", "ROOT::Experimental::TTaskGroup",
                      "ofstream", "std::ofstream"}),  # TIter deletes the iterator it holds

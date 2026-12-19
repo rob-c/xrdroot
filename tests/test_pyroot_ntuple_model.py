@@ -420,3 +420,14 @@ def test_a_raw_pointer_entry_is_read_through_what_it_is_bound_to() -> None:
     assert [int(_snapshot(held, kind)) for held in entry.values().values()] == [4, 8, 5]
     with pytest.raises(KeyError, match="invalid field name"):
         entry.BindRawPtr("d", cell)
+
+
+def test_a_vector_of_values_cppstd_cannot_hold_keeps_its_items_in_a_list() -> None:
+    """A ``std::bitset`` is a value of its own, not an element type of a cppstd vector,
+    so an entry's holder for a vector of them is a list that still answers what a macro
+    asks of a vector: ``push_back``, ``emplace_back``, ``size`` and ``at``."""
+    held = field_type("std::vector<std::bitset<3>>").holder()
+    held.push_back(ROOT.std.bitset[3](5))
+    held.emplace_back(ROOT.std.bitset[3](2))
+    assert held.size() == 2
+    assert [held.at(index).to_string() for index in range(2)] == ["101", "010"]

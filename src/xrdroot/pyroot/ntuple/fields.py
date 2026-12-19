@@ -526,19 +526,30 @@ def _class_missing(text: str) -> bool:
     return found is None or not found.HasDictionary() or TClass.GetDict(text) is None
 
 
-def _member_spellings(cxx: str) -> list[tuple[str, str]]:
-    """The names and type names of the data members a class's dictionary declares.
+def _class_members(cxx: str) -> tuple[list[Any], list[str]]:
+    """What a class's dictionary declares: its data members, and the bases a macro made.
 
-    A member's type is not resolved here: a check walks the members itself, and one
-    member whose type no field can hold must not stop the others being reported.
+    A dictionary the kit cannot read declares nothing, and then a record holds no
+    member of it; a library's base - ``TObject`` - is no member of any record here.
     """
     from ..core.reflection import TClass
 
     try:
         found = TClass.GetClass(cxx)
         declared = [] if found is None else found._fields()
+        bases = [] if found is None else [b for b in found._base_names() if _declared(b)]
     except Exception:  # a dictionary xrdroot cannot read: no member of it is known
-        return []
+        return [], []
+    return list(declared), list(bases)
+
+
+def _member_spellings(cxx: str) -> list[tuple[str, str]]:
+    """The names and type names of the data members a class's dictionary declares.
+
+    A member's type is not resolved here: a check walks the members itself, and one
+    member whose type no field can hold must not stop the others being reported.
+    """
+    declared, _bases = _class_members(cxx)
     return [(str(name), str(spelled)) for name, spelled, _comment, _dims in declared]
 
 
@@ -803,14 +814,7 @@ def _members(cxx: str, seen: frozenset[str]) -> list[tuple[str, FieldType]]:
     base - ``TObject`` - is left out, its members being no attributes of the object
     here. A library the kit cannot read describes nothing, and then there are no members.
     """
-    from ..core.reflection import TClass
-
-    try:
-        found = TClass.GetClass(cxx)
-        declared = [] if found is None else found._fields()
-        bases = [] if found is None else [b for b in found._base_names() if _declared(b)]
-    except Exception:  # a dictionary xrdroot cannot read: no member of it is known
-        return []
+    declared, bases = _class_members(cxx)
     inner = seen | {cxx}
     return [(f":_{at}", _record(base, inner)) for at, base in enumerate(bases)] + [
         (str(name), field_type(spelled, inner)) for name, spelled, _comment, _dims in declared
