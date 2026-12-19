@@ -76,10 +76,18 @@ class RNTupleJoinTable:
 
 
 def _source_ntuple(source: Any) -> Any:
-    """The RNTuple behind a page source, or behind a reader handed in its place."""
-    attached = getattr(source, "_attached", None)
+    """The RNTuple behind a page source, or behind a reader handed in its place.
+
+    A source is attached first - twice is harmless, and a source a test made with a
+    descriptor of its own is already attached - so that a caller need not remember
+    which of ``Create`` and ``Attach`` left it readable.
+    """
+    attached = getattr(source, "Attach", None)
     if attached is not None:
-        return attached()._ntuple
+        attached()
+    opening = getattr(source, "_attached", None)
+    if opening is not None:
+        return opening()._ntuple
     return source._ntuple
 
 
