@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import array
 import pickle
+import re
 
 import pytest
 
@@ -21,6 +22,15 @@ from xrdroot.rdf.patchwork import Befriended, Friend, Patched
 from xrdroot.rdf.sources import Table
 
 LOWEST = -2147483648
+
+#: ROOT's ``std::out_of_range`` for a value an entry has none of, as 6.40.04 words it.
+TAKE_MISSING = (
+    "RDataFrame: Action (Take) could not retrieve value for column 'x' for entry {entry}. You "
+    "can use the DefaultValueFor operation to provide a default value, or FilterAvailable/"
+    "FilterMissing to discard/keep entries with missing values instead."
+)
+#: ROOT's refusal of a column an ``EmptyDS`` has none of, whichever method asks.
+UNKNOWN = 'Unknown column: "{name}"'
 
 
 @pytest.fixture(autouse=True)
@@ -63,17 +73,19 @@ def test_a_chain_of_trees_that_differ_has_no_value_where_a_tree_lacks_the_branch
     assert list(df.FilterMissing("x").Take["int"]("y").GetValue()) == [3, 6]
     box = df.FilterMissing("x").Display(columnList=("y",), nRows=5).GetValue().AsString()
     assert "| 2   | 3 | " in box  # the row is the entry's number, as ROOT's box shows it
-    with pytest.raises(LookupError, match="entry 2 has no value of the column 'x'"):
+    with pytest.raises(LookupError, match=re.escape(TAKE_MISSING.format(entry=2))):
         df.Take["int"]("x").GetValue()
     assert df.Count().GetValue() == 4
     after = df.Filter("y > 3")  # the missing value of a later entry, past a filter
     assert list(after.FilterMissing("x").Take["int"]("y").GetValue()) == [6]
-    with pytest.raises(LookupError, match="entry 3 has no value of the column 'x'"):
+    with pytest.raises(LookupError, match=re.escape(TAKE_MISSING.format(entry=3))):
         after.Take["int"]("x").GetValue()
     df.close()
-    plain = RDataFrame(4).Define("z", "1")
-    with pytest.raises(ValueError, match="is one made here"):
-        plain.FilterAvailable("z")
+    plain = RDataFrame(4).Define("z", "1")  # entries of no data: every column it has
+    assert plain.FilterAvailable("z").Count().GetValue() == 4
+    assert plain.FilterMissing("z").Count().GetValue() == 0
+    with pytest.raises(RuntimeError, match=re.escape(UNKNOWN.format(name="rndm"))):
+        plain.FilterAvailable("rndm")  # ... and no other, since no entry can lack a value
 
 
 def test_a_patchwork_reads_each_tree_in_turn_and_keeps_only_its_parts_when_pickled(tmp_path):
@@ -103,10 +115,13 @@ def test_a_friend_indexed_by_build_index_matches_the_entries_it_can(tmp_path):
     assert list(df.DefaultValueFor("aux.y", -1).Take["int"]("aux.y").GetValue()) == [4, -1, 7]
     assert list(df.FilterAvailable("aux.y").Take["int"]("x").GetValue()) == [1, 3]
     assert list(df.FilterMissing("aux.idx").Take["int"]("x").GetValue()) == [2]
-    with pytest.raises(ValueError, match="is one made here"):
-        df.Define("z", "x * 2").DefaultValueFor("z", 0)
-    with pytest.raises(KeyError, match="names a column this frame has none called"):
-        df.FilterAvailable("nothing")
+    made = df.Define("z", "x * 2")
+    assert list(made.DefaultValueFor("z", 0).Take["int"]("z").GetValue()) == [2, 4, 6]
+    # a column no tree of the chain has one of: every entry is missing, which the filters
+    # say as ROOT says it (measured on 6.40.04), rather than refusing the name
+    assert df.FilterAvailable("nothing").Count().GetValue() == 0
+    assert df.FilterMissing("nothing").Count().GetValue() == 3
+    assert list(df.DefaultValueFor("nothing", 42).Take["int"]("nothing").GetValue()) == [42] * 3
     main._xrd.close()
     aux._xrd.close()
 
