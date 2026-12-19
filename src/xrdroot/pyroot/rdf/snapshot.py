@@ -10,10 +10,21 @@ from __future__ import annotations
 
 from typing import Any
 
-__all__ = ["RSnapshotOptions", "ESnapshotOutputFormat", "keywords_of"]
+__all__ = ["IsInternalColumn", "RSnapshotOptions", "ESnapshotOutputFormat", "keywords_of"]
 
 #: ``ROOT::RCompressionSetting::EAlgorithm``'s algorithms, by number, as xrdroot names them.
 ALGORITHMS = {1: "zlib", 2: "lzma", 4: "lz4", 5: "zstd"}
+
+
+def IsInternalColumn(colName: str) -> bool:
+    """``ROOT::Internal::RDF::IsInternalColumn``: is this a column of the frame's own?
+
+    ``rdfentry_``, ``rdfslot_`` and ROOT's older ``tdf`` spellings of them are the frame's
+    own columns, so no tree of its writing keeps one: as many characters as an ``rdf`` or
+    ``tdf`` prefix, one more of the name, and the trailing underscore all of them end in.
+    """
+    name = str(colName)
+    return len(name) > 4 and name[-1] == "_" and name[:3] in ("rdf", "tdf")
 
 
 class ESnapshotOutputFormat:

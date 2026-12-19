@@ -778,7 +778,7 @@ class RDataFrame:
     ) -> Any:
         """``Snapshot``: as xrdroot's, with ROOT's ``RSnapshotOptions`` as the fourth argument
         and its column list as a list, a tuple, a vector or a regular expression."""
-        from .snapshot import keywords_of, rvec_branch, storage_options
+        from .snapshot import IsInternalColumn, keywords_of, rvec_branch, storage_options
 
         columns = _unwrapped(columnNameRegexp)
         if isinstance(columns, tuple):
@@ -787,6 +787,9 @@ class RDataFrame:
         inner = self._inner
         if columns is None:
             inner, columns = _snapshot_with_friends(inner)
+            # ROOT's own columns are no tree's: ROOT writes none of them unless one is asked
+            # for by name (see ``IsInternalColumn``).
+            columns = [name for name in columns if not IsInternalColumn(name)]
         if isinstance(options, (tuple, list)):
             options = RSnapshotOptions(*options)
         given = {**keywords_of(options), **keywords}
@@ -880,12 +883,10 @@ def _friend_tables(inner: Any) -> list[tuple[str, Any]]:
     return list(friends.items()) if isinstance(friends, dict) and friends else []
 
 
-def _snapshot_with_friends(inner: Any) -> tuple[Any, list[str] | None]:
+def _snapshot_with_friends(inner: Any) -> tuple[Any, list[str]]:
     """Include friend-tree columns in default ``Snapshot``, renaming collisions ``alias_col``."""
-    friends = _friend_tables(inner)
-    if not friends:
-        return inner, None
     cols = list(inner._names(None, None, "Snapshot"))
+    friends = _friend_tables(inner)
     seen = set(cols)
     for alias, tree in friends:
         for col in tree.readable():
