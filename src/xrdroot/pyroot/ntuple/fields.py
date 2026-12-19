@@ -172,8 +172,11 @@ class FieldType:
 
 
 #: The C++ name a vector of each number type is made with, by NumPy name.
-CPP_ITEMS = {"float32": "float", "float64": "double", "bool": "bool", "int8": "signed char",
-             "uint8": "unsigned char", "int16": "short", "uint16": "unsigned short",
+#: The cppstd vector each kind of number is held in. An ``int8`` is a number to ROOT - its
+#: column keeps numbers - so it is held as ``std::int8_t``, and not as the ``char`` cppstd
+#: gives that width, whose items are the text of one character each.
+CPP_ITEMS = {"float32": "float", "float64": "double", "bool": "bool", "int8": "int8_t",
+             "uint8": "uint8_t", "int16": "short", "uint16": "unsigned short",
              "int32": "int", "uint32": "unsigned int", "int64": "long",
              "uint64": "unsigned long"}  # fmt: skip
 
@@ -384,9 +387,14 @@ def _member_holder(name: str, member: FieldType, made: Any) -> Any:
 
 
 def _container_class(cxx: str) -> Any:
-    """The cppstd class an entry of a set or a map field holds its items in."""
-    head, _sep, rest = cxx[len("std::") :].partition("<")
-    template = getattr(std, HOLDERS[head])
+    """The cppstd class an entry of a collection field holds its items in.
+
+    A ``std::vector`` and ROOT's ``RVec`` are the one object here, as the two fields are
+    the one layout: what the file records is the name the declaration spelled.
+    """
+    head, _sep, rest = cxx.partition("<")
+    name = "vector" if "RVec" in head else head.rpartition("::")[2]
+    template = getattr(std, HOLDERS[name])
     arguments = _split_arguments(rest[:-1])
     return template[arguments[0]] if len(arguments) == 1 else template[tuple(arguments)]
 
