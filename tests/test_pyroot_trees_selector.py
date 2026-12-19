@@ -24,6 +24,7 @@ from xrdroot.pycint.runtime.root import DECLARED as declared
 from xrdroot.pyroot.trees import reader as made_reader
 from xrdroot.pyroot.trees import selector as made
 from xrdroot.pyroot.trees.layout import BranchInfo, LeafInfo, element_class, held_typename
+from xrdroot.pyroot.trees.reader import TTreeReaderValueBase
 from xrdroot.streamers import Member
 
 #: A leaf of numbers, as the tree's layout reports one.
@@ -488,9 +489,14 @@ def test_a_reader_of_a_tree_it_does_not_have_yet_resolves_at_the_first_read(tmp_
         value = ROOT.TTreeReaderValue[np.float32](reader, "x")
         assert not value.IsValid()
         reader.SetTree(tree)
-        assert value.IsValid()
+        # ROOT's IsValid is set-up *and read*: the branch is found, nothing is read yet, so
+        # the reader is not valid until an entry has been read through it.
+        assert (value.GetSetupStatus(), value.GetReadStatus()) == (
+            TTreeReaderValueBase.kSetupMatch, TTreeReaderValueBase.kReadNothingYet)
+        assert not value.IsValid()
         reader.SetEntry(1)
         assert value.__deref__() == 1.0
+        assert value.IsValid() and value.GetReadStatus() == TTreeReaderValueBase.kReadSuccess
     finally:
         yield_from.close()
 
@@ -503,9 +509,17 @@ def test_a_reader_of_a_leaf_name_two_branches_share_warns_and_reads_the_first(ca
 
     class FakeReader:
         _tree = tree
+        _reads: ClassVar[list] = []
+
+        def GetTree(self):
+            return self._tree
+
+        def GetEntries(self):
+            return 1
 
     value = ROOT.TTreeReaderValue[np.float32](FakeReader(), "fPx")
-    assert value.IsValid() and value.GetBranchName() == "fPx"
+    assert value.GetSetupStatus() == TTreeReaderValueBase.kSetupMatch
+    assert value.GetBranchName() == "fPx"
     assert "Warning in <AddReader>: Ignored branch fPx because a branch with the same name" in (
         capsys.readouterr().err
     )
@@ -519,6 +533,7 @@ def test_a_collection_of_objects_reads_as_an_element_per_index(monkeypatch):
 
     class FakeReader:
         _tree = tree
+        _reads: ClassVar[list] = []
 
     tree._read_entry = 0
     array = ROOT.TTreeReaderArray[np.float64](FakeReader(), "arr")
@@ -549,6 +564,7 @@ def test_a_value_reader_hands_out_the_class_it_was_declared_for(monkeypatch):
 
     class FakeReader:
         _tree = tree
+        _reads: ClassVar[list] = []
 
     class ClassC:
         _cxx_layout_ = ("ClassC", (), (("fPx", "Float_t", "", ()), ("fEv", "Int_t", "", ())))
@@ -585,6 +601,7 @@ def test_a_collection_its_writer_did_not_split_reads_as_its_elements(monkeypatch
 
     class FakeReader:
         _tree = tree
+        _reads: ClassVar[list] = []
 
     class Particle:
         _cxx_layout_ = ("Particle", (), (("fPosX", "double", "", ()),))

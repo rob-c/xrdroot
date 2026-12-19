@@ -83,8 +83,8 @@ CODE_LETTERS: dict[str, str] = {
     "?": "O",
 }
 
-#: One leaf: a name (ROOT allows leading digits like ``3A``), bracketed sizes, optional type,
-#: and - after a packed float's type letter - the recipe that says how it is stored.
+#: One leaf: a name (ROOT allows leading digits like ``3A``), bracketed sizes, an optional
+#: type letter, and - after a packed float's letter - the recipe that says how it is stored.
 LEAF = re.compile(
     r"^([A-Za-z0-9_]+(?:[.][A-Za-z0-9_]+)*)((?:\[[^\[\]]+\])*)(?:/(.))?(\[[^\[\]]*\])?$"
 )
@@ -106,13 +106,10 @@ class Leaf(NamedTuple):
     counter: str | None
     #: How the leaf's title is written: its name and its brackets.
     title: str
-    #: A packed float's recipe, as ``d[0,0,10]`` writes it: ``[0,0,10]`` of a ``Double32_t``
-    #: leaf, ``-`` when the leaf is stored whole.
+    #: A packed float's recipe as ``d[0,0,10]`` writes it - ``[0,0,10]``, the range and the
+    #: bits a ``Double32_t`` or ``Float16_t`` leaf is stored in - and ``""`` for a leaf stored
+    #: as its type says. The values read back are the type's, whatever the recipe says.
     recipe: str = ""
-    #: The type letter the list spelled, where it spelled one: ``f`` and ``d`` are the two
-    #: packed floats, and ``F`` and ``D`` - the same :mod:`array` codes - the plain ones, so
-    #: the letter is what says which of them a leaf is.
-    letter: str = ""
 
 
 def _dimensions(name: str, sizes: str, text: str) -> tuple[int, str | None]:
@@ -147,13 +144,7 @@ def _leaf(part: str, before: str, text: str) -> Leaf:
         )
     size, counter = _dimensions(name, sizes, text)
     code = LETTERS[letter] if letter is not None else before
-    if recipe and letter not in ("f", "d"):
-        raise ValueError(
-            f"{text!r} gives {name!r} the recipe {recipe}, which only a packed float has: "
-            f"a range after the type letter is ROOT's own for ``/f`` and ``/d``, which are "
-            f"a Float16_t and a Double32_t"
-        )
-    return Leaf(name, code, size, counter, f"{name}{sizes}", recipe or "", letter or "")
+    return Leaf(name, code, size, counter, f"{name}{sizes}", recipe or "")
 
 
 def parse(text: str) -> list[Leaf]:
