@@ -70,3 +70,10 @@ def test_book_with_no_column_list_fills_a_helper_whose_exec_takes_only_the_slot(
 def test_book_with_no_column_list_refuses_a_helper_that_needs_a_column():
     with pytest.raises(RuntimeError, match=r"booked with no input columns"):
         ROOT.RDataFrame(3).Book(MaxSlot())
+
+
+def test_a_books_template_argument_names_the_actions_result_type():
+    """``Book<int>(helper, {"x"})``: ROOT's helper is templated on the result's type, and the
+    action booked is the same one - the type is only how the macro spells it."""
+    booked = ROOT.RDataFrame(3).Book["int"](Counter(), [])
+    assert booked.GetValue() == 3

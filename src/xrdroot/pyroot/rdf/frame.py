@@ -768,6 +768,20 @@ class _Method:
         return type(self)(self.name, self.found, tuple(str(each) for each in given))
 
 
+class _Booked(_Method):
+    """``Book``, whose column list ROOT lets a macro leave out: ``Book<>(helper)`` reads
+    every column the helper asks for, which is none, and a helper that does ask for one is
+    refused as ``CallCreateActionWithoutColsIfPossible`` refuses it. Still a ``_Method`` so
+    that ``Book<R>(...)`` of a macro's template argument books the same action."""
+
+    def __call__(self, *arguments: Any, **options: Any) -> Any:
+        given = list(arguments)
+        if len(given) == 1:
+            _no_columns(given[0])
+            given.append([])
+        return super().__call__(*given, **options)
+
+
 class _Named(_Method):
     """A method ROOT refuses before it does anything, in words its tests read: a column's
     name that is no C++ name, that is taken, or that no column has, and a ``Range`` that
@@ -952,18 +966,16 @@ class RDataFrame:
     def GetNFiles(self) -> int:
         return _file_count(self._inner._graph.source)
 
-    def Book(self, target: Any, columns: Any = None, shown: Any = None) -> Any:
+    @property
+    def Book(self) -> Any:
         """``Book(helper)``, booked with ROOT's own default of no column list at all.
 
         A helper whose ``Exec`` takes only the slot is filled with every entry and needs no
         columns; one that needs them is refused in ROOT's words, so that a macro's
-        ``EXPECT_THROW(Book(MaxSlotHelper(1u)), std::logic_error)`` hears it.
+        ``EXPECT_THROW(Book(MaxSlotHelper(1u)), std::logic_error)`` hears it. A property, so
+        that ``Book<R>(helper, columns)`` is still read as the method it is.
         """
-        if columns is None:
-            _no_columns(target)
-            columns = []
-        given = [target, columns] if shown is None else [target, columns, shown]
-        return _Method("Book", self._inner.Book)(*given)
+        return _Booked("Book", self._inner.Book)
 
     def GetFilterNames(self) -> list[str]:
         """Every filter's name from the head of the graph down to here, and ROOT's own name
