@@ -259,3 +259,61 @@ def test_a_variant_wider_than_root_s_tagger_is_refused_where_the_field_is_made()
     too_wide = r"invalid number of variant fields \(outside \[1\.\.125\]\)"
     with pytest.raises(RException, match=too_wide):
         field_type(f"std::variant<{widest},bool>")
+
+
+def test_a_variant_read_from_a_file_keeps_the_tag_the_file_wrote():
+    """A read hands the entry a variant, and the entry keeps the alternative *it* holds.
+
+    Two alternatives may be one Python type - an empty ``std::optional<int>`` and a
+    ``float`` - so the tag read from the file is what the holder must keep, not the
+    alternative a Python value would be matched to.
+    """
+    model = ROOT.RNTupleModel.Create()
+    item = model.MakeField["std::variant<double,int>"]("v")
+    writer = ROOT.RNTupleWriter.Recreate(model, "t", "tag.root")
+    item.value = 2.0
+    writer.Fill()
+    item.value = 4
+    writer.Fill()
+    writer.CommitDataset()
+    reader = ROOT.RNTupleReader.Open("t", "tag.root")
+    entry = reader.GetModel().GetDefaultEntry()
+    reader.LoadEntry(1)
+    assert entry["v"].index() == 1
+    assert entry["v"].held == 4
+    # ``std::get_if<int>`` asks for the alternative by the name a macro writes, and the file
+    # keeps ``std::int32_t``: the two are one C++ type.
+    assert ROOT.std.get_if["int"](entry["v"]) == [4]
+    assert ROOT.std.holds_alternative["int"](entry["v"])
+    reader._close()
+
+
+def test_a_vector_of_variants_takes_an_alternative_as_cpp_converts_one():
+    """``vector<variant<…>>::emplace_back(optional<int>())``: the variant's converting
+    constructor, so the item is held as a variant of that alternative's tag."""
+    model = ROOT.RNTupleModel.Create()
+    many = model.MakeField["std::vector<std::variant<std::optional<int>,float>>"]("vs")
+    many.emplace_back(ROOT.std.optional["int"](42))
+    many.push_back(1.5)
+    assert many.size() == 2
+    assert many[0].index() == 0 and many[1].index() == 1
+    assert many[0].held.value() == 42
+
+
+def test_a_vector_of_optionals_takes_the_value_itself_as_an_item():
+    """A vector of ``std::optional``\\ s holds the value or nothing, not a variant of it."""
+    model = ROOT.RNTupleModel.Create()
+    opts = model.MakeField["std::vector<std::optional<int>>"]("os")
+    opts.push_back(ROOT.std.optional["int"](7))
+    opts.push_back(None)
+    assert opts.size() == 2 and opts[0].value() == 7 and not opts[1]
+
+
+def test_a_vector_of_nested_variants_takes_a_nested_variant_as_its_alternative():
+    model = ROOT.RNTupleModel.Create()
+    many = model.MakeField["std::vector<std::variant<std::variant<int,float>,float>>"]("vs")
+    many.emplace_back(ROOT.std.variant["int", "float"](2.0))
+    many.push_back(3.0)
+    many.push_back(many[0])  # already a variant of the field's: the item itself
+    assert many[0].index() == 0 and many[1].index() == 1 and many[2].index() == 0
+    assert many[0].held.index() == 1
