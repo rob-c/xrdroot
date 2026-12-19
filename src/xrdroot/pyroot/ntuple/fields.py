@@ -1081,7 +1081,7 @@ class RFieldPtr:
         a copy that throws leaves the variant valueless.
         """
         if self.kind.choices:
-            _store_variant(self._value, value)
+            _store_variant(self.kind, self._value, value)
             return
         self._value = value
 
@@ -1148,7 +1148,7 @@ def _variant_class(kind: FieldType) -> Any:
                                          for choice in kind.choices)]
 
 
-def _store_variant(held: Any, value: Any) -> None:
+def _store_variant(kind: FieldType, held: Any, value: Any) -> None:
     """``v = value``: C++'s ``std::variant::operator=`` into the variant already held.
 
     ``None`` is a variant nothing holds - what a file's tag of nothing reads back as - and
@@ -1156,12 +1156,21 @@ def _store_variant(held: Any, value: Any) -> None:
     assigned into a variant keeps the alternative *it* holds rather than one read back off
     the Python value: two alternatives may be one Python type, and the tag is what C++
     copies - which is how the file's own tag survives a read.
+
+    The ``(index, value)`` pair an entry hands out for a variant is the same tagged
+    alternative, so that what an entry gives can be given back to it; an alternative that
+    is no alternative of this field is refused, as ``std::get`` refuses it.
     """
     if value is None:
         held.assigned_at(std.variant.valueless_index)
     elif isinstance(value, cast(Any, std.variant)):
         index = int(value.index())
         held.assigned_at(index, _copied_alternative(held, value.held, index))
+    elif isinstance(value, tuple) and len(value) == 2:
+        index, item = value
+        if not isinstance(index, (int, np.integer)) or not 0 <= index < len(kind.choices):
+            raise ValueError(f"Invalid alternative {index!r} for {kind.cxx}.")
+        held.assigned_at(int(index), kind.choices[int(index)].value(item))
     else:
         held.assigned(value)
 
