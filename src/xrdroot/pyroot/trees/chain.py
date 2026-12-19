@@ -504,10 +504,35 @@ class TChain(TTree):
         """No cache while there is no file: its size is remembered, as ROOT remembers it."""
         return super()._read_cache(create) if self._files else None
 
-    def GetReadCache(self, file: Any = None) -> Any:
-        """``TChain::GetReadCache``: the read cache for the current file, or ``None``."""
+    def GetReadCache(self, file: Any = None, create: Any = False) -> Any:
+        """``TChain::GetReadCache(file, create)``: the read cache of ``file``'s tree.
+
+        ROOT's cache is the file's, made for the tree being read out of it, so a chain asked
+        for the cache of a file it has just read gives that cache - made, when ``create``
+        says so, if nothing has made one yet - and ``None`` for a file it does not read.
+        """
         del file
-        return self._read_cache(create=False)
+        return self._read_cache(create=bool(create)) if self._files else None
+
+    def CopyTree(
+        self,
+        selection: str = "",
+        option: str = "",
+        nentries: int = TTree.kMaxEntries,
+        firstentry: int = 0,
+    ) -> Any:
+        """``TChain::CopyTree``: ROOT refuses a chain with friends, as its friends' entries
+        are not the chain's own; a chain without any copies its trees' entries."""
+        if self._friends:
+            from ..core.messages import message
+
+            message(
+                "Error",
+                "TChain::CopyTree",
+                "TChain::CopyTree is not supported if the TChain instance has friends.",
+            )
+            return None
+        return super().CopyTree(selection, option, nentries, firstentry)
 
     def GetStatus(self) -> Any:
         """``TChain::GetStatus``: list facade whose ``Delete()`` resets branch addresses/status."""
@@ -562,6 +587,9 @@ class TChain(TTree):
         cached = self._loaded_trees.get(number)
         if cached is None:
             cached = wrap(self._backing().tree(number))
+            # ROOT's tree of a chain is the tree the chain opened, and its ``GetCurrentFile``
+            # is the file the chain is reading, which moves on with the entries.
+            cached._current_file = self.GetCurrentFile
             self._loaded_trees[number] = cached
         return cached
 

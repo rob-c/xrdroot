@@ -409,7 +409,20 @@ class _TreeCore(_TObjectLike):
     def GetDirectory(self) -> Any:
         return self._directory
 
-    GetCurrentFile = GetDirectory
+    def GetCurrentFile(self) -> Any:
+        """``TTree::GetCurrentFile``: the file this tree is in, or the one it was read from.
+
+        ROOT's own is ``GetDirectory()->GetFile()``: a tree being filled answers the file it
+        goes into, which is the directory it was given, and one read from a file answers that
+        file. A chain hands each of its trees the file it is reading, which moves on with
+        the entries, so ``chain.GetTree()->GetCurrentFile()`` is the chain's own.
+        """
+        if self._directory is not None:
+            return self._directory
+        told = getattr(self, "_current_file", None)
+        if told is not None:
+            return told()
+        return _file_read_from(self._source)
 
     def SetClusterPrefetch(self, prefetch: bool = True) -> None:
         """``TTree::SetClusterPrefetch``: toggle cluster prefetching hint."""
@@ -517,3 +530,20 @@ def _basket_starts(source: Any) -> list[int]:
 def _first_tree(source: Any) -> Any:
     """The tree whose branches stand for all of them: the first file's, for a chain."""
     return source.tree(0) if hasattr(source, "spans") else source
+
+
+def _file_read_from(source: Any) -> Any:
+    """The ``TFile`` a tree read from a file was read by, or ``None`` for one not in one.
+
+    A tree read from a file keeps the reader of the file itself, not the ``TFile`` a script
+    holds, and ROOT's ``TTree::GetCurrentFile`` answers that ``TFile``: the one ``gROOT``
+    lists whose reader this is.
+    """
+    if source is None:
+        return None
+    from ..core.troot import gROOT
+
+    for held in gROOT.GetListOfFiles():
+        if getattr(held, "_reading", None) is source:
+            return held
+    return None
