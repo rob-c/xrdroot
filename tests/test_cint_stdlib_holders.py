@@ -99,3 +99,62 @@ def test_a_stored_forward_as_tuple_writes_back_through_std_get(capsys) -> None:
     """
     run_source(source, "p.C")
     assert capsys.readouterr().out == "9 2.5 2.5\n"
+
+
+
+def test_the_string_overloads_and_std_ref_and_conditional_t(capsys) -> None:
+    """The closing rows: ``append(n, c)``, the iterator erase, ``insert(at, n, c)``,
+    ``compare(at, n, t)``, ``std::ref``'s write-back, and the type the constant
+    condition declares - each against the pycint translation."""
+    source = r"""
+    #include <string>
+    #include <functional>
+    #include <type_traits>
+    #include <cstdio>
+    void bump(int& x) { x += 1; }
+    void p() {
+       std::string s("ab");
+       s.append(3, 'x');
+       printf("%s %d\n", s.c_str(), (int)s.size());
+       std::string t("abcd");
+       std::string::iterator it = t.begin();
+       t.erase(it);
+       printf("%s\n", t.c_str());
+       std::string u("ad");
+       u.insert(1, 2, 'b');
+       printf("%s\n", u.c_str());
+       std::string v("hello");
+       printf("%d\n", v.compare(1, 2, "el") == 0);
+       int a = 1;
+       bump(std::ref(a));
+       printf("%d\n", a);
+       std::conditional_t<true, int, double> x = 5;
+       printf("%d\n", x);
+    }
+    """
+    run_source(source, "p.C")
+    assert capsys.readouterr().out == "abxxx 5\nbcd\nabbd\n1\n2\n5\n"
+
+
+def test_type_index_keys_a_map_and_the_valarray_slices(capsys) -> None:
+    """``std::type_index`` in a map, and the slices selecting and assigning - read out
+    into a new valarray and written through."""
+    source = r"""
+    #include <typeindex>
+    #include <map>
+    #include <typeinfo>
+    #include <valarray>
+    #include <cstdio>
+    void p() {
+       std::map<std::type_index, int> m;
+       m[std::type_index(typeid(int))] = 7;
+       printf("%d\n", m[std::type_index(typeid(int))]);
+       std::valarray<int> v{0, 1, 2, 3, 4, 5, 6, 7, 8};
+       std::valarray<int> even = v[std::slice(0, 3, 2)];
+       printf("%d %d %d\n", even[0], even[1], even[2]);
+       v[std::slice(0, 3, 2)] = 9;
+       printf("%d %d %d\n", v[0], v[2], v[4]);
+    }
+    """
+    run_source(source, "p.C")
+    assert capsys.readouterr().out == "7\n0 2 4\n9 9 9\n"
