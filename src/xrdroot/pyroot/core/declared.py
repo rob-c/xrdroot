@@ -173,7 +173,12 @@ def _searched(name: str, declared: dict[str, Any]) -> type | None:
 def _squashed_name(name: str) -> str:
     """A class name's spelling with the spaces out of it, which is what two spellings of one
     template instance agree on: ``A<B<int> >`` and ``A<B<int>>`` are the one class."""
-    return name.strip().replace(" ", "")
+    from .reflection import _plain_spelling
+
+    text = _plain_spelling(name) if "<" in name else name
+    return text.strip().replace("ULong64_t", "unsigned long long").replace(
+        "Long64_t", "long long"
+    ).replace(" ", "")
 
 
 def declaration_of(cls: type, name: str | None = None) -> Declaration:
@@ -405,7 +410,7 @@ def _reach_type(found: Spelled, into: dict[str, Declaration]) -> None:
     if found.name not in TYPES:
         # The name with its arguments and without the stars: a pointer to a class reads
         # the class, and a template instance is a class of its own.
-        _reach(Spelled(found.name, found.args, 0).text(), into)
+        _reach(class_name(found), into)
 
 
 def _reach(name: str, into: dict[str, Declaration]) -> None:
@@ -827,6 +832,8 @@ def _object_of(value: Any, declared: str, catalogue: Catalogue) -> Instance:
     """An object as plain data - by its own class, when it is one derived from the declared."""
     actual = type(value)
     name = declaration_of(actual).name if declared_class(actual) else declared
+    if _squashed_name(name) == _squashed_name(declared):
+        name = declared
     if name != declared and catalogue.declared(name) is None:
         catalogue.declarations.update(catalogue_of(actual).declarations)
     return instance_of(value, name, catalogue)

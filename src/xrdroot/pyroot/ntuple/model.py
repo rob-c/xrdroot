@@ -708,7 +708,8 @@ def _put_item(held: Any, kind: FieldType, item: Any) -> None:
     the value kept with it."""
     assert kind.item is not None
     if kind.cxx.startswith("std::vector<"):
-        convert = kind.item.product or isinstance(item, Mapping) or bool(kind.item.choices)
+        convert = (kind.item.product or isinstance(item, Mapping) or bool(kind.item.choices)
+                   or kind.item.collection)
         held.push_back(kind.item.value(item) if convert else item)
     elif not kind.item.record:
         held.insert(item)

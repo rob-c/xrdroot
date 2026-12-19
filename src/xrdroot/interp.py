@@ -2447,7 +2447,7 @@ def _nested_containers(named: str, source: Source, seen: tuple[str, ...]) -> Ste
     # `_container_step` answers no step only for a member that is no container, and
     # `_inside_container` has just said this one is - a nesting of any depth one rule.
     inner = cast(Step, _container_step(Member("", "", STL, inside, 0), source, seen))
-    bare = _pointer_items(inside, source, seen)
+    bare = _pointer_items(inside, source, seen) or _record_items(inside, source, seen)
 
     def read(buf: Buffer) -> Any:
         if bare is not None:
@@ -2458,6 +2458,21 @@ def _nested_containers(named: str, source: Source, seen: tuple[str, ...]) -> Ste
         return inner(buf, {})
 
     return _plainly(_objects(read))
+
+
+def _record_items(
+    name: str, source: Source, seen: tuple[str, ...]
+) -> Callable[[Buffer, int], list[Any]] | None:
+    """ROOT writes an inner vector as a count followed by individually streamed records."""
+    held = _class_held(name)
+    if held is not None:
+        read = _dressed_object(held[0], source, seen)
+        return lambda buf, count: [read(buf) for _ in range(count)]
+    nested = _inside_container(name)
+    items = _record_items(nested, source, seen) if nested is not None else None
+    if items is None:
+        return None
+    return lambda buf, count: [items(buf, buf.u32()) for _ in range(count)]
 
 
 def _pointer_items(

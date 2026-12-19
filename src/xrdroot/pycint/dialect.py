@@ -227,6 +227,7 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     # (``roottest/root/io/stdarray/namesAnalysis``). The array is mutable where it is; the
     # string and the number need the cell.
     ("GetStdArrayProperties", 4): (1, 3),
+    ("GetNormalizedName", 2): (0,),
     ("DecodeNameCycle", 4): (2,),
     ("HLS2RGB", 6): (3, 4, 5),
     ("RGB2HLS", 6): (3, 4, 5),
@@ -467,7 +468,50 @@ def _parsed(unit: Any) -> list[dict[str, Any]]:
     """
     from .library.translate import enums_of
 
-    return [note.as_stored() for note in enums_of(unit)]
+    enums = [note.as_stored() for note in enums_of(unit)]
+    templates = _templates(unit.decls)
+    if templates:
+        _precision_members(unit.decls, {note["template"] for note in templates})
+    return enums + templates
+
+
+def _precision_members(decls: list[Any], templates: set[str]) -> None:
+    """Keep ROOT's storage typedefs when a class template is instantiated by a member."""
+    from ..pycxx.nodes import ClassDecl, DeclStmt
+
+    for decl in decls:
+        if isinstance(decl, ClassDecl):
+            for group in decl.members:
+                if isinstance(group, DeclStmt):
+                    _precision_types(group.decls, templates)
+
+
+def _precision_types(fields: list[Any], templates: set[str]) -> None:
+    from ..pycxx.typeids import spelled
+
+    for field in fields:
+        kind = field.ctype
+        if kind.name in templates and all(isinstance(arg, CType) for arg in kind.args) and any(
+            getattr(arg, "written", "") in ("Double32_t", "Float16_t") for arg in kind.args
+        ):
+            names = [arg.written or spelled(arg, {}) or arg.name for arg in kind.args]
+            kind.written = f"{kind.name}<{', '.join(names)}>"
+
+
+def _templates(declarations: list[Any]) -> list[dict[str, Any]]:
+    """Keep base spellings before PyCXX turns each template into concrete classes."""
+    from ..pycxx.nodes import ClassDecl, Namespace
+    from ..pycxx.typeids import spelled
+
+    notes: list[dict[str, Any]] = []
+    for decl in declarations:
+        if isinstance(decl, Namespace):
+            notes.extend(_templates(decl.body))
+        elif isinstance(decl, ClassDecl) and decl.template and decl.specialises is None:
+            bases = [spelled(base.ctype, {}) or base.ctype.name for base in decl.bases]
+            name = "::".join((*decl.namespace, decl.name))
+            notes.append({"template": name, "parameters": decl.template, "bases": bases})
+    return notes
 
 
 def _noted(notes: Any) -> None:
@@ -476,10 +520,14 @@ def _noted(notes: Any) -> None:
     The title of an enumeration a line or a macro declares is empty, where a dictionary's is
     the name of the namespace that declares it.
     """
+    from ..pyroot.core.reflection import CLASS_TEMPLATES
     from ..pyroot.core.troot import note_enum
     from .library.translate import EnumNote
 
     for stored in notes or ():
+        if "template" in stored:
+            CLASS_TEMPLATES[stored["template"]] = stored["parameters"], stored["bases"]
+            continue
         note = EnumNote.of_stored(stored)
         note_enum(note.qualified, note.items, "", note.underlying, note.scoped)
 
@@ -542,6 +590,9 @@ ROOT = Dialect(
     buffer_functions=frozenset({"memset", "memcpy", "copy"}),
     string_methods={"Data": _data},
     guards=frozenset({"TFile", "TMemFile", "FileRaii", "ROOT::TestSupport::FileRaii",
+                     "TH1F", "TH1D", "TH1I", "TH1S", "TH1C", "TH1L",
+                     "TH2F", "TH2D", "TH2I", "TH2S", "TH2C", "TH2L",
+                     "TH3F", "TH3D", "TH3I", "TH3S", "TH3C", "TH3L",
                      "TIter", "RNTupleWriter", "RFieldObject", "RFile",
                      "RPageSourceFile", "RPageSinkFile",
                      "TServerSocket", "TTaskGroup", "TThread", "ROOT::Experimental::TTaskGroup",

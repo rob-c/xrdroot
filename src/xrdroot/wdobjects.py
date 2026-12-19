@@ -841,7 +841,13 @@ class _Writer:
         else:
             inner, held = _contents(content, item)
             if self._member_wise(held):
-                self.collection(content, item)
+                if content.name in MAPS:
+                    self.collection(content, item)
+                else:
+                    # A nested sequence shares the outer header. Each object has its own.
+                    self.buf.i32(len(inner))
+                    for value in inner:
+                        self.record(class_name(held), value)
                 return
             self.items(held, inner)
 

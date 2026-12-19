@@ -91,6 +91,8 @@ def test_a_chain_appended_after_reading_imports_vectors_and_text_across_file_bou
     frame = ROOT.RDF.FromRNTuple("events", "combined.root")
     assert frame.Sum("id").GetValue() == 11
     frame.close()
+    first.Reset()
+    more.Reset()
 
 
 def test_chain_elements_report_missing_files_and_missing_trees_when_traversed():
@@ -111,6 +113,7 @@ def test_chain_elements_report_missing_files_and_missing_trees_when_traversed():
     assert [e.GetEntries() for e in elements] == [1, 0, 0, 1]
     assert [e.GetLoadResult() for e in elements] == [0, -3, -4, 0]
     _check_draw_ranges(chain)
+    chain.Reset()
 
 
 def _check_draw_ranges(chain):
@@ -129,6 +132,7 @@ def test_incompatible_chains_and_colliding_names_fail_before_writing(tmp_path):
     make = ROOT.Experimental.RNTupleImporter.Create
     with pytest.raises(ROOT.RException, match="different schema"):
         make(chain, "out.root").Import()
+    chain.Reset()
     with ROOT.TFile("two.root") as file:
         tree = file.Get("events")
         # Simulate ROOT's dotted branch names, which the Python tree writer rejects.

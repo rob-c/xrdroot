@@ -203,11 +203,12 @@ def _tree_field(branch: Any, name: str, fields: dict[str, Any], rvec: bool) -> s
     from ...rntuple.writer import CXX, CollectionSpec
     from ..ntuple.importer import _record
 
-    if branch.typename in ("dict", "list"):
+    if branch.typename in ("dict", "list") or str(branch.typename).startswith("list[list["):
         layout = _record(branch)
         spec = layout.spec()
-        if layout.vector and rvec:
-            spec = CollectionSpec(f"ROOT::VecOps::RVec<{layout.cxx}>", spec.item)
+        if layout.depth and rvec:
+            item = layout._replace(depth=layout.depth - 1).typename
+            spec = CollectionSpec(f"ROOT::VecOps::RVec<{item}>", spec.item)
         fields[name] = spec, layout.entries
     elif branch.is_jagged and branch.typename in CXX:
         count = branch.leaf.count

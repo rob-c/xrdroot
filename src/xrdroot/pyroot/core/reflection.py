@@ -20,11 +20,10 @@ import sys
 from typing import Any, ClassVar, cast
 from weakref import WeakKeyDictionary
 
-from ...cppstd import typenames
 from ...wdeclared import ROOT_TYPEDEFS as TYPEDEFS
 from ...winfo import INFOS, Element
 from . import datatypes as _datatypes
-from .classedit import TClassEdit
+from .classedit import TClassEdit, normal_name, stream_bases
 from .collections import TList
 from .messages import message
 from .objects import TNamed, TObject
@@ -215,6 +214,9 @@ GENERATED: set[str] = set()
 FORWARD: set[str] = set()
 #: Definitions seen by the interpreter independently of loaded class dictionaries.
 INTERPRETED: set[str] = set()
+
+#: The class templates the interpreter has seen, with their parameters and written bases.
+CLASS_TEMPLATES: dict[str, tuple[list[str], list[str]]] = {}
 #: Multiple libraries may supply the same dictionary.
 PROVIDERS: dict[str, set[str]] = {}
 
@@ -429,7 +431,7 @@ def _known_as(name: str) -> str:
     what ``TClass::GetClass`` answers with - including a type's own ``const`` in front, so a
     ``vector<Data<int const> >`` is asked for and answered as ``vector<Data<const int> >``.
     """
-    return typenames.normalize_name(name).replace("std::", "").strip()
+    return normal_name(name)
 
 
 def forget_dictionaries() -> None:
@@ -438,6 +440,7 @@ def forget_dictionaries() -> None:
     FORWARD.clear()
     LOADED_CLASSES.clear()
     INTERPRETED.clear()
+    CLASS_TEMPLATES.clear()
     PROVIDERS.clear()
     NATIVE_CLASSES.clear()
     PCM_CLASSES.clear()
@@ -1188,6 +1191,25 @@ def _plain_spelling(name: str) -> str:
     return spelled
 
 
+def _instance_types(name: str) -> tuple[dict[str, str], list[str]] | None:
+    """An interpreter can describe a specialisation before a library supplies a dictionary."""
+    from ...cppstd.typenames import parse
+
+    declaration = CLASS_TEMPLATES.get(name.partition("<")[0])
+    if declaration is None or "<" not in name:
+        return None
+    parameters, bases = declaration
+    arguments = parse(name).arguments
+    if len(parameters) != len(arguments):
+        return None
+    return dict(zip(parameters, map(str, arguments), strict=True)), bases
+
+
+def _substituted(text: str, bindings: dict[str, str]) -> str:
+    """Substitute entire type parameters, including those inside a container."""
+    return _known_as(re.sub(r"\b\w+\b", lambda m: bindings.get(m[0], m[0]), text))
+
+
 def _template(name: str) -> bool:
     head = name.removeprefix("std::").split("<", 1)[0]
     return "<" in name and head in CONTAINERS
@@ -1527,6 +1549,7 @@ class TClass(TNamed):
             self._class() is not None
             or self._name in INFOS
             or _template(self._name)
+            or _dictionaried(self._name)
             or self._name in ("string", "std::string")
         )
 
@@ -1540,7 +1563,7 @@ class TClass(TNamed):
         standard container this kit builds - answers with one, and one nobody
         describes answers ``nullptr``.
         """
-        return ClassInfo(self) if self.HasDictionary() else None
+        return ClassInfo(self) if self.HasDictionary() or self.HasInterpreterInfo() else None
 
     def HasInterpreterInfo(self) -> bool:
         """``HasInterpreterInfo``: is the class one the interpreter describes?
@@ -1550,7 +1573,8 @@ class TClass(TNamed):
         such a class is what that file says. A standard container is described by
         the interpreter from its template's definition, as ROOT's is.
         """
-        return self._class() is not None or self._name in INFOS or _template(self._name)
+        return (self._class() is not None or self._name in INFOS or _template(self._name)
+                or _instance_types(self._name) is not None)
 
     def IsLoaded(self) -> bool:
         """A declaration in an included header alone does not load a dictionary."""
@@ -2065,6 +2089,13 @@ class TClass(TNamed):
         cls = self._declared()
         if cls is not None:
             return [tuple(field) for field in cls.__dict__["_cxx_layout_"][2]]
+        instance = _instance_types(self._name)
+        if instance is not None:
+            primary = TClass(self._name.partition("<")[0])
+            return [(n, _substituted(t, instance[0]), c, d) for n, t, c, d in primary._fields()]
+        return self._described_fields()
+
+    def _described_fields(self) -> list[tuple[str, str, str, tuple[Any, ...]]]:
         pair = _pair_fields(self._name)
         if pair is not None:
             return pair
@@ -2079,6 +2110,14 @@ class TClass(TNamed):
         return self._fields() if self._declared() is not None else None
 
     def _base_names(self) -> list[str]:
+        instance = _instance_types(self._name)
+        if instance is not None and self._declared() is None:
+            bindings, patterns = instance
+            return [_substituted(base, bindings) for base in patterns]
+        streams = stream_bases(self._name)
+        return streams if streams is not None else self._described_bases()
+
+    def _described_bases(self) -> list[str]:
         cls = self._declared()
         if cls is not None:
             return [str(base) for base in cls.__dict__["_cxx_layout_"][1]]
@@ -2106,6 +2145,7 @@ class TClass(TNamed):
         (measured on the 6.40 oracle, ``TNamed->GetBaseClass("TNamed")`` is a class), which
         is what a walk over the classes that may fill a pointer of its type finds."""
         wanted = name.GetName() if isinstance(name, TClass) else str(name)
+        wanted = _known_as(wanted)
         if wanted == self._name:
             return self
         for base in self._base_classes():

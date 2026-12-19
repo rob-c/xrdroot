@@ -277,11 +277,13 @@ def translated_unit(
         tokens, included = preprocess(prepared, file, directories)
         unit = parse(tokens)
         found = declared(unit)
+        notes = DIALECT.parsed(unit)
         translator = Translator(Program(unit), file, Path(file).stem)
         out = translator.translate()
     made = Translation(out.text(), file, out.source_map(), translator.entry,
                        [str(path) for path in included], unit.unnamed is not None,
-                       translator.entry_returns, functions=translator.functions)  # fmt: skip
+                       translator.entry_returns, notes=notes,
+                       functions=translator.functions)  # fmt: skip
     return made, found
 
 

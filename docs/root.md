@@ -4289,6 +4289,15 @@ count branch of each selected variable-length array once. Such arrays become
 `std::vector` branches as vectors. Typed `Take` and `GetView` reconstruct
 objects when the corresponding classes have been declared.
 
+A column defined in C++ can return a record, a vector of records or nested
+vectors of records or numbers. `Snapshot` writes each nested vector with its
+own count, including empty inner vectors. TTree output uses unsplit
+`std::vector` branches. `RNTupleImporter` and RNTuple snapshots preserve the
+nesting across file boundaries in a chain. For example, with
+`struct Hit { float energy; };` declared, a reader can access the energy of
+the second hit in the first group of entry 0 with
+`reader.GetView("groups")(0)[0][1].energy`.
+
 For a collection with no declared C++ class, pass an item field called
 `_0` to `ROOT.RVectorField.CreateUntyped(name, item)`. An item may be
 a `ROOT.RRecordField` of named members. RNTupleDS exposes its members as
@@ -4755,6 +4764,14 @@ file opened since describes the class with.
 an interpreted definition and a loaded dictionary. A `TListOfDataMembers`
 obtained before a definition can be refreshed with `Load()` after including
 the header. Selecting a class via a typedef in a LinkDef registers its target.
+
+For a class template named at runtime, `TClass` can substitute type arguments
+in the primary template's data members and bases. A concrete declaration
+takes precedence. `HasInterpreterInfo()` can be true before a compiled
+dictionary is loaded. Standard stream aliases resolve to their
+`basic_*` classes, so `TClass.GetClass("std::stringstream").GetBaseClass("ostream")`
+finds the indirect base. Template members retain the ROOT storage names
+`Long64_t`, `ULong64_t`, `Float16_t` and `Double32_t` in streamer metadata.
 
 A class known only from a file exposes its stored members and bases through
 `GetListOfDataMembers()` and `GetListOfBases()`. `ForceWriteInfo(file)`

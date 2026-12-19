@@ -56,6 +56,12 @@ class TH1(Named):
         self.counts = [0.0] * (self.nbins + 2)
         self.values: list[float] = []
 
+        self.destroyed = False
+
+    def _destruct(self) -> None:
+        """Keep the lifetime separate from the recorded histogram operations."""
+        self.destroyed = True
+
     def Fill(self, x: Any, *rest: Any) -> int:
         value = float(x)
         self.values.append(value)

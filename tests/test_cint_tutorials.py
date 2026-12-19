@@ -87,6 +87,7 @@ def test_hist001_fills_randomly_and_writes_the_histogram() -> None:
     run(TUTORIALS / "hist" / "hist001_TH1_fillrandom.C", root=root, use_cache=False)
     histogram = root.made[0]
     assert histogram.calls == [("FillRandom", ("gaus", 10000))]
+    assert histogram.destroyed
     assert root.TFile.opened[0].name == "fillrandom.root"
 
 

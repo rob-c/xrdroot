@@ -35,7 +35,6 @@ from ...interp import PID_OFFSET
 from ...tree import Jagged
 from ...wbranch import (
     BITS_TYPE,
-    COLLECTION,
     MEMBER,
     NOT_A_MEMBER,
     WHOLE,
@@ -964,7 +963,7 @@ def _held_kind(obj: Any) -> Kind | None:
         return Lorentzes()
     nested = _nested(obj)
     if nested is not None:
-        return Nested(nested)
+        return _nested_writer(nested)
     records = _declared_collection(obj)
     if records is not None:
         return records
@@ -1049,7 +1048,23 @@ def _nested(obj: Any) -> str | None:
     kind = str(getattr(obj, "value_type", ""))
     if not hasattr(obj, "push_back") or element_spelling(kind) is None:
         return None
+    # Only the innermost vector says whether its elements have their own columns.
+    while kind.startswith("vector<vector<"):
+        kind = kind[7:-1].strip()
     return root_spelled(str(obj.__cpp_name__)) if nested_members(kind) is None else None
+
+
+def _nested_writer(name: str) -> Kind:
+    """A vector of vectors needs the dictionary of its innermost records."""
+    from ..core.declared import find_class
+
+    item = name
+    while item.startswith("vector<") and item.endswith(">"):
+        item = item[7:-1].strip()
+    cls = find_class(item)
+    if cls is not None and name.startswith("vector<vector<"):
+        return DeclaredRecords(name, cls)
+    return Nested(name)
 
 
 class Nested(_Whole):
@@ -1091,7 +1106,8 @@ class WholeCollection(Spec):
 
     def build(self, name: str, basket_size: int) -> Branch:
         column = StreamedColumn(name, self._size(basket_size))
-        info = _collection_info(self.classname, "", COLLECTION)
+        # There are no split child branches for TBranchElement to initialise.
+        info = _collection_info(self.classname, "", MEMBER)
         leaf = ElementLeaf(name, name, 0, WHOLE, NOT_A_MEMBER)
         return Branch(name, name, self.split, column, [leaf], info)
 
@@ -1147,8 +1163,10 @@ class DeclaredRecords(_Whole):
     def _rows(self, obj: Any) -> list[Any]:
         """The container's items as plain data: each the instance its own class declares -
         a derived item under its own name - and a null pointer the nothing it is."""
-        from ..core.declared import declaration_of, instance_of
+        from ..core.declared import declaration_of, instance_of, plain_value
 
+        if self.spelled.startswith("vector<vector<"):
+            return list(plain_value(obj, self.spelled, self.catalogue))
         rows: list[Any] = []
         for item in obj:
             if item is None:

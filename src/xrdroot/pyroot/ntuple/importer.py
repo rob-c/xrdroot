@@ -36,22 +36,25 @@ class _Record(NamedTuple):
 
     cxx: str
     members: tuple[tuple[str, str | _Record], ...]
-    stamp: tuple[int, int]
-    vector: bool = False
+    stamp: tuple[int, int] | None
+    depth: int = 0
 
     @property
     def typename(self) -> str:
-        return f"std::vector<{self.cxx}>" if self.vector else self.cxx
+        return "std::vector<" * self.depth + self.cxx + ">" * self.depth
 
     def entries(self, rows: Any) -> Any:
         return [self._convert(row) for row in rows]
 
     def _convert(self, row: Any) -> Any:
-        if self.vector:
-            from ..trees.rebuild import _objects
+        if not self.depth:
+            return self._one(row)
+        from ..trees.rebuild import _objects
 
-            return [self._one(item) for item in _objects(row)]
-        return self._one(row)
+        if self.depth == 1:
+            return _objects(row) if self.stamp is None else [self._one(x) for x in _objects(row)]
+        child = self._replace(depth=self.depth - 1)
+        return [child._convert(item) for item in row]
 
     def _one(self, row: Any) -> dict[str, Any]:
         """A stored base has a class name in a tree and a numbered field in an RNTuple."""
@@ -70,12 +73,14 @@ class _Record(NamedTuple):
         return result
 
     def spec(self) -> Any:
-        if self.cxx.startswith(("pair<", "tuple<")):
+        if self.stamp is None or self.cxx.startswith(("pair<", "tuple<")):
             return field_type(self.typename).spec
         fields = [(name, item.spec() if isinstance(item, _Record) else item)
                   for name, item in self.members]
-        record = RecordSpec(self.cxx, fields, self.stamp)
-        return CollectionSpec(self.typename, record) if self.vector else record
+        spec: Any = RecordSpec(self.cxx, fields, self.stamp)
+        for level in range(1, self.depth + 1):
+            spec = CollectionSpec(self._replace(depth=level).typename, spec)
+        return spec
 
 
 def _stamp(source: Any, name: str) -> tuple[int, int]:
@@ -105,17 +110,27 @@ def _member_type(source: Any, member: Any, owner: str, seen: frozenset[str]) -> 
 
 
 def _nested_type(source: Any, text: str, seen: frozenset[str]) -> str | _Record | None:
-    vector = text.startswith("vector<")
-    target = text[7:-1].strip() if vector else text
+    target, depth = _element(text)
     if target in seen:
         return None
     if target in source.streamers():
-        return _layout(source, target, _stamp(source, target), seen, vector)
-    return field_type(text).cxx if vector else None
+        return _layout(source, target, _stamp(source, target), seen, depth)
+    if depth > 1:
+        return _Record(field_type(target).cxx, (), None, depth)
+    return field_type(text).cxx if depth else None
+
+
+def _element(name: str) -> tuple[str, int]:
+    """Count the independent offsets above a stored class or scalar."""
+    depth = 0
+    while name.startswith("vector<") and name.endswith(">"):
+        name = name[7:-1].strip().removeprefix("std::")
+        depth += 1
+    return name, depth
 
 
 def _layout(source: Any, name: str, stamp: tuple[int, int], seen: frozenset[str],
-            vector: bool = False) -> _Record:
+            depth: int = 0) -> _Record:
     members = source.streamers()[name].values()
     fields = []
     base = 0
@@ -125,23 +140,23 @@ def _layout(source: Any, name: str, stamp: tuple[int, int], seen: frozenset[str]
             key = f":_{base}"
             base += 1
         fields.append((key, _member_type(source, member, name, seen | {name})))
-    return _Record(name, tuple(fields), stamp, vector)
+    return _Record(name, tuple(fields), stamp, depth)
 
 
 def _record(branch: Any) -> _Record:
     record = branch.record
     name = record.classname.removeprefix("std::")
-    vector = name.startswith("vector<")
-    if vector:
-        name = name[7:-1].strip()
+    name, depth = _element(name)
+    if depth > 1 and name in TYPES:
+        return _Record(field_type(name).cxx, (), None, depth)
     source = branch._source
     if not source.streamers().get(name) or not record.element:
         raise UnsupportedFeatureError(
             f"Cannot import {branch.name!r} without a class layout. Import its leaves separately."
         )
     checksum, version = record.element[2:4]
-    stamp = _stamp(source, name) if vector else (version, checksum)
-    return _layout(source, name, stamp, frozenset(), vector)
+    stamp = _stamp(source, name) if depth else (version, checksum)
+    return _layout(source, name, stamp, frozenset(), depth)
 
 
 class _Plan:
@@ -263,7 +278,7 @@ def _named_leaves(tree: Any, records: dict[str, _Record]) -> list[tuple[str, str
     for name, branch in tree.branches.items():
         if id(branch.record) in children:
             continue
-        if branch.typename in ("dict", "list"):
+        if branch.typename in ("dict", "list") or str(branch.typename).startswith("list[list["):
             records[name] = _record(branch)
             found.append((name, None, records[name].typename))
             continue

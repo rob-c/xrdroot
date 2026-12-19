@@ -11,6 +11,7 @@ macro passes it.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from ...cppstd import typenames
@@ -33,6 +34,74 @@ def _written_into(target: Any, text: str) -> None:
         target.assign(text)
     elif hasattr(target, "value"):
         target.value = text
+
+
+#: Direct bases of the standard streams, before substituting their character type.
+_STREAMS = {
+    "ios": ("ios_base",), "istream": ("ios",), "ostream": ("ios",),
+    "iostream": ("istream", "ostream"), "stringstream": ("iostream",),
+    "istringstream": ("istream",), "ostringstream": ("ostream",),
+    "fstream": ("iostream",), "ifstream": ("istream",), "ofstream": ("ostream",),
+}
+
+
+def _stream_name(name: str, args: list[typenames.TypeName]) -> str:
+    """Stream aliases and the long spellings have one dictionary with explicit traits."""
+    full = args.copy()
+    if len(full) == 1:
+        full.append(typenames.TypeName("char_traits", [args[0]]))
+    if name.endswith("stringstream") and len(full) == 2:
+        full.append(typenames.TypeName("allocator", [args[0]]))
+    return str(typenames.TypeName("basic_" + name, full))
+
+
+def stream_bases(name: str) -> list[str] | None:
+    """The allocator belongs to a string stream alone. Its bases share its traits."""
+    if not name.startswith("basic_"):
+        return None
+    parsed = typenames.parse(name)
+    base = parsed.name[6:]
+    if base not in _STREAMS or not parsed.arguments:
+        return None
+    return [
+        parent if parent == "ios_base" else _stream_name(parent, parsed.arguments[:2])
+        for parent in _STREAMS[base]
+    ]
+
+
+def _ordered_defaults(node: typenames.TypeName) -> None:
+    """Drop the comparator only when it is the default for this key."""
+    if node.name in ("map", "multimap", "set", "multiset"):
+        index = 2 if node.name.endswith("map") else 1
+        if len(node.arguments) == index + 1:
+            less = typenames.TypeName("less", [node.arguments[0]])
+            if node.arguments[index] == less:
+                node.arguments.pop()
+    for argument in node.arguments:
+        _ordered_defaults(argument)
+
+
+def normal_name(name: str) -> str:
+    """ROOT shortens standard names and preserves its own 64-bit typedefs in templates."""
+    text = name.strip().replace("std::", "")
+    if text.removeprefix("w") in _STREAMS:
+        char = "wchar_t" if text.startswith("w") else "char"
+        return _stream_name(text.removeprefix("w"), [typenames.TypeName(char)])
+    if "<" in text:
+        text += ">" * (text.count("<") - text.count(">"))
+        text = re.sub(
+            r"\b(unsigned )?long long\b", lambda m: "ULong64_t" if m[1] else "Long64_t", text
+        )
+    normal = typenames.normalize_name(text)
+    if normal.startswith("basic_") and "<" in normal:
+        node = typenames.parse(normal)
+        if node.name[6:] in _STREAMS and not node.modifiers:
+            return _stream_name(node.name[6:], node.arguments)
+    if "less<" in normal:
+        node = typenames.parse(normal)
+        _ordered_defaults(node)
+        return str(node)
+    return normal
 
 
 class TClassEdit:
@@ -85,7 +154,7 @@ class TClassEdit:
         :func:`~xrdroot.cppstd.typenames.normalize_name`, measured on the 6.40 oracle.
         """
         alone = isinstance(written, _NoName)
-        normal = typenames.normalize_name(target if alone else written)
+        normal = normal_name(str(target if alone else written))
         if not alone:
             _written_into(target, normal)
         return normal
