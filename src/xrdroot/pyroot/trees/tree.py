@@ -21,7 +21,15 @@ from typing import Any, NoReturn
 
 from ...objects import DEFAULT_CACHE
 from ...wtree import Friendship
-from .addresses import Collection, Map, Vector, address_of, is_member, members_of
+from .addresses import (
+    Collection,
+    Map,
+    Vector,
+    address_of,
+    is_member,
+    members_of,
+    storage_of,
+)
 from .branches import TBranch, TBranchRef
 from .cache import TTreeCache
 from .copying import clone
@@ -135,6 +143,13 @@ def _single_leaf(address: Any, what: str, leaf: Leaf) -> Any:
         address = np.asarray(address)
     if is_member(address, leaf.name):
         return members_of(address, [leaf.name], [leaf.size], what)[0]
+    if leaf.counter is not None or leaf.size > 1:
+        # A counted or fixed leaf list reads its numbers from the address itself, whatever
+        # class of container the address is: ROOT is handed a pointer to the container's own
+        # buffer, not to the container.
+        memory = storage_of(address, what)
+        if memory is not None:
+            return memory
     return address_of(address, what, leaf.code == "C")
 
 

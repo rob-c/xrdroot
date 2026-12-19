@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 import xrdroot
+from xrdroot.pyroot import TFile, TTreeReader, TTreeReaderArray
 from xrdroot.pyroot.stl import std
 from xrdroot.pyroot.trees import TTree, wrap
 from xrdroot.pyroot.trees import batch as batching
@@ -410,3 +411,29 @@ def test_a_member_of_an_empty_split_collection_reads_as_no_values():
     rows = Branch._rows(_Branch(), _Branch.column, 0, 3)
     assert isinstance(rows, Jagged)
     assert [list(row) for row in rows] == [[], [1, 2], [3]]
+
+
+def test_a_counted_leaf_list_reads_the_memory_of_a_std_array_address(tmp_path) -> None:
+    """``Branch("arr", &values, "arr[n]/I")`` hands ROOT a pointer to the container's own
+    buffer, which it reads as ``n`` ints: the leaf list says what the leaf is, and the
+    container being a ``std::array`` says only where the numbers are. ROOT-10397's own
+    shape - a length per entry falling to nothing - is what a reader has to follow."""
+    values, n = std.array["int", 6]([[0, 1, 2, 3, 4, 5]]), Cell(6)
+    counts = [6, 0, 3]
+    with TFile(str(tmp_path / "counted.root"), "RECREATE"):
+        made = TTree("t", "counted")
+        made.Branch("n", n, "n/I")
+        made.Branch("arr", values, "arr[n]/I")
+        for count in counts:
+            n.value = count
+            values[0:6] = [1, 2, 3, 4, 5, 6]
+            made.Fill()
+        made.Write()
+    with TFile.Open(str(tmp_path / "counted.root")) as handle:
+        tree = handle.Get("t")
+        reader = TTreeReader(tree)
+        read = TTreeReaderArray["int"](reader, "arr")
+        seen = []
+        while reader.Next():
+            seen.append(list(read))
+        assert seen == [[1, 2, 3, 4, 5, 6], [], [1, 2, 3]]

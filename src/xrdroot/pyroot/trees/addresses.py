@@ -33,7 +33,7 @@ from ..stl import is_set as _is_set
 from ..stl import is_vector as _is_vector
 from ..stl import string
 
-__all__ = ["Address", "address_of", "members_of"]
+__all__ = ["Address", "address_of", "members_of", "storage_of"]
 
 
 def _refused(given: Any, what: str) -> TypeError:
@@ -457,6 +457,25 @@ def _ctypes_view(given: Any) -> np.ndarray[Any, Any]:
     if isinstance(given, ctypes.Array):
         return np.ctypeslib.as_array(given).reshape(-1)
     return np.frombuffer(given, dtype=np.dtype(type(given))).reshape(-1)
+
+
+def storage_of(given: Any, what: str) -> Address | None:
+    """The memory a fixed-length container keeps its elements in, when a leaf list reads them.
+
+    ``Branch("arr", &values, "arr[n]/I")`` hands ROOT the address of the ``std::array``
+    itself, and a leaf list of numbers is read from that address as so many numbers: a
+    ``std::array<int,6>``'s buffer is an ``int[6]`` and the container's class says nothing
+    about the leaf. What answers ``None`` is anything whose elements are not one block of
+    numbers that stays put - a ``std::vector`` reallocates its buffer when it grows, so a
+    view of it now would be of memory it may leave, and a ``vector<std::string>`` has no
+    block of numbers at all.
+    """
+    if not getattr(given, "_is_std_array", False) or given.dtype == np.dtype(object):
+        return None
+    data = given.data()
+    if not isinstance(data, np.ndarray) or data.dtype == np.dtype(object):
+        return None
+    return View(_numpy_view(data, what))
 
 
 def address_of(given: Any, what: str = "the branch", c_string: bool = False) -> Address:
