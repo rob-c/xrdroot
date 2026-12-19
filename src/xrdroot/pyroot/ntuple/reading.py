@@ -38,7 +38,8 @@ from .printing import info_text, json_text
 from .views import kInvalidDescriptorId
 
 __all__ = ["RNTupleReader", "RNTupleView", "ENTupleInfo", "RNTupleDescriptor", "RActiveEntryToken",
-           "RClusterDescriptor", "RColumnRange", "RPageRange", "RPageInfo"]
+           "RClusterDescriptor", "RColumnRange", "RPageRange", "RPageInfo",
+           "RClusterPool", "ROnDiskPage"]
 
 
 class ENTupleInfo:
@@ -78,6 +79,29 @@ def _ntuple(name: Any, place: Any) -> tuple[Any, Any]:
     except Exception:
         opened.close()
         raise
+
+
+class _OptionalInt(int):
+    """``std::optional<int>``-compatible integer supporting ``.value()`` and plain int use."""
+
+    def value(self) -> int:
+        return int(self)
+
+    def has_value(self) -> bool:
+        return True
+
+
+class RColumnDescriptor:
+    """``ROOT::RColumnDescriptor``: physical and logical identifiers for one RNTuple column."""
+
+    def __init__(self, column: Any) -> None:
+        self._col = column
+
+    def GetLogicalId(self) -> int:
+        return int(self._col.id)
+
+    def GetPhysicalId(self) -> int:
+        return int(self._col.id)
 
 
 class RFieldDescriptor:
@@ -181,7 +205,21 @@ class RNTupleDescriptor:
     def GetClusterDescriptor(self, index: int) -> RClusterDescriptor:
         """The ``index``-th cluster, in the order the groups list them."""
         cluster = self._cluster(int(index))
-        return RClusterDescriptor(cluster, _columns(self._ntuple._store.schema))
+        return RClusterDescriptor(cluster, _columns(self._ntuple._store.schema), int(index))
+
+    def GetClusterIterable(self) -> list[RClusterDescriptor]:
+        """Every cluster descriptor of this RNTuple in storage order."""
+        cols = _columns(self._ntuple._store.schema)
+        store = self._ntuple._store
+        found: list[RClusterDescriptor] = []
+        for group in range(len(store.groups)):
+            for cluster in store.clusters(group):
+                found.append(RClusterDescriptor(cluster, cols, len(found)))
+        return found
+
+    def GetColumnIterable(self) -> list[RColumnDescriptor]:
+        """Every physical column descriptor of this RNTuple in schema order."""
+        return [RColumnDescriptor(col) for col in self._ntuple._store.schema.columns]
 
     def _cluster(self, index: int) -> Any:
         """One cluster by its place in the page lists, reading the groups as it goes."""
@@ -198,9 +236,13 @@ class RNTupleDescriptor:
 class RClusterDescriptor:
     """``RNTupleDescriptor::RClusterDescriptor``: one cluster's pages, column by column."""
 
-    def __init__(self, cluster: Any, columns: list[str]) -> None:
+    def __init__(self, cluster: Any, columns: list[str], cluster_id: int = 0) -> None:
         self._cluster = cluster
         self._columns = columns
+        self._id = int(cluster_id)
+
+    def GetId(self) -> int:
+        return self._id
 
     def GetFirstEntryIndex(self) -> int:
         return int(self._cluster.first_entry)
@@ -242,8 +284,8 @@ class RColumnRange:
     def GetNElements(self) -> int:
         return int(self._pages.total)
 
-    def GetCompressionSettings(self) -> int | None:
-        return None if self.IsSuppressed() else int(self._pages.compression)
+    def GetCompressionSettings(self) -> _OptionalInt | None:
+        return None if self.IsSuppressed() else _OptionalInt(int(self._pages.compression))
 
     def IsSuppressed(self) -> bool:
         return bool(self._pages.suppressed)
@@ -599,6 +641,56 @@ class RPageSourceFile:
             self._reader = None
 
     _destruct = Close
+
+
+class ROnDiskPage:
+    """``ROOT::Internal::ROnDiskPage``: raw compressed bytes of one on-disk RNTuple page."""
+
+    class Key:
+        """Lookup key pairing a physical column ID with its page index in a cluster."""
+
+        def __init__(self, physical_column_id: Any = 0, page_no: Any = 0) -> None:
+            self.fPhysicalColumnId = int(physical_column_id)
+            self.fPageNo = int(page_no)
+
+    def __init__(self, data: bytes) -> None:
+        self._data = data
+
+    def GetAddress(self) -> bytes:
+        return self._data
+
+    def GetSize(self) -> int:
+        return len(self._data)
+
+
+class _LoadedCluster:
+    """One loaded cluster returned by :meth:`RClusterPool.GetCluster`."""
+
+    def __init__(self, source: Any, cluster: RClusterDescriptor) -> None:
+        self._source = source
+        self._cluster = cluster
+
+    def GetOnDiskPage(self, key: ROnDiskPage.Key) -> ROnDiskPage | None:
+        pages = self._cluster.GetPageRange(key.fPhysicalColumnId).GetPageInfos()
+        if not 0 <= key.fPageNo < len(pages):
+            return None
+        offset, size = pages[key.fPageNo].GetLocator()
+        raw = bytes(self._source.read(offset, size))
+        return ROnDiskPage(raw)
+
+
+class RClusterPool:
+    """``ROOT::Internal::RClusterPool``: reads raw on-disk clusters from an ``RPageSourceFile``."""
+
+    def __init__(self, source: RPageSourceFile) -> None:
+        self._source = source
+
+    def GetCluster(self, cluster_id: Any, columns: Any = ()) -> _LoadedCluster:
+        del columns
+        reader = self._source._attached()
+        desc = reader.GetDescriptor()
+        cluster = desc.GetClusterDescriptor(int(cluster_id))
+        return _LoadedCluster(reader._ntuple._store.source, cluster)
 
 
 class RActiveEntryToken:

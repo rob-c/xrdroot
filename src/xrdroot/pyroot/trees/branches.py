@@ -264,6 +264,17 @@ class TBranch(_TObjectLike):
             return int(store.basket_sizes[self.GetName()])
         return self._info.basket_size
 
+    def GetBasketSeek(self, basket: int = 0) -> int:
+        """``GetBasketSeek``: file byte offset of basket ``basket``, or 0 when unavailable."""
+        owner = self._tree.GetTree() if hasattr(self._tree, "GetTree") else self._tree
+        backing = owner._backing() if getattr(owner, "_store", None) is None else None
+        branches = getattr(backing, "branches", None)
+        found = branches.get(self._name) if isinstance(branches, dict) else None
+        record = getattr(found, "record", None)
+        seeks = getattr(record, "basket_seek", ()) if record is not None else ()
+        idx = int(basket)
+        return int(seeks[idx]) if 0 <= idx < len(seeks) else 0
+
     def SetBasketSize(self, bufsize: int = 16000) -> None:
         """``SetBasketSize``: how many bytes of an entry this branch's basket holds.
 

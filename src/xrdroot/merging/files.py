@@ -156,11 +156,19 @@ def _local_path(target: Any) -> str:
 class _Merger:
     """One merge in progress: the output, and what each name in it has come to so far."""
 
-    def __init__(self, out: WritableFile, fast: bool, keep: bool, trees: bool) -> None:
+    def __init__(
+        self,
+        out: WritableFile,
+        fast: bool,
+        keep: bool,
+        trees: bool,
+        ntuple_compression: tuple[str | None, int | None] | None = None,
+    ) -> None:
         self.out = out
         self.fast = fast
         self.keep = keep
         self.trees = trees
+        self.ntuple_compression = ntuple_compression
         self.codes = normal_codes(out._codes)
         self.kinds: dict[str, str] = {}
         self.classes: dict[str, str] = {}
@@ -275,7 +283,9 @@ class _Merger:
         merging = self.values.get(path)
         if merging is None:
             here, leaf = self.out._place(path)
-            merging = self.values[path] = NtupleMerge(here, leaf, ntuple)
+            merging = self.values[path] = NtupleMerge(
+                here, leaf, ntuple, compression=self.ntuple_compression
+            )
             self.kinds[path] = "rntuple"
         merging.add(ntuple, f"{path!r} in {label}")
 
@@ -301,6 +311,8 @@ class _Merger:
         for path, kind in self.kinds.items():
             if kind == "merged":
                 self.out[path] = self.values[path]
+            elif kind == "rntuple":
+                self.values[path].finish()
         for merging in self.values.values():
             if isinstance(merging, TreeMerge):
                 self.entries += merging.slow_entries
@@ -373,6 +385,7 @@ def merge(
     skip_errors: bool = False,
     trees: bool = True,
     title: str = "",
+    ntuple_compression: Any = None,
 ) -> Merged:
     """Merge ``inputs`` into one ROOT file at ``output``, as ``hadd output inputs...`` does.
 
@@ -411,10 +424,13 @@ def merge(
         raise ValueError("a merge needs at least one input to merge")
     _require_distinct(output, given)
     algorithm, level = resolve_compression(compression, _first_codes(given, skip_errors))
+    ntuple_setting = (
+        None if ntuple_compression is None else resolve_compression(ntuple_compression, 0)
+    )
     keep = compression is None if keep_compression is None else keep_compression
     out, appending = _open_output(output, algorithm, level, append, force, title)
     with out:
-        merger = _Merger(out, fast, keep, trees)
+        merger = _Merger(out, fast, keep, trees, ntuple_compression=ntuple_setting)
         skipped: list[str] = []
         selection = _Selection(skip_keys, only_keys)
         if appending:

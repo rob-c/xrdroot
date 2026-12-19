@@ -10,7 +10,8 @@ records, nested collections - are refused by the writer by name.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 from ..rntuple.writer import spec_of
@@ -25,14 +26,39 @@ __all__ = ["NtupleMerge"]
 STEP = 100_000
 
 
+@contextmanager
+def _with_compression(
+    directory: WritableDirectory, setting: tuple[str | None, int | None] | None
+) -> Iterator[None]:
+    """Run an RNTuple write step under an override compression, restoring the file's own."""
+    if setting is None:
+        yield
+        return
+    file = directory._file
+    saved = (file._algorithm, file._level)
+    file._algorithm, file._level = setting
+    try:
+        yield
+    finally:
+        file._algorithm, file._level = saved
+
+
 class NtupleMerge:
     """One RNTuple being written from one or more read, each after the one before."""
 
-    def __init__(self, directory: WritableDirectory, name: str, first: RNTuple) -> None:
+    def __init__(
+        self,
+        directory: WritableDirectory,
+        name: str,
+        first: RNTuple,
+        *,
+        compression: tuple[str | None, int | None] | None = None,
+    ) -> None:
         self.directory = directory
         self.name = name
         self.types = first.cxx_types()
         self.description = first.description
+        self.compression = compression
         self.written: WritableRNTuple | None = None
 
     def _declared(self, batch: Mapping[str, Any]) -> WritableRNTuple:
@@ -58,7 +84,17 @@ class NtupleMerge:
                 f"fields are the same"
             )
         names = list(self.types)
-        for batch in ntuple.iterate(names, step=STEP):
-            self._declared(batch).extend(batch)
-        if self.written is None:
-            self._declared(ntuple.arrays(names, 0, 0))
+        with _with_compression(self.directory, self.compression):
+            for batch in ntuple.iterate(names, step=STEP):
+                self._declared(batch).extend(batch)
+            if self.written is None:
+                self._declared(ntuple.arrays(names, 0, 0))
+
+    def finish(self) -> None:
+        """Finish the RNTuple under its own compression before the output file closes."""
+        if self.written is None or self.compression is None:
+            return
+        file = self.directory._file
+        with _with_compression(self.directory, self.compression):
+            file._finished.add(id(self.written))
+            self.written._finish()

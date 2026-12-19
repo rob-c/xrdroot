@@ -493,6 +493,9 @@ class TChain(TTree):
         self._let_go()
         self._file = self._open_file(self._files[number][0])
         self._file_number, self._offset = number, entry - local
+        if self._cache is not None:
+            self._file.SetCacheRead(self._cache, self)
+            self._cache._prefetch_entry(entry)
         if self._notify is not None:
             self._notify.Notify()
 

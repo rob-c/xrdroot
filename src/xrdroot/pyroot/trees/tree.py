@@ -827,6 +827,12 @@ class TTree(_Player):
         """``GetCacheSize``: the size of the cache this tree reads through, 0 for none."""
         return int(self._cache_size)
 
+    def PrintCacheStats(self, option: str = "") -> None:
+        """``PrintCacheStats``: print statistics for the attached ``TTreeCache``, if any."""
+        cache = self._read_cache(create=False)
+        if cache is not None:
+            cache.Print(option)
+
     def _cacheable(self) -> bool:
         """Whether this tree can attach a ``TTreeCache`` (backed by a file or chain)."""
         current_file = self.GetCurrentFile()

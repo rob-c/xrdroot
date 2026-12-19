@@ -1265,6 +1265,46 @@ class TFile(TDirectoryFile):
                 self._cache_reads.append((tree, cache))
         self._cache_read = cache
 
+    def _cache_stat(self, attr: str) -> int:
+        caches = [cache for _, cache in self._cache_reads]
+        if self._cache_read is not None and self._cache_read not in caches:
+            caches.append(self._cache_read)
+        seen: set[int] = set()
+        total = 0
+        for cache in caches:
+            reads = getattr(cache, "_reads", None)
+            if reads is not None and id(reads) not in seen:
+                seen.add(id(reads))
+                total += int(getattr(reads, attr))
+        return total
+
+    def GetReadCalls(self) -> int:
+        """``GetReadCalls``: file read transactions observed through this file's caches."""
+        return self._cache_stat("calls")
+
+    def GetBytesRead(self) -> int:
+        """``GetBytesRead``: total bytes read through this file's caches."""
+        return self._cache_stat("bytes")
+
+    def GetBytesReadExtra(self) -> int:
+        """``GetBytesReadExtra``: extra bytes read beyond requested spans."""
+        return 0
+
+    def ReadTObject(self, obj: Any, keyname: str, cycle: str = "") -> int:
+        """``TFile::ReadTObject``: read key ``keyname`` into existing object ``obj``."""
+        del cycle
+        found = self.Get(str(keyname))
+        if found is None:
+            return 0
+        if hasattr(obj, "_source") and hasattr(found, "_source"):
+            obj._source = found._source
+            obj._store = None
+            obj._name = found._name
+            obj._title = found._title
+            obj._directory = self
+            obj._changed()
+        return 1
+
     def Flush(self) -> None:
         """``Flush``: records go out as they are written."""
 

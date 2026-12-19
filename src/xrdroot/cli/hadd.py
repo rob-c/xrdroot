@@ -108,6 +108,8 @@ is ignored, eg. 1k, 1K, 1Kb and 1KB are the same.
 
 #: ``hadd``'s compression when none is asked for: ROOT's compiled default, zlib at level 1.
 DEFAULT_COMPRESSION = 101
+#: ``hadd``'s default RNTuple compression when no explicit ``-f`` setting is given: zstd level 5.
+DEFAULT_NTUPLE_COMPRESSION = 505
 #: The verbosity ``hadd`` has unless ``-v`` says otherwise.
 VERBOSITY = 2
 #: The flags that are on or off, by the letters after the dash.
@@ -550,13 +552,19 @@ class _Hadd:
     ) -> int:
         request = self.request
         switches = request.switches
+        ntuple_comp = (
+            DEFAULT_NTUPLE_COMPRESSION
+            if request.compression is None and not request.first and not request.keep
+            else None
+        )
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
                 merge(target, [name for name, _ in readable], compression=setting,
                       force=request.force, fast="O" not in switches, skip_keys=skip,
                       only_keys=only, append="a" in switches, keep_compression=request.keep,
-                      skip_errors=self.skip, trees="T" not in switches)  # fmt: skip
+                      skip_errors=self.skip, trees="T" not in switches,
+                      ntuple_compression=ntuple_comp)  # fmt: skip
         except (OSError, ValueError, KeyError, TypeError, ROOTError) as why:
             self.log.error(str(why))
             return self._failed(target, count, len(readable))

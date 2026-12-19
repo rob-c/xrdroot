@@ -233,6 +233,12 @@ class _TreeCore(_TObjectLike):
         """
         from .selector import TBranchProxy
 
+        if "." in column and column not in self._columns():
+            alias, _, rest = column.partition(".")
+            friend = self.GetFriend(alias)
+            if friend is not None:
+                friend._read_entry = self._read_entry
+                return friend._proxy_value(rest)
         return TBranchProxy(self._current(column))
 
     def MakeSelector(self, name: str = "", option: str = "") -> int:

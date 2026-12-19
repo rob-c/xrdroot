@@ -30,7 +30,15 @@ from xrdroot.pyroot.rdf.treeutils import (
     _tree_cluster_ranges,
 )
 from xrdroot.pyroot.trees.core import _basket_starts, _cluster_boundaries
-from xrdroot.pyroot.trees.selector import _branch_proxies, _flat_leaves, _proxies
+from xrdroot.pyroot.trees.selector import (
+    TBranchProxy,
+    _branch_proxies,
+    _flat_leaves,
+    _friend_proxies,
+    _proxies,
+    _proxy_type,
+    _whole_proxy,
+)
 
 
 def _write_simple_tree(path: Path, tname: str, col: str, vals: list[int]) -> None:
@@ -189,7 +197,13 @@ def test_make_class_and_upgraded_make_proxy_for_split_and_friend_branches(
     assert "Int_t x;" in (tmp_path / "MyReader.h").read_text(encoding="utf-8")
 
     members, left = _proxies(tree)
-    assert any("fr_y" in decl for decl, _ in members) and left == []
+    f_decls, f_reads = _friend_proxies(tree)
+    assert (
+        any("Int_t x" in decl for decl, _ in members),
+        left,
+        any("struct _Friend_fr" in decl for decl in f_decls),
+        ("fr.y", "fr.y") in f_reads,
+    ) == (True, [], True, True)
     ff.Close()
     f.Close()
 
@@ -1344,3 +1358,220 @@ def test_ttree_reader_iterators_and_branch_dot_leaf_lookup(tmp_path: Path) -> No
     assert r.Next()
     assert (checks, int(v.Get()[0])) == ((True, True, 3, 0, 2), 11)
     fr.Close()
+
+
+def _write_two_branch_tree(path: Path) -> None:
+    f = ROOT.TFile(str(path), "RECREATE")
+    t = ROOT.TTree("t", "t")
+    ba, bb = array.array("i", [0]), array.array("i", [0])
+    t.Branch("a", ba, "a/I")
+    t.Branch("b", bb, "b/I")
+    t.SetAutoFlush(2)
+    for i in range(6):
+        ba[0], bb[0] = i, i * 10
+        t.Fill()
+    f.Write()
+    f.Close()
+
+
+def test_ttree_cache_miss_cache_read_buffer_and_file_stats(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    p = tmp_path / "cache_miss.root"
+    _write_two_branch_tree(p)
+    ba = array.array("i", [0])
+
+    fr = ROOT.TFile(str(p))
+    tr = fr.Get("t")
+    tr.PrintCacheStats()
+    seek = tr.GetBranch("a").GetBasketSeek(0)
+    assert (
+        seek > 0,
+        tr.GetBranch("a").GetBasketSeek(99),
+        ROOT.TTree("mem", "mem").GetBranch("x"),
+    ) == (True, 0, None)
+
+    tr.SetCacheSize(1_000_000)
+    cache = fr.GetCacheRead(tr)
+    before = (cache.GetOptimizeMisses(), cache.GetMissEfficiency(), cache.GetMissEfficiencyRel())
+    cache.SetOptimizeMisses(True)
+    tr.SetBranchStatus("*", 0)
+    tr.SetBranchStatus("a", 1)
+    tr.SetBranchAddress("a", ba)
+    tr.GetEntry(0)
+    tr.GetEntry(1)
+    tr.GetEntry(3)
+    tr.PrintCacheStats()
+    out = capsys.readouterr().out
+    assert (
+        before,
+        cache.GetOptimizeMisses(),
+        cache.GetMissEfficiency() > 0.0,
+        cache.GetMissEfficiencyRel(),
+        "TreeCache" in out,
+        fr.GetReadCalls() >= 1,
+        fr.GetBytesRead() >= 0,
+        fr.GetBytesReadExtra(),
+    ) == ((False, 0.0, 0.0), True, True, 1.0, True, True, True, 0)
+
+    cache._prefetch_entry(0)
+    buf = bytearray(8)
+    read_results = (
+        cache.ReadBuffer(buf, seek, 8),
+        cache.ReadBuffer(None, seek, 4),
+        cache.ReadBuffer(buf, 999_999_999, 4),
+    )
+    cache.SetOptimizeMisses(False)
+    assert (read_results, cache.GetOptimizeMisses()) == ((1, 1, 0), False)
+    fr.Close()
+
+
+def test_ttree_cache_edge_branches_and_chain_prefetch(tmp_path: Path) -> None:
+    p1, p2 = tmp_path / "ch1.root", tmp_path / "ch2.root"
+    _write_simple_tree(p1, "t", "x", [1, 2, 3])
+    _write_simple_tree(p2, "t", "x", [4, 5, 6])
+
+    detached = ROOT.TTreeCache()
+    detached.SetOptimizeMisses(True)
+    assert detached._cluster_index(0) == 0
+    detached._record_miss_cache(0)
+    detached._prefetch_entry(0)
+
+    mem = ROOT.TTree("mem", "mem")
+    bx = array.array("i", [0])
+    br = mem.Branch("x", bx, "x/I")
+    assert br.GetBasketSeek(0) == 0
+    bx[0] = 1
+    mem.Fill()
+    mcache = ROOT.TTreeCache(mem, 1024)
+    mcache.SetOptimizeMisses(True)
+    assert mcache._cluster_index(0) == 0
+    mem.SetBranchStatus("*", 0)
+    mcache._record_miss_cache(0)
+    assert mcache.GetMissEfficiency() == 0.0
+
+    ch = ROOT.TChain("t")
+    ch.Add(str(p1))
+    ch.Add(str(p2))
+    ch.SetCacheSize(100_000)
+    ch.GetEntry(0)
+    ch.GetEntry(4)
+    ch_cache = ch._cache
+    assert ch_cache is not None
+    ch_cache._installed = [(object(), ch_cache._installed[0][1])]
+    ch_cache._prefetch_entry(4)
+
+
+def test_tfile_cache_stats_and_read_tobject(tmp_path: Path) -> None:
+    p1 = tmp_path / "rt.root"
+    _write_simple_tree(p1, "t", "x", [1, 2, 3])
+    f = ROOT.TFile(str(p1))
+    f._cache_read = type("_FakeCache", (), {"_reads": type("_R", (), {"calls": 2, "bytes": 8})()})()
+    assert f.GetReadCalls() == 2
+    f._cache_reads.append((None, type("_NoReads", (), {})()))
+    f._cache_reads.append((None, f._cache_read))
+    assert (f.GetReadCalls(), f.GetBytesRead()) == (2, 8)
+    dst = ROOT.TTree("dst", "dst")
+    assert f.ReadTObject(dst, "missing_key") == 0
+    assert f.ReadTObject(object(), "t") == 1
+    assert f.ReadTObject(dst, "t") == 1
+    assert dst.GetEntries() == 3
+    f.Close()
+
+
+def test_tree_proxy_scalars_arrays_friends_and_cutfile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    p = TBranchProxy(7)
+    assert (int(p), float(p), bool(p), p.__index__()) == (7, 7.0, True, 7)
+
+    class _ArrLeaf:
+        name = "arr"
+        typename = "Float_t"
+        size = 3
+        counter = None
+
+    class _ArrBranch:
+        classname = ""
+        leaves = (_ArrLeaf(),)
+
+    assert _proxy_type(_ArrBranch()) == "std::vector<Float_t>"
+
+    p1, p2 = tmp_path / "main.root", tmp_path / "fr.root"
+    _write_simple_tree(p1, "t", "x", [10, 20])
+    _write_simple_tree(p2, "fr", "y", [30, 40])
+    f1, f2 = ROOT.TFile(str(p1)), ROOT.TFile(str(p2))
+    t1, t2 = f1.Get("t"), f2.Get("fr")
+    t1.AddFriend(t2, "fr")
+    t1.AddFriend(ROOT.TTree("empty_fr", "empty_fr"), "empty_fr")
+    t1.GetEntry(1)
+    assert int(t1._proxy_value("fr.y")) == 40
+    with pytest.raises(KeyError):
+        t1._proxy_value("ghost.y")
+
+    (tmp_path / "act.C").write_text("double act() { return x; }\n", encoding="utf-8")
+    (tmp_path / "cut.C").write_text("bool cut() { return fr.y > 0; }\n", encoding="utf-8")
+    _whole_proxy(t1, "WholeWithCut", "act.C", "cut.C", "")
+    text = (tmp_path / "WholeWithCut.h").read_text(encoding="utf-8")
+    assert '#include "cut.C"' in text and "if (cut()) act()" in text
+    assert "fReader.SetLocalEntry(entry);" in text
+    f1.Close()
+    f2.Close()
+
+
+def _write_rntuple_file(path: Path, vals: list[float]) -> None:
+    model = ROOT.RNTupleModel.Create()
+    v = model.MakeField["double"]("v")
+    opts = ROOT.RNTupleWriteOptions()
+    opts.SetCompression(101)
+    writer = ROOT.RNTupleWriter.Recreate(model, "nt", str(path), opts)
+    for x in vals:
+        v[0] = x
+        writer.Fill()
+    del writer
+
+
+def test_rntuple_on_disk_pages_and_hadd_default_ntuple_comp(tmp_path: Path) -> None:
+    from xrdroot.merging import merge
+
+    p1, p2, out = tmp_path / "n1.root", tmp_path / "n2.root", tmp_path / "merged.root"
+    _write_rntuple_file(p1, [1.0, 2.0, 3.0])
+    _write_rntuple_file(p2, [4.0, 5.0])
+
+    merge(str(out), [str(p1), str(p2)], compression=101, ntuple_compression=505, force=True)
+    f = ROOT.TFile(str(out))
+    assert f.GetCompressionSettings() == 101
+    f.Close()
+
+    src = ROOT.Internal.RPageSourceFile("nt", str(out), ROOT.RNTupleReadOptions())
+    src.Attach()
+    desc = src.GetSharedDescriptorGuard()
+    clusters = desc.GetClusterIterable()
+    cols = desc.GetColumnIterable()
+    assert (len(clusters), clusters[0].GetId()) == (1, 0)
+    assert (cols[0].GetLogicalId(), cols[0].GetPhysicalId()) == (0, 0)
+    comp = clusters[0].GetColumnRange(0).GetCompressionSettings()
+    assert comp is not None
+    assert (comp.has_value(), comp.value()) == (True, 505)
+
+    pool = ROOT.Internal.RClusterPool(src)
+    loaded = pool.GetCluster(0, [0])
+    page = loaded.GetOnDiskPage(ROOT.Internal.ROnDiskPage.Key(0, 0))
+    assert page is not None
+    assert page.GetSize() == len(page.GetAddress())
+    assert loaded.GetOnDiskPage(ROOT.Internal.ROnDiskPage.Key(0, 999)) is None
+    src.Close()
+
+
+def test_r_get_compression_algorithm_and_internal_getattr() -> None:
+    ealgo = ROOT.RCompressionSetting.EAlgorithm
+    raw_arr = np.frombuffer(b"ZL\x00\x00", dtype=np.int8)
+    assert (
+        ROOT.R__getCompressionAlgorithm(b"ZS\x00\x00", 4),
+        ROOT.R__getCompressionAlgorithm(b"X", 1),
+        ROOT.R__getCompressionAlgorithm(b"??\x00", 3),
+        ROOT.R__getCompressionAlgorithm(raw_arr, 4),
+    ) == (ealgo.kZSTD, ealgo.kUseGlobal, ealgo.kUseGlobal, ealgo.kZLIB)
+    with pytest.raises(AttributeError):
+        _ = ROOT.Internal.NoSuchInternalClass
