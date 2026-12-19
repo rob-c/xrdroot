@@ -339,6 +339,67 @@ class RFieldBase:
             values = codes[0] if len(codes) == 1 and isinstance(codes[0], Iterable) else codes
             super().__init__(values)
 
+    #: ``fPrincipalColumn``: the file column a reader reads this field's values from - what
+    #: ``GetFirstElementIndex`` is asked of, and nothing for a field a model made itself or
+    #: one the file keeps no column of - an empty class, or a record of them.
+    _principal: Any = None
+    #: The columns a reader found in the file, by qualified field name, which a walk of the
+    #: field tree shares with every subfield it makes: a record keeps no column of its own,
+    #: so ``fSubfields[0].GetFirstEntry()`` is how a macro asks where its values begin.
+    _principals: dict[str, Any] | None = None
+
+    def GetParent(self) -> Any:
+        """``GetParent()``: the record this field is a member of, and nothing at the top -
+        where ROOT hands out the field zero, whose own parent is null."""
+        return None
+
+    def GetStructure(self) -> int:
+        """``GetStructure()``: what this field's value is made of, as a file records it."""
+        from .descriptor import ENTupleStructure
+
+        kind = self.kind()
+        if kind.choices:
+            return ENTupleStructure.kVariant
+        if kind.collection:
+            return ENTupleStructure.kCollection
+        if kind.record:
+            return ENTupleStructure.kRecord
+        return ENTupleStructure.kPlain
+
+    def GetNRepetitions(self) -> int:
+        """``GetNRepetitions()``: how many values of this field one entry holds."""
+        return int(self.kind().array_size) or 1
+
+    @property
+    def fPrincipalColumn(self) -> Any:
+        """``fPrincipalColumn``: the column a reader reads, as a macro dereferences it."""
+        if self._principal is not None:
+            return self._principal
+        if self._principals is None:
+            return None
+        return self._principals.get(str(self.GetQualifiedFieldName()))
+
+    def GetFirstEntry(self) -> int:
+        """The entry at which this field's on-disk values begin.
+
+        A field the file has always had begins at entry zero; one added to the schema
+        partway through begins where it was added, and the entries before it read as its
+        zeros. ROOT answers this from a field's principal column - the element index the
+        column starts at, counted down to entries through the parents that repeat - which
+        is what a macro reading a file's schema asks of it.
+        """
+        column = self.fPrincipalColumn
+        if column is not None:
+            return _entry_of_element(self, column.GetFirstElementIndex())
+        under = self.fSubfields
+        return int(under[0].GetFirstEntry()) if under else 0
+
+    @property
+    def fSubfields(self) -> list[Any]:
+        """``fSubfields``: the fields under this one, as a macro walks them."""
+        walk = getattr(self, "_subfields", None)
+        return list(walk()) if walk is not None else []
+
     def AcceptVisitor(self, visitor: Any) -> None:
         """``AcceptVisitor(v)``: hand this field to the method the visitor has for its kind."""
         from .visitors import accept
@@ -625,7 +686,10 @@ class RField(RFieldBase, metaclass=_FieldClass):
         """The fields right under this one: a record's members, a vector's items, ``_0``,
         and nothing under the field of one value."""
         here = self.GetQualifiedFieldName()
-        return [RField(name, kind, parent=here) for name, kind in _children(self._type)]
+        made = [RField(name, kind, parent=here) for name, kind in _children(self._type)]
+        for child in made:
+            child._principals = self._principals
+        return made
     def _subfields(self) -> list[RField]:
         """Every field under this one, depth first: ``for (auto &field : *parent)``.
 
@@ -866,6 +930,28 @@ def _token(fields: Mapping[str, Any], name: Any, schema: int) -> RFieldToken:
     if str(name) not in names:
         raise _RKeyError(f"invalid field name: {name}")
     return RFieldToken(names.index(str(name)), schema)
+
+
+def _entry_of_element(field: Any, index: Any) -> int:
+    """The entry an element of a field's column is, counted back through its parents.
+
+    A collection's items repeat as many times as the entry holds of them, and a field under
+    a collection or a variant has no entry of its own - every entry holds some of them.
+    """
+    from .descriptor import ENTupleStructure
+
+    result = int(index)
+    node: Any = field
+    while node is not None:
+        parent = node.GetParent()
+        if parent is not None and parent.GetStructure() in (
+            ENTupleStructure.kCollection,
+            ENTupleStructure.kVariant,
+        ):
+            return 0
+        result //= max(int(node.GetNRepetitions()), 1)
+        node = parent
+    return result
 
 
 def _member_kind(kind: FieldType, name: str) -> FieldType:
@@ -1377,6 +1463,9 @@ class RNTupleModel:
         self._frozen = False
         #: Whether the model is past its end: frozen, then let go, and never again changed.
         self._expired = False
+        #: Whether an ``RNTupleModelUpdater`` is between ``BeginUpdate`` and ``CommitUpdate``:
+        #: the model is unfrozen for the fields it grows, and no entry can be made from it.
+        self._updating = False
         self._description = ""
 
     @staticmethod
@@ -1394,6 +1483,11 @@ class RNTupleModel:
     @typed
     def MakeField(self, kind: Any, name: Any, description: Any = "") -> Any:
         """``MakeField<T>(name)``: a new field, and the holder of its value in the default entry."""
+        return self._made_field(kind, name, description)
+
+    def _made_field(self, kind: Any, name: Any, description: Any = "") -> Any:
+        """``MakeField``'s work, for a caller that already knows the type it wants - the
+        model updater, whose ``MakeField<T>`` is the model's own."""
         field = RField(name, kind, description)
         self.AddField(field)
         return None if self._entry is None else self._entry.GetPtr(field.GetFieldName())
@@ -1583,6 +1677,11 @@ class RNTupleModel:
         from ..core.troot import gInterpreter
 
         self._check_live()
+        if self._updating:
+            raise RException(
+                "invalid attempt to create entry from unfrozen model: a model being "
+                "extended by an RNTupleModelUpdater makes no entry until CommitUpdate()"
+            )
         if not self._frozen and gInterpreter.GetCurrentMacroName():
             raise RException("invalid attempt to create entry from unfrozen model")
         return self._identify(REntry(self._fields, self._schema))

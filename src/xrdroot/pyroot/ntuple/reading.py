@@ -878,6 +878,7 @@ def _model_of(ntuple: Any, *, bare: bool = False, projections: bool = False) -> 
     projected = (
         {f.name for f in ntuple._store.schema.fields if _is_projection(f)} if projections else set()
     )
+    principals = _principals(ntuple)
     for name, kind in _readable(ntuple).items():
         if name in projected:
             continue
@@ -885,6 +886,7 @@ def _model_of(ntuple: Any, *, bare: bool = False, projections: bool = False) -> 
             continue
         field = RField(name, kind)
         field._column_reps = _representations(ntuple, name)
+        field._principals = principals
         model.AddField(field)
     if projections:
         _add_projections(ntuple, model)
@@ -949,6 +951,55 @@ def _qualified(schema: Any, field: Any) -> str:
     if here is not None:
         names.append(str(here.name))
     return ".".join(reversed(names))
+
+
+class _FileColumn:
+    """``RFieldBase::fPrincipalColumn``: the column a field's values lie in.
+
+    A macro asks it where the field's values begin - ``GetFirstElementIndex()`` - which is
+    zero for a field the file has always had and the entry a late-added field starts at, so
+    that the entries written before it read as its zeros.
+    """
+
+    def __init__(self, first: int) -> None:
+        self._first = int(first)
+
+    def GetFirstElementIndex(self) -> int:
+        return self._first
+
+    def __repr__(self) -> str:
+        return f"<column from element {self._first}>"
+
+
+def _principals(ntuple: Any) -> dict[str, Any]:
+    """Each field's first column in the file, by qualified name."""
+    if not hasattr(ntuple, "_store"):
+        return {}
+    schema = ntuple._store.schema
+    firsts: dict[int, _FileColumn] = {}
+    for column in schema.columns:
+        deferred = bool(int(getattr(column, "flags", 0)) & 0x01)
+        first = int(getattr(column, "first", 0)) if deferred else 0
+        firsts.setdefault(int(column.field), _FileColumn(first))
+    found: dict[str, Any] = {}
+    for field in schema.fields:
+        found[_qualified(schema, field)] = _first_below(schema, field, firsts)
+    return found
+
+
+def _first_below(schema: Any, field: Any, firsts: dict[int, _FileColumn]) -> Any:
+    """The first column a field or anything under it is read from, depth first.
+
+    ROOT attaches a field to the first column of its own or of its first subfield, so a
+    record answers where its first member's values begin.
+    """
+    if int(field.id) in firsts:
+        return firsts[int(field.id)]
+    for child in field.children:
+        made = _first_below(schema, schema.fields[int(child)], firsts)
+        if made is not None:
+            return made
+    return None
 
 
 def _representations(ntuple: Any, name: str) -> list[list[int]]:

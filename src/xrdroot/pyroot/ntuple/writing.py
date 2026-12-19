@@ -445,6 +445,21 @@ class _Sink:
         it is in was closed by whoever opened it."""
         return self._closed or bool(self.ntuple.closed)
 
+    def add_field(self, name: str, kind: FieldType) -> None:
+        """A field added to the model after the RNTuple was made: ROOT's late extension.
+
+        The file's schema grows, and the field joins every entry filled from now on -
+        nothing of it is written for the entries before it, which read as its zeros.
+        """
+        with self.lock:
+            self.ntuple.add_fields({name: kind.spec})
+            self.names.append(name)
+
+    def add_projection(self, name: str, field: Any, source: Any) -> None:
+        """A projected field added during an update: it reads another field's columns."""
+        with self.lock:
+            self.ntuple.project(name, field.GetTypeName(), source)
+
     def commit(self, taken: tuple[dict[str, list[Any]], int], cluster: bool = False,
                group: bool = False, columns: bool = False) -> None:
         """Entries joining the RNTuple, whole, after those any other thread is adding - and,
@@ -534,12 +549,28 @@ class _Filling:
         self._check_not_committed("CreateEntry")
         return self._model.CreateEntry()
 
+    def _rebuild_batch(self) -> None:
+        """The batch remade for the fields the model has now, an update having added some.
+
+        The entries gathered so far are handed on before the update begins, since a batch
+        is one width: a ``_Batch`` takes a value per field of the model it was made from.
+        """
+        fields = self._model.fields()
+        self._batch = _Batch(self._sink.names, {name: fields[name].kind()
+                                              for name in self._sink.names})  # fmt: skip
+
     def CreateRawPtrWriteEntry(self) -> REntry:
         return self._model.CreateRawPtrWriteEntry()
 
     def Fill(self, entry: REntry | None = None) -> int:
         """``Fill``: the entry's values - the default entry's when none is given - added."""
         self._check_not_committed("Fill")
+        if self._model._updating:
+            raise RException(
+                "invalid attempt to fill an RNTuple whose model is being extended: the "
+                "fields added by CommitUpdate() are not in the entry a fill reads, so the "
+                "update is committed before the next fill"
+            )
         return self._add(self._model.GetDefaultEntry() if entry is None else entry)
 
     def _check_not_committed(self, what: str) -> None:
