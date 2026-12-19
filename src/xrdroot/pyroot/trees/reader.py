@@ -331,6 +331,10 @@ class TTreeReader(_TObjectLike):
         #: The values and arrays built on this reader: the branches, and so the friends, it
         #: reads - which ROOT's ``SetProxies`` finds when it sets an entry.
         self._reads: list[_Read] = []
+        #: Whether every value has found its branch, after which setting an entry asks them
+        #: nothing: ROOT's ``SetProxies`` finds a branch once and hands out its address on
+        #: every entry after, and a loop over a reader asks this ten million times.
+        self._settled = False
 
     def __iter__(self) -> Iterator[int]:
         while self.Next():
@@ -431,11 +435,17 @@ class TTreeReader(_TObjectLike):
         the refusal it always did: what an entry needs to know is only which friends are
         read from, and where.
         """
+        if self._settled:
+            return  # every value found its branch at an earlier entry, so this asks nothing
+        settled = True
         for value in self._reads:
             try:
                 value._attach(at_entry=True)
             except KeyError:
+                settled = False  # left to the read that asks for it, which may yet answer
                 continue
+            settled = settled and value._resolved
+        self._settled = settled
 
     def _friends_read(self) -> list[Any]:
         """The friends this reader's values read, once each, in the order they were found."""
@@ -533,6 +543,7 @@ class TTreeReader(_TObjectLike):
     def SetTree(self, tree: Any, where: Any = None, entrylist: Any = None) -> None:
         tree, where, entrylist = _arguments(tree, where, entrylist)
         self._tree = None if tree is None else _tree_of(tree, where)  # a worker's, at first
+        self._settled = False
         self._list = entrylist
         self._entry = self._begin - 1
         self._status = ENTRY_NOT_LOADED if self._tree is not None else ENTRY_NO_TREE
@@ -624,6 +635,11 @@ class _Read:
         self._complained = False
         #: The name the reader was built with, which ROOT answers until the branch is found.
         self._branch_name = self._name
+        #: Whether ``_branch_name`` has been taken from the branch it reads.
+        self._branch_named = False
+        #: The tree (or friend) ``_buffered`` was made for, and the buffer itself.
+        self._buffered_for: Any = object()
+        self._buffered: ReaderBuffer | None = None
         reader._reads.append(self)
         self._attach()
 
@@ -644,8 +660,11 @@ class _Read:
         if tree is None:
             return
         if self._resolved:
-            if at_entry:
+            if at_entry and not self._branch_named:
+                # The branch's own name is worked out of the leaf, which cannot change once
+                # it is found: ROOT asks its proxy this at every entry and is told the same.
                 self._branch_name = self._name if self._leaf is None else _branch_of(self._leaf)
+                self._branch_named = True
             return
         leaf = self._found(tree)
         self._branch = None if leaf is None else self._where()._branch_info(self._name)
@@ -653,6 +672,7 @@ class _Read:
         self._resolved = True
         if at_entry:
             self._branch_name = self._name if leaf is None else _branch_of(leaf)
+            self._branch_named = True
 
     def _where(self) -> Any:
         """The tree the leaf is read from: a friend's for a name only a friend holds."""
@@ -798,9 +818,19 @@ class _Read:
         return made
 
     def _buffer(self) -> ReaderBuffer | None:
-        if self._leaf is None or self._reader._tree is None:
+        """The storage the leaf is borrowed from, worked out once for the tree it is in.
+
+        ``buffer_for`` asks the leaf's type and the tree's own table of buffers, which a loop
+        over a reader asks at every entry of a micro benchmark; the answer is the same for as
+        long as the leaf is read from the same tree, which is what the cache is keyed on.
+        """
+        tree = self._reader._tree
+        if self._leaf is None or tree is None:
             return None
-        return buffer_for(self._where(), self._leaf)
+        where = self._where()
+        if self._buffered_for is not where:
+            self._buffered_for, self._buffered = where, buffer_for(where, self._leaf)
+        return self._buffered
 
     def IsValid(self) -> bool:
         """``IsValid``: the branch was set up and its value read at the reader's entry, as
