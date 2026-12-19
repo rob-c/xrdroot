@@ -23,6 +23,7 @@ from typing import Any
 
 import numpy as np
 
+from ...cppstd.streams import cerr, endl
 from ...errors import UnsupportedFeatureError
 from ...rdf.actions import Unvariable
 from ...rdf.variations import NOMINAL, variations_for
@@ -293,7 +294,14 @@ class RResultMap:
         return std.vector["std::string"](list(self._pointers))
 
     def _value(self, key: str) -> Any:
-        found = self._pointers[key].GetValue()
+        try:
+            found = self._pointers[key].GetValue()
+        except Exception:
+            # ROOT's ``RLoopManager::Run`` says so of any loop an exception interrupted, in
+            # the words its own tests read, and the loop is where a variation's expression
+            # is evaluated.
+            cerr << "RDataFrame::Run: event loop was interrupted" << endl
+            raise
         if key not in self._renamed:
             self._renamed.add(key)
             if hasattr(found, "SetName") and hasattr(found, "GetName"):
