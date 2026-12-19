@@ -715,6 +715,7 @@ class TTree(Drawable):
         "_recorded",
         "records",
         "clustering",
+        "stream_version",
         "index",
         "_own_names",
         "qualified",
@@ -740,6 +741,7 @@ class TTree(Drawable):
         #: name alone is not unique in a file that keeps its trees in folders.
         self.path = ""
         self.num_entries = num_entries
+        self.stream_version = 0
         self._source = source
         self.branches: dict[str, Branch] = {}
         self.unreadable: dict[str, str] = {}

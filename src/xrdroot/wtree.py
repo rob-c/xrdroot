@@ -940,9 +940,9 @@ class ChainRecord:
     classname = "TChain"
 
     def __init__(self, directory: WritableDirectory, name: str, title: str,
-                 files: list[tuple[str, str, int]], disabled: list[str]) -> None:
+                 files: list[tuple[str, str, int]], patterns: list[tuple[str, int]]) -> None:
         self.name, self.title = name, title
-        self._directory, self._files, self._disabled = directory, files, disabled
+        self._directory, self._files, self._patterns = directory, files, patterns
 
     def _offsets(self) -> list[int]:
         offsets = [0]
@@ -976,9 +976,9 @@ class ChainRecord:
         start = buf.start(5)
         buf.tobject(BITS | OWNER_BIT)
         buf.string("")
-        buf.i32(len(self._disabled))
-        for branch in self._disabled:
-            _chain_element(buf, branch, "", CHAIN_UNKNOWN, 0)
+        buf.i32(len(self._patterns))
+        for branch, status in self._patterns:
+            _chain_element(buf, branch, "", CHAIN_UNKNOWN, status)
             buf.string("")
         buf.end(start)
 
@@ -988,7 +988,7 @@ class ChainRecord:
             "TTree": {"TNamed": {"fName": self.name, "fTitle": self.title}},
             "fFiles": [{"fName": tree, "fTitle": path, "fEntries": count}
                        for tree, path, count in self._files],
-            "fStatus": [{"fName": name, "fStatus": 0} for name in self._disabled],
+            "fStatus": [{"fName": name, "fStatus": status} for name, status in self._patterns],
         }
 
 

@@ -2302,6 +2302,21 @@ message is the message ROOT sends for it, and `hserv.C` with two `hclient.C`s, a
 `spyserv.C` answering a client's `"get hpx"`, run between xrdroot processes as they
 do between ROOT ones. The pre-2005 compression algorithm is refused by name.
 
+A message can also carry a `TTree` with inline baskets, a `TChain` with its
+file list and disabled branches, or an object whose C++ declaration the
+receiver knows. Reading a chain leaves its files unopened. For an in-memory
+round trip, call `message.WriteObject(tree)`, `message.Reset()` and
+`message.SetReadMode()`, then `message.ReadObject(message.GetClass())`.
+Use `Reset()` followed by `SetWriteMode()` to reuse the message.
+`TTree.Merge(collection)` appends entries from the trees in the collection
+and returns the resulting entry count. A branch reports its record and
+basket sizes together with `GetTotalSize()`. Pass `"*"` to include subbranches.
+
+`TClass.GetClass` shares a descriptor across threads. When a dictionary
+arrives for a class previously known only from a file, a fresh lookup returns
+the loaded descriptor. The global `gCoreMutex` and `gROOTMutex` share a
+recursive lock, so readers and writers both acquire it exclusively.
+
 **An object ROOT asks about.** `ROOT::Detail::HasBeenDeleted(obj)` answers whether
 the object a macro holds has gone; nothing here destructs an object in place, so it
 is `False` for every live one, which keeps a server loop going.
@@ -4245,6 +4260,28 @@ loads the `.xrdlib` libraries `xrdroot build library` makes, not compiled
 ones; `VariationsFor`, `LiveVisualize` and Spark are refused.
 `RDF.RSnapshotOptions` is `Snapshot`'s fourth argument - `fAutoFlush`
 ending a cluster every so many entries.
+
+Set `fOutputFormat` to `ROOT.RDF.ESnapshotOutputFormat.kRNTuple` for an
+RNTuple. Snapshots use Zstandard level 5 by default for this format.
+`fCompressionAlgorithm` and `fCompressionLevel` select the codec and level.
+The writer uses the smaller of `fApproxZippedClusterSize` and
+`fMaxUnzippedClusterSize` as its cluster byte target, and
+`fMaxUnzippedPageSize` as the page limit. It accepts the initial page
+allocation hint but uses fixed page limits. Set `fEnablePageChecksums`
+and `fEnableSamePageMerging` before booking a lazy snapshot. Merging
+identical pages requires checksums. In update mode an existing object
+requires `fOverwriteIfExists` when using `RSnapshotOptions`.
+
+On a reader's descriptor, `GetClusterDescriptor(i).GetColumnRange(column)`
+returns an `RColumnRange` with the physical column number, first element,
+element count, compression settings and suppression state.
+`GetPageRange(column).GetPageInfos()` exposes each page's `HasChecksum()`.
+
+`ROOT.RDF.RDisplay` formats a dataframe preview. Call
+`df.Display().AsString([ROOT.RDF.RDisplay.EPrintFormat.kHtml])` for HTML.
+`AsString()` includes all collection elements in the requested rows.
+`Print()` limits the width and collection lengths and follows
+`std::cout.rdbuf()` redirection in translated C++.
 
 `RDF.Experimental.RDatasetSpec` describes a dataset sample by sample, for a
 local or a distributed frame: each sample an `RSample` - made as any of

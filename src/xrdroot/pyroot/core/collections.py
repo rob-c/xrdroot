@@ -31,6 +31,8 @@ BARE_TEMPLATES = tuple(_TEMPLATES)
 
 __all__ = [
     *BARE_TEMPLATES,
+    "gCoreMutex",
+    "gROOTMutex",
     "TCollection",
     "TSeqCollection",
     "TList",
@@ -62,6 +64,25 @@ _PRIVATE = ["FunctionList"]
 #: keeping its objects in one, is changed in more than one step. One lock for both, which a
 #: thread may take again, so that there is no order of taking two of them to get wrong.
 MUTEX = threading.RLock()
+
+
+class _CoreMutex:
+    """Serialise dictionary and collection access with the same recursive lock."""
+
+    def Lock(self) -> int:
+        MUTEX.acquire()
+        return 0
+
+    def UnLock(self, hint: Any = None) -> int:
+        MUTEX.release()
+        return 0
+
+    ReadLock = WriteLock = Lock
+    ReadUnLock = WriteUnLock = UnLock
+
+
+#: ROOT's global lock handles share the lock used by its collections.
+gCoreMutex = gROOTMutex = _CoreMutex()
 
 #: ``TObject::kSingleKey``: a collection written under one key, rather than a key an object.
 SINGLE_KEY = 1 << 0

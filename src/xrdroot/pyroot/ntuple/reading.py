@@ -37,7 +37,7 @@ from .model import (
 from .printing import info_text, json_text
 
 __all__ = ["RNTupleReader", "RNTupleView", "ENTupleInfo", "RNTupleDescriptor", "RActiveEntryToken",
-           "RClusterDescriptor", "RPageRange", "RPageInfo"]
+           "RClusterDescriptor", "RColumnRange", "RPageRange", "RPageInfo"]
 
 
 class ENTupleInfo:
@@ -184,7 +184,13 @@ class RClusterDescriptor:
     def GetNEntries(self) -> int:
         return int(self._cluster.entries)
 
-    def GetPageRange(self, column: int) -> RPageRange:
+    def GetColumnRange(self, column: int | str) -> RColumnRange:
+        index = self._column_id(column)
+        if not 0 <= index < len(self._cluster.columns):
+            raise IndexError(f"No physical column {index} is present in this cluster.")
+        return RColumnRange(index, self._cluster.columns[index])
+
+    def GetPageRange(self, column: int | str) -> RPageRange:
         """The pages of one column in this cluster, by the column's name as well as its number."""
         return RPageRange(self._cluster, self._column_id(column))
 
@@ -196,11 +202,41 @@ class RClusterDescriptor:
         return int(column)
 
 
+class RColumnRange:
+    """A physical column's element interval and compression in one cluster."""
+
+    def __init__(self, column: int, pages: Any) -> None:
+        self._column = column
+        self._pages = pages
+
+    def GetPhysicalColumnId(self) -> int:
+        return self._column
+
+    def GetFirstElementIndex(self) -> int:
+        return int(self._pages.first)
+
+    def GetNElements(self) -> int:
+        return int(self._pages.total)
+
+    def GetCompressionSettings(self) -> int | None:
+        return None if self.IsSuppressed() else int(self._pages.compression)
+
+    def IsSuppressed(self) -> bool:
+        return bool(self._pages.suppressed)
+
+
 class RPageRange:
     """``RPageRange``: the pages a column has in one cluster, and where each starts."""
 
     def __init__(self, cluster: Any, column: int) -> None:
-        self._pages = cluster.columns[column] if column < len(cluster.columns) else None
+        self._column = column
+        self._pages = cluster.columns[column] if 0 <= column < len(cluster.columns) else None
+
+    def GetPhysicalColumnId(self) -> int:
+        return self._column
+
+    def GetNPages(self) -> int:
+        return 0 if self._pages is None else len(self._pages.counts)
 
     def GetPageInfos(self) -> Any:
         """The pages as ROOT's ``std::vector<RPageInfo>``, which the macro indexes with ``at``."""
@@ -222,6 +258,9 @@ class RPageInfo:
 
     def GetNElements(self) -> int:
         return int(self._pages.counts[self._index])
+
+    def HasChecksum(self) -> bool:
+        return bool(self._pages.checked[self._index])
 
     def GetElementIndex(self) -> int:
         """How many elements of the column come before this page."""

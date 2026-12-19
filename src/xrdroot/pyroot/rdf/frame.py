@@ -23,6 +23,7 @@ from ... import rdf as _rdf
 from ...cppstd.containers import string as StdString
 from ...errors import UnsupportedFeatureError
 from ...hist import Histogram
+from ...rdf.report import Display as RDisplay
 from ...rdf.tabular import Columns
 from ...rdf.types import Description as _Description
 from ...stdio import unflushed
@@ -43,7 +44,7 @@ from .readers import UNBOUNDED, RDataSource, RTrivialDS
 from .savegraph import save_graph
 from .snapshot import ESnapshotOutputFormat, RSnapshotOptions
 
-__all__ = ["RDataFrame", "RResultPtr", "RDF"]
+__all__ = ["RDataFrame", "RResultPtr", "RDisplay", "RDF"]
 
 
 def _unwrapped(value: Any) -> Any:
@@ -254,6 +255,8 @@ class RResultPtr:
     def _shown(self, value: Any) -> Any:
         """What the loop made, as the PyROOT object of the type that was booked."""
         found = _as_named(self._inner, self._kinds, value)
+        if isinstance(found, RDisplay):
+            _display_types(found, self._inner, self._kinds)
         return presented(_vector_of(found, self._kinds) if self._taken else found)
 
     #: ``RResultPtr::kOnce``: a callback for one call, before the loop has read an entry.
@@ -488,6 +491,26 @@ def _check_script_signature(name: str, frame: Any, given: list[Any]) -> None:
         _probe_column_type(defined, col)
 
 
+def _display_types(display: RDisplay, result: Any, kinds: tuple[str, ...]) -> None:
+    """C strings print without quotes, and a null smart pointer needs its booked type."""
+    display.types.update(zip(display.columns, kinds, strict=False))
+    for argument in result._action.inputs:
+        branch = _source_branch(result._graph, argument)
+        if branch is not None and branch.record.title.endswith("/C"):
+            display.types[argument.name] = "char*"
+
+
+def _display_columns(frame: Any, given: list[Any]) -> None:
+    """Default displays list each friend branch once under its qualified name."""
+    friends = _friend_tables(frame)
+    if not friends or given:
+        return
+    names = frame._names(None, None, "Display")
+    for alias, tree in friends:
+        names.extend(f"{alias}.{col}" for col in tree.readable())
+    given.append(names)
+
+
 class _Method:
     """A frame's method, called with PyROOT's objects; ``m['double']`` - a macro's C++ template
     arguments - is the same method, since a column's type is read from the data."""
@@ -501,6 +524,8 @@ class _Method:
         arguments = _bound_extra(arguments, options.pop("extra_args", None))
         given = weighted_by_type(self.name, _given(self.name, arguments), self.types)
         frame = getattr(self.found, "__self__", None)
+        if self.name == "Display" and "columnList" not in options and "columns" not in options:
+            _display_columns(frame, given)
         _check_script_signature(self.name, frame, given)
         given = per_entry(self.name, given, frame)
         renamed = KEYWORDS.get(self.name, {})
@@ -671,7 +696,7 @@ class RDataFrame:
     ) -> Any:
         """``Snapshot``: as xrdroot's, with ROOT's ``RSnapshotOptions`` as the fourth argument
         and its column list as a list, a tuple, a vector or a regular expression."""
-        from .snapshot import keywords_of, rvec_branch
+        from .snapshot import keywords_of, rvec_branch, storage_options
 
         columns = _unwrapped(columnNameRegexp)
         if isinstance(columns, tuple):
@@ -683,6 +708,8 @@ class RDataFrame:
         if isinstance(options, (tuple, list)):
             options = RSnapshotOptions(*options)
         given = {**keywords_of(options), **keywords}
+        if options is not None:
+            storage_options(options, given)
         if options is None or options.fVector2RVec:
             given["vector_factory"] = rvec_branch
         bind_result("Snapshot", ())
@@ -889,6 +916,7 @@ class _RDF:
     MakeLazyDataFrame = staticmethod(_from_results)
     MakeTrivialDataFrame = staticmethod(_trivial)
     MakeSqliteDataFrame = staticmethod(_from_sqlite)
+    RDisplay = RDisplay
     RDataSource = RDataSource
     RLazyDS = RLazyDS
     RSqliteDS = RSqliteDS

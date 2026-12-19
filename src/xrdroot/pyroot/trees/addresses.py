@@ -537,6 +537,11 @@ def members_of(given: Any, names: list[str], sizes: list[int], what: str) -> lis
 def _laid_out(given: Any, names: list[str]) -> list[str]:
     """The members a macro's struct gives its leaves: one after another, whatever the leaves
     are called - C++ reads a leaf list over the struct's memory, which has no names."""
+    from ...cppstd.containers import _Pair
+    from ...cppstd.objects import Pair
+
+    if isinstance(given, (Pair, _Pair)) and len(names) == 2:
+        return ["first", "second"]
     layout = getattr(type(given), "_cxx_layout_", None)
     if layout is None or all(hasattr(given, name) for name in names):
         return names

@@ -203,6 +203,9 @@ class TChain(TTree):
         self._directory = None
         self._store = None
         self._files: list[tuple[str, str]] = []
+        #: Apply patterns in call order once the first tree supplies its leaves.
+        self._patterns: list[tuple[str, int]] = []
+        self._applied = 0
         self._elements: list[_Element] = []
         self._visited = 0
         #: The entries of the entry list by their numbers here, and how many it had then.
@@ -228,12 +231,14 @@ class TChain(TTree):
             count = entry["fEntries"]
             element._entries = cls.kMaxEntries if count == CHAIN_UNKNOWN else count
             made._elements.append(element)
-        made._disabled.update(s["fName"] for s in record["fStatus"] if s["fStatus"] == 0)
+        made._patterns = [(s["fName"], s["fStatus"]) for s in record["fStatus"]
+                          if s["fStatus"] in (0, 1)]
         return made
 
     def _changed(self) -> None:
         super()._changed()
         self._loaded_trees.clear()
+        self._applied = 0
 
     def _backing(self) -> Any:
         if self._source is None:
@@ -256,7 +261,18 @@ class TChain(TTree):
 
     def _layout(self) -> list[Any]:
         self._backing()
-        return super()._layout()
+        layout = super()._layout()
+        if self._applied < len(self._patterns):
+            leaves = [leaf for top in layout for branch in top.walk() for leaf in branch.leaves]
+            for pattern, status in self._patterns[self._applied:]:
+                self._apply_status(leaves, pattern, status)
+            self._applied = len(self._patterns)
+        return layout
+
+    def SetBranchStatus(self, pattern: str, status: Any = 1, found: Any = None) -> None:
+        """A chain may be configured before any file is added or even exists."""
+        self._patterns.append((str(pattern), int(bool(status))))
+        self._propagate_branch_status(pattern, status)
 
     def Add(self, name: Any, nentries: int = -1) -> int:
         """Add a file, the files a wildcard matches, or another chain's; how many were added."""
@@ -563,12 +579,15 @@ class TChain(TTree):
         directory.Add(self)
         return 1 if (name or self._name) else 0
 
-    def _write_into(self, directory: Any, name: str) -> int:
-        writer = directory._writable()
+    def _chain_record(self, writer: Any) -> ChainRecord:
         files = [(str(e.GetName()), str(e.GetTitle()),
                   CHAIN_UNKNOWN if e.GetEntries() == self.kMaxEntries else e.GetEntries())
                  for e in self.GetListOfFiles()]
-        record = ChainRecord(writer, self._name, self._title, files, sorted(self._disabled))
+        return ChainRecord(writer, self._name, self._title, files, list(self._patterns))
+
+    def _write_into(self, directory: Any, name: str) -> int:
+        writer = directory._writable()
+        record = self._chain_record(writer)
         writer.write(name, record, title=self._title)
         key = directory._note_key(name, self._title, "TChain")
         key._key = record
@@ -587,9 +606,14 @@ class TChain(TTree):
         the option second. How many files the tree was written to comes back: one, as
         this tree never outgrows its file.
         """
+        from ..core.collections import TCollection
         from ..core.directories import current_directory, set_current
         from ..core.files import TFile
+        from ..core.messages import Error
 
+        if isinstance(target, TCollection):
+            Error("TChain::Merge", "not implemented")
+            return -1
         if isinstance(basketsize, str):
             option = basketsize
         previous = current_directory()
@@ -683,6 +707,8 @@ class _ChainStatusList:
         del option
         self._chain._addresses.clear()
         self._chain._disabled.clear()
+        self._chain._patterns.clear()
+        self._chain._applied = 0
         self._chain._pending_addresses.clear()
 
     def Clear(self, option: Any = "") -> None:

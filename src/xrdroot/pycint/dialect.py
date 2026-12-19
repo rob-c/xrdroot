@@ -537,7 +537,7 @@ ROOT = Dialect(
         # them, which is memory to fill rather than text: ``char str[32]`` is a buffer here.
         {"Branch", "SetBranchAddress", "DecodeNameCycle", "Recv", "ReadString"}
     ),
-    buffer_functions=frozenset({"memset", "memcpy"}),
+    buffer_functions=frozenset({"memset", "memcpy", "copy"}),
     string_methods={"Data": _data},
     guards=frozenset({"TFile", "TMemFile", "FileRaii", "ROOT::TestSupport::FileRaii",
                      "TIter", "RNTupleWriter", "RFieldObject", "RFile",

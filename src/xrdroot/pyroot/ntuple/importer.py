@@ -347,14 +347,24 @@ class RNTupleImporter:
         """``Import()``: the tree's entries written as the RNTuple, announced as ROOT does."""
         self._check_destination_available()
         if self._live_tree is not None:
-            backing = self._live_tree._backing()
-            self._import_tree(backing)
+            self._import_live(self._live_tree)
             return
         from ...file import open_root
         from ..core.files import _fetched
 
         with open_root(_fetched(self._source)) as opened:
             self._import_tree(opened[self._tree])
+
+    def _import_live(self, tree: Any) -> None:
+        """Release files opened solely for this import, including on a schema error."""
+        from ..trees import TChain
+
+        temporary = isinstance(tree, TChain) and tree._source is None
+        try:
+            self._import_tree(tree._backing())
+        finally:
+            if temporary:
+                tree._release_source()
 
     def _check_destination_available(self) -> None:
         """Refuse overwriting an existing key of the same name in ``self._destination``."""

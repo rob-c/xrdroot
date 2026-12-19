@@ -132,6 +132,18 @@ class _RDFNamespace:
 
     Testing = _TestingNamespace()
 
+    @staticmethod
+    def GetBranchOrLeafTypeName(tree: Any, colName: Any) -> str:
+        """Object branches report their class, numeric branches their leaf type."""
+        name = str(colName)
+        branch = tree.GetBranch(name)
+        if branch is not None and branch.GetClassName():
+            return str(branch.GetClassName())
+        leaf = tree.GetLeaf(name)
+        if leaf is None:
+            raise RuntimeError(f"Cannot determine the type of column {name!r}.")
+        return str(leaf.GetTypeName())
+
     def __getattr__(self, name: str) -> Any:
         if name == "RRootDS":
             from ..rdf.readers import RRootDS
@@ -154,6 +166,12 @@ class _RDFNamespace:
 
 class _TreeUtilsNamespace:
     """``ROOT::Internal::TreeUtils``: glob expansion and tree helpers."""
+
+    @staticmethod
+    def GetTopLevelBranchNames(tree: Any) -> Any:
+        from ..stl import std
+
+        return std.vector["string"]([b.GetName() for b in tree.GetListOfBranches()])
 
     @staticmethod
     def ExpandGlob(pattern: Any) -> list[str]:

@@ -594,6 +594,13 @@ class TTree(_Player):
         """Reset transient ``MakeClass`` state when ``delete tree`` runs in translated C++."""
         self._make_class = 0
 
+    def Merge(self, target: Any, option: str = "", /) -> int:
+        """Append the collection in order, returning the total number of entries."""
+        for tree in target:
+            if isinstance(tree, TTree) and tree is not self:
+                self.CopyEntries(tree, -1, option)
+        return int(self.GetEntries())
+
     def CopyEntries(self, tree: Any, nentries: int = -1, option: str = "") -> int:
         """``CopyEntries(tree[, nentries, option])``: copy entries from ``tree`` into this tree."""
         from .copying import copy_entries

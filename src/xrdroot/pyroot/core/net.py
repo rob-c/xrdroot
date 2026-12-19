@@ -243,6 +243,62 @@ def _algorithm(settings: int) -> str:
     return "zlib" if name is None else name
 
 
+def _message_tree(buf: Buffer) -> Any:
+    from io import BytesIO
+
+    from ...file import Source
+    from ...objects import read_tree
+    from ..trees import wrap as wrap_tree
+
+    return wrap_tree(read_tree(buf, Source(BytesIO(), "", True), ""))
+
+
+def _message_chain(buf: Buffer) -> Any:
+    """Read the descriptors without opening any of the referenced files."""
+    from ...interp import _chain_element
+    from ..trees import TChain
+
+    _, end = buf.header()
+    tree = _message_tree(buf)
+    length = buf.i32()
+    buf.i32()  # fNtrees
+    if buf.u8():
+        buf.take(8 * length)
+    readers = {"TChainElement": _chain_element}
+    record = {
+        "TTree": {"TNamed": {"fName": tree.GetName(), "fTitle": tree.GetTitle()}},
+        "fFiles": buf.objarray(readers),
+        "fStatus": buf.tlist(readers),
+    }
+    buf.resume(end)
+    return TChain._from_record(record)
+
+
+def _tree_bytes(obj: Any, origin: int) -> bytes:
+    """Keep the whole tree in the message, even if an ordinary basket would overflow."""
+    from io import BytesIO
+
+    from ...wmeasure import InlineTree
+    from ...writer import create
+    from ..trees import TChain
+
+    with create(BytesIO(), compression=None) as out:
+        if isinstance(obj, TChain):
+            return bytes(obj._chain_record(out).root_payload(origin)[0])
+        store = obj._store_if_writable("WriteObject")
+        if store is None:
+            store = obj.CloneTree()._store
+        tree = store._made(out, obj.GetName(), obj.GetTitle(), "TTree", True)
+        tree.only_at_cluster = True
+        if store.slots:
+            tree.extend(store.columns())
+        else:
+            tree._entries = store.entries
+        buf = InlineTree(tree, origin)
+        tree._tree_record(buf, origin)
+        return bytes(buf.data)
+
+
 class _AnyClass(dict[str, Any]):
     """What ``Buffer.any`` asks for a class name: how to read a message's object, whatever it is.
 
@@ -254,9 +310,16 @@ class _AnyClass(dict[str, Any]):
 
     def get(self, name: Any, default: Any = None) -> Any:
         del default
-        if name not in INFOS:
+        from .declared import catalogue_for, find_class, requested_object
+
+        if name in ("TTree", "TChain"):
+            return _message_tree if name == "TTree" else _message_chain
+        if name in INFOS:
+            return reader_for(str(name), NOTHING_DECLARED)
+        if find_class(name) is None and not name.startswith(("pair<", "std::pair<")):
             return None
-        return reader_for(str(name), NOTHING_DECLARED)
+        read = reader_for(name, catalogue_for(name, warn=False))
+        return lambda buf: requested_object(read(buf), name)
 
 
 #: The catalogue of a program that declared no class of its own, which is what a message's
@@ -317,7 +380,8 @@ class TMessage:
     ``[length][kind | kMESS_ZIP][the uncompressed length][ROOT's blocks]``.
     """
 
-    __slots__ = ("_class", "_compress", "_data", "_evolution", "_packed", "_pos", "_what")
+    __slots__ = ("_class", "_compress", "_data", "_evolution", "_packed", "_pos", "_what",
+                 "_reading", "_saved")
 
     def __init__(self, what: Any = kMESS_ANY, bufsize: Any = 0) -> None:
         del bufsize  # ROOT's initial capacity: a Python bytearray grows by itself
@@ -327,6 +391,8 @@ class TMessage:
         self._compress = 0
         self._packed: bytes | None = None
         self._class: str | None = None
+        self._reading = False
+        self._saved: tuple[bytearray, str | None] | None = None
         #: Whether the descriptions of the classes written are to go along, as
         #: ``EnableSchemaEvolutionForAll(True)`` asks. This kit sends none: ROOT's
         #: reader has its own dictionaries, and so has this one.
@@ -349,10 +415,30 @@ class TMessage:
         """Empty it, to be used for the next message, keeping its kind unless one is given."""
         if what is not None:
             self.SetWhat(what)
-        self._data.clear()
+        self._saved = (self._data, self._class)
+        self._data = bytearray()
         self._pos = 0
         self._packed = None
         self._class = None
+
+    def SetReadMode(self) -> None:
+        """Reset rewinds ROOT's buffer. Switching to reading exposes the previous bytes."""
+        if self._saved is not None and not self._data:
+            self._data, self._class = self._saved
+        self._saved = None
+        self._reading = True
+        self._pos = 0
+
+    def SetWriteMode(self) -> None:
+        self._saved = None
+        self._reading = False
+        self._pos = len(self._data)
+
+    def IsReading(self) -> bool:
+        return self._reading
+
+    def IsWriting(self) -> bool:
+        return not self._reading
 
     def Length(self) -> int:
         """How long the message is on the wire, in bytes, before any compression."""
@@ -407,10 +493,23 @@ class TMessage:
         to the first spelling of the name, which is why the count is taken from a
         buffer whose positions are the message's own.
         """
-        classname, payload, _used = _payload(unwrap(obj))
-        buf = WBuffer(origin=HEADER)
-        at = buf.tag(classname)
-        buf.raw(payload)
+        from ...wdobjects import write_instance
+        from ..trees import TTree
+        from .declared import payload_of
+
+        buf = WBuffer(origin=HEADER + len(self._data))
+        if isinstance(obj, TTree) and obj.ClassName() in ("TTree", "TChain"):
+            classname = obj.ClassName()
+            at = buf.tag(classname)
+            buf.raw(_tree_bytes(obj, buf.origin + len(buf.data)))
+        elif (record := payload_of(obj)) is not None:
+            classname = record.classname
+            at = buf.tag(classname)
+            write_instance(buf, record.instance, record.catalogue)
+        else:
+            classname, payload, _used = _payload(unwrap(obj))
+            at = buf.tag(classname)
+            buf.raw(payload)
         buf.end(at)
         self._data += buf.data
         self._class = classname
@@ -441,6 +540,11 @@ class TMessage:
         buf.pos = HEADER + self._pos
         found = buf.any(ANY_CLASS)
         self._pos = buf.pos - HEADER
+        from ..trees import TTree
+
+        if isinstance(found, TTree):
+            self._class = found.ClassName()
+            return found
         name = getattr(found, "classname", "") or self._class or ""
         if name:
             self._class = name
@@ -597,6 +701,7 @@ class TMessage:
             made._unpack(payload)
         else:
             made._data += payload
+        made._reading = True
         made._note_class()
         return made
 

@@ -276,6 +276,11 @@ class TBranch(_TObjectLike):
             return
         store.basket_sizes[self.GetName()] = max(int(bufsize), 100 + len(self.GetName()))
 
+    def GetTotalSize(self, option: str = "") -> int:
+        """Include each branch record and its baskets, recursively when requested."""
+        branches = self._info.walk() if "*" in option else [self._info]
+        return sum(branch.tot_bytes + branch.streamed for branch in branches)
+
     def GetTotBytes(self) -> int:
         return self._info.tot_bytes
 

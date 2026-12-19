@@ -436,6 +436,7 @@ def forget_dictionaries() -> None:
     """A fresh session's state: the dictionaries a library gave are not there any more."""
     GENERATED.clear()
     FORWARD.clear()
+    LOADED_CLASSES.clear()
     INTERPRETED.clear()
     PROVIDERS.clear()
     NATIVE_CLASSES.clear()
@@ -1413,6 +1414,20 @@ CUSTOM_STREAMER_CLASSES = frozenset({
 LOADED_CLASSES: dict[str, TClass] = {}
 
 
+def _registered_class(name: str, python: type | None = None) -> TClass:
+    """Repeated lookups share a descriptor until a new declaration replaces the old one."""
+    from .collections import MUTEX
+
+    with MUTEX:
+        found = LOADED_CLASSES.get(name)
+        if found is not None and found._file_only != found._emulated_from_file():
+            found = None
+        if found is None or (python is not None and found._python is not python):
+            found = TClass(name, python)
+            LOADED_CLASSES[name] = found
+        return found
+
+
 def _vector_dictionary(name: str) -> bool:
     """The GenVector templates with built-in ROOT coordinate dictionaries."""
     head, _, coords = name.partition("<")
@@ -1446,7 +1461,10 @@ class TClass(TNamed):
         TNamed.__init__(self, str(name), "")
         self._python = python
         # A dictionary loaded later replaces the emulated TClass, even under the same name.
-        self._file_only = self._name in FILE_INFOS and not self.HasDictionary()
+        self._file_only = self._emulated_from_file()
+
+    def _emulated_from_file(self) -> bool:
+        return self._name in FILE_INFOS and not self.HasDictionary()
 
     # -- what it is -----------------------------------------------------------------------
 
@@ -1471,9 +1489,7 @@ class TClass(TNamed):
         if isinstance(name, TClass):
             return name
         if isinstance(name, type):
-            found = TClass(getattr(name, "__cpp_name__", name.__name__), name)
-            LOADED_CLASSES[found.GetName()] = found
-            return found
+            return _registered_class(getattr(name, "__cpp_name__", name.__name__), name)
         if name is None:
             return None
         spelled = getattr(name, "_spelled", None)
@@ -1487,9 +1503,7 @@ class TClass(TNamed):
         if alias is not None:
             return alias
         _autoload_shared_lib(text, load, spelled)
-        found = TClass(text)
-        LOADED_CLASSES[found.GetName()] = found
-        return found
+        return _registered_class(text)
 
     @staticmethod
     def GetDict(name: Any, load: bool = True, silent: bool = False) -> TClass | None:
@@ -1571,11 +1585,19 @@ class TClass(TNamed):
         """
         if _dictionaried(self._name) or _vector_dictionary(self._name):
             return K_HAS_TCLASS_INIT
-        if _template(self._name) or self._name in INTERPRETED:
+        if self._interpreted():
             return K_INTERPRETED
         if self._name in FORWARD and self._name not in FILE_INFOS:
             return self.kForwardDeclared
         return K_HAS_TCLASS_INIT if self.HasDictionary() else self.kEmulated
+
+    def _interpreted(self) -> bool:
+        """An uninstrumented class in a running macro has no generated dictionary."""
+        if _template(self._name) or self._name in INTERPRETED:
+            return True
+        if self._name in FORWARD or self._name in NATIVE_CLASSES:
+            return False
+        return "<" not in self._name and self.IsForeign()
 
     def IsForeign(self) -> bool:
         """``IsForeign``: declared without ``ClassDef``, so its objects carry a checksum."""

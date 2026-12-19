@@ -433,10 +433,18 @@ class _Player(_Friends):
     @unflushed_call
     def Show(self, entry: int = -1, lenmax: int = 20) -> None:
         """``TTree::Show``: every leaf's values in one entry - the last read, unless told."""
+        from ..core.messages import Error
+
+        at = max(self._read_entry, 0) if entry == -1 else int(entry)
+        if not 0 <= at < self.GetEntries():
+            Error("TTree::Show()", "Cannot read entry %lld (entry does not exist)", at)
+            return
         if entry != -1:
-            self.GetEntry(int(entry))
-        at = max(self._read_entry, 0)
+            self.GetEntry(at)
         self._read_entry = at
+        self._show_entry(at)
+
+    def _show_entry(self, at: int) -> None:
         leaves = [
             (leaf, self._shown(top.name, branch.name, at, self._batch.value(leaf.column, at)))
             for top in self._layout()

@@ -80,7 +80,8 @@ _rdf_hooks.use_error_types(
     unknown_columns_error_type=_XrdUnknownColumns,
 )
 _rdf_hooks.use_plugin_lookup(_plugins.lookup)
-_rdf_hooks.use_stdio(_stdio.printf)
+use_stdio = _rdf_hooks.use_stdio
+use_stdio(_stdio.printf)
 _rdf_hooks.use_formula_hooks(
     functions=_formula_functions.FUNCTIONS,
     casts=_formula_functions.CASTS,

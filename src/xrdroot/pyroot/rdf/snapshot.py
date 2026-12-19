@@ -39,6 +39,12 @@ class RSnapshotOptions:
         vector2RVec: bool = True,
         basketSize: int = -1,
         outputFormat: int = ESnapshotOutputFormat.kDefault,
+        approxZippedClusterSize: int = 128 * 1024 * 1024,
+        maxUnzippedClusterSize: int = 1280 * 1024 * 1024,
+        initUnzippedPageSize: int = 256,
+        maxUnzippedPageSize: int = 1024 * 1024,
+        enablePageChecksums: bool = True,
+        enableSamePageMerging: bool = True,
     ) -> None:
         self.fMode = mode
         self.fCompressionAlgorithm = comprAlgo
@@ -51,6 +57,12 @@ class RSnapshotOptions:
         self.fBasketSize = basketSize
         self.fOutputFormat = outputFormat
         self.fIncludeVariations = False
+        self.fApproxZippedClusterSize = approxZippedClusterSize
+        self.fMaxUnzippedClusterSize = maxUnzippedClusterSize
+        self.fInitialUnzippedPageSize = initUnzippedPageSize
+        self.fMaxUnzippedPageSize = maxUnzippedPageSize
+        self.fEnablePageChecksums = enablePageChecksums
+        self.fEnableSamePageMerging = enableSamePageMerging
 
     def __repr__(self) -> str:
         return f"<ROOT.RDF.RSnapshotOptions mode={self.fMode!r} lazy={self.fLazy}>"
@@ -79,3 +91,23 @@ def keywords_of(options: Any) -> dict[str, Any]:
     elif int(options.fCompressionAlgorithm) in ALGORITHMS:
         found["compression"] = ALGORITHMS[int(options.fCompressionAlgorithm)]
     return found
+
+
+def storage_options(options: RSnapshotOptions, given: dict[str, Any]) -> None:
+    """Keep explicit writer keywords and freeze the settings before a lazy action runs."""
+    given.setdefault("overwrite", bool(options.fOverwriteIfExists))
+    if int(options.fCompressionAlgorithm) in ALGORITHMS:
+        given.setdefault("level", int(options.fCompressionLevel))
+    if not given["rntuple"]:
+        return
+    if "compression" not in given:
+        given["compression"] = "zstd"
+        given.setdefault("level", 5)
+    checksums = bool(options.fEnablePageChecksums)
+    given.setdefault("ntuple_options", {
+        "cluster_size": min(int(options.fApproxZippedClusterSize),
+                            int(options.fMaxUnzippedClusterSize)),
+        "page_size": int(options.fMaxUnzippedPageSize),
+        "page_checksums": checksums,
+        "merge_pages": checksums and bool(options.fEnableSamePageMerging),
+    })

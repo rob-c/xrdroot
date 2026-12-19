@@ -475,7 +475,8 @@ def read_tree(buf: Buffer, source: Source, name: str, classname: str = "TTree") 
 
     _tuple_header(buf, classname)
     version, end = buf.header()
-    title = buf.named()[1]
+    stored_name, title = buf.named()
+    name = name or stored_name
     if version < 5:
         clustering = _ancient_tree_fields(buf)
     elif DESCRIBED_TREES[0] <= version <= DESCRIBED_TREES[1]:
@@ -487,6 +488,7 @@ def read_tree(buf: Buffer, source: Source, name: str, classname: str = "TTree") 
     friends, index = _tree_tail(buf, version)
     buf.resume(end)
     tree = TTree(name, title, clustering.entries, branches, source, friends)
+    tree.stream_version = version
     tree.clustering = clustering
     tree.index = index
     return tree

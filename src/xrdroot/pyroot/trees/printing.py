@@ -96,7 +96,7 @@ def _own_record(
     while ``fZipBytes`` is set).
     """
     if key is not None:
-        return int(key.keylen) + int(key.objlen)
+        return int(key.keylen) + (int(key.objlen) if record is None else record)
     return record if record is not None else (tree_record(name, title, branches) or 0)
 
 

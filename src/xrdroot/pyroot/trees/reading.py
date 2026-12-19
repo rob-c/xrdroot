@@ -133,6 +133,11 @@ def _columns_bound(name: str, branch: Any, leaf: Any, address: Any) -> dict[str,
 class _Reading(_TreeCore):
     """Addresses bound to branches, and entries read into them."""
 
+    #: Status codes returned by ROOT's SetBranchAddress overloads.
+    kMissingBranch, kInternalError, kMissingCompiledCollectionProxy = MISSING_BRANCH, -4, -3
+    kMismatch, kClassMismatch, kMatch = MISMATCH, -1, MATCH
+    kMatchConversion, kMatchConversionCollection, kMakeClass, kVoidPtr, kNoCheck = range(1, 6)
+
     def _branch_info(self, name: str) -> Any:
         return next((branch for branch in self._every_branch() if branch.name == name), None)
 
@@ -229,12 +234,14 @@ class _Reading(_TreeCore):
 
     def SetBranchStatus(self, pattern: str, status: Any = 1, found: Any = None) -> None:
         """Turn the branches ``pattern`` matches - a name, or a wildcard - on or off."""
-        if getattr(self, "_files", True):
-            for leaf in self._leaves():
-                names = (leaf.branch, leaf.column, leaf.name)
-                if any(fnmatch.fnmatchcase(each, pattern) for each in names):
-                    (self._disabled.discard if status else self._disabled.add)(leaf.column)
+        self._apply_status(self._leaves(), pattern, status)
         self._propagate_branch_status(pattern, status)
+
+    def _apply_status(self, leaves: list[Any], pattern: str, status: Any) -> None:
+        for leaf in leaves:
+            names = (leaf.branch, leaf.column, leaf.name)
+            if any(fnmatch.fnmatchcase(each, pattern) for each in names):
+                (self._disabled.discard if status else self._disabled.add)(leaf.column)
 
     def _propagate_branch_status(self, pattern: str, status: Any) -> None:
         """Forward ``SetBranchStatus`` to attached friends (handling ``alias.branch``)."""

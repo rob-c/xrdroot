@@ -218,7 +218,8 @@ def _plain(info: BranchInfo, written: bool, stats: Any) -> BranchInfo:
     measured = getattr(found.record, "measured", None) if found is not None else None
     if measured is not None:
         return info._replace(streamed=measured)
-    return _with_record(info if written else info._replace(zip_bytes=0, baskets=0))
+    return _with_record(info if written else info._replace(zip_bytes=0, baskets=0),
+                        held=written or bool(info.entries))
 
 
 def _with_record(info: BranchInfo, held: bool = True) -> BranchInfo:
@@ -338,6 +339,11 @@ def _nested(record: Any, grouped: dict[int, tuple[Any, list[LeafInfo]]]) -> Bran
     fid, btype = (record.element[4], record.element[5]) if record.element else (-1, 0)
     clones = record.element[1] if record.element else ""
     made = _with_record(_recorded(record, leaves), held=False)
+    if not made.baskets and record.baskets:
+        # The branch owns the in-memory payload and the basket's own key and class tag.
+        held = sum(16 + basket.keylen + basket.last + 4 * len(basket.offsets)
+                   for basket in record.baskets if basket is not None)
+        made = made._replace(tot_bytes=held)
     return made._replace(children=children, fid=fid, btype=btype, clones=clones)
 
 
