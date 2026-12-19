@@ -1154,14 +1154,48 @@ def _template(s: str) -> tuple[str, str | None]:
     return s[:at].strip(), s[at + 1 : -1]
 
 
+class BadTemplateArgument(ValueError):
+    """An integer template argument that names no instantiation C++ can make.
+
+    ``IntegerTemplates<-1u,0u>`` is a negative value written as an unsigned literal, and
+    ``IntegerTemplates<1u,0x>`` is no integer at all: ROOT refuses both rather than read a
+    type name nothing was compiled for. The caller turns this into the exception ROOT
+    raises, which is the model's ``RException`` - this module naming no ROOT type.
+    """
+
+
+#: The largest value a signed 64-bit integer holds: a literal past it is written with a
+#: ``u``, as ROOT writes it in a type name.
+SIGNED_LIMIT = 2**63
+
+
 def _integer(text: str) -> str | None:
     """An integer template argument as ROOT's files keep it: ``0x02`` is ``2``, and
-    ``1000lu`` is ``1000``."""
+    ``1000lu`` is ``1000``.
+
+    A value too large for a signed 64-bit integer keeps a ``u`` - C++ made it unsigned to
+    have it at all - and a literal that is negative and unsigned, or that is no integer
+    where it means to be one, is a :class:`BadTemplateArgument`.
+    """
     digits = text.rstrip("lLuU")
+    unsigned = "u" in text[len(digits) :].lower()
     try:
-        return str(int(digits, 0))
+        value = int(digits, 0)
     except ValueError:
-        return None
+        if not digits[:1].isdigit() and digits[:1] != "-":
+            return None  # a name, not a literal: the argument of a template of types
+        raise BadTemplateArgument(
+            f"the template argument {text!r} is not an integer, and a type name with one "
+            f"in it names no class C++ could instantiate"
+        ) from None
+    if unsigned and value < 0:
+        raise BadTemplateArgument(
+            f"the template argument {text!r} is negative and written as an unsigned "
+            f"literal, which C++ cannot make and ROOT will not read"
+        )
+    if value >= SIGNED_LIMIT:
+        return f"{value}u"
+    return str(value)
 
 
 def _is_user_template(head: str) -> bool:

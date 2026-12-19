@@ -22,6 +22,7 @@ from ..core.objects import typed
 from ..core.stringmembers import MemberString
 from ..stl import std
 from .fields import (
+    BadTemplateArgument,
     FieldType,
     RFieldPtr,
     field_type,
@@ -304,8 +305,11 @@ class RFieldBase:
         written = str(type_name)
         if excess > 0 and written.rstrip().endswith(">" * excess):
             written = written.rstrip()[:-excess]
-        return RResult(RField(name, normalised_name(written), description,
-                              alias=type_alias(written)))  # fmt: skip
+        try:
+            spelled, alias = normalised_name(written), type_alias(written)
+        except BadTemplateArgument as why:
+            raise _RValueError(f"invalid type name {written!r}: {why}") from None
+        return RResult(RField(name, spelled, description, alias=alias))
 
     @staticmethod
     def Check(field_name: Any, type_name: Any) -> list[RCheckResult]:
