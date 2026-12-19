@@ -368,6 +368,20 @@ class _TreeCore(_TObjectLike):
         """Every leaf of every branch, those under a branch of objects among them."""
         return [leaf for top in self._layout() for branch in top.walk() for leaf in branch.leaves]
 
+    def _set_branch_status(self, name: str, status: bool) -> None:
+        """``TBranch::SetStatus``: one branch on or off, named exactly rather than by pattern."""
+        for leaf in self._leaves():
+            if name in (leaf.branch, leaf.column, leaf.name):
+                (self._disabled.discard if status else self._disabled.add)(leaf.column)
+
+    def _branch_status(self, name: str) -> bool:
+        """``TBranch::GetStatus``: is any leaf of that branch still read?"""
+        return any(
+            leaf.column not in self._disabled
+            for leaf in self._leaves()
+            if name in (leaf.branch, leaf.column, leaf.name)
+        )
+
     def _every_branch(self) -> list[BranchInfo]:
         """Every branch, at the top of the tree or under one of objects."""
         return [branch for top in self._layout() for branch in top.walk()]

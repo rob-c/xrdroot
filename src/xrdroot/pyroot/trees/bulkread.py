@@ -133,8 +133,7 @@ class TBulkBranchRead:
     def _refused(self) -> bool:
         """Whether the branch is one ROOT reads no entry of in bulk: disabled, or of a
         class rather than a leaf of numbers."""
-        test = getattr(self._branch, "TestBit", None)
-        if callable(test) and test(_kDoNotProcess):
+        if not self._branch.GetStatus():
             return True
         return bool(self._branch._info.classname)
 
@@ -169,10 +168,6 @@ class TBulkBranchRead:
         user_buffer.SetBuffer(data, len(data))
         user_buffer.SetBufferOffset(basket.keylen)
         user_buffer._current = native
-
-
-#: ``TBranch::kDoNotProcess``: the bit a branch switched off with ``SetBranchStatus`` has.
-_kDoNotProcess = 1 << 10
 
 
 def _entries(basket: Any, want: int) -> bytes:

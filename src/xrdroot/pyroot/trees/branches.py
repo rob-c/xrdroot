@@ -328,6 +328,25 @@ class TBranch(_TObjectLike):
     def GetReadEntry(self) -> int:
         return self._tree.GetReadEntry()
 
+    def GetStatus(self) -> bool:
+        """``TBranch::GetStatus``: is this branch read, or has ``SetStatus(0)`` left it out?
+
+        ROOT keeps it as the branch's own ``kDoNotProcess`` bit, and ``TTree::SetBranchStatus``
+        walks the branches it matches setting that bit. A tree here makes its branches as they
+        are asked for - the file holds the layout, not the objects - so the tree keeps the state
+        and the branch reads and writes it there: one place, so the two spellings of "off"
+        cannot disagree.
+        """
+        return self._tree._branch_status(self._name)
+
+    def SetStatus(self, status: Any = True) -> None:
+        """``SetStatus(1)``: read this branch again, ``SetStatus(0)``: leave it out.
+
+        ``tree->SetBranchStatus("*", 0)`` then ``tree->GetBranch(n)->SetStatus(1)`` per branch
+        is how ``tree/readspeed`` reads only the branches it was named.
+        """
+        self._tree._set_branch_status(self._name, bool(status))
+
     def GetBasketSize(self) -> int:
         """``GetBasketSize``: the bytes of an entry this branch's basket holds."""
         store = getattr(self._tree, "_store", None)

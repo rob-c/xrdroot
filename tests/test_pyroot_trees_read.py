@@ -191,6 +191,24 @@ def test_a_branch_switched_off_is_not_read_and_is_read_again_when_on(tree):
     assert px[0] == 1.0
 
 
+def test_a_branch_switched_off_and_on_through_the_branch_itself_agrees_with_its_tree(tree):
+    """``TBranch::SetStatus`` and ``GetStatus``: ROOT keeps one bit per branch, and
+    ``TTree::SetBranchStatus`` walks the branches it matches setting it - so the two
+    spellings of a branch being off must not disagree, which is what ``tree/readspeed``
+    relies on when it switches ``*`` off and then the branches it was asked for on."""
+    px, branch = np.zeros(1, "f"), tree.GetBranch("px")
+    tree.SetBranchAddress("px", px)
+    assert branch.GetStatus() and tree.GetBranchStatus("px")
+    tree.SetBranchStatus("*", 0)
+    assert not branch.GetStatus()
+    branch.SetStatus(1)
+    assert branch.GetStatus() and tree.GetBranchStatus("px")
+    branch.SetStatus(False)
+    assert not branch.GetStatus() and not tree.GetBranchStatus("px")
+    tree.SetBranchStatus("*", 1)
+    assert branch.GetStatus()
+
+
 def test_pyroot_reads_a_branch_as_an_attribute_and_walks_the_tree_entry_by_entry(tree):
     seen = [(event.px, event.n, list(event.v), event.s) for event in tree]
     assert len(seen) == ENTRIES and seen[5] == (2.5, 1, [0, 1], "e5")
