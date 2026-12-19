@@ -142,11 +142,27 @@ def test_a_frame_is_built_from_a_pandas_data_frame() -> None:
            (list(frame.GetColumnNames()), ["x", "y"]))  # fmt: skip
 
 
-def test_a_progress_bar_is_accepted_and_does_nothing_in_a_batch() -> None:
-    """``Experimental::AddProgressBar`` draws on a terminal; a batch run has none."""
+def test_a_progress_bar_ends_a_frames_run_with_a_full_bar_on_cout() -> None:
+    """``Experimental::AddProgressBar``: ROOT draws its bar on ``std::cout`` as the loop goes,
+    so a run nobody watches prints the line it ends with, which a macro capturing
+    ``std::cout`` reads - and one line only, as one bar is one run's."""
+    std = ROOT.std
     frame = ROOT.RDF.FromNumpy({"x": np.array([1.0, 2.0])})
     assert ROOT.RDF.Experimental.AddProgressBar(frame) is None
-    assert frame.Count().GetValue() == 2
+    taken = std.ostringstream()
+    before = std.cout.rdbuf(taken.rdbuf())
+    assert frame.Count().GetValue() == 2 and frame.Sum("x").GetValue() == 3.0
+    std.cout.rdbuf(before)
+    assert taken.str() == f"[{'=' * 70}] 100.00% (2/2)\n"
+
+
+def test_threads_per_th3_is_a_setting_about_how_the_filling_is_split() -> None:
+    """``Experimental::ThreadsPerTH3``: ROOT's number of partial ``TH3``s changes how the
+    filling is split, not what is filled, which is the one histogram xrdroot fills."""
+    assert ROOT.RDF.Experimental.ThreadsPerTH3(8) is None
+    frame = ROOT.RDF.FromNumpy({"x": np.array([0.5, 0.5]), "y": np.array([0.5, 0.5])})
+    cube = frame.Histo3D(("h", "h", 2, 0, 1, 2, 0, 1, 2, 0, 1), "x", "y", "x").GetValue()
+    assert cube.GetEntries() == 2
 
 
 def test_save_graph_writes_dot_text_and_a_file_when_named(tmp_path: Any) -> None:

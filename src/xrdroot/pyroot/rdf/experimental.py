@@ -399,11 +399,23 @@ def RetrieveSpecFromJson(jsonFile: Any) -> RDatasetSpec:
         trees, files = list(friend["trees"]), list(friend["files"])
         if len(files) != len(trees) and len(trees) > 1:
             raise RuntimeError("Mismatch between trees and files in a friend.")
-        spec.WithGlobalFriends(trees, files, alias)
+        if len(files) == len(trees):
+            # ROOT's own ``RetrieveSpecFromJson`` adds a friend as the pairs of a tree and
+            # its file: one chain of them, which is a friend with no name of its own.
+            pairs = list(zip(trees, files, strict=True))
+            spec.WithGlobalFriends(pairs, alias)
+        else:  # one tree, in each of several files
+            spec.WithGlobalFriends(trees, files, alias)
     bounds = list(full.get("range", []))
     if len(bounds) in (1, 2):
         spec.WithGlobalRange(REntryRange(*bounds))
     return spec
+
+
+#: How many partial 3-D histograms ROOT fills in parallel and merges - a setting about how
+#: the filling is split, not about what is filled, so xrdroot keeps the number and fills the
+#: one histogram it fills.
+TH3_THREADS = 1
 
 
 class _Experimental:
@@ -415,11 +427,24 @@ class _Experimental:
 
     @staticmethod
     def AddProgressBar(frame: Any) -> None:
-        """``Experimental::AddProgressBar``: a terminal progress bar, which a batch run has not.
+        """``Experimental::AddProgressBar``: a progress bar for a frame's event loops.
 
-        The bar is drawn on stderr while an event loop runs; xrdroot's loops are not
-        interactive, so the call is accepted and does nothing.
+        ROOT draws a bar as the loop goes, on a terminal; a run nobody watches has one line
+        at the end of it - the full bar and the entries - printed on ``std::cout`` when the
+        frame's first result is computed, which is what a macro capturing ``std::cout`` reads.
         """
+        from .frame import progress_bar
+
+        progress_bar(frame._inner._graph)
+
+    @staticmethod
+    def ThreadsPerTH3(threads: Any) -> None:
+        """``Experimental::ThreadsPerTH3``: how many partial ``TH3``s an event loop fills and
+        merges. ROOT's number says how the filling is split; what it fills - the entries, the
+        means of each axis and every bin's content - is the same histogram xrdroot fills in
+        one pass, so the number is kept and the one histogram is filled."""
+        global TH3_THREADS
+        TH3_THREADS = int(threads)
 
     @staticmethod
     def FromSpec(jsonFile: Any, executor: Any = None) -> Any:
