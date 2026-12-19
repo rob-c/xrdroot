@@ -92,6 +92,31 @@ def _unwrapped(value: Any) -> Any:
     return value
 
 
+def _no_columns(helper: Any) -> None:
+    """Refuse a helper ROOT refuses when ``Book`` is given no column list.
+
+    ``CallCreateActionWithoutColsIfPossible`` lets a helper be booked with no columns only
+    when its ``Exec`` can be called with none of them - the slot alone - and raises a
+    ``std::logic_error`` for any other, whose sentence names the helper's type. A helper
+    filled a column at a time (a RooFit one) has no ``Exec`` to be asked about.
+    """
+    run = getattr(helper, "Exec", None)
+    if run is None:
+        return
+    try:
+        parameters = inspect.signature(run).parameters.values()
+    except (TypeError, ValueError):  # the runtime's own function, whose signature Python has not
+        return
+    given = [one for one in parameters
+             if one.default is inspect.Parameter.empty
+             and one.kind in (one.POSITIONAL_ONLY, one.POSITIONAL_OR_KEYWORD)]  # fmt: skip
+    if len(given) > 1:
+        raise RuntimeError(
+            "An action was booked with no input columns, but the action requires columns! "
+            f"The action helper type was {type(helper).__name__}"
+        )
+
+
 def _listed(name: Any) -> str | None:
     """A column as ``GetColumnNames`` lists it, or ``None`` for one ROOT keeps to itself: the
     size columns a data source derives, which ``#var`` asks for by another name, and the
@@ -926,6 +951,19 @@ class RDataFrame:
 
     def GetNFiles(self) -> int:
         return _file_count(self._inner._graph.source)
+
+    def Book(self, target: Any, columns: Any = None, shown: Any = None) -> Any:
+        """``Book(helper)``, booked with ROOT's own default of no column list at all.
+
+        A helper whose ``Exec`` takes only the slot is filled with every entry and needs no
+        columns; one that needs them is refused in ROOT's words, so that a macro's
+        ``EXPECT_THROW(Book(MaxSlotHelper(1u)), std::logic_error)`` hears it.
+        """
+        if columns is None:
+            _no_columns(target)
+            columns = []
+        given = [target, columns] if shown is None else [target, columns, shown]
+        return _Method("Book", self._inner.Book)(*given)
 
     def GetFilterNames(self) -> list[str]:
         """Every filter's name from the head of the graph down to here, and ROOT's own name
