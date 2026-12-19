@@ -161,6 +161,9 @@ class _TreeCore(_TObjectLike):
         #: what ``TBranch::GetListOfBaskets`` says, which ROOT's own tests of a tree's
         #: baskets and clusters ask.
         self._baskets_in_memory: dict[str, dict[int, Any]] = {}
+        #: The ``TBasket`` a branch handed a program, by branch and basket number: ROOT's branch
+        #: keeps one and answers it every time, so what a program writes into it is the branch's.
+        self._basket_handles: dict[str, dict[int, Any]] = {}
         #: ``TTree::SetClusterPrefetch``: whether a read brings the whole of the entry's
         #: cluster of baskets in with it, ROOT's own hint to the reader.
         self._cluster_prefetch = False
@@ -287,10 +290,16 @@ class _TreeCore(_TObjectLike):
         return process(self, filename, option, nentries, firstentry)
 
     def _changed(self) -> None:
-        """Forget what was worked out from the entries, because there are more of them."""
+        """Forget what was worked out from the entries, because there are more of them.
+
+        A fill of millions comes here once an entry, so the block of entries a read last took
+        is forgotten only when one was taken: a fill no read has interrupted has nothing in
+        that block of the store's and is not made to empty a dictionary every entry.
+        """
         self._snapshot = None
         self._layout_cache = None
-        self._batch.reset()
+        if self._batch.stop:
+            self._batch.reset()
 
     def _befriend(self, backing: Any) -> None:
         """Give what is read the friends that can be read beside it, entry for entry."""

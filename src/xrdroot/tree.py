@@ -17,7 +17,7 @@ import numpy as np
 from .buffer import Buffer, gather
 from .compression import decompress
 from .drawable import Drawable
-from .errors import UnsupportedFeatureError
+from .errors import ROOTError, UnsupportedFeatureError
 from .interp import Column, Each, Flat, Members, Refused, Rows, Values, build, element_named
 from .jagged import Jagged as Jagged
 from .jagged import _bounds as _bounds
@@ -60,6 +60,33 @@ GENERATE_OFFSET_MAP = 1
 #: What ``TBasket``'s flag byte adds to itself for a basket that holds no such table: ROOT's own
 #: ``flag += 80``, the rest of the byte saying what else the basket carries.
 _GENERATED = 80
+
+
+class BasketIOFeatures(ROOTError):
+    """A basket written with an IO feature this release does not have.
+
+    ROOT refuses such a basket rather than guess: the bits say how its entries are laid out, and
+    reading it as though they were absent would be a misreading of the data rather than a
+    missing feature. The seek point of the record comes along, because the message ROOT prints
+    names the byte it was found at.
+    """
+
+    def __init__(self, bits: int, seek: int = 0) -> None:
+        super().__init__(
+            f"the basket at byte {seek} carries the IO-feature bits {bits:08b}, and only "
+            f"{GENERATE_OFFSET_MAP:08b} - kGenerateOffsetMap - is a feature this release knows, "
+            f"so its entries cannot be read"
+        )
+        #: What ``fIOBits`` said, and where the basket's record begins.
+        self.bits = bits
+        self.seek = seek
+
+
+def _checked_bits(bits: int, seek: int) -> int:
+    """The bits a basket was written with, refused if any of them is one this release lacks."""
+    if bits & ~GENERATE_OFFSET_MAP:
+        raise BasketIOFeatures(bits, seek)
+    return bits
 
 
 def _ahead_run(
@@ -131,8 +158,8 @@ class Basket:
         #: Whether the file left that table out, so that one has to be worked out from the entries
         #: themselves - which a :class:`Branch` does once it knows the leaf counting them.
         self.generated = generated
-        #: Whether the file wrote the table of where each entry begins and this read took it - ROOT's
-        #: ``fReadEntryOffset``, which is false for a basket whose offsets were left to be worked
+        #: Whether the file wrote the table of where each entry begins and this read took it:
+        #: ROOT's ``fReadEntryOffset``, false for a basket whose offsets were left to be worked
         #: out and for one whose entries are all one size.
         self.read_offsets = read_offsets
 
@@ -154,7 +181,7 @@ class Basket:
         io_bits = 0
         if nevsize < 0:  # a negative size means a byte of IO-feature bits follows it
             nevsize = -nevsize
-            io_bits = head.u8()
+            io_bits = _checked_bits(head.u8(), key.seek_key)
         nevbuf, last = head.i32(), head.i32()
         flag = head.u8()
         generated = flag >= _GENERATED
@@ -186,7 +213,7 @@ class Basket:
         io_bits = 0
         if nevsize < 0:
             nevsize = -nevsize
-            io_bits = buf.u8()
+            io_bits = _checked_bits(buf.u8(), key.seek_key)
         nevbuf, last = buf.i32(), buf.i32()
         written = buf.u8()
         generated = bool(written >= _GENERATED)
@@ -453,8 +480,9 @@ class Branch:
         self._ahead = {
             other: self._mapped(
                 Basket.parsed(raw[seeks[other] - start : seeks[other] - start + sizes[other]],
-                              has_offsets), other
-            )  # fmt: skip
+                              has_offsets),
+                other,
+            )
             for other in run
         }
         return self._ahead[index]

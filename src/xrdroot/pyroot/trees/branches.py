@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import numpy as np
 
 from ...compression import CODES
+from ...tree import BasketIOFeatures
 from ..core.hooks import update_pad
 from ..core.messages import Error
 from ..core.references import IS_REFERENCED, NUMBER_MASK
@@ -386,7 +387,8 @@ class TBranch(_TObjectLike):
         ROOT reads the basket's header first and its bytes when a leaf asks for them; here the
         basket the read brought is kept - the branch's whole basket, key and all - and what
         ``TBasket`` is asked afterwards comes from it. A basket past the ones the file holds,
-        and one a program that has not written its tree has, is no basket.
+        and one a program that has not written its tree has, is no basket - and neither is one
+        written with an IO feature this release does not have, which ROOT refuses by name.
         """
         from .basket import TBasket
 
@@ -395,9 +397,71 @@ class TBranch(_TObjectLike):
         branch = self._tree._reader_branch(self._info.name)
         if record is None or branch is None or not 0 <= number < len(record.basket_seek):
             return None
-        basket = branch.basket(number)
+        try:
+            basket = branch.basket(number)
+        except BasketIOFeatures as refused:
+            self._refused_basket(refused, number)
+            return None
         self._tree._baskets_in_memory.setdefault(record.name, {})[number] = basket
-        return TBasket(basket, self)
+        # ROOT's branch keeps one TBasket per number and answers the same one every time a
+        # program asks - which is what makes what the program writes into it the branch's.
+        handles = self._tree._basket_handles.setdefault(record.name, {})
+        if number not in handles:
+            handles[number] = TBasket(basket, self)
+        handles[number]._basket = basket
+        return handles[number]
+
+    def _refused_basket(self, refused: Any, number: int) -> None:
+        """The two ``Error``s ROOT makes for a basket it will not read.
+
+        ``TBasket::Streamer`` says which of the basket's bits are unknown ones, and
+        ``TBranch::GetBasket`` says where the basket is and what the read was - both matched by
+        the tests ROOT ships, which hold this kit to its own words.
+        """
+        from .basket import TBasket
+
+        supported = TBasket.EIOBits.kSupported
+        Error(
+            "TBasket::Streamer",
+            f"The value of fIOBits ({refused.bits:032b}) contains unknown flags (supported flags "
+            f"are {supported:032b}), indicating this was written with a newer version of ROOT "
+            f"utilizing critical IO features this version of ROOT does not support.  Refusing "
+            f"to deserialize.",
+        )
+        Error(
+            "TBranch::GetBasket",
+            f"File: {self._reading_file_name()} at byte:{refused.seek}, branch:{self.GetName()}, "
+            f"entry:{self._tree.GetReadEntry()}, badread=1, nerrors=1, basketnumber={number}",
+        )
+
+    def _reading_file_name(self) -> str:
+        """What the file this branch reads from is called - ``file->GetName()`` of ROOT's own.
+
+        The name the file was opened by, which for one kept in memory is the name it was given
+        rather than the buffer it stands in.
+        """
+        held = self._tree.GetCurrentFile() if hasattr(self._tree, "GetCurrentFile") else None
+        if held is not None and hasattr(held, "GetName"):
+            return str(held.GetName())
+        source = getattr(self._tree._source, "name", "")
+        return str(source)
+
+    def FlushBaskets(self, create_cluster: bool = True) -> int:
+        """``TBranch::FlushBaskets``: send this branch's baskets to the file.
+
+        ROOT writes out the baskets the branch holds in memory, and one of those is the basket
+        ``GetBasket`` handed a program - which may have changed what it says of itself, the
+        IO-feature bits of a basket written with a newer ROOT among them. Those bits are what
+        the basket goes out with, which is how ROOT's own corruption test of them works.
+        """
+        store = getattr(self._tree, "_store", None)
+        held = getattr(self._tree, "_basket_handles", {}).get(self.GetName(), {})
+        for basket in list(held.values()):
+            if store is not None:
+                store.basket_bits[self.GetName()] = int(basket.fIOBits)
+        self._tree.FlushBaskets(create_cluster)
+        self._tree._snapshot = None  # what the branch held is on file now, not in memory
+        return 0
 
     def GetBulkRead(self) -> Any:
         """``GetBulkRead()``: this branch's bulk read, which ROOT keeps as a member.

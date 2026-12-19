@@ -388,6 +388,9 @@ class Store:
         #: which leave the table of entry offsets out of a counted column's basket when they say
         #: ``kGenerateOffsetMap``.
         self.io_features = 0
+        #: The IO-feature bits a branch's baskets carry, by branch, when a program changed them on
+        #: the basket ``GetBasket`` handed it and ``TBranch::FlushBaskets`` writes that basket out.
+        self.basket_bits: dict[str, int] = {}
         #: The name the tree had when its branches were made, when it has been renamed since:
         #: what its baskets' keys are titled with. ``None`` for a tree never renamed.
         self.basket_tree: str | None = None
@@ -759,6 +762,10 @@ class Store:
         )  # fmt: skip
         tree.only_at_cluster = self.only_at_cluster
         tree.io_features = int(self.io_features)
+        for branch, bits in self.basket_bits.items():
+            column = tree._columns.get(branch)
+            if column is not None:  # a branch of objects keeps its baskets in its columns
+                column.io_bits = bits
         tree.basket_resizes = {name: list(told) for name, told in self.basket_starts.items()}
         tree.basket_tree = self.basket_tree or tree.name
         for slot in self.slots.values():

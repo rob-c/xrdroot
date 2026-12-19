@@ -436,6 +436,7 @@ class _Column:
         "zip_bytes",
         "compress",
         "part",
+        "io_bits",
     )
 
     def __init__(
@@ -472,6 +473,10 @@ class _Column:
         #: ``TBranch::SetCompressionSettings``: how this column's baskets are
         #: compressed, as ROOT spells it; ``None`` for however the file is.
         self.compress: int | None = None
+        #: The IO-feature bits a basket of this column carries, when a program changed them on
+        #: the basket it held - ``TBranch::FlushBaskets`` writes that basket out as it is - and
+        #: ``None`` for the tree's own.
+        self.io_bits: int | None = None
 
     def _leaf_class(self) -> tuple[str, str, int, bool]:
         return LEAVES[self.typecode]
@@ -1851,6 +1856,15 @@ class WritableTree:
                 yield done
                 self._flush(column, start + done)
 
+    def _bits(self, column: _Column) -> int:
+        """The IO-feature bits a basket of ``column`` carries.
+
+        The tree's own, unless a program changed them on the basket it was handed: ROOT's
+        basket is the one the branch will write, so what it says of itself is what goes on file.
+        """
+        held = self.io_features if column.io_bits is None else column.io_bits
+        return int(held) & 0xFF
+
     def _generates(self, column: _Column) -> bool:
         """Whether this column's basket leaves out the table of where each entry begins.
 
@@ -1858,20 +1872,20 @@ class WritableTree:
         long as the leaf counting them says: ROOT's ``TBasket::CanGenerateOffsetArray``, which a
         reader reproduces from the counter's own values.
         """
-        return bool(self.io_features & GENERATE_OFFSET_MAP) and column.row_shape() is not None
+        return bool(self._bits(column) & GENERATE_OFFSET_MAP) and column.row_shape() is not None
 
     def _basket_keylen(self, column: _Column) -> int:
         """How long the key of each of a column's baskets is: the wide key ROOT gives them."""
-        return self._basket_key(column.name)
+        return self._basket_key(column.name, self._bits(column))
 
-    def _basket_key(self, branch: str) -> int:
+    def _basket_key(self, branch: str, bits: int | None = None) -> int:
         """How long the key of a basket of the branch ``branch`` is.
 
         A tree told IO features writes a byte of them into each basket's header, and ROOT's key
         length counts that byte - which is why a basket of a branch of a tree with the feature is
         a byte longer than the same branch's basket without it.
         """
-        extra = 20 if self.io_features else 19
+        extra = 20 if (self.io_features if bits is None else bits) else 19
         return self._file._key_length("TBasket", branch, self.basket_tree, extra=extra, wide=True)
 
     def filling(self) -> Filling:
@@ -1938,7 +1952,7 @@ class WritableTree:
         that a reader works one out from the counter's own values.
         """
         payload = bytes(column.buffer)
-        bits = self.io_features & 0xFF
+        bits = self._bits(column)
         generate = self._generates(column)
         keylen = self._basket_keylen(column)
         table = b"" if generate else column.table(keylen)
