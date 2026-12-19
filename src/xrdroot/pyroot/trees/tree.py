@@ -374,11 +374,27 @@ class TTree(_Player):
         return made
 
     def _added(self, name: str) -> TBranch:
-        """The branch just added, now that the tree knows of it."""
+        """The branch just added, now that the tree knows of it.
+
+        A branch added before the first entry - the only time one can be added - is laid
+        out from its own slots: nothing has been filled, so no basket has a size, and
+        laying the whole tree out again per branch makes declaring ``n`` of them cost the
+        tree ``n`` times over. A tree with entries, or a branch whose leaves are named
+        after other branches', is read as it was.
+        """
         self._changed()
-        branch = self.GetBranch(name)
+        found = self._added_layout(name)
+        branch = TBranch(self, found) if found is not None else self.GetBranch(name)
         assert branch is not None
         return branch
+
+    def _added_layout(self, name: str) -> Any:
+        """The layout of the branch just added, when its own slots say it exactly."""
+        from .layout import branch_layout
+
+        if self._store is None or self._store.entries or self._written:
+            return None
+        return branch_layout(self._store, name)
 
     def _require_new(self) -> None:
         """A branch can be added before the first entry, which is the only time one can."""
