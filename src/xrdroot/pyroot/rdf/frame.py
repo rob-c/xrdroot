@@ -43,7 +43,7 @@ from .entrywise import per_entry
 from .experimental import Experimental
 from .helpers import Not, PassAsVec
 from .histmodels import MODELLED, is_braces, of_braces, of_histogram, weighted_by_type
-from .jitted import retried
+from .jitted import JIT_METHODS, refused_assignment, retried
 from .readers import UNBOUNDED, RDataSource, RTrivialDS
 from .savegraph import save_graph
 from .snapshot import ESnapshotOutputFormat, RSnapshotOptions
@@ -737,6 +737,8 @@ class _Method:
             given = [_folded(given[0], kind), given[1], _default_of(kind)]
         if self.name in SIZE_REFUSING:
             _refuse_size_columns(given)
+        if self.name in JIT_METHODS:
+            refused_assignment(frame, self.name, given)
         if self.name == "Display" and "columnList" not in options and "columns" not in options:
             _display_columns(frame, given)
         _check_script_signature(self.name, frame, given)

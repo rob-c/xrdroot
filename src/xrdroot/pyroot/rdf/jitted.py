@@ -20,7 +20,8 @@ from ... import plugins
 from ...errors import UnsupportedFeatureError
 from ...rdf.asked import asked
 
-__all__ = ["JIT_METHODS", "jitted", "retried", "sampled", "translatable"]
+__all__ = ["JIT_METHODS", "jitted", "refused_assignment", "retried", "sampled",
+           "translatable"]
 
 #: The frame methods whose string a translation stands in for: where the string is.
 #: ``Vary``'s strings are read where its other arguments are (see :mod:`.vary`).
@@ -28,6 +29,18 @@ JIT_METHODS = {"Filter": 0, "Define": 1, "Redefine": 1}
 
 #: A name a C++ expression uses: a word not after a ``.``, ``->`` or ``::``.
 NAME = re.compile(r"(?<![\w.>])(?<!::)([A-Za-z_]\w*)")
+
+#: A name assigned to: ``name = …`` and not the ``name ==``, ``name <=``, ``name +=`` of a
+#: comparison or a compound assignment, which name a value rather than overwrite one.
+ASSIGNMENT = re.compile(r"(?<![\w.>])(?<!::)([A-Za-z_]\w*)\s*=(?!=)")
+
+#: ROOT's sentence for an expression its jit cannot compile, which every refusal of one ends
+#: with (``RDFInternal::Jit``, thrown as a ``std::runtime_error``).
+NOT_COMPILED = (
+    "RDataFrame: An error occurred during just-in-time compilation. The lines above might "
+    "indicate the cause of the crash\n All RDF objects that have not run an event loop yet "
+    "should be considered in an invalid state."
+)
 
 
 def translatable(why: Exception) -> bool:
@@ -96,6 +109,28 @@ def sampled(text: str) -> Any:
             f"of rdfslot_ and rdfsampleinfo_ it could not be translated - {why}"
         ) from why
     return made["rdf_per_sample"]
+
+
+def refused_assignment(frame: Any, name: str, given: list[Any]) -> None:
+    """Refuse a string expression that assigns to one of its columns, as ROOT's jit does.
+
+    ROOT compiles ``Filter("x = 42")`` as a function whose parameters are the columns it
+    names, and a column is a ``T const &`` there: an assignment to one is a compile error,
+    which ROOT reports as a failed just-in-time compilation. xrdroot evaluates the text with
+    Python, where an assignment is no error at all, so the refusal is made here, of the
+    column the expression would write.
+    """
+    at = JIT_METHODS.get(name)
+    if at is None or at >= len(given) or not isinstance(given[at], str):
+        return
+    assigned = [n for n in ASSIGNMENT.findall(given[at]) if frame.HasColumn(n)]
+    if not assigned:
+        return
+    raise RuntimeError(
+        f"RDataFrame: {given[at]!r} assigns to the column {assigned[0]!r}, which a "
+        f"just-in-time-compiled expression reads as a parameter of a 'const' type, so C++ "
+        f"cannot compile it. {NOT_COMPILED}"
+    )
 
 
 def retried(name: str, frame: Any, given: list[Any], why: Exception) -> list[Any] | None:
