@@ -8,13 +8,17 @@ delimiter may come as a one-letter string or as a C ``char``'s number.
 from __future__ import annotations
 
 import os
+import re
+from collections.abc import Collection
+from contextlib import closing
 from typing import Any, ClassVar
 
 import numpy as np
 
 from ...rdf.csvsource import CsvOptions, from_csv
+from ...rdf.sqlitesource import DECLARED as SQLITE_TYPES
 from ...rdf.sqlitesource import from_sqlite
-from ...rdf.tabular import Columns
+from ...rdf.tabular import REMOTE, Columns
 from ..core.messages import Info, Warning
 from .readers import RDataSource
 
@@ -92,9 +96,76 @@ def sqlite_source(fileName: Any, query: Any) -> Columns:
     import sqlite3  # a call that reads no SQLite pays nothing for it
 
     try:
-        return from_sqlite(str(fileName), str(query))
+        return _declared_as_root_declares(str(fileName), str(query),
+                                          from_sqlite(str(fileName), str(query)))
     except sqlite3.Error as why:
         raise RuntimeError(str(why)) from why
+
+
+#: How ROOT types a column whose declaration SQLite keeps none of: by its first value.
+UNTYPED = {int: "Long64_t", float: "double", str: "std::string",
+           bytes: "std::vector<unsigned char>"}  # fmt: skip
+
+#: The tables a query reads, by the names after ``FROM`` and ``JOIN``.
+TABLES = re.compile(r"\b(?:FROM|JOIN)\s+([A-Za-z_][\w$]*)", re.IGNORECASE)
+
+
+def _declarations(db: Any, query: str) -> dict[str, str]:
+    """Each column of the query's tables and the type its ``CREATE TABLE`` declares.
+
+    A column declared with no type at all - ``fnull NULL`` - is answered ``""``, which is
+    what ``sqlite3_column_decltype`` - the one thing ROOT's ``RSqliteDS`` types a column
+    by - says of it too.
+    """
+    declared: dict[str, str] = {}
+    for table in TABLES.findall(query):
+        for row in db.execute(f"PRAGMA table_info({table})"):
+            declared[str(row[1])] = str(row[2] or "")
+    return declared
+
+
+def _first_values(db: Any, query: str, names: Collection[str]) -> dict[str, Any]:
+    """The first row's own values, of the columns ``names``: as SQLite holds them, before a
+    column's type has been decided - a ``NULL`` column's value is no bytes at all."""
+    cursor = db.execute(f"SELECT * FROM ({query.strip().rstrip(';')}) LIMIT 1")
+    columns = [str(column[0]) for column in cursor.description or []]
+    row = cursor.fetchone() or [None] * len(columns)
+    return {name: value for name, value in zip(columns, row, strict=False) if name in names}
+
+
+def _declared_as_root_declares(path: str, query: str, columns: Columns) -> Columns:
+    """``columns`` typed as ROOT types them: by the declaration the column's table gives it.
+
+    The engine reads a query's declarations through a temporary view of it, whose
+    ``table_info`` reports SQLite's *affinity* for a column the table declares nothing of -
+    ``BLOB`` for ``fnull NULL`` - where ROOT asks ``sqlite3_column_decltype`` of the prepared
+    statement, is answered nothing, and types the column by its first value. A column the
+    first row holds a NULL in is therefore a ``void *``, which is what this kit's readers
+    give as a null pointer, and a column a table declares a type ROOT does not know - a
+    ``VARCHAR`` - is ROOT's complaint.
+    """
+    if path.startswith(REMOTE):
+        return columns  # a URL is the engine's to fetch; ROOT types what it downloaded
+    import sqlite3  # a call that reads no SQLite pays nothing for it
+
+    with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as db:
+        declared = _declarations(db, query)
+        names = [name for name in columns.types if name in declared]
+        unknown = [declared[name] for name in names
+                   if declared[name] and declared[name].upper() not in SQLITE_TYPES]  # fmt: skip
+        if unknown:
+            raise ValueError(
+                f"Unexpected column decl type {unknown[0]!r} in this SQLite query.")
+        untyped = [name for name in names if not declared[name]]
+        if not untyped:
+            return columns
+        first = _first_values(db, query, untyped)
+    for name in untyped:
+        kind = UNTYPED.get(type(first.get(name)), "void*")
+        columns.types[name] = kind
+        if kind == "void*":  # a null pointer of every row, as SQLite reads no bytes for one
+            columns.columns[name] = np.full(len(columns.columns[name]), None, dtype=object)
+    return columns
 
 
 #: The C++ type of a column of each NumPy kind of number, for a lazy frame's columns.
