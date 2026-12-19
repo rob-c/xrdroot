@@ -292,7 +292,7 @@ class _Reading(_TreeCore):
             nbytes += self._put(column, entry)
         if columns is None:
             self._load_friends(entry)
-        return max(nbytes, 1)
+        return nbytes
 
     def _put(self, column: str, entry: int) -> int:
         held = self._reader_buffers.get(column)
