@@ -612,6 +612,41 @@ def _columns(schema: Any) -> list[str]:
     return names
 
 
+def _shape_of(name: str) -> Any:
+    """The shape of a field's type, by the type name a file keeps."""
+    try:
+        return _shape(field_type(name))
+    except UnsupportedFeatureError:
+        return name
+
+
+def _shape(kind: Any) -> str:
+    """A field type's shape: what is left of it when every number is the same number.
+
+    ROOT lets a view of one number read another - a ``float`` as a ``double``, a
+    ``std::array<std::int8_t,4>`` as a ``std::array<char,4>`` - so whether a view fits the
+    field it reads is a question of the shape, not of the names: what a record's members
+    are, how many items an array holds and what kind of collection it is are what must
+    match.
+    """
+    if kind is None:
+        return "?"
+    if kind.dtype is not None:
+        return "number"
+    if kind.bits:
+        return f"bitset{kind.bits}"
+    if kind.choices:
+        return "variant(" + ",".join(_shape(choice) for choice in kind.choices) + ")"
+    if kind.members is not None:
+        # A record is read as the class it is: ROOT casts a number, not a class, so a
+        # ``DataVector<int,float>`` is no view of a ``DataVector<int,double>``.
+        return str(kind.cxx)
+    if kind.item is not None:
+        length = kind.array_size or ""
+        return f"array{length}<{_shape(kind.item)}>"
+    return str(kind.cxx)
+
+
 def _readable(ntuple: Any) -> dict[str, FieldType]:
     """The type of every top field this layer can read a value of, by name."""
     found = {}
@@ -846,7 +881,7 @@ class RNTupleReader(Guarded):
             target = _named_type(rest[1])
             return RNTupleView(self, field_name, None, bound=pointer, type_name=target.cxx,
                                target=target)  # fmt: skip
-        if not _is_void(kind):
+        if kind is not None and not _is_void(kind):
             self._check_castable(field_name, kind)
         return RNTupleView(self, field_name, kind, bound=pointer)
 
@@ -856,16 +891,35 @@ class RNTupleReader(Guarded):
         A field's type is the normalised name the file keeps, so the type a view is asked
         for is normalised the same way: a ``GetView<DataVector<int>>`` is a view of the
         field of a ``DataVector<int,double>`` - the default its dictionary declares - and
-        not of the one of a ``DataVector<int,float>``, which ROOT throws on.
+        not of the one of a ``DataVector<int,float>``, which ROOT throws on. A number is a
+        view of any number the field holds - ROOT converts a ``float`` to a ``double``, and
+        a ``std::int8_t`` to a ``char`` - so only a type with no number to it is held to
+        its name.
         """
-        wanted = normalised_name(kind)
-        descriptor = self.GetDescriptor()
-        field = descriptor.GetFieldDescriptor(descriptor.FindFieldId(name))
-        if wanted != field.GetTypeName():
+        found = self._field_type_name(name)
+        if found is None or found == normalised_name(kind):
+            return
+        wanted, theirs = _shape(field_type(kind)), _shape_of(found)
+        if wanted != theirs:
             raise RException(
-                f"the field {name!r} of RNTuple {self._ntuple.name!r} is a "
-                f"{field.GetTypeName()}, which is not what a view of {wanted} reads"
+                f"the field {name!r} of RNTuple {self._ntuple.name!r} is a {found}, "
+                f"which is not what a view of {normalised_name(kind)} reads"
             )
+
+    def _field_type_name(self, name: str) -> str | None:
+        """The type name of a field by name - a record's member by its dotted name too.
+
+        ``None`` where the reader holds no such field, which is no comparison to make:
+        a name the file keeps but no dictionary describes is still a name a view may read.
+        """
+        descriptor = self.GetDescriptor()
+        field_id = descriptor.FindFieldId(name)
+        if field_id != kInvalidDescriptorId:
+            return descriptor.GetFieldDescriptor(field_id).GetTypeName()
+        try:
+            return str(self._model.GetField(name).kind().cxx)
+        except (KeyError, AttributeError, RException):
+            return None
 
     @typed
     def GetDirectAccessView(self, kind: Any, name: Any) -> RNTupleView:
@@ -912,8 +966,9 @@ class RNTupleReader(Guarded):
         among them, whichever the reader's model reads. ROOT shows an entry through a
         reader of its own, so what it reads is not counted by this one's metrics."""
         stream = cout if output is None else output
-        values = {name: self._read(name)[int(entry)] for name in _readable(self._ntuple)}
-        stream.write(json_text(values, stream))
+        kinds = _readable(self._ntuple)
+        values = {name: self._read(name)[int(entry)] for name in kinds}
+        stream.write(json_text(values, stream, kinds))
 
 
 class RPageSourceFile:

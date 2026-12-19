@@ -420,11 +420,14 @@ class _Sink:
         )
         #: The type alias a macro wrote and the description the model gave each field: ROOT
         #: keeps both with the field, and the file records them, so that a reader is told
-        #: ``SG::sgkey_t`` where the field is a ``std::uint32_t``.
-        for field in model.fields().values():
-            self.ntuple.declare_metadata(
-                field.GetFieldName(), field.GetTypeAlias(), field.GetDescription()
-            )
+        #: ``SG::sgkey_t`` where the field is a ``std::uint32_t``. One call, since a model
+        #: of a hundred thousand fields would otherwise be walked a hundred thousand times.
+        self.ntuple.declare_metadata(
+            {
+                name: (field.GetTypeAlias(), field.GetDescription())
+                for name, field in model.fields().items()
+            }
+        )
         #: The fields that are another field's values; the file records which one each reads.
         for projected, projection in model.projected().items():
             self.ntuple.project(
