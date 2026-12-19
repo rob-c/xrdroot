@@ -809,15 +809,22 @@ def _load_array(held: Any, value: Any, item: FieldType) -> None:
         held[idx] = item.value(elem)
 
 
-def _load(held: Any, value: Any, kind: FieldType | None = None) -> None:
+def _load(held: Any, value: Any, kind: FieldType | None = None,
+          disk: FieldType | None = None) -> None:  # fmt: skip
     """Put one entry's value in its holder: a number or string, a vector's items, or - for a
-    record, whose field type ``kind`` names its members - each member's value."""
+    record, whose field type ``kind`` names its members - each member's value.
+
+    ``disk`` is the type the file keeps the field as, which a model may hold another way: a
+    reader of a ``float`` column through a model of ``double`` converts it as ROOT does, and
+    refuses what ROOT refuses - a value the field's type cannot hold.
+    """
     if kind is not None and kind.product:
         from .model import _put_product
 
         _put_product(held, kind.value(value))
     elif isinstance(held, RFieldPtr):
-        held.value = held.kind.value(value)
+        held.value = _cast(held.kind, value, disk) if kind is not None else \
+            held.kind.value(value)
     elif isinstance(held, (AttrRef, Cell, ItemRef)):
         held.value = value
     elif kind is not None and kind.members is not None:
@@ -829,6 +836,59 @@ def _load(held: Any, value: Any, kind: FieldType | None = None) -> None:
             _fill(held, RField("", kind), value)
     else:
         held.assign(value)
+
+
+def _check_model_castable(model: RNTupleModel, ntuple: Any) -> None:
+    """ROOT's refusal to read a column as a field of another kind of number.
+
+    A model a reader is given holds the fields it will read the file's values into, and a
+    value is read as the field's type: an integer column into a float field, or a real one
+    into an integer field, has no value of the asked-for shape - ROOT throws where the
+    reader is made, before any entry is read. A float column read as a double is not that:
+    every value of it is a value of the wider type, and an integer is read as an integer of
+    any width, with each value's range checked as it is read.
+    """
+    for name, made in model.fields().items():
+        mine = made.kind()
+        theirs = _file_kind(ntuple, name)
+        if theirs is None:
+            continue
+        _check_family(name, _number_of(mine), _number_of(theirs))
+
+
+def _file_kind(ntuple: Any, name: str) -> FieldType | None:
+    """The type the file keeps a field as; ``None`` where it keeps no field of that name."""
+    try:
+        return field_type(ntuple[name].cxx_type)
+    except (AttributeError, KeyError, UnsupportedFeatureError):
+        return None
+
+
+def _number_of(kind: FieldType) -> Any:
+    """The number type a field or a collection of them holds, or ``None`` for anything else."""
+    if kind.dtype is not None and not kind.record:
+        return kind.dtype
+    if kind.item is not None and kind.item.dtype is not None:
+        return kind.item.dtype
+    return None
+
+
+#: The NumPy kinds of an integer: a bool and every signed and unsigned width are one family,
+#: which a macro's ``char``, ``bool`` and ``int16_t`` are all read across.
+INTEGERS = frozenset("iub")
+
+
+def _check_family(name: str, mine: Any, theirs: Any) -> None:
+    """Refuse a field of one number family reading a column of the other."""
+    if mine is None or theirs is None or mine.kind == theirs.kind:
+        return
+    if {mine.kind, theirs.kind} <= INTEGERS:
+        return
+    raise RException(
+        f"the field {name!r} is a {CXX[theirs.name]} in the file and a {CXX[mine.name]} in "
+        "the model, and a real number is not read as an integer nor an integer as a real "
+        "one: declare the field with the other type, or read the file's own field"
+    )
 
 
 class RProjectedFields:
@@ -889,6 +949,8 @@ class RNTupleReader(Guarded):
                 "one would read that field twice. Read the file's own model, and the "
                 "fields it records as projections with it"
             )
+        if model is not None:
+            _check_model_castable(model, ntuple)
         self._model = _model_of(ntuple) if model is None else model._handed_over()
         self._model.Freeze()
         self._columns: dict[str, Any] = {}
@@ -1034,7 +1096,7 @@ class RNTupleReader(Guarded):
         for name, held in target.values().items():
             value = self.column(name)[int(entry)]
             kind = target.kind(name)
-            _load(held, value, kind)
+            _load(held, value, kind, _disk_type(self, name, kind))
             self._evolve(name, kind, value, held)
             for callback in self._model.GetField(name)._callbacks:
                 callback(held)
@@ -1656,8 +1718,37 @@ def _cast(kind: FieldType, found: Any, disk: FieldType | None) -> Any:
     if info is not None and not info.min <= value <= info.max:
         letter = TYPE_LETTERS.get(kind.dtype.name, "?")
         raise RException(f"value out of range: {value} for type {letter}")
-    return kind.dtype.type(value).item()
+    if kind.dtype.kind == "f" and real:
+        _require_same_class(kind, disk, value)
+    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+        return kind.dtype.type(value).item()
 
+
+def _require_same_class(kind: FieldType, disk: FieldType | None, value: float) -> None:
+    """Refuse a real number whose floating-point class the field's type would change.
+
+    A ``double`` narrowed to a ``float`` overflows to an infinity, or underflows to zero,
+    where C++ gives the same - so the reading is refused rather than handing back a number
+    the file does not hold: ROOT's ``RError`` for a narrowing cast is a class mismatch.
+    """
+    assert disk is not None and disk.dtype is not None
+    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+        narrowed = float(np.asarray(value, kind.dtype))
+    if _class_name(narrowed) != _class_name(value):
+        raise RException(
+            f"floating point class mismatch: {value!r} of a {disk.cxx} is "
+            f"{_class_name(value)}, and a {kind.cxx} holding it would be "
+            f"{_class_name(narrowed)}"
+        )
+
+
+def _class_name(value: float) -> str:
+    """The class of a real number, as C++'s ``std::fpclassify`` names it."""
+    if np.isnan(value):
+        return "not a number"
+    if np.isinf(value):
+        return "an infinity"
+    return "finite"
 
 def _collection_like(kind: FieldType) -> bool:
     """Whether a type holds items a column is read for: a vector, a set or a map."""

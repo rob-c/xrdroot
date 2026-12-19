@@ -167,40 +167,73 @@ def _check_indexed_subfields(items: Any) -> list[Any]:
 _SCHEMAS = itertools.count(1)
 
 
+class RError:
+    """``ROOT::RError``: why a maker has no value, and ROOT's report of it.
+
+    A descriptor builder in ROOT's serializer hands back one of these instead of throwing,
+    so that a caller can ask what is wrong with a field it described - ``GetError()`` -
+    and then say so in its own words or throw it as the validity check does.
+    """
+
+    __slots__ = ("_why",)
+
+    def __init__(self, why: str) -> None:
+        self._why = str(why)
+
+    def GetReport(self) -> str:
+        """``GetReport()``: the sentence naming what is wrong."""
+        return self._why
+
+    def __str__(self) -> str:
+        return self._why
+
+    def __repr__(self) -> str:
+        return f"<RError {self._why!r}>"
+
+
 class RResult:
     """``ROOT::RResult<T>``: what a maker that can fail hands back - the value, or why none.
 
     ``RFieldBase::Create`` returns one because the type name it is given may be
     one no dictionary describes; a macro takes the field out with ``Unwrap()``.
     xrdroot refuses such a name where it is given, in a sentence, rather than
-    handing back a result that has no field in it, so every one made here does.
+    handing back a result that has no field in it, so every one made here does. A
+    descriptor builder hands back an error instead, since what it refuses is a
+    descriptor a program made rather than a type name a program asked for.
     """
 
-    def __init__(self, value: Any) -> None:
+    def __init__(self, value: Any = None, error: str | None = None) -> None:
         self._value = value
+        self._error = None if error is None else RError(error)
 
     def Unwrap(self) -> Any:
         """``Unwrap()``: the value, as ROOT hands it over and throws where it has none."""
+        if self._error is not None:
+            raise _RValueError(self._error.GetReport())
         return self._value
 
     def ThrowOnError(self) -> Any:
-        """``ThrowOnError()``: the value, or the exception saying why there is none.
-
-        A result made here is one of the two: a maker that cannot answer raises where ROOT
-        would hand back a result holding the error, so there is never an error to throw.
-        """
-        return self._value
+        """``ThrowOnError()``: the value, or the exception saying why there is none."""
+        return self.Unwrap()
 
     def IsValid(self) -> bool:
-        return True
+        return self._error is None
 
-    def GetError(self) -> str:
-        return ""
+    def GetError(self) -> RError | None:
+        """``GetError()``: why there is no value, and nothing at all when there is one."""
+        return self._error
 
     def Inspect(self) -> str:
+        if self._error is not None:
+            return self._error.GetReport()
         return str(self._value)
 
+    def __bool__(self) -> bool:
+        return self._error is None
+
     def __repr__(self) -> str:
+        if self._error is not None:
+            return f"<RResult {self._error!r}>"
         return f"<RResult {self._value!r}>"
 
 
@@ -660,7 +693,7 @@ class RField(RFieldBase, metaclass=_FieldClass):
                 f"{self._name!r} is a {self._type.cxx}"
             )
         self._alias = "Double32_t"
-        self._low_precision(LowPrecisionSpec.truncated(32, self._type.dtype))
+        self._low_precision(LowPrecisionSpec.single(self._type.dtype))
 
     def SetQuantized(self, *args: Any) -> None:
         """``SetQuantized(low, high, bits)``: a step between ``low`` and ``high``.
