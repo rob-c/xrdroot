@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 import urllib.request
 from contextlib import closing
@@ -205,3 +206,36 @@ def test_a_frame_of_a_file_that_is_not_there_is_refused_in_roots_words(tmp_path,
         chained.Count().GetValue()
     said = capsys.readouterr()
     assert "There was an issue opening the last file associated to the TChain" in said.err
+
+
+def test_a_files_query_is_read_as_root_reads_one(tmp_path):
+    """ROOT's ``ExpandGlob`` splits a name at its ``.root`` and hands the expanded path and the
+    ``?``-options to ``TFile::Open``, so ``regress?on_file.root?myq=xyz`` names one file - the
+    pattern before the query - and not a file with a ``?`` in its name."""
+    written = tmp_path / "regress_on_file.root"
+    ROOT.RDataFrame(10).Define("x", "1.").Snapshot("t", str(written), ["x"])
+    asked = str(tmp_path / "regress?on_file.root?myq=xyz")
+    assert ROOT.RDataFrame("t", asked).Count().GetValue() == 10
+    no_extension = tmp_path / "noext"
+    ROOT.RDataFrame(4).Define("x", "1.").Snapshot("t", str(no_extension), ["x"])
+    assert ROOT.RDataFrame("t", f"{no_extension}?myq=xyz").Count().GetValue() == 4
+
+
+def test_a_glob_that_matches_nothing_is_the_invalid_argument_root_throws(tmp_path):
+    """ROOT's loop manager refuses a pattern before it opens anything at all, in the
+    ``std::invalid_argument`` its ``RLoopManager`` makes - and an empty list of files as the
+    same kind of throw."""
+    asked = str(tmp_path / "nothere_[0-9].root")
+    with pytest.raises(ValueError, match=re.escape(f"The glob expression '{asked}' did not")):
+        ROOT.RDataFrame("t", asked)
+    with pytest.raises(ValueError, match=re.escape("RDataFrame: empty list of input files.")):
+        ROOT.RDataFrame("t", [])
+
+
+def test_a_column_of_an_alias_is_of_the_type_of_the_column_it_names(tmp_path):
+    """``GetColumnType`` of an alias answers the type of the column the alias points at,
+    whether a branch of a tree or what a ``Define`` gives."""
+    path = tmp_path / "aliased.root"
+    ROOT.RDataFrame(2).Define("x", "rdfentry_").Snapshot("t", str(path), ["x"])
+    assert ROOT.RDataFrame("t", str(path)).Alias("y", "x").GetColumnType("y") == "ULong64_t"
+    assert ROOT.RDataFrame(1).Define("x", "1").Alias("y", "x").GetColumnType("y") == "int"

@@ -766,6 +766,8 @@ class RDataFrame:
         special = source_of(arguments[0]) if len(arguments) == 1 else None
         given = [special] if special is not None else [_unwrapped(each) for each in arguments[:3]]
         named = len(given) > 1 and isinstance(given[0], str)  # (treename, file or files)
+        if named:
+            given[1] = _as_files(given[1])
         missing = _not_there(given[1]) if named else None
         if missing is not None and not isinstance(given[1], list):
             raise _unopened(missing)
@@ -774,8 +776,9 @@ class RDataFrame:
             self._inner._graph.source.missing_file = missing
 
     def GetColumnType(self, name: str) -> str:
-        """Split objects retain their class even when only the file describes it."""
-        text = str(name)
+        """Split objects retain their class even when only the file describes it - and an
+        alias is of the type of the column it names, as ROOT answers ``GetColumnType``."""
+        text = _column_named(self._inner, str(name))
         kind = str(self._inner.GetColumnType(text))
         if kind == "std::string":
             branch = _source_branch(self._inner._graph, self._inner._columns[text])
@@ -1174,7 +1177,7 @@ def _local_names(files: Any) -> list[str]:
             text = str(each.GetName()) if hasattr(each, "GetName") else str(each)
         if "://" in text or not text:
             continue
-        names.append(text.split("?")[0].split("#")[0])
+        names.append(_split_query(text.split("#")[0])[0])
     return names
 
 
@@ -1182,6 +1185,46 @@ def _local_names(files: Any) -> list[str]:
 #: ``dataframe_samplecallback``'s ``prefix*`` names the files it wrote and not a file called
 #: ``prefix*``.
 PATTERN = re.compile(r"[*?[]")
+
+
+def _split_query(name: str) -> tuple[str, str]:
+    """A name as the path of a file and the ``?``-options ROOT reads it with.
+
+    ROOT's ``ExpandGlob`` looks for the ``.root`` a file name ends with and takes the query
+    after it, so that a pattern may hold a ``?`` of its own; a name with no such ending takes
+    the query after its last ``?``. ``dataframe_regression_filenamewildcardquery.root?myq=xyz``
+    is therefore the pattern ``...wildcardquery.root``, and not two files of ``?``.
+    """
+    at = name.find(".root")
+    query = name.find("?", at + len(".root")) if at >= 0 else name.rfind("?")
+    return (name, "") if query < 0 else (name[:query], name[query:])
+
+
+def _as_files(files: Any) -> Any:
+    """A frame's files as the names it reads: a name whose ``?``-options a local path takes
+    none of is the file itself.
+
+    ROOT hands ``expanded + "?query"`` to ``TFile::Open``, which reads the query as options;
+    a local path here names no options, so the file the query was appended to is what is
+    read - and an empty list of files is the ``std::invalid_argument`` ROOT makes of one.
+    """
+    if isinstance(files, list):
+        if not files:
+            raise ValueError("RDataFrame: empty list of input files.")
+        return [name for each in files for name in _read_names(each)]
+    found = _read_names(files)
+    return found[0] if len(found) == 1 else found
+
+
+def _read_names(name: Any) -> list[Any]:
+    """One name as the files it names: itself, or the files of the pattern before its query."""
+    if not isinstance(name, str) or "://" in name:
+        return [name]
+    base, query = _split_query(name)
+    if not query:
+        return [name]
+    found = sorted(each for each in glob.glob(base) if os.path.isfile(each))
+    return found or [base]
 
 
 def _there(name: str) -> bool:
@@ -1197,13 +1240,23 @@ def _not_there(files: Any) -> str | None:
     return next((name for name in _local_names(files) if not _there(name)), None)
 
 
-def _unopened(name: str) -> RuntimeError:
-    """ROOT's refusals of a frame of a file that is not there: the ``TFile::TFile`` error, and
+def _unopened(name: str) -> Exception:
+    """ROOT's refusals of a frame of a file that is not there: the ``TFile::TFile`` error and
     the ``std::runtime_error`` a frame that reads no tree of it is - a single file a frame
     names is opened when the frame is made, and a chain's members only as the loop gets to
-    them."""
+    them. A pattern that matches nothing is no file that is missing but a glob ROOT refuses
+    before it opens anything at all, in the ``std::invalid_argument`` its loop manager makes."""
+    if PATTERN.search(name):
+        return ValueError(f"RDataFrame: The glob expression '{name}' did not match any files.")
     message("Error", "TFile::TFile", NOT_THERE, os.path.abspath(name))
     return RuntimeError(f"RDataFrame: the file {name} does not exist.")
+
+
+def _column_named(inner: Any, name: str) -> str:
+    """The column a name stands for: an alias carries the name of the column it names, and
+    the tree a branch's type is asked of knows it by that one."""
+    found = getattr(inner, "_columns", {}).get(name)
+    return str(getattr(found, "name", name))
 
 
 def _unread(why: Exception, source: Any = None) -> Exception:
