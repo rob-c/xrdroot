@@ -356,6 +356,122 @@ def test_a_context_that_stages_its_clusters_adds_them_when_it_commits() -> None:
     assert _read("s.root")["thread"] == [2, 1]
 
 
+def test_a_fill_context_counts_the_entries_it_filled_and_the_clusters_that_took_them() -> None:
+    """``ntuple_parallel_writer`` asks each context how much it has filled and how much a
+    cluster has taken so far, and expects two contexts to answer independently."""
+    writer = ROOT.RNTupleParallelWriter.Recreate(_bare(), "events", "c.root")
+    first, second = writer.CreateFillContext(), writer.CreateFillContext()
+    one, two = first.CreateEntry(), second.CreateEntry()
+    assert first.GetNEntries() == 0 and first.GetLastFlushed() == 0
+    first.Fill(one)
+    first.FlushCluster()
+    assert (first.GetNEntries(), first.GetLastFlushed()) == (1, 1)
+    first.Fill(one)
+    assert (first.GetNEntries(), first.GetLastFlushed()) == (2, 1)
+    second.Fill(two)
+    second.CommitCluster()
+    assert (second.GetNEntries(), second.GetLastFlushed()) == (1, 1)
+    writer.reset()
+
+
+def test_a_fill_context_counts_parallel_zipping_only_when_it_was_asked_for() -> None:
+    """The one counter ``ntuple_parallel_writer`` reads off a context's metrics says whether
+    its pages are compressed by several threads, which only an explicit setting turns on."""
+    zip_counter = "RNTupleFillContext.RPageSinkBuf.ParallelZip"
+    imt = ROOT.RNTupleWriteOptions.EImplicitMT
+    for setting, expected in ((imt.kOff, 0), (imt.kDefault, 0), (imt.kOn, 1)):
+        options = ROOT.RNTupleWriteOptions()
+        options.SetUseImplicitMT(setting)
+        writer = ROOT.RNTupleParallelWriter.Recreate(_bare(), "events", "z.root", options)
+        context = writer.CreateFillContext()
+        context.EnableMetrics()
+        found = context.GetMetrics().GetCounter(zip_counter)
+        assert found is not None
+        assert found.GetValueAsInt() == expected
+        writer.reset()
+
+
+def test_a_fill_context_counts_nothing_until_it_is_told_to() -> None:
+    """``GetMetrics`` before ``EnableMetrics`` is a set with no counter in it, so the name
+    a macro asks about is not there - as ROOT's disabled set answers ``nullptr``."""
+    writer = ROOT.RNTupleParallelWriter.Recreate(_bare(), "events", "n.root")
+    context = writer.CreateFillContext()
+    assert context.GetMetrics().GetCounter("RNTupleFillContext.RPageSinkBuf.ParallelZip") is None
+    writer.reset()
+
+
+def test_a_parallel_writer_commits_its_dataset_only_once_the_contexts_are_let_go() -> None:
+    """Committing under a context that still holds entries would lose them, so it is refused
+    - and a second commit of a dataset already written does nothing."""
+    writer = ROOT.RNTupleParallelWriter.Recreate(_bare(), "events", "d.root")
+    context = writer.CreateFillContext()
+    with pytest.raises(ROOT.RException, match="fill contexts must be destroyed"):
+        writer.CommitDataset()
+    context.reset()
+    writer.CommitDataset()
+    writer.CommitDataset()
+
+
+def test_a_parallel_writer_needs_the_write_options_to_buffer() -> None:
+    """A fill context hands whole clusters to the writer's one page sink, so an unbuffered
+    write cannot serve it - neither into a new file nor into an open one."""
+    options = ROOT.RNTupleWriteOptions()
+    options.SetUseBufferedWrite(False)
+    with pytest.raises(ROOT.RException, match="parallel writing requires buffering"):
+        ROOT.RNTupleParallelWriter.Recreate(_bare(), "events", "u.root", options)
+
+    f = ROOT.TFile("u.root", "RECREATE")
+    with pytest.raises(ROOT.RException, match="parallel writing requires buffering"):
+        ROOT.RNTupleParallelWriter.Append(_bare(), "events", f, options)
+    f.Close()
+
+
+def test_a_parallel_writer_says_its_own_name_when_a_model_has_subfields() -> None:
+    """The refusal names the writer the macro asked for, as ROOT's message does."""
+    model = ROOT.RNTupleModel.Create()
+    model.MakeField["TLorentzVector"]("evt")
+    model.RegisterSubfield("evt.fP")
+    with pytest.raises(ROOT.RException, match="an RNTupleParallelWriter from a model"):
+        ROOT.RNTupleParallelWriter.Recreate(model, "events", "f.root")
+
+
+def test_staged_committing_cannot_be_turned_off_with_clusters_still_pending() -> None:
+    """They would never be appended, so ROOT refuses, and so does this."""
+    writer = ROOT.RNTupleParallelWriter.Recreate(_bare(), "events", "g.root")
+    context = writer.CreateFillContext()
+    context.EnableStagedClusterCommitting()
+    context.Fill(context.CreateEntry())
+    context.FlushCluster()
+    with pytest.raises(ROOT.RException, match="cannot disable staged committing"):
+        context.EnableStagedClusterCommitting(False)
+    context.CommitStagedClusters()
+    writer.reset()
+
+
+def test_a_fill_context_let_go_writes_what_it_gathered() -> None:
+    """``reset()`` is the context's last pointer going, which flushes what it still holds -
+    that is the entry order a reader of a parallel-written RNTuple sees."""
+    writer = ROOT.RNTupleParallelWriter.Recreate(_bare(), "events", "r.root")
+    first, second = writer.CreateFillContext(), writer.CreateFillContext()
+    for context, thread in ((first, 1), (second, 2)):
+        entry = context.CreateEntry()
+        entry.GetPtr("thread").value = thread
+        context.Fill(entry)
+    second.reset()
+    first.reset()
+    writer.reset()
+    assert _read("r.root")["thread"] == [2, 1]
+
+
+def test_a_writer_remembers_whether_it_was_asked_for_direct_io() -> None:
+    """Python's own file objects have no such switch, so the setting is only kept and
+    reported back; the bytes written are the same either way."""
+    options = ROOT.RNTupleWriteOptions()
+    assert not options.GetUseDirectIO()
+    options.SetUseDirectIO(True)
+    assert options.GetUseDirectIO()
+
+
 #: A macro whose class field is filled through the object ``MakeField<T>`` hands out, as
 #: ``ntpl017_shared_reader`` sets ``ptrPoint->fX`` and ``ntpl005_introspection`` calls
 #: ``fldVector3->SetXYZ``: every kind of member a record can hold, one class inside another.
