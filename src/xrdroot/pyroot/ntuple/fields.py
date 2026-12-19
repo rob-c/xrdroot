@@ -1169,8 +1169,26 @@ def _variant_class(kind: FieldType) -> Any:
     tag decides which one is held, and ``std::get_if<int>``, ``std::holds_alternative<int>``
     and ``*p = 4`` all ask for it by the name the program wrote.
     """
-    return cast(Any, std.variant)[tuple(PLAIN_INTS.get(choice.cxx, choice.cxx)
+    return cast(Any, std.variant)[tuple(_macro_spelling(choice.cxx)
                                          for choice in kind.choices)]
+
+
+#: The fixed-width names, longest first, so that no prefix of one is rewritten as another's.
+_FIXED_WIDTH = sorted(PLAIN_INTS.items(), key=lambda pair: -len(pair[0]))
+
+
+def _macro_spelling(cxx: str) -> str:
+    """``cxx`` as a macro spells it: every fixed-width typedef written the plain C++ way.
+
+    A file keeps ``std::int32_t`` where the macro wrote ``int``, and the name reaches into
+    a template's arguments as well - the file's ``std::optional<std::int32_t>`` is the
+    macro's ``std::optional<int>`` - so the whole name is rewritten, not only its head. A
+    ``std::variant`` here tells its alternatives apart by name, so an alternative that is
+    the program's own class only matches the one made here when the two are spelled alike.
+    """
+    for fixed, plain in _FIXED_WIDTH:
+        cxx = cxx.replace(fixed, plain)
+    return cxx
 
 
 def _store_variant(kind: FieldType, held: Any, value: Any) -> None:
