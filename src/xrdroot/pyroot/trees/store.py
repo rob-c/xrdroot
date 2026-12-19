@@ -500,7 +500,7 @@ class Store:
         self._plain_bytes = sum(slot.itemsize for slot in slots)
         self._held = all(_read_off_holder(slot.address) for slot in slots)
         kept = (slot.address.holder if self._held else slot.address for slot in slots)
-        self._plain = list(zip((slot.pending.append for slot in slots), kept))
+        self._plain = list(zip((slot.pending.append for slot in slots), kept, strict=True))
         self._rearm()
         return self._plain
 

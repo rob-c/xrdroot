@@ -278,11 +278,9 @@ class TTree(_Player):
     kSplitCollectionOfPointers = 100
     #: ``TTree::kMaxEntries``: sentinel maximum entry count used by ROOT APIs.
     kMaxEntries = MAX_ENTRIES
-    #: What :meth:`_laid_out` last looked its directory up as - the directory it looked at,
-    #: and what it writes a fill into, or ``None`` - so that a fill of millions asks the
-    #: directory once. Another directory is looked at again.
+    #: The directory :meth:`_laid_out` last told the fill about, so that a fill of millions
+    #: asks the directory once: another directory is looked at again.
     _laidout_of: Any = None
-    _laidout_for: Any = None
 
     #: ``fCache``: the ``TTreeCache`` reads go through, made by ``SetCacheSize``.
     _cache: Any = None
@@ -479,33 +477,48 @@ class TTree(_Player):
             )
 
     def Fill(self) -> int:
-        """Read every branch's address as one more entry; the bytes it took come back."""
-        store = self._writable("Fill")
-        if self._ref_branch is not None:
-            self._ref_branch.Clear()  # ROOT clears the table before the branches are filled
-        nbytes = int(store.fill())
-        if self._ref_branch is not None:
-            self._ref_branch._account(store)  # every referenced object's branch, this entry
-        self._laid_out(store)
-        self._changed()
+        """Read every branch's address as one more entry; the bytes it took come back.
+
+        A fill of millions comes here once an entry, so what it asks before the branches are
+        read is the one question whose answer can have changed - whether the tree has been
+        given another directory to be laid out in - and what it asks after is the store's
+        own: whether this entry is one there is anything else to do at. The work each of
+        those asks for is in the store, called from here, because a call of a method that
+        only asks another one is half a fill's cost when there are ten million entries.
+        """
+        store = self._store
+        if store is None:
+            store = self._writable("Fill")
+        if self._laidout_of is not self._directory:
+            self._laid_out(store)
+        ref = self._ref_branch
+        if ref is None:  # no TBranchRef: the branches and nothing else, as most fills are
+            nbytes = int(store.fill())
+        else:
+            ref.Clear()  # ROOT clears the table before the branches are filled
+            nbytes = int(store.fill())
+            ref._account(store)  # every referenced object's branch, this entry
+        if store.entries >= store.stop:
+            store.look()
+        # :meth:`_changed` without the call of it: a fill of millions asks this at every entry.
+        self._snapshot = None
+        self._layout_cache = None
+        if self._batch.stop:
+            self._batch.reset()
         return nbytes
 
     def _laid_out(self, store: Any) -> None:
-        """What ROOT's ``Fill`` leaves in the file: the baskets that are full, and the tree
-        saved at its first autoflush - so that the file counts them before any ``Write``.
+        """Tell the fill where the tree is laid out, when the tree is given another directory.
 
-        A fill asks this once an entry, and what it asks is the same directory each time:
-        asking a file for the place it writes trees takes a wrapper round its directory, so
-        the answer is kept until the tree is given another directory.
+        ROOT's ``Fill`` leaves baskets in the file as they fill and saves the tree at its
+        first autoflush, so that the file counts them before any ``Write``; what that needs
+        of the directory is asked here, once, rather than at every entry - asking a file for
+        the place it writes trees takes a wrapper round its directory.
         """
-        directory = self._laidout_for
-        if self._laidout_of is not self._directory:
-            self._laidout_of = self._directory
-            made = getattr(self._directory, "_xrd", None)
-            directory = self._laidout_for = (
-                made if made is not None and hasattr(made, "tree") else None)
-        if directory is not None:
-            store.advance(directory, (self._name, self._title, self._classname))
+        self._laidout_of = self._directory
+        made = getattr(self._directory, "_xrd", None)
+        directory = made if made is not None and hasattr(made, "tree") else None
+        store.laying_out(directory, (self._name, self._title, self._classname))
 
     def Write(self, name: str | None = None, option: int = 0, bufsize: int = 0) -> int:
         """Write every entry so far into the tree's directory, as a new cycle of it.

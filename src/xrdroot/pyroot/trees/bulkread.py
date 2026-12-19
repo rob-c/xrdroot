@@ -97,15 +97,19 @@ class TBulkBranchRead:
         """``GetEntriesSerialized(entry, buf[, count_buf])``: the same basket, unswapped.
 
         The bytes are the file's, so a caller reads each entry with ``frombuf`` - which is
-        one pass over the data instead of two when it is going to deserialise anyway. Given a
-        count buffer and a branch whose values are counted, that branch's entries are read
-        into it the same way, so a caller knows how many values each entry holds.
+        one pass over the data instead of two when it is going to deserialise anyway. The
+        buffer is left with the file's own byte order on it, so that an element read out of
+        it is the number the file wrote - which is what ``frombuf`` would have made it - and
+        ``frombuf`` itself has nothing left to do. Given a count buffer and a branch whose
+        values are counted, that branch's entries are read into it the same way, so a caller
+        knows how many values each entry holds.
         """
         found = self._region(entry)
         if isinstance(found, int):
             return found
         basket, native, count = found
-        self._fill(user_buffer, basket, _entries(basket, count * native.itemsize), native)
+        self._fill(user_buffer, basket, _entries(basket, count * native.itemsize),
+                   native.newbyteorder(">"))
         counted = self._counted()
         if count_buffer is not None and counted is not None:
             if counted.GetBulkRead().GetEntriesSerialized(entry, count_buffer) < 0:
@@ -191,10 +195,18 @@ def frombuf(target: Any, element: Any) -> None:
     stands at - the kit hands a slice of the buffer where C++ has an address - so the number
     read out of that element's bytes is written back into it, which is the same in-place
     conversion and leaves the rest of the buffer alone.
+
+    A buffer :meth:`TBulkBranchRead.GetEntriesSerialized` filled already carries the file's
+    byte order, so the number an element of it reads as is the number the file wrote and
+    there is nothing to convert: a caller deserialising a basket entry by entry made a
+    numpy call for every one of them - four, to read one float - where it now makes none.
     """
+    del target  # the cursor C++ advances; nothing here moves through a slice
+    dtype = getattr(element, "dtype", None)
+    if dtype is not None and not dtype.isnative:
+        return
     view = np.asarray(element)
     width = view.dtype
     raw = view[:1].view(np.uint8)
     value = np.frombuffer(raw.tobytes(), dtype=width.newbyteorder(">"), count=1)
-    del target  # the cursor C++ advances; nothing here moves through a slice
     view[:1] = value.astype(width, copy=False)
