@@ -53,7 +53,15 @@ from .processor import (
     RNTupleProcessorOptionalPtr,
     RNTupleProcessorProvenance,
 )
-from .reading import ENTupleInfo, RNTupleDescriptor, RNTupleReader, RNTupleView, RPageSourceFile
+from .reading import (
+    ENTupleInfo,
+    GetProjectedFieldsOfModel,
+    RNTupleDescriptor,
+    RNTupleReader,
+    RNTupleView,
+    RPageSourceFile,
+    RProjectedFields,
+)
 from .views import (
     RNTupleCollectionView,
     RNTupleLocalIndex,
@@ -165,6 +173,8 @@ INTERNAL: dict[str, Any] = {
     "RPrintSchemaVisitor": RPrintSchemaVisitor,
     "GetRenormalizedTypeName": normalised_name,
     "NeedsMetaNameAsAlias": needs_meta_name_as_alias,
+    "GetProjectedFieldsOfModel": GetProjectedFieldsOfModel,
+    "RProjectedFields": RProjectedFields,
 }
 
 #: ``ROOT::Experimental::Internal``'s: what a join and a descriptor builder are kept under.

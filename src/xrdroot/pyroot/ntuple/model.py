@@ -298,6 +298,27 @@ class RFieldBase:
 
         accept(visitor, self)
 
+    def _walk(self) -> list[Any]:
+        """Every field under this one, depth first: what a schema iterator hands out."""
+        return self._subfields() if hasattr(self, "_subfields") else []
+
+    def begin(self) -> RConstSchemaIterator:
+        """``begin()``: the first field under this one, as ROOT's schema iterator walks."""
+        return RConstSchemaIterator(self._walk())
+
+    def end(self) -> RConstSchemaIterator:
+        """``end()``: the place past the last field under this one."""
+        walked = self._walk()
+        return RConstSchemaIterator(walked, len(walked))
+
+    def cbegin(self) -> RConstSchemaIterator:
+        """``cbegin()``: the first field under this one, a const field's walk."""
+        return self.begin()
+
+    def cend(self) -> RConstSchemaIterator:
+        """``cend()``: the place past the last field under this one."""
+        return self.end()
+
     def _visitor_method(self) -> str:
         """The ``Visit*Field`` method of ROOT's visitor this field's kind is visited by."""
         return "VisitField"
@@ -337,6 +358,50 @@ class RFieldBase:
             RCheckResult(name, spelled, why)
             for name, spelled, why in unstorable_fields(str(field_name), str(type_name))
         ]
+
+
+class RConstSchemaIterator:
+    """``RFieldBase::RConstSchemaIterator``: a walk over a field's subtree, depth first.
+
+    A macro steps it with ``++``, reads the field it stands at with ``itr->GetFieldName()``,
+    and stops where ``cend()`` is. Here the field it stands at answers for the iterator, so
+    that a call written against the iterator - as C++ writes it against the pointer - is a
+    call on that field, and stepping is how many fields forward it has gone.
+    """
+
+    __slots__ = ("_at", "_fields")
+
+    def __init__(self, fields: list[Any], at: int = 0) -> None:
+        self._fields, self._at = fields, int(at)
+
+    @property
+    def value(self) -> Any:
+        """``*itr``: the field the iterator stands at."""
+        return self._fields[self._at]
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._fields[self._at], name)
+
+    def __add__(self, step: Any) -> RConstSchemaIterator:
+        return RConstSchemaIterator(self._fields, self._at + int(step))
+
+    def __sub__(self, step: Any) -> RConstSchemaIterator:
+        return RConstSchemaIterator(self._fields, self._at - int(step))
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, RConstSchemaIterator):
+            return NotImplemented
+        return self._at == other._at and self._fields == other._fields
+
+    def __ne__(self, other: object) -> bool:
+        found = self.__eq__(other)
+        return found if found is NotImplemented else not found
+
+    def __hash__(self) -> int:
+        return hash((self._at, len(self._fields)))
+
+    def __repr__(self) -> str:
+        return f"<RFieldBase::RConstSchemaIterator at {self._at} of {len(self._fields)}>"
 
 
 class _FieldClass(type):
@@ -542,6 +607,7 @@ class RField(RFieldBase, metaclass=_FieldClass):
 
     def __iter__(self) -> Iterator[RField]:
         return iter(self._subfields())
+
 
     def _low_precision(self, precision: LowPrecisionSpec) -> None:
         """Store this field in fewer bits than its type holds, as ROOT's columns do.
@@ -1603,8 +1669,21 @@ class RFieldZero(RFieldBase):
         return len(self._children)
 
     def __iter__(self) -> Iterator[Any]:
-        """``for (auto &f : fieldZero)``: the top-level fields, in the order they were added."""
-        return iter(list(self._children.values()))
+        """``for (auto &f : fieldZero)``: every field under it, depth first, as ROOT walks.
+
+        ROOT's walk over a field takes in the fields under it and the fields under those -
+        a vector's items ``_0`` among them - so a walk over the zero field is a walk over
+        the whole schema, the top-level fields in the order they were added.
+        """
+        return iter(self._walk())
+
+    def _walk(self) -> list[Any]:
+        """The top-level fields and everything under each of them, depth first."""
+        found: list[Any] = []
+        for child in self._children.values():
+            under = child._walk() if hasattr(child, "_walk") else []
+            found += [child, *under]
+        return found
 
     def AcceptVisitor(self, visitor: Any) -> None:
         """``AcceptVisitor(v)``: every top-level field handed to the visitor in turn."""

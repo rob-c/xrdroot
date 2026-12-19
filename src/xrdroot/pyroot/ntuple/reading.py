@@ -37,6 +37,7 @@ from .model import (
 from .printing import info_text, json_text
 
 __all__ = ["RNTupleReader", "RNTupleView", "ENTupleInfo", "RNTupleDescriptor", "RActiveEntryToken",
+           "GetProjectedFieldsOfModel", "RProjectedFields",
            "RClusterDescriptor", "RColumnRange", "RPageRange", "RPageInfo", "RPageSource",
            "RPageSourceFile"]  # fmt: skip
 
@@ -139,11 +140,17 @@ class RFieldDescriptor:
 
     def IsProjectedField(self) -> bool:
         """Whether the field is a projection: a name the model computed its value for."""
-        return bool(getattr(self._field, "projection", None) is not None)
+        return self.GetProjectionSourceId() != kInvalidDescriptorId
 
     def GetProjectionSourceId(self) -> int:
-        """The field a projected field's values come from."""
-        return int(getattr(self._field, "projection", None) or kInvalidDescriptorId)
+        """The field a projected field's values come from, and nothing for any other field.
+
+        A projected field's record carries the flag and the id of the field it reads -
+        ``kProjected`` and the link to its source - which is what ROOT answers from.
+        """
+        if not int(getattr(self._field, "flags", 0)) & 0x02:
+            return kInvalidDescriptorId
+        return int(getattr(self._field, "source", -1))
 
     def GetColumnCardinality(self) -> int:
         """``GetColumnCardinality()``: how many columns the field's default representation
@@ -219,15 +226,35 @@ class RNTupleDescriptor:
         return len(self._ntuple)
 
     class RCreateModelOptions:
-        """Choose whether a reconstructed schema allocates its own default entry."""
+        """What a reconstructed schema holds: a default entry, and the file's projections.
+
+        ROOT's ``CreateModel`` makes a model of the fields a file holds as it finds them,
+        and a projected field is one of them: it is a field the file has a record of, so a
+        model asked to reconstruct projections holds it as a projection again, mapped onto
+        the field it reads - which is what makes a reader of it a reader of that field.
+        """
 
         bare = False
+        reconstruct_projections = False
 
         def SetCreateBare(self, bare: bool) -> None:
             self.bare = bool(bare)
 
+        def GetCreateBare(self) -> bool:
+            return self.bare
+
+        def SetReconstructProjections(self, reconstruct: bool) -> None:
+            self.reconstruct_projections = bool(reconstruct)
+
+        def GetReconstructProjections(self) -> bool:
+            return self.reconstruct_projections
+
     def CreateModel(self, options: RCreateModelOptions | None = None) -> RNTupleModel:
-        model = _model_of(self._ntuple, bare=options is not None and options.bare)
+        model = _model_of(
+            self._ntuple,
+            bare=options is not None and options.bare,
+            projections=options is not None and options.reconstruct_projections,
+        )
         model.Freeze()
         return model
 
@@ -658,22 +685,93 @@ def _readable(ntuple: Any) -> dict[str, FieldType]:
     return found
 
 
-def _model_of(ntuple: Any, *, bare: bool = False) -> RNTupleModel:
+def _model_of(ntuple: Any, *, bare: bool = False, projections: bool = False) -> RNTupleModel:
     """A model of every field this layer can hold an entry's value of.
 
     A class type is held as an object of the class a macro or a script declared, as
     ROOT's own model of the file holds it - ``ntpl017_shared_reader`` loads its
     ``Point2D`` entry by entry. A class nothing here declares with those members has
-    no object to load into, and is left to the views of its members.
+    no object to load into, and is left to the views of its members. With
+    ``projections``, the fields the file records as projections are added as
+    projections of the ones they read, which is ROOT's ``RCreateModelOptions``.
     """
     model = RNTupleModel(bare=bare)
+    #: The file's projected fields, which a model asked for them holds as projections; one
+    #: not asked for holds each as the field it is, read through the column it aliases.
+    projected = (
+        {f.name for f in ntuple._store.schema.fields if _is_projection(f)} if projections else set()
+    )
     for name, kind in _readable(ntuple).items():
+        if name in projected:
+            continue
         if _undeclared(kind) or (kind.item is not None and _undeclared(kind.item)):
             continue
         field = RField(name, kind)
         field._column_reps = _representations(ntuple, name)
         model.AddField(field)
+    if projections:
+        _add_projections(ntuple, model)
     return model
+
+
+def _add_projections(ntuple: Any, model: RNTupleModel) -> None:
+    """Add the file's projected fields to the model made from it, as projections again.
+
+    The file records, for the projected field and for each field under it, the field it
+    reads - ``vecSize`` reads the collection ``vec``, and ``aliasVec._0`` the item field
+    ``vec._0`` - so the mapping a model is given is the descriptor's own answer, read by
+    the projected field's qualified name.
+    """
+    schema = ntuple._store.schema
+    by_id = {int(field.id): field for field in schema.fields}
+    for field in schema.fields:
+        if not getattr(field, "top", True) or not _is_projection(field):
+            continue
+        kind = field_type(field.type)
+        sources: dict[str, str] = {}
+        for under in [field, *_under(schema, field)]:
+            source = by_id.get(int(getattr(under, "source", -1)))
+            if source is not None:
+                sources[_qualified(schema, under)] = _qualified(schema, source)
+        if _qualified(schema, field) not in sources:
+            continue
+        model.AddProjectedField(RField(field.name, kind), _by_name(sources))
+
+
+def _by_name(sources: dict[str, str]) -> Any:
+    """The mapping a model takes: the qualified name of the field each name reads."""
+    return lambda name: sources[str(name)]
+
+
+def _is_projection(field: Any) -> bool:
+    """Whether a field's record says it is a projection, as ``RFieldDescriptor`` reads it."""
+    return bool(int(getattr(field, "flags", 0)) & 0x02) and int(
+        getattr(field, "source", -1)
+    ) >= 0
+
+
+def _under(schema: Any, field: Any) -> list[Any]:
+    """Every field under this one, depth first, as the file's schema links its children."""
+    found: list[Any] = []
+    by_id = {int(under.id): under for under in schema.fields}
+    for child in getattr(field, "children", ()):
+        under = by_id.get(int(child))
+        if under is not None:
+            found += [under, *_under(schema, under)]
+    return found
+
+
+def _qualified(schema: Any, field: Any) -> str:
+    """A field's qualified name: its parents' names, dotted, from the top field down."""
+    by_id = {int(under.id): under for under in schema.fields}
+    names: list[str] = []
+    here: Any = field
+    while here is not None and not getattr(here, "top", True):
+        names.append(str(here.name))
+        here = by_id.get(int(getattr(here, "parent", -1)))
+    if here is not None:
+        names.append(str(here.name))
+    return ".".join(reversed(names))
 
 
 def _representations(ntuple: Any, name: str) -> list[list[int]]:
@@ -733,6 +831,45 @@ def _load(held: Any, value: Any, kind: FieldType | None = None) -> None:
         held.assign(value)
 
 
+class RProjectedFields:
+    """``ROOT::Internal::RProjectedFields``: the projected fields a model holds.
+
+    A projected field is not one of the model's own fields - it has no column and takes no
+    value - so it is held apart, in a field zero of its own, and a program asks that one
+    for the projections as it asks the model for its fields.
+    """
+
+    def __init__(self, model: RNTupleModel) -> None:
+        self._model = model
+
+    def GetFieldZero(self) -> Any:
+        """``GetFieldZero()``: the container of the projected fields, in the order added."""
+        from .model import RFieldZero
+
+        zero = RFieldZero()
+        for name, projection in self._model.projected().items():
+            zero.Attach(projection.field)
+            del name
+        return zero
+
+    def IsEmpty(self) -> bool:
+        return not self._model.projected()
+
+    def GetSourceField(self, target: Any) -> Any:
+        """``GetSourceField(target)``: the field a projected field reads its values from."""
+        for projection in self._model.projected().values():
+            if projection.field is target:
+                return self._model.GetField(projection.sources[target.GetQualifiedFieldName()])
+        raise RException(
+            f"{target.GetQualifiedFieldName()} is not a projected field of this model"
+        )
+
+
+def GetProjectedFieldsOfModel(model: RNTupleModel) -> RProjectedFields:
+    """``ROOT::Internal::GetProjectedFieldsOfModel(model)``: the model's projections."""
+    return RProjectedFields(model)
+
+
 class RNTupleReader(Guarded):
     """``ROOT::RNTupleReader``: an RNTuple's entries, loaded one at a time into a model's entry.
 
@@ -745,6 +882,13 @@ class RNTupleReader(Guarded):
 
     def __init__(self, ntuple: Any, model: RNTupleModel | None, file: Any = None) -> None:
         self._ntuple, self._file = ntuple, file
+        if model is not None and model.projected():
+            raise RException(
+                "a model has projected fields, so this reader cannot be made of it: a "
+                "projection shows the values of the field it reads, so a reader made of "
+                "one would read that field twice. Read the file's own model, and the "
+                "fields it records as projections with it"
+            )
         self._model = _model_of(ntuple) if model is None else model._handed_over()
         self._model.Freeze()
         self._columns: dict[str, Any] = {}
