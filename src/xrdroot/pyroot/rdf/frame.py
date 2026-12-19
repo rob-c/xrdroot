@@ -177,6 +177,10 @@ def _vector_of(values: Any, kinds: tuple[str, ...] = ()) -> Any:
             return std.vector[values.dtype](values)
         if values.dtype.kind in "OUS" and all(isinstance(v, str) for v in values):
             return std.vector["string"](values)  # a column of strings, not of rows
+    if kinds and kinds[0] in ("std::string", "string") and isinstance(values, list):
+        # A frame over a tree gives its strings as a plain list, which is no ROOT value:
+        # Take<std::string> of one is the vector of strings ROOT's is, `.size()` and all.
+        return _container(kinds, std)["string"](values)
     return values
 
 
