@@ -386,16 +386,17 @@ class RNTupleDescriptor:
         return [column for rep in sorted(groups) for column in groups[rep]]
 
     def GetNLogicalColumns(self) -> int:
-        """``GetNLogicalColumns()``: every column, an alias column among them."""
-        return len(self._ntuple._store.schema.columns)
+        """``GetNLogicalColumns()``: every column, an alias column among them.
+
+        A projected field reads another field's pages through an alias column, which a
+        descriptor counts as a column of its own even though the file stores it once.
+        """
+        schema = self._ntuple._store.schema
+        return len(schema.columns) + len(schema.aliases)
 
     def GetNPhysicalColumns(self) -> int:
-        """``GetNPhysicalColumns()``: the columns stored themselves, no alias column."""
-        aliased = {column for column, _field in self._ntuple._store.schema.aliases}
-        return len(
-            [column for column in self._ntuple._store.schema.columns
-             if int(column.id) not in aliased]
-        )  # fmt: skip
+        """``GetNPhysicalColumns()``: the columns the file stores, no alias column."""
+        return len(self._ntuple._store.schema.columns)
 
     def GetQualifiedFieldName(self, fieldId: Any) -> str:
         """``GetQualifiedFieldName(id)``: the field's name from the top field down, dotted."""
@@ -422,8 +423,28 @@ class RNTupleDescriptor:
 
     def GetHeaderExtension(self) -> Any:
         """``GetHeaderExtension()``: the fields a later model added, which this reading
-        folds into the schema as it reads the footer."""
-        return None
+        folds into the schema as it reads the footer.
+
+        A field written after the header has no place in it: the footer's extension says
+        what came after, and a descriptor of the file says which fields and columns those
+        were - which is what ``ROOT::Internal::CloneDescriptorSchema`` keeps.
+        """
+        from .descriptor import _HeaderExtension
+
+        schema = self._ntuple._store.schema
+        extended = [
+            field for field in schema.fields
+            if any(int(column) in _deferred_column_ids(schema)
+                   for group in field.columns for column in group)
+        ]  # fmt: skip
+        if not extended:
+            return None
+        made = _HeaderExtension()
+        made.fields = [int(field.id) for field in extended]
+        made.columns = [
+            int(column) for field in extended for group in field.columns for column in group
+        ]
+        return made
 
     def GetOnDiskHeaderXxHash3(self) -> int:
         return int(getattr(self._ntuple._store, "header_xxhash3", 0))
@@ -613,6 +634,16 @@ class RColumnDescriptor:
 
     def GetBitsOnStorage(self) -> int:
         return int(self._column.bits)
+
+    def GetFirstElementIndex(self) -> int:
+        """``GetFirstElementIndex()``: the element of the column this one holds first.
+
+        Zero for a column the file has always had, and the element a column added partway
+        through begins at - the entries before it read as its zeros.
+        """
+        if not int(getattr(self._column, "flags", 0)) & 0x01:
+            return 0
+        return int(getattr(self._column, "first", 0))
 
     def GetElementSize(self) -> int:
         """``GetElementSize()``: the bytes one element takes on disk, one bit rounded up."""
@@ -951,6 +982,14 @@ def _qualified(schema: Any, field: Any) -> str:
     if here is not None:
         names.append(str(here.name))
     return ".".join(reversed(names))
+
+
+def _deferred_column_ids(schema: Any) -> set[int]:
+    """The columns the file began partway through: what a header extension brought."""
+    return {
+        int(column.id) for column in schema.columns
+        if int(getattr(column, "flags", 0)) & 0x01
+    }  # fmt: skip
 
 
 class _FileColumn:

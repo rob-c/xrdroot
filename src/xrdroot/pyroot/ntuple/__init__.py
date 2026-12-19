@@ -20,7 +20,7 @@ from .attributes import (
     RNTupleAttrSetWriter,
 )
 from .browsing import BrowseRNTuple, RNTuple
-from .descriptor import ENTupleStructure, RNTupleLocator
+from .descriptor import CloneDescriptorSchema, ENTupleStructure, RNTupleLocator
 from .fields import RFieldPtr, needs_meta_name_as_alias, normalised_name
 from .importer import RNTupleImporter, RNTupleInspector, RNTupleMergeOptions, RNTupleMerger
 from .join import RNTupleJoinTable
@@ -190,6 +190,7 @@ INTERNAL: dict[str, Any] = {
     "GetTypeTraceReport": type_trace_report,
     "NeedsMetaNameAsAlias": needs_meta_name_as_alias,
     "GetProjectedFieldsOfModel": GetProjectedFieldsOfModel,
+    "CloneDescriptorSchema": CloneDescriptorSchema,
     "RProjectedFields": RProjectedFields,
 }
 

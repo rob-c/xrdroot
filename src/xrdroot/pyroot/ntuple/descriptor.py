@@ -856,6 +856,98 @@ class RNTupleDescriptorBuilder:
         return _BuiltDescriptor(self)
 
 
+def CloneDescriptorSchema(descriptor: Any) -> _BuiltDescriptor:
+    """``ROOT::Internal::CloneDescriptorSchema(desc)``: a descriptor's schema, and no pages.
+
+    A program that reads a file's fields - which ones, of what type, in what columns - has
+    no use for its clusters, its entries or the sizes its header and footer take on disk,
+    and ROOT hands it a descriptor with those left out: the fields and columns as they were
+    read, an on-disk size of nothing, and the header extension, which says which of them a
+    later model added.
+    """
+    builder = RNTupleDescriptorBuilder()
+    builder.SetNTuple(descriptor.GetName(), descriptor.GetDescription())
+    schema = descriptor._ntuple._store.schema
+    builder._fields = {
+        int(field.GetId()): _field_of(field)
+        for field in (descriptor._field_descriptor(each) for each in schema.fields)
+    }
+    columns = list(descriptor.GetColumnIterable())
+    builder._columns = {int(column.GetLogicalId()): _column_of(column) for column in columns}
+    aliases = getattr(getattr(descriptor, "_ntuple", None), "_store", None)
+    for column, field in getattr(getattr(aliases, "schema", None), "aliases", ()):
+        _add_alias(builder, columns, int(column), int(field))
+    builder._zero = _add_zero(builder)
+    builder._n_physical = int(descriptor.GetNPhysicalColumns())
+    extension = descriptor.GetHeaderExtension()
+    if extension is not None:
+        made = _HeaderExtension()
+        made.fields = list(extension.fields)
+        made.columns = list(extension.columns)
+        builder._extension = made
+    return _BuiltDescriptor(builder)
+
+
+def _add_zero(builder: RNTupleDescriptorBuilder) -> int:
+    """The field zero a descriptor counts among its fields, which a file does not hold.
+
+    ROOT's descriptor numbers it 0 and the fields that hold values after it; a schema this
+    reads numbers the value-holding fields from 0, so the zero is given the number after
+    the last one - nothing reads it, and the count is ROOT's.
+    """
+    zero = _BuiltField()
+    zero.id = max(builder._fields, default=-1) + 1
+    zero.structure = ENTupleStructure.kRecord
+    builder._fields[zero.id] = zero
+    return zero.id
+
+
+def _add_alias(builder: RNTupleDescriptorBuilder, columns: Any, source: int,
+               field: int) -> None:  # fmt: skip
+    """A projected field's alias column: a column of its own that reads another's pages."""
+    stored = next((column for column in columns if int(column.GetLogicalId()) == source), None)
+    if stored is None:
+        return
+    made = _column_of(stored)
+    made.logical = max(builder._columns, default=-1) + 1
+    made.field = field
+    builder._columns[made.logical] = made
+
+
+def _field_of(field: Any) -> _BuiltField:
+    """A field of a reading descriptor as the builder holds one."""
+    made = _BuiltField()
+    made.id = int(field.GetId())
+    made.field_version = int(field.GetFieldVersion())
+    made.type_version = int(field.GetTypeVersion())
+    made.parent = int(field.GetParentId())
+    made.structure = int(field.GetStructure())
+    made.repetitions = int(getattr(field, "GetNRepetitions", lambda: 0)())
+    made.name = str(field.GetFieldName())
+    made.type = str(field.GetTypeName())
+    made.alias = str(field.GetTypeAlias())
+    made.description = str(field.GetFieldDescription())
+    made.source = int(field.GetProjectionSourceId())
+    made.checksum = field.GetTypeChecksum()
+    made.links = [int(child) for child in field.GetLinkIds()]
+    made.columns = [int(column) for column in field.GetLogicalColumnIds()]
+    return made
+
+
+def _column_of(column: Any) -> _BuiltColumn:
+    """A column of a reading descriptor as the builder holds one."""
+    made = _BuiltColumn()
+    made.logical = int(column.GetLogicalId())
+    made.physical = int(column.GetPhysicalId())
+    made.field = int(column.GetFieldId())
+    made.first = int(column.GetFirstElementIndex())
+    made.index = int(column.GetIndex())
+    made.rep = int(column.GetRepresentationIndex())
+    made.bits = int(column.GetBitsOnStorage())
+    made.type = int(column.GetType())
+    return made
+
+
 class _BuiltDescriptor:
     """A descriptor built by :class:`RNTupleDescriptorBuilder`, answering what a pool asks."""
 
