@@ -263,6 +263,11 @@ class TTree(_Player):
     kSplitCollectionOfPointers = 100
     #: ``TTree::kMaxEntries``: sentinel maximum entry count used by ROOT APIs.
     kMaxEntries = MAX_ENTRIES
+    #: What :meth:`_laid_out` last looked its directory up as - the directory it looked at,
+    #: and what it writes a fill into, or ``None`` - so that a fill of millions asks the
+    #: directory once. Another directory is looked at again.
+    _laidout_of: Any = None
+    _laidout_for: Any = None
 
     #: ``fCache``: the ``TTreeCache`` reads go through, made by ``SetCacheSize``.
     _cache: Any = None
@@ -466,9 +471,19 @@ class TTree(_Player):
 
     def _laid_out(self, store: Any) -> None:
         """What ROOT's ``Fill`` leaves in the file: the baskets that are full, and the tree
-        saved at its first autoflush - so that the file counts them before any ``Write``."""
-        directory = getattr(self._directory, "_xrd", None)
-        if directory is not None and hasattr(directory, "tree"):
+        saved at its first autoflush - so that the file counts them before any ``Write``.
+
+        A fill asks this once an entry, and what it asks is the same directory each time:
+        asking a file for the place it writes trees takes a wrapper round its directory, so
+        the answer is kept until the tree is given another directory.
+        """
+        directory = self._laidout_for
+        if self._laidout_of is not self._directory:
+            self._laidout_of = self._directory
+            made = getattr(self._directory, "_xrd", None)
+            directory = self._laidout_for = (
+                made if made is not None and hasattr(made, "tree") else None)
+        if directory is not None:
             store.advance(directory, (self._name, self._title, self._classname))
 
     def Write(self, name: str | None = None, option: int = 0, bufsize: int = 0) -> int:

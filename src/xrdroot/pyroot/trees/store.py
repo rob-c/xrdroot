@@ -394,6 +394,9 @@ class Store:
         #: it asks the file how long a basket's key is, which is not a thing to ask every
         #: entry of a fill of millions.
         self._live_every = 1
+        #: Every slot, when each leaf is one number and the fill can take :meth:`_fill_plain`;
+        #: ``None`` until a branch is added, and while some leaf is not such a number.
+        self._plain: list[Slot] | None = None
 
     def initial_basket_sizes(self) -> dict[str, int]:
         """The basket size each branch had before its first entry.
@@ -408,6 +411,7 @@ class Store:
 
     def add(self, slot: Slot) -> None:
         self.slots[slot.name] = slot
+        self._plain = None
 
     def counters(self) -> dict[str, str]:
         """The leaves that count another's values, with the integer type each is."""
@@ -415,7 +419,19 @@ class Store:
         return {name: self.slots[name].code for name in named}
 
     def fill(self) -> int:
-        """Read every slot's address once, as one entry; the bytes it took come back."""
+        """Read every slot's address once, as one entry; the bytes it took come back.
+
+        A tree whose every leaf is a single number - which is what a micro benchmark fills
+        and what a ntuple of plain columns is - takes :meth:`_fill_plain`, which is the
+        same read and the same keeping without the per-slot calls that work out which of
+        the kinds each leaf is: at ten million entries those calls were a third of the
+        fill.
+        """
+        plain = self._plain
+        if plain is None:
+            plain = self._plain = self._plain_slots()
+        if plain is not None:
+            return self._fill_plain(plain)
         counts: dict[str, int] = {}
         read: list[tuple[Slot, Any]] = []
         for slot in self.slots.values():
@@ -429,6 +445,30 @@ class Store:
         if self.circular and self.entries > self.circular:
             self._keep_last(self.circular - self.circular // 10)
         taken = sum(slot.takes(value) for slot, value in read)
+        self.raw += taken
+        return taken
+
+    def _plain_slots(self) -> list[Slot] | None:
+        """Every slot, if each is one number, which is the fill that can skip the kinds."""
+        slots = list(self.slots.values())
+        if not slots or any(slot.kind != SCALAR or not slot.itemsize for slot in slots):
+            return None
+        return slots
+
+    def _fill_plain(self, slots: list[Slot]) -> int:
+        """One entry of a tree of plain numbers: each address read once, and kept.
+
+        Nothing here can fail on one leaf after another has been read, so the addresses are
+        read and kept as one pass, and the bytes one entry takes are the widths the slots
+        worked out when they were made.
+        """
+        taken = 0
+        for slot in slots:
+            slot.pending.append(slot.address.get())
+            taken += slot.itemsize
+        self.entries += 1
+        if self.circular and self.entries > self.circular:
+            self._keep_last(self.circular - self.circular // 10)
         self.raw += taken
         return taken
 
@@ -631,12 +671,20 @@ class Store:
         autoflush's threshold a tree is laid out in the file and fed what the fill passes it
         after that, so that the file says what ROOT's says at every entry.
         """
-        if self.live_done or self._live_off():
-            return
-        if self.live is None:
-            if not self._live_now():
+        live = self.live
+        if live is None:
+            # The gate :meth:`_live_off` and :meth:`_live_now` make, as one test: a fill of
+            # millions comes here for every entry that has not reached the autoflush.
+            if (self.live_done or self.circular or self.only_at_cluster or self.clusters
+                    or self.flushes or self.auto_flush == 0):
+                return
+            reached = (self.entries >= self.auto_flush if self.auto_flush > 0
+                       else self.raw * RAW_MARGIN >= -self.auto_flush)
+            if not reached:
                 return
             self._born(directory, named)
+        elif self.live_done or self._live_off():
+            return
         if self.entries - self.live_at >= self._live_every:
             self._live_feed()
 
