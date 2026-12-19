@@ -155,13 +155,16 @@ def test_the_iterators_of_an_empty_tree_are_all_the_same_spent_one(tree):
 def test_a_value_reader_says_whether_its_branch_was_set_up_and_read(tree):
     reader = TTreeReader(tree)
     value = TTreeReaderValue["double"](reader, "x")
+    # ROOT finds a branch when SetProxies runs, at the first entry set - its own
+    # TTreeReaderBasic.Interfaces asks kSetupNotSetup before a read and kSetupMatch after.
     assert (value.GetSetupStatus(), value.GetReadStatus()) == (
-        TTreeReaderValue.kSetupMatch, TTreeReaderValue.kReadNothingYet)
+        TTreeReaderValue.kSetupNotSetup, TTreeReaderValue.kReadNothingYet)
     assert (value.GetAddress(), value.GetLeaf().GetName()) == (None, "x")
     # With no entry set there is nothing to read yet, and ROOT's proxy says so.
     assert value.ProxyRead() == TTreeReaderValue.kReadNothingYet
     assert not value.IsValid()  # nothing is at an entry until the reader is
-    assert reader.Next() and value.ProxyRead() == TTreeReaderValue.kReadSuccess
+    assert (reader.Next(), value.GetSetupStatus()) == (True, TTreeReaderValue.kSetupMatch)
+    assert value.ProxyRead() == TTreeReaderValue.kReadSuccess
     assert value.__deref__() == 0.0
     assert (value.IsValid(), value.GetReadStatus()) == (True, TTreeReaderValue.kReadSuccess)
     assert value.GetBranchName() == "x"

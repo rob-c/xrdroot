@@ -335,6 +335,10 @@ class TTreeReader(_TObjectLike):
         #: nothing: ROOT's ``SetProxies`` finds a branch once and hands out its address on
         #: every entry after, and a loop over a reader asks this ten million times.
         self._settled = False
+        #: Whether ``SetProxies`` has run at all: ROOT's ``SetEntryBase`` sets the proxies of
+        #: a reader that has a tree before it reads, so a value asks for its branch only
+        #: once an entry is set, and before that its setup is ``kSetupNotSetup``.
+        self._proxies_set = False
 
     def __iter__(self) -> Iterator[int]:
         while self.Next():
@@ -378,6 +382,7 @@ class TTreeReader(_TObjectLike):
         """``SetEntryBase``: the status of the entry just given, and the read it sets up."""
         if self._tree is None:
             return ENTRY_NO_TREE
+        self._proxies_set = True  # ROOT's SetProxies, which finds every branch the first time
         if self._end >= 0 and self._entry >= self._end:
             return ENTRY_BEYOND_END
         self._resolve_reads()
@@ -544,6 +549,7 @@ class TTreeReader(_TObjectLike):
         tree, where, entrylist = _arguments(tree, where, entrylist)
         self._tree = None if tree is None else _tree_of(tree, where)  # a worker's, at first
         self._settled = False
+        self._proxies_set = False  # ROOT's SetTree forgets the proxies of the tree it had
         self._list = entrylist
         self._entry = self._begin - 1
         self._status = ENTRY_NOT_LOADED if self._tree is not None else ENTRY_NO_TREE
@@ -599,23 +605,52 @@ class _Read:
     #: The C++ type asked for, when the class was made for one.
     _type: Any = None
 
-    kSetupMatchButEntryBeyondEnd = -10
-    kSetupMakeClassModeMismatch = -9
-    kSetupTreeDestructed = -8
-    kSetupNotSetup = -7
-    kSetupMissingCounterBranch = -6
-    kSetupMissingBranch = -5
-    kSetupInternalError = -4
-    kSetupMissingDictionary = -3
-    kSetupMismatch = -2
-    kSetupNotACollection = -1
-    kSetupMatch = 0
-    kSetupNoCheck = 5
-    kSetupMatchLeaf = 6
-    kSetupMatchBranch = 7
-    kReadSuccess = 0
-    kReadNothingYet = 1
-    kReadError = 2
+    class ESetupStatus:
+        """ROOT's ``ESetupStatus``: the type of the ``kSetup*`` values a macro compares against.
+
+        A C++ unscoped enum of a class is reached as ``TTreeReaderValueBase::ESetupStatus``,
+        so the type has to be there as well as the values: ``kSetupMatch`` is a name of both.
+        """
+
+        kSetupMatchButEntryBeyondEnd = -10
+        kSetupMakeClassModeMismatch = -9
+        kSetupTreeDestructed = -8
+        kSetupNotSetup = -7
+        kSetupMissingCounterBranch = -6
+        kSetupMissingBranch = -5
+        kSetupInternalError = -4
+        kSetupMissingDictionary = -3
+        kSetupMismatch = -2
+        kSetupNotACollection = -1
+        kSetupMatch = 0
+        kSetupNoCheck = 5
+        kSetupMatchLeaf = 6
+        kSetupMatchBranch = 7
+
+    class EReadStatus:
+        """ROOT's ``EReadStatus``: ``kReadJustRight`` in ROOT 6.32, and these before it."""
+
+        kReadSuccess = 0
+        kReadNothingYet = 1
+        kReadError = 2
+
+    kSetupMatchButEntryBeyondEnd = ESetupStatus.kSetupMatchButEntryBeyondEnd
+    kSetupMakeClassModeMismatch = ESetupStatus.kSetupMakeClassModeMismatch
+    kSetupTreeDestructed = ESetupStatus.kSetupTreeDestructed
+    kSetupNotSetup = ESetupStatus.kSetupNotSetup
+    kSetupMissingCounterBranch = ESetupStatus.kSetupMissingCounterBranch
+    kSetupMissingBranch = ESetupStatus.kSetupMissingBranch
+    kSetupInternalError = ESetupStatus.kSetupInternalError
+    kSetupMissingDictionary = ESetupStatus.kSetupMissingDictionary
+    kSetupMismatch = ESetupStatus.kSetupMismatch
+    kSetupNotACollection = ESetupStatus.kSetupNotACollection
+    kSetupMatch = ESetupStatus.kSetupMatch
+    kSetupNoCheck = ESetupStatus.kSetupNoCheck
+    kSetupMatchLeaf = ESetupStatus.kSetupMatchLeaf
+    kSetupMatchBranch = ESetupStatus.kSetupMatchBranch
+    kReadSuccess = EReadStatus.kReadSuccess
+    kReadNothingYet = EReadStatus.kReadNothingYet
+    kReadError = EReadStatus.kReadError
 
     def __class_getitem__(cls, kind: Any) -> type:
         return type(f"{cls.__name__}<{kind}>", (cls,), {"_type": kind})
@@ -846,10 +881,12 @@ class _Read:
         return self._setup_status()
 
     def _setup_status(self) -> int:
+        if self._resolved and self._reader.GetTree() is None:
+            return self.kSetupTreeDestructed
+        if not self._reader._proxies_set:
+            return self.kSetupNotSetup  # ROOT finds the branch when the first entry is set
         if not self._resolved:
             return self.kSetupNotSetup  # no tree yet, or a branch the reader could not find
-        if self._reader.GetTree() is None:
-            return self.kSetupTreeDestructed
         if not self._reader.GetEntries():
             return self.kSetupMatchButEntryBeyondEnd
         return self._kind_status()
