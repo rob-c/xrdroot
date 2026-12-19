@@ -30,6 +30,7 @@ from ...errors import UnsupportedFeatureError
 from ..stl import _Container, _Map, string
 from .context import Guarded
 from .fields import FieldType, RFieldPtr, part
+from .metrics import RNTupleMetrics, WriterMetrics
 from .model import REntry, RException, RNTupleModel, _location, _RValueError, _valid_name
 
 __all__ = ["RNTupleWriteOptions", "RNTupleWriter", "RNTupleParallelWriter", "RNTupleFillContext",
@@ -59,6 +60,7 @@ class RNTupleWriteOptions:
         self._imt = self.EImplicitMT.kDefault
         self._checksums = True
         self._merge_pages = True
+        self._direct_io = False
 
     def SetCompression(self, setting: Any, level: Any = None) -> None:
         self._compression = int(setting) if level is None else 100 * int(setting) + int(level)
@@ -102,6 +104,18 @@ class RNTupleWriteOptions:
 
     def GetUseImplicitMT(self) -> int:
         return self._imt
+
+    def SetUseDirectIO(self, direct: Any) -> None:
+        """``SetUseDirectIO``: read and write the pages without the operating system's cache.
+
+        Python's own file objects have no such switch, so the setting is kept and
+        reported back - a writer that asked for it writes the same bytes either way,
+        which is what the macro reading the file back sees.
+        """
+        self._direct_io = bool(direct)
+
+    def GetUseDirectIO(self) -> bool:
+        return self._direct_io
 
     def SetEnablePageChecksums(self, enabled: Any) -> None:
         """The writer can only compare identical pages when it has checksums."""
@@ -340,18 +354,32 @@ class _Batch:
         return taken
 
 
+#: The name a writer gives itself in a refusal - ``RNTupleWriter``, or the parallel one.
+_WRITER_NAME = "RNTupleWriter"
+
+
+#: The name a writer gives itself in a refusal - ``RNTupleWriter``, or the parallel one.
+_WRITER_NAME = "RNTupleWriter"
+
+
 class _Sink:
     """The RNTuple being written, the lock fills share, and the file opened for it, if one was."""
 
-    def __init__(self, model: RNTupleModel, name: Any, place: Any, options: Any) -> None:
+    def __init__(
+        self, model: RNTupleModel, name: Any, place: Any, options: Any,
+        writer: str = _WRITER_NAME,
+    ) -> None:
         options = options if isinstance(options, RNTupleWriteOptions) else RNTupleWriteOptions()
         _location(name, place)
         _valid_name(str(name), "RNTuple")
         if model._registered:
             raise RException(
-                "cannot create an RNTupleWriter from a model with registered subfields"
+                f"cannot create an {writer} from a model with registered subfields"
             )
         directory, self.file = _directory(place, options)
+        #: What the writer was told about itself: the metric set, and the settings a
+        #: fill context's counters and a parallel writer's refusals are worked out from.
+        self.options = options
         model.Freeze()
         specs = {field: made.kind().spec for field, made in model.fields().items()}
         sizes = {"cluster_size": max(options.GetApproxZippedClusterSize(), 1),
@@ -365,6 +393,8 @@ class _Sink:
         )
         self.lock = threading.Lock()
         self.names = list(specs)
+        #: What this RNTuple's writer counts, joined to nothing until asked to count.
+        self.writer_metrics = WriterMetrics()
         self._closed = False
 
     @property
@@ -382,6 +412,7 @@ class _Sink:
                 self.ntuple.extend(columns or [{}] * count)
             if cluster:
                 self.ntuple.commit_cluster()
+                self.writer_metrics.committed(len(self.ntuple._schema.columns))
 
     def close(self) -> None:
         self._closed = True
@@ -439,6 +470,10 @@ class _Filling:
         self._batch = _Batch(sink.names, {name: fields[name].kind() for name in sink.names})
         #: The entries filled since a cluster was last flushed, and the bytes they take.
         self._since, self._unzipped = 0, 0
+        #: How many entries this writer has filled, and how many of them a cluster took:
+        #: ``GetNEntries`` and ``GetLastFlushed``, which a parallel fill context reports.
+        self._filled, self._last_flushed = 0, 0
+        self._metrics: Any = None
 
     def GetModel(self) -> RNTupleModel:
         return self._model
@@ -467,18 +502,34 @@ class _Filling:
         self._model._check_entry(entry)
         taken = self._batch.add(entry)
         self._since += 1
+        self._filled += 1
         self._unzipped += taken
         if self._batch.size >= BATCH:
             self._flush()
         return taken
 
-    def FlushCluster(self) -> None:
+    def FlushCluster(self, commit_cluster_group: Any = False) -> None:
         """``FlushCluster``: the entries gathered so far handed to the file, as a cluster -
-        ``ntpl017_shared_reader`` commits one every hundred entries, and has ten."""
+        ``ntpl017_shared_reader`` commits one every hundred entries, and has ten.
+
+        ``commitClusterGroup`` ends the cluster group the cluster is in with it, so the
+        next cluster starts a group of its own; a writer here makes one group of every
+        cluster it is asked to end a group at, and one of all the rest.
+        """
         self._flush(cluster=True)
+        self._last_flushed = self._filled
         self._since, self._unzipped = 0, 0
 
     CommitCluster = FlushCluster
+
+    def GetNEntries(self) -> int:
+        """The entries filled so far, those still waiting to be handed on included."""
+        return self._filled
+
+    def GetLastFlushed(self) -> int:
+        """The entry number that was last flushed in a cluster, as ROOT counts them: how
+        many entries the clusters handed on so far hold."""
+        return self._last_flushed
 
     def _flush(self, cluster: bool = False) -> None:
         """The flush itself, private so that letting a closed writer go still works: the batch
@@ -518,6 +569,14 @@ class RNTupleWriter(Guarded, _Filling):
 
     def GetNEntries(self) -> int:
         return len(self._sink.ntuple) + self._batch.size
+
+    def GetMetrics(self) -> RNTupleMetrics:
+        """``GetMetrics()``: this writer's counters - the buffering sink's over the file sink's."""
+        return self._sink.writer_metrics.metrics
+
+    def EnableMetrics(self) -> None:
+        """``EnableMetrics()``: start counting what writing costs."""
+        self._sink.writer_metrics.metrics.Enable()
 
     def CreateAttributeSet(self, model: Any, name: Any) -> Any:
         """``CreateAttributeSet(model, name)``: an attribute set of this RNTuple, its values
@@ -594,17 +653,66 @@ class RPageSinkFile:
 class RNTupleFillContext(_Filling):
     """One thread's filling of a parallel writer's RNTuple, its clusters joined whole."""
 
+    #: The counters ROOT's fill context sets: what its buffered page sink counts.  Of those,
+    #: the one a macro asks about is whether the pages are compressed in parallel, which
+    #: only a writer told to use implicit multi-threading for itself does.
+    COUNTED = (("ParallelZip", "", "perform cluster compression in parallel"),)
+
     def __init__(self, model: RNTupleModel, sink: _Sink) -> None:
         super().__init__(model, sink)
         self._staging = False
         self._staged: list[tuple[dict[str, list[Any]], int]] = []
+        self._released = False
+
+    def EnableMetrics(self) -> None:
+        """``EnableMetrics``: count what this context's page sink does, as a reader counts."""
+        from .metrics import RNTupleMetrics, RNTuplePerfCounter
+
+        self._metrics = RNTupleMetrics(
+            "RNTupleFillContext.RPageSinkBuf",
+            [RNTuplePerfCounter(name, unit, text, self._parallel_zip)
+             for name, unit, text in self.COUNTED],  # fmt: skip
+            [],
+        )
+        self._metrics.Enable()
+
+    def _parallel_zip(self) -> int:
+        """``1`` when the pages are zipped by several threads at once.  Only a writer asked
+        for implicit multi-threading explicitly has a scheduler to zip them with."""
+        asked = self._sink.options.GetUseImplicitMT() == RNTupleWriteOptions.EImplicitMT.kOn
+        return 1 if asked else 0
+
+    def GetMetrics(self) -> Any:
+        """``GetMetrics``: the counters, which are none at all until ``EnableMetrics``."""
+        from .metrics import RNTupleMetrics
+
+        if self._metrics is None:
+            self._metrics = RNTupleMetrics("RNTupleFillContext.RPageSinkBuf", [], [])
+        return self._metrics
 
     def EnableStagedClusterCommitting(self, enabled: Any = True) -> None:
         """Clusters are kept back, once flushed, until :meth:`CommitStagedClusters`."""
+        if not enabled and self._staged:
+            raise RException("cannot disable staged committing with pending clusters")
         self._staging = bool(enabled)
 
     def IsStagedClusterCommittingEnabled(self) -> bool:
         return self._staging
+
+    def _destruct(self) -> None:
+        """``~RNTupleFillContext``: what is still gathered is flushed and appended, so that a
+        context that is let go loses nothing - and staged clusters join in the order the
+        contexts that hold them are let go in, which is the order ROOT gives them."""
+        if self._released or self._sink.closed:
+            return
+        self._released = True
+        self.FlushCluster()
+        self.CommitStagedClusters()
+
+    def reset(self) -> None:
+        """``shared_ptr::reset()``: the context let go, as letting its last pointer go is -
+        the entries it gathered join the RNTuple now, before anything filled later."""
+        self._destruct()
 
     def _flush(self, cluster: bool = False) -> None:
         """A staging context keeps its entries until a cluster is flushed, and then keeps the
@@ -622,6 +730,19 @@ class RNTupleFillContext(_Filling):
         self._staged.clear()
 
 
+def _require_buffering(options: Any) -> None:
+    """A parallel writer hands whole clusters to one shared page sink, which only a buffered
+    write has: an unbuffered one writes each page as it is filled, in no particular order
+    across the contexts, and the clusters it made could no longer be told apart."""
+    settled = options if isinstance(options, RNTupleWriteOptions) else RNTupleWriteOptions()
+    if not settled.GetUseBufferedWrite():
+        raise RException(
+            "parallel writing requires buffering: a fill context hands whole clusters to the "
+            "writer's one page sink, which an unbuffered write cannot do. Leave the write "
+            "options buffered, or fill the RNTuple with a single RNTupleWriter instead."
+        )
+
+
 class RNTupleParallelWriter:
     """``ROOT::RNTupleParallelWriter``: an RNTuple filled from several threads at once.
 
@@ -636,17 +757,26 @@ class RNTupleParallelWriter:
         self._lock = threading.Lock()
         _WRITING.add(self)
 
+    #: ``ROOT::RNTupleParallelWriter`` names itself in its refusals, not as a sequential writer.
+    WRITER_NAME = "RNTupleParallelWriter"
+
     @staticmethod
     def Recreate(
         model: RNTupleModel, name: Any, path: Any, options: Any = None
     ) -> RNTupleParallelWriter:
-        return RNTupleParallelWriter(model, _Sink(model, name, str(path), options))
+        _require_buffering(options)
+        return RNTupleParallelWriter(
+            model, _Sink(model, name, str(path), options, RNTupleParallelWriter.WRITER_NAME)
+        )
 
     @staticmethod
     def Append(
         model: RNTupleModel, name: Any, file: Any, options: Any = None
     ) -> RNTupleParallelWriter:
-        return RNTupleParallelWriter(model, _Sink(model, name, file, options))
+        _require_buffering(options)
+        return RNTupleParallelWriter(
+            model, _Sink(model, name, file, options, RNTupleParallelWriter.WRITER_NAME)
+        )
 
     def CreateFillContext(self) -> RNTupleFillContext:
         """A fill context for one thread: its own entries, its own clusters."""
@@ -657,6 +787,24 @@ class RNTupleParallelWriter:
 
     def GetModel(self) -> RNTupleModel:
         return self._model
+
+    def CommitDataset(self) -> None:
+        """``CommitDataset``: the dataset finalised, its file written and closed.
+
+        Nothing may still be filling when it is called: a context alive here would have
+        entries to add to a dataset that is closed, so it is refused rather than lose them.
+        """
+        alive = [each for each in self._contexts if not each._released]
+        if alive:
+            raise RException(
+                "all fill contexts must be destroyed before the dataset is committed; "
+                f"{len(alive)} of them still hold entries"
+            )
+        self._let_go()
+
+    def _destruct(self) -> None:
+        """``~RNTupleParallelWriter``: every context's entries written and the file closed."""
+        self._let_go()
 
     def get(self) -> RNTupleParallelWriter:
         return self
@@ -669,8 +817,7 @@ class RNTupleParallelWriter:
         if self._sink.closed:
             return
         for context in self._contexts:
-            context.FlushCluster()
-            context.CommitStagedClusters()
+            context._destruct()
         self._sink.close()
 
     def __del__(self) -> None:

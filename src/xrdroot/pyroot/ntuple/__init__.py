@@ -20,6 +20,7 @@ from .attributes import (
 )
 from .fields import RFieldPtr
 from .importer import RNTupleImporter, RNTupleInspector, RNTupleMergeOptions, RNTupleMerger
+from .metrics import Detail
 from .model import (
     ENTupleColumnType,
     RArrayField,
@@ -107,6 +108,7 @@ __all__ = [
 
 #: What of the above ROOT 6.40 still keeps under ``ROOT::Experimental``.
 EXPERIMENTAL: dict[str, Any] = {
+    "Detail": Detail,
     "RNTupleProcessor": RNTupleProcessor,
     "RNTupleOpenSpec": RNTupleOpenSpec,
     "RNTupleAttrPendingRange": RNTupleAttrPendingRange,

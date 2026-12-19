@@ -16,6 +16,8 @@ this reading's own, which no two runs - of either library - share.
 
 from __future__ import annotations
 
+import math
+import threading
 import time
 from collections.abc import Callable, Iterator
 from typing import Any
@@ -23,7 +25,19 @@ from typing import Any
 from ...cppstd.streams import cout, endl, ostream
 from ...rntuple import encoding, stored_size
 
-__all__ = ["RNTupleMetrics", "RNTuplePerfCounter", "ReaderMetrics"]
+__all__ = [
+    "Detail",
+    "ReaderMetrics",
+    "RNTupleMetrics",
+    "RNTuplePerfCounter",
+    "RNTuplePlainCounter",
+    "RNTupleAtomicCounter",
+    "RNTupleTickCounter",
+    "RNTupleCalcPerf",
+    "RNTuplePlainTimer",
+    "RNTupleAtomicTimer",
+    "WriterMetrics",
+]
 
 #: ROOT's page source's counters, in the order it makes them: name, unit, description.
 COUNTED = (
@@ -46,14 +60,33 @@ CHECKSUM = 8
 
 
 class RNTuplePerfCounter:
-    """``RNTuplePerfCounter``: one counter - a number kept, or one worked out from others."""
+    """``RNTuplePerfCounter``: one counter - a number kept, or one worked out from others.
+
+    A counter counts nothing until it is enabled, and ``RNTupleMetrics::Enable`` is
+    what enables the ones a set owns, so ``metrics.Enable()`` is how a page source
+    starts counting and a counter made and kept by hand, as ROOT's own tests make
+    one, is enabled by calling ``Enable`` on it.
+    """
 
     def __init__(self, name: str, unit: str, description: str, value: Callable[[], Any]) -> None:
         self._name, self._unit, self._description = name, unit, description
         self._value = value
+        self._enabled = False
+        #: The timers running against this counter, whose time so far it reports.
+        self._in_flight: list[RNTuplePlainTimer] = []
 
     def __repr__(self) -> str:
         return f"<RNTuplePerfCounter {self.ToString()}>"
+
+    def IsEnabled(self) -> bool:
+        """Whether counting is on: ROOT's counters keep no count while it is off."""
+        return self._enabled
+
+    def Enable(self) -> None:
+        self._enabled = True
+
+    def Disable(self) -> None:
+        self._enabled = False
 
     def GetName(self) -> str:
         return self._name
@@ -67,33 +100,234 @@ class RNTuplePerfCounter:
     def GetValueAsInt(self) -> int:
         """The value as a whole number; a ratio that cannot be worked out is NaN in ROOT,
         which C++ turns into an integer no better than zero."""
-        found = self._value()
-        return 0 if found is None else int(found)
+        found = self.GetValue()
+        return 0 if found is None or _is_nan(found) else int(found)
 
     def GetValueAsString(self) -> str:
         """``std::to_string`` of the value: a count as it is, a ratio to six places."""
-        found = self._value()
-        if found is None:
+        found = self.GetValue()
+        if found is None or _is_nan(found):
             return "nan"
         return str(found) if isinstance(found, int) else f"{found:f}"
 
+    def GetValue(self) -> Any:
+        """What the counter stands at, or ``None`` for a ratio that cannot be worked out."""
+        return self._value()
+
     def ToString(self) -> str:
         return "|".join((self._name, self._unit, self._description, self.GetValueAsString()))
+
+
+def _is_nan(value: Any) -> bool:
+    return isinstance(value, float) and math.isnan(value)
+
+
+class RNTuplePlainCounter(RNTuplePerfCounter):
+    """``RNTuplePlainCounter``: a count kept in a plain integer, added to whenever asked.
+
+    Nothing guards the adding, so a count is the number of adds even before the counter
+    is enabled; :class:`RNTupleAtomicCounter` is the one that stays at zero until then.
+    """
+
+    def __init__(self, name: Any, unit: Any, description: Any) -> None:
+        self._count = 0
+        super().__init__(str(name), str(unit), str(description), lambda: self._count)
+
+    def Inc(self) -> None:
+        self._count += 1
+
+    def XAdd(self, value: Any = 1) -> int:
+        """Add ``value`` and hand back what the counter stood at before, as ROOT's ``XAdd``."""
+        before, self._count = self._count, self._count + int(value)
+        return before
+
+    def SetValue(self, value: Any) -> None:
+        self._count = int(value)
+
+    def GetValue(self) -> int:
+        return self._count
+
+
+class RNTupleAtomicCounter(RNTuplePerfCounter):
+    """``RNTupleAtomicCounter``: a count that is only added to while it is enabled.
+
+    The add is made whole against other threads, which GIL-holding Python already is;
+    what the class keeps of ROOT's is that a disabled counter stays at zero however
+    many times it is added to, and that ``XAdd`` hands back the count before the add.
+    """
+
+    def __init__(self, name: Any, unit: Any, description: Any) -> None:
+        self._count = 0
+        self._lock = threading.Lock()
+        super().__init__(str(name), str(unit), str(description), lambda: self._count)
+
+    def Inc(self) -> None:
+        if self._enabled:
+            with self._lock:
+                self._count += 1
+
+    def XAdd(self, value: Any = 1) -> int:
+        """Add ``value`` - when enabled - and hand back the count before the add."""
+        with self._lock:
+            before = self._count
+            if self._enabled:
+                self._count = before + int(value)
+            return before
+
+    def SetValue(self, value: Any) -> None:
+        with self._lock:
+            self._count = int(value)
+
+    def GetValue(self) -> int:
+        """The count, with the time a timer still running against it has taken so far."""
+        return self._count + sum(
+            _clock() - timer._started for timer in self._in_flight if timer._started is not None
+        )
+
+
+class RNTupleTickCounter(RNTupleAtomicCounter):
+    """``RNTupleTickCounter<C>``: CPU time taken from the clock tick, counted in nanoseconds.
+
+    ROOT wraps the counter whose unit the clock ticks in so that ``XAdd`` of a count
+    of ticks becomes nanoseconds; Python's clock already answers nanoseconds, so the
+    class differs from :class:`RNTupleAtomicCounter` only in the name it answers to.
+    """
+
+    def __class_getitem__(cls, kind: Any) -> type:
+        return cls
+
+
+class RNTupleCalcPerf(RNTuplePerfCounter):
+    """``RNTupleCalcPerf``: a value worked out from other counters of its set, when asked.
+
+    The callable is ROOT's ``fCalc``: given the set, it answers whether the value could
+    be worked out at all and the value itself - NaN when it could not, so that a ratio of
+    nothing over nothing reads as ROOT's does.
+    """
+
+    def __init__(
+        self, name: Any, unit: Any, description: Any, metrics: Any = None, calc: Any = None
+    ) -> None:
+        self._metrics, self._calc = metrics, calc
+        super().__init__(str(name), str(unit), str(description), self._computed)
+
+    def _computed(self) -> float:
+        if self._calc is None:
+            return math.nan
+        outcome = self._calc(self._metrics)
+        worked_out, value = outcome.first, outcome.second
+        return float(value) if worked_out else math.nan
+
+
+class RNTuplePlainTimer:
+    """``RNTuplePlainTimer``: how long a scope took, added to a counter when it ends.
+
+    The elapsed time is added on destruction, as ROOT's destructor adds it; a counter
+    that is disabled throughout is added nothing, and a scope that is never left - a
+    Python script with no end in sight - is not added to either.
+    """
+
+    def __init__(self, counter: Any) -> None:
+        self._counter = counter
+        self._started = None
+        if counter is not None and counter.IsEnabled():
+            self._started = _clock()
+            counter._in_flight.append(self)
+
+    def _destruct(self) -> None:
+        started, self._started = self._started, None
+        if started is None:
+            return
+        if self in self._counter._in_flight:
+            self._counter._in_flight.remove(self)
+        self._counter.XAdd(_clock() - started)
+
+    def __del__(self) -> None:
+        self._destruct()
+
+
+class RNTupleAtomicTimer:
+    """``RNTupleAtomicTimer``: wall-clock and CPU time for a scope, added as it is spent.
+
+    ROOT adds the time its scope took when the scope ends. A translated C++ scope ends
+    where its destructor is called, but a ``RNTupleAtomicTimer`` is a ROOT class no
+    translation unit declares, so the translator writes no destructor call for one:
+    the time is therefore already counted by the counter while the timer is running,
+    so that a counter read whether or not the timer has been let go has the time spent
+    in the scope - what ROOT's reader does with one is read it afterwards.
+    """
+
+    def __init__(self, wall_time: Any, cpu_time: Any = None) -> None:
+        self._wall, self._cpu = wall_time, cpu_time
+        self._timer = RNTuplePlainTimer(wall_time)
+        self._cpu_timer = RNTuplePlainTimer(cpu_time) if cpu_time is not None else None
+
+    def _destruct(self) -> None:
+        self._timer._destruct()
+        if self._cpu_timer is not None:
+            self._cpu_timer._destruct()
+
+    def __del__(self) -> None:
+        self._destruct()
+
+
+def _clock() -> int:
+    return time.perf_counter_ns()
 
 
 class RNTupleMetrics:
     """``RNTupleMetrics``: a named set of counters, and the sets it observes under it."""
 
     def __init__(
-        self, name: str, counters: list[RNTuplePerfCounter], observed: list[RNTupleMetrics]
+        self,
+        name: str,
+        counters: list[RNTuplePerfCounter] | None = None,
+        observed: list[RNTupleMetrics] | None = None,
     ) -> None:
-        self._name, self._counters, self._observed = name, counters, observed
+        self._name = name
+        self._counters = list(counters or ())
+        self._observed = list(observed or ())
         self._enabled = False
 
     def Enable(self) -> None:
+        """Counting on for this set, its counters and every set it observes."""
         self._enabled = True
+        for counter in self._counters:
+            counter.Enable()
         for one in self._observed:
             one.Enable()
+
+    @property
+    def MakeCounter(self) -> _CounterMaker:
+        """``MakeCounter<CounterT>(name, unit, description)``: a counter added to this set.
+
+        A translated ``metrics.MakeCounter<RNTupleCalcPerf *>(...)`` subscripts the bound
+        maker with the class's C++ name, so what is subscripted is told which of ROOT's
+        counter classes to make and answers with a maker of that shape.
+        """
+        return _CounterMaker(self)
+
+    def MakeCounterOf(self, kind: Any) -> Callable[..., Any]:
+        """The maker ``MakeCounter<kind>`` answers with: one counter of the class named."""
+
+        def make(*spec: Any) -> Any:
+            return self.made(_counter_class(kind), spec)
+
+        return make
+
+    def made(self, kind: type, spec: tuple[Any, ...]) -> Any:
+        """``kind`` made from ``spec`` and added to this set, counting if the set is."""
+        made = kind(*spec)
+        if self._enabled:
+            made.Enable()
+        self._counters.append(made)
+        return made
+
+    def ObserveMetrics(self, other: RNTupleMetrics) -> None:
+        """``ObserveMetrics(set)``: ``other``'s counters joined to this set's, under its name."""
+        self._observed.append(other)
+        if self._enabled:
+            other.Enable()
 
     def IsEnabled(self) -> bool:
         return self._enabled
@@ -127,6 +361,104 @@ class RNTupleMetrics:
             out << prefix << self._name << "." << counter.ToString() << endl
         for one in self._observed:
             one.Print(out, prefix + self._name + ".")
+
+
+class _CounterMaker:
+    """``metrics.MakeCounter``, which a translated ``MakeCounter<CounterT>`` subscripts.
+
+    C++ gives the counter's class as a template argument; the translation subscripts the
+    maker with that class's name, ``ROOT::Experimental::Detail::RNTuplePlainCounter*``,
+    and the maker answers with a callable that makes one of those and joins it to the set.
+    """
+
+    def __init__(self, metrics: RNTupleMetrics) -> None:
+        self._metrics = metrics
+
+    def __getitem__(self, kind: Any) -> Callable[..., Any]:
+        return self._metrics.MakeCounterOf(kind)
+
+    def __call__(self, *spec: Any) -> Any:
+        return self._metrics.made(RNTuplePlainCounter, spec)
+
+
+#: ROOT's counter classes, by the C++ name a ``MakeCounter<C *>`` is written with.
+COUNTERS: dict[str, type] = {
+    "RNTuplePlainCounter": RNTuplePlainCounter,
+    "RNTupleAtomicCounter": RNTupleAtomicCounter,
+    "RNTupleTickCounter": RNTupleTickCounter,
+    "RNTupleCalcPerf": RNTupleCalcPerf,
+}
+
+
+def _counter_class(kind: Any) -> type:
+    """The counter class a C++ template argument names: ``...::RNTuplePlainCounter *`` is
+    :class:`RNTuplePlainCounter`, and a name this namespace does not have is refused."""
+    text = str(kind).replace("*", " ").strip()
+    name = text.rsplit("::", 1)[-1].strip()
+    found = COUNTERS.get(name)
+    if found is None:
+        from ...errors import UnsupportedFeatureError
+
+        raise UnsupportedFeatureError(
+            f"ROOT has no RNTuple counter class {name}; xrdroot has "
+            f"{', '.join(sorted(COUNTERS))}."
+        )
+    return found
+
+
+class WriterMetrics:
+    """What one writer counts: ROOT's buffering sink over the file sink, and its pages.
+
+    ROOT's writer is a page sink buffering sink over a page sink writing the file, and
+    each is a metrics set of its own, so a counter is named for the whole stack -
+    ``RNTupleWriter.RPageSinkBuf.RPageSinkFile.nPageCommitted``. What is counted is the
+    pages of the cluster committed, which is one page for each physical column of it.
+    """
+
+    def __init__(self) -> None:
+        #: How many pages the file sink has written, cluster after cluster.
+        self.pages = 0
+        committed = RNTuplePerfCounter("nPageCommitted", "", "number of pages committed",
+                                       lambda: self.pages)  # fmt: skip
+        self.metrics = RNTupleMetrics(
+            "RNTupleWriter", [], [RNTupleMetrics("RPageSinkBuf", [], [
+                RNTupleMetrics("RPageSinkFile", [committed], [])])]
+        )  # fmt: skip
+
+    def committed(self, columns: int) -> None:
+        """One cluster committed: its ``columns`` pages written to the file."""
+        self.pages += int(columns)
+
+
+class _Detail:
+    """``ROOT::Experimental::Detail``: RNTuple's counters, its timers and their sets."""
+
+    RNTupleMetrics = RNTupleMetrics
+    RNTuplePerfCounter = RNTuplePerfCounter
+    RNTuplePlainCounter = RNTuplePlainCounter
+    RNTupleAtomicCounter = RNTupleAtomicCounter
+    RNTupleTickCounter = RNTupleTickCounter
+    RNTupleCalcPerf = RNTupleCalcPerf
+    RNTuplePlainTimer = RNTuplePlainTimer
+    RNTupleAtomicTimer = RNTupleAtomicTimer
+
+    def __repr__(self) -> str:
+        return "<namespace ROOT::Experimental::Detail>"
+
+    def __getattr__(self, name: str) -> Any:
+        if name.startswith("__"):
+            raise AttributeError(name)
+        from ...errors import UnsupportedFeatureError
+
+        raise UnsupportedFeatureError(
+            f"ROOT::Experimental::Detail::{name} is not supported: xrdroot has RNTuple's "
+            "counters, RNTuplePlainCounter and RNTupleAtomicCounter, its timers, "
+            "RNTuplePlainTimer and RNTupleAtomicTimer, RNTupleCalcPerf and RNTupleMetrics."
+        )
+
+
+#: ``ROOT::Experimental::Detail``, as far as the RNTuple has it.
+Detail = _Detail()
 
 
 class ReaderMetrics:
