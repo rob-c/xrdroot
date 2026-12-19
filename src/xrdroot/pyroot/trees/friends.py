@@ -578,21 +578,39 @@ def _the_arguments(
     A name and its files, then the alias, then the entries; or a list of trees and files, then
     the alias, then the entries. What tells them apart is the first argument: a name is text.
     """
-    if isinstance(treeName, str):
+    pairs = _as_pairs(treeName)
+    if pairs is None:
         files = _files_of(second)
         return (
             [(str(treeName), path) for path in files],
             fourth,
             str(third) if third is not None else "",
         )
-    pairs = [(str(name), str(path)) for name, path in treeName]
     entries = None if isinstance(third, str) or third is None else third
     return pairs, entries, str(second)
 
 
+def _as_pairs(given: Any) -> list[tuple[str, str]] | None:
+    """The ``(tree, file)`` pairs of ``AddFriend``'s other form, or ``None`` for a bare name.
+
+    A name comes in as text - ROOT's ``std::string`` is no Python ``str`` - and the pairs as
+    anything that unpacks into two of them.
+    """
+    if isinstance(given, str):
+        return None
+    try:
+        return [(str(name), str(path)) for name, path in given]
+    except (TypeError, ValueError):
+        return None
+
+
 def _files_of(globs: Any) -> list[str]:
-    """The files an ``AddFriend`` argument names: one, or a list of them."""
-    if isinstance(globs, str):
+    """The files an ``AddFriend`` argument names: one, or a list of them.
+
+    One file comes in as text - ROOT's ``std::string`` is no Python ``str``, and reading it
+    as a list would name a file per letter - and several as a ``std::vector`` of them.
+    """
+    if isinstance(globs, str) or hasattr(globs, "c_str"):
         return [str(globs)]
     return [str(path) for path in globs]
 
