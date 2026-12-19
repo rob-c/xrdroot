@@ -18,7 +18,7 @@ import numpy as np
 
 from ...cppstd.cells import AttrRef, Cell, ItemRef
 from ...cppstd.streams import cout, ostream
-from ...errors import UnsupportedFeatureError
+from ...errors import FormatError, UnsupportedFeatureError
 from ..core.objects import typed
 from .context import Guarded
 from .details import print_details
@@ -953,10 +953,54 @@ class RNTupleReader(Guarded):
         return found
 
     def _read(self, name: str) -> Any:
-        """A field's values, every entry's, read the first time they are asked for."""
+        """A field's values, every entry's, read the first time they are asked for.
+
+        A page whose checksum is wrong stops the reading here rather than being decoded
+        into numbers: ROOT's reader throws an ``RException`` for a damaged page, and so
+        does this one, whichever page of the column it is.
+        """
         if name not in self._columns:
-            self._columns[name] = self._items(name)
+            self._unzip_wholly(name)
+            try:
+                self._columns[name] = self._items(name)
+            except FormatError as why:
+                raise RException(str(why)) from None
         return self._columns[name]
+
+    def _unzip_wholly(self, name: str) -> None:
+        """Check every page of the clusters this field is in, as ROOT's parallel unzip does.
+
+        With implicit MT on, a cluster's pages are unsealed together - the reading is spread
+        over the threads - so a damaged page anywhere in a cluster the field lives in fails
+        the reading of it, whether or not that page holds any of its values.
+        """
+        try:
+            from ...rdf.frame import IsImplicitMTEnabled
+        except ImportError:  # no RDataFrame here: nothing is read in parallel
+            return
+        if not IsImplicitMTEnabled():
+            return
+        from ..ntuple.pages import every_sealed_page as _every_sealed_page
+
+        for cluster in self._clusters_of(name):
+            for column, raw, summed in _every_sealed_page(self._ntuple, cluster):
+                _verified_sealed_page(column, raw, summed)
+
+    def _clusters_of(self, name: str) -> list[int]:
+        """The clusters the field's columns have pages in, by the page list's numbering."""
+        store = self._ntuple._store
+        columns = {int(column) for group in self._ntuple[name].node.reps for column in group}
+        found: list[int] = []
+        seen = 0
+        for group in range(len(store.groups)):
+            for cluster in store.clusters(group):
+                if any(
+                    0 <= column < len(cluster.columns) and cluster.columns[column].counts
+                    for column in columns
+                ):
+                    found.append(seen)
+                seen += 1
+        return found
 
     def _items(self, name: str) -> Any:
         """A collection's item views use flat indices even across empty entries."""
@@ -1167,9 +1211,63 @@ class RPageSourceFile:
 
     _destruct = Close
 
+    def LoadSealedPage(self, columnId: Any, index: Any, sealedPage: Any) -> None:
+        """``LoadSealedPage(columnId, index, sealedPage)``: one page's bytes, still sealed.
+
+        ``index`` names the element by its cluster and its place in it, and the page the
+        element lies in is the one read - as the page lies on disk, compressed, with the
+        checksum computed for it. A damaged page is refused here rather than decoded into
+        numbers that look like data, which is what ROOT's page source does when it checks
+        the page checksum. A sealed page given no buffer is told the size it needs.
+        """
+        from ..ntuple.pages import sealed_page as _sealed_page
+
+        ntuple = self._attached()._ntuple
+        cluster = int(index.GetClusterId())
+        raw, elements, summed = _sealed_page(
+            ntuple, cluster, int(columnId), int(index.GetIndexInCluster())
+        )
+        _verified_sealed_page(int(columnId), raw, summed)
+        sealedPage.SetNElements(elements)
+        sealedPage.SetHasChecksum(summed)
+        _filled_sealed_page(sealedPage, raw)
+
 
 #: ``ROOT::Internal::RPageSource``: the one kind of page source here, a file's own.
 RPageSource = RPageSourceFile
+
+
+def _verified_sealed_page(column: int, raw: bytes, summed: bool) -> None:
+    """Refuse a page whose checksum is not the one computed for its bytes.
+
+    ROOT checks the page checksum where a page is unsealed, and so does this: a check is
+    eight bytes of XXH3 against eight bytes read beside the page, which is cheap enough to
+    do every time and the only way a damaged page is told from a page of odd numbers.
+    """
+    if not summed:
+        return
+    from ...rntuple.checksum import checksum
+
+    if checksum(raw[:-8]) != int.from_bytes(raw[-8:], "little"):
+        raise RException(
+            f"the RNTuple page checksum of column {column} does not match the page: the "
+            "eight bytes stored after it are not the checksum of what precedes them, so "
+            "the file is damaged there and the page cannot be read"
+        )
+
+
+def _filled_sealed_page(sealedPage: Any, raw: bytes) -> None:
+    """Copy a page's bytes into the buffer a program lent it, or say how many it needs."""
+    intended = sealedPage.GetBuffer()
+    sealedPage.SetBufferSize(len(raw))
+    if intended is None:
+        return
+    if len(intended) < len(raw):
+        raise RException(
+            f"the buffer given for a sealed page holds {len(intended)} bytes, and the page "
+            f"takes {len(raw)}; a page source reads a page whole or not at all"
+        )
+    intended.view(np.uint8)[: len(raw)] = np.frombuffer(raw, dtype=np.uint8)
 
 
 class RActiveEntryToken:

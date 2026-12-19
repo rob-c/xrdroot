@@ -748,6 +748,72 @@ class RPageSinkFile:
     _destruct = CommitDataset
 
 
+class RPagePersistentSink:
+    """``ROOT::Internal::RPagePersistentSink``: a page sink that takes pages already sealed.
+
+    A program copying pages between files - a merger, or a test that rewrites one page of a
+    file - reads them from a page source sealed and hands them here as they are, so that a
+    page's bytes reach the new file unchanged, checksum and all. What the sink is told is a
+    column's page and, once a cluster's pages are all given, how many entries they hold.
+    """
+
+    def __init__(self, name: Any, place: Any, options: Any = None) -> None:
+        self._name, self._place = str(name), place
+        self._options = (
+            options if isinstance(options, RNTupleWriteOptions) else RNTupleWriteOptions()
+        )
+        self._sink: _Sink | None = None
+        self._committed = False
+
+    @staticmethod
+    def Create(name: Any, place: Any, options: Any = None) -> RPagePersistentSink:
+        """``Create(ntupleName, path, options)``: a sink for a file not made yet."""
+        return RPagePersistentSink(name, place, options)
+
+    def Init(self, model: RNTupleModel) -> None:
+        """``Init(model)``: make the file, with the model's schema and no entries yet."""
+        if self._sink is not None:
+            raise RException("This RNTuple page sink is already initialised.")
+        self._sink = _Sink(model, self._name, self._place, self._options, writer="RPageSinkFile")
+
+    def CommitSealedPage(self, columnId: Any, sealedPage: Any) -> None:
+        """``CommitSealedPage(columnId, sealed)``: one page's bytes, as it lies on disk."""
+        ntuple = self._ntuple_of("commit a sealed page")
+        buffer = sealedPage.GetBuffer()
+        if buffer is None:
+            raise RException(
+                "a sealed page given to a page sink holds no bytes: the page source that "
+                "read it was asked for its size only, so there is nothing to write"
+            )
+        raw = np.asarray(buffer).astype(np.uint8).tobytes()[: sealedPage.GetBufferSize()]
+        ntuple.commit_sealed(
+            int(columnId), raw, int(sealedPage.GetNElements()), bool(sealedPage.GetHasChecksum())
+        )
+
+    def CommitCluster(self, nEntries: Any) -> None:
+        """``CommitCluster(nEntries)``: the pages given since the last cluster are its."""
+        self._ntuple_of("commit a cluster").commit_sealed_cluster(int(nEntries))
+
+    def CommitClusterGroup(self) -> None:
+        """``CommitClusterGroup()``: the cluster group the clusters written so far are in ends."""
+        self._ntuple_of("commit a cluster group").commit_group()
+
+    def CommitDataset(self) -> None:
+        """``CommitDataset()``: the dataset is finished and its file closed, once."""
+        if self._committed or self._sink is None:
+            return
+        self._committed = True
+        self._sink.close()
+
+    _destruct = CommitDataset
+
+    def _ntuple_of(self, what: str) -> Any:
+        """The RNTuple being written, or the refusal that nothing has been made yet."""
+        if self._sink is None:
+            raise RException(f"Initialise this page sink before you {what}.")
+        return self._sink.ntuple
+
+
 class RNTupleFillContext(_Filling):
     """One thread's filling of a parallel writer's RNTuple, its clusters joined whole."""
 

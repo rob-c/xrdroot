@@ -36,6 +36,8 @@ from ...rntuple.pages import (
     RSealedPage,
 )
 from ...rntuple.pages import RPageSource as _PageSource
+from ...rntuple.pages import every_sealed_page as every_sealed_page
+from ...rntuple.pages import sealed_page as sealed_page
 from .views import RNTupleLocalIndex, kInvalidDescriptorId
 
 __all__ = [
@@ -58,6 +60,7 @@ __all__ = [
     "RPageRef",
     "RPageSource",
     "RPageSourceFile",
+    "RPageStorage",
     "RSealedPage",
 ]
 
@@ -305,9 +308,23 @@ class _BuiltDescriptor:
         return kInvalidDescriptorId
 
 
+class RPageStorage:
+    """``ROOT::RPageStorage``: what every page source and page sink holds in common.
+
+    A page crosses between them sealed: :class:`RSealedPage` carries its bytes, and
+    ``kNBytesPageChecksum`` is how many bytes of XXH3-64 end it - the two names a test that
+    corrupts a page and reads it back writes against.
+    """
+
+    #: ``kNBytesPageChecksum``: the bytes of checksum stored after every page.
+    kNBytesPageChecksum = RSealedPage.kNBytesPageChecksum
+    RSealedPage = RSealedPage
+
+
 #: ``ROOT::Internal``'s page-level names: what a program reading pages reaches for.
 INTERNAL: dict[str, Any] = {
     "DescriptorId_t": DescriptorId_t,
+    "RPageStorage": RPageStorage,
     "RCluster": RCluster,
     "RClusterDescriptorBuilder": RClusterDescriptorBuilder,
     "RClusterGroupDescriptorBuilder": RClusterGroupDescriptorBuilder,

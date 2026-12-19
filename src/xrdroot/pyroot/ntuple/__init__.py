@@ -46,7 +46,7 @@ from .model import (
     RVariantField,
     RVectorField,
 )
-from .pages import DescriptorId_t, RPage
+from .pages import DescriptorId_t, RPage, RPageStorage
 from .processor import (
     RNTupleOpenSpec,
     RNTupleProcessor,
@@ -76,6 +76,7 @@ from .writing import (
     RNTupleParallelWriter,
     RNTupleWriteOptions,
     RNTupleWriter,
+    RPagePersistentSink,
     RPageSinkFile,
 )
 from .zip import (
@@ -134,6 +135,7 @@ __all__ = [
     "kInvalidDescriptorId",
     "DescriptorId_t",
     "RPage",
+    "RPageStorage",
     "NTupleSize_t",
     "kInvalidNTupleIndex",
     "kMAXZIPBUF",
@@ -171,6 +173,8 @@ INTERNAL: dict[str, Any] = {
     "RFieldVisitor": RFieldVisitor,
     "RPrepareVisitor": RPrepareVisitor,
     "RPrintSchemaVisitor": RPrintSchemaVisitor,
+    "RPageSinkFile": RPageSinkFile,
+    "RPagePersistentSink": RPagePersistentSink,
     "GetRenormalizedTypeName": normalised_name,
     "NeedsMetaNameAsAlias": needs_meta_name_as_alias,
     "GetProjectedFieldsOfModel": GetProjectedFieldsOfModel,
