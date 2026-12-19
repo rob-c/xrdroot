@@ -106,6 +106,9 @@ class Leaf(NamedTuple):
     counter: str | None
     #: How the leaf's title is written: its name and its brackets.
     title: str
+    #: The type letter the leaf was declared with - ``d`` of ``x/d[0,0,10]`` - and ``""`` when
+    #: it inherits the list's type before it: a packed float's recipe is read with it.
+    letter: str = ""
     #: A packed float's recipe as ``d[0,0,10]`` writes it - ``[0,0,10]``, the range and the
     #: bits a ``Double32_t`` or ``Float16_t`` leaf is stored in - and ``""`` for a leaf stored
     #: as its type says. The values read back are the type's, whatever the recipe says.
@@ -144,7 +147,7 @@ def _leaf(part: str, before: str, text: str) -> Leaf:
         )
     size, counter = _dimensions(name, sizes, text)
     code = LETTERS[letter] if letter is not None else before
-    return Leaf(name, code, size, counter, f"{name}{sizes}", recipe or "")
+    return Leaf(name, code, size, counter, f"{name}{sizes}", letter or "", recipe or "")
 
 
 def parse(text: str) -> list[Leaf]:
