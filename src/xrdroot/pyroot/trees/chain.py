@@ -599,9 +599,12 @@ class TChain(TTree):
 
     def GetTree(self) -> Any:
         """The tree of the file the entry last read is in, as a cached ``TTree`` wrapper."""
+        return self._wrapped_tree(max(self.GetTreeNumber(), 0))
+
+    def _wrapped_tree(self, number: int) -> Any:
+        """The tree of one file of the chain, wrapped once and kept."""
         from . import wrap
 
-        number = max(self.GetTreeNumber(), 0)
         cached = self._loaded_trees.get(number)
         if cached is None:
             cached = wrap(self._backing().tree(number))
@@ -611,6 +614,21 @@ class TChain(TTree):
             cached.SetImplicitMT(self._implicit_mt)
             self._loaded_trees[number] = cached
         return cached
+
+    def _value_at(self, column: str, entry: int) -> Any:
+        """``column``'s value at ``entry``, from the tree of the file that entry is in.
+
+        ROOT's chain reads through the tree it loaded for the file the entry is in, so a
+        branch only some of a chain's files hold - ROOT-10019's disappearing branch - is read
+        from a file that has it, and a file that has it not is that tree's to refuse rather
+        than the whole chain's.
+        """
+        if entry < 0 or not self._files:
+            return super()._value_at(column, entry)
+        number, local = self._home(entry)
+        tree = self._wrapped_tree(number)
+        tree._read_entry = int(local)
+        return tree._current(column)
 
     def SetImplicitMT(self, enabled: bool = True) -> None:
         """``TChain::SetImplicitMT``: the trees the chain reads are told so as it loads them.

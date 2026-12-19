@@ -94,7 +94,7 @@ class ReaderBuffer:
 
     def reload(self, entry: int) -> None:
         # A direct branch GetEntry reads even the same entry into its existing storage.
-        value = self.tree._batch.value(self.leaf.column, entry)
+        value = self.tree._value_at(self.leaf.column, entry)
         if self.counted:
             self._hold(np.asarray(value).reshape(-1))
         elif self.address is None:
