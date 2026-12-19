@@ -117,12 +117,19 @@ def indexed_friend(tree: Any) -> str | None:
     return None
 
 
-def chain_of(trees: Iterable[str], files: Iterable[str], friends: RFriendInfo | None) -> Any:
-    """A ``TChain`` of each tree in its file, with friends of the names in ``friends``."""
+def chain_of(
+    trees: Iterable[str], files: Iterable[str], friends: RFriendInfo | None, named: bool = True
+) -> Any:
+    """A ``TChain`` of each tree in its file, with friends of the names in ``friends``.
+
+    ``named`` says whether the chain is called after its first tree. A dataset specification's
+    is not: ``RLoopManager`` makes the ``TChain()`` of one with no name at all, its trees named
+    file by file, and ROOT's ``Describe`` says so.
+    """
     from ..trees import TChain
 
     trees, files = list(trees), list(files)
-    made = TChain(trees[0] if trees else "")
+    made = TChain(trees[0] if trees and named else "")
     for tree, file in zip(trees, files, strict=True):
         made.Add(f"{file}?#{tree}")
     for (name, alias), paths, names in zip(
@@ -131,7 +138,7 @@ def chain_of(trees: Iterable[str], files: Iterable[str], friends: RFriendInfo | 
         friends.fFriendChainSubNames if friends else [],
         strict=True,
     ):
-        made.AddFriend(chain_of(names or [name] * len(paths), paths, None), alias)
+        made.AddFriend(chain_of(names or [name] * len(paths), paths, None, named), alias)
     return made
 
 
