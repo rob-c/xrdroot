@@ -1,4 +1,4 @@
-"""``std::optional`` and ``std::variant`` assignments store in place, as C++ does."""
+"""The holders store in place, and valarray answers its element-wise arithmetic."""
 
 from __future__ import annotations
 
@@ -60,3 +60,42 @@ def test_the_regex_iterators_walk_the_text_they_are_given(capsys) -> None:
         """
         run_source(source, "p.C")
         assert capsys.readouterr().out == "3\n"
+
+
+def test_a_valarray_answers_element_wise_arithmetic_and_apply(capsys) -> None:
+    """``std::valarray<int>`` holds its values, adds and multiplies element-wise with
+    another array or one value, and ``apply`` answers a new array."""
+    source = r"""
+    #include <valarray>
+    #include <cstdio>
+    void p() {
+       std::valarray<int> a{1, 2, 3};
+       std::valarray<int> b{4, 5, 6};
+       std::valarray<int> c = a + b;
+       std::valarray<int> d = a * b;
+       std::valarray<int> w = a.apply([](int x) { return x * x; });
+       std::valarray<double> z(4);
+       printf("%d %d %d %d %d %d %g %d\n", c[0], c[2], d[0], d[2], w[1],
+              (int)a.sum(), z[3], (int)b.size());
+    }
+    """
+    run_source(source, "p.C")
+    assert capsys.readouterr().out == "5 9 4 18 4 6 0 3\n"
+
+
+def test_a_stored_forward_as_tuple_writes_back_through_std_get(capsys) -> None:
+    """``auto t = std::forward_as_tuple(x, d); std::get<0>(t) = 9;`` writes into the
+    names the tuple was made of - the reference tuple C++ keeps."""
+    source = r"""
+    #include <tuple>
+    #include <cstdio>
+    void p() {
+       int x = 5;
+       double d = 2.5;
+       auto t = std::forward_as_tuple(x, d);
+       std::get<0>(t) = 9;
+       printf("%d %g %g\n", x, std::get<1>(t), d);
+    }
+    """
+    run_source(source, "p.C")
+    assert capsys.readouterr().out == "9 2.5 2.5\n"
