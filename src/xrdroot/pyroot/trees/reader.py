@@ -1026,13 +1026,16 @@ class _ArrayIterator:
     last is *invalid* rather than a number: ``end()`` of an empty array is the same invalid
     iterator as ``begin()``, and every ``end()`` equals every other. Two invalid iterators
     are equal and neither is before or after the other, which is what ``<`` and ``>`` answer.
+
+    ``_position`` is the name the C++ runtime reads a container iterator's place off, so a
+    translated ``*it`` is the element there rather than the iterator itself.
     """
 
     def __init__(self, array: Any, index: int) -> None:
         self._array = array
-        self._index = int(index)
+        self._position = int(index)
         self._size = 0 if array is None else int(array.GetSize())
-        if self._index >= self._size:
+        if self._position >= self._size:
             self._array = None  # ROOT marks a place past the last element as no array at all
 
     def _valid(self) -> bool:
@@ -1046,7 +1049,7 @@ class _ArrayIterator:
             return NotImplemented
         if not self._valid() and not other._valid():
             return True
-        return self._array is other._array and self._index == other._index
+        return self._array is other._array and self._position == other._position
 
     def __ne__(self, other: object) -> bool:
         same = self.__eq__(other)
@@ -1068,18 +1071,18 @@ class _ArrayIterator:
         """ROOT's ``<`` and ``>``: two spent iterators are equal, so neither is ahead."""
         if not self._valid() and not other._valid():
             return False
-        return bool(compare(self._index, other._index))
+        return bool(compare(self._position, other._position))
 
     def __add__(self, delta: int) -> _ArrayIterator:
-        return _ArrayIterator(self._array, self._index + int(delta))
+        return _ArrayIterator(self._array, self._position + int(delta))
 
     __radd__ = __add__
 
     def __sub__(self, other: Any) -> Any:
         """``it - j`` of two is how far apart they are; ``it - n`` is ``n`` places back."""
         if isinstance(other, _ArrayIterator):
-            return self._index - other._index
-        wanted = self._index - int(other)
+            return self._position - other._position
+        wanted = self._position - int(other)
         return _ArrayIterator(self._array, wanted if wanted >= 0 else self._size)
 
     # C++'s ``it += n`` moves the iterator itself, which Python's ``x += n`` cannot do to a
@@ -1092,11 +1095,11 @@ class _ArrayIterator:
         return self.__sub__(delta)
 
     def __getitem__(self, index: int) -> Any:
-        return self._array[self._index + int(index)]
+        return self._array[self._position + int(index)]
 
     def __deref__(self) -> Any:
         """C++'s ``*it``: the element at this place, read from the tree's own block."""
-        return self._array[self._index]
+        return self._array[self._position]
 
     @property
     def value(self) -> Any:
@@ -1104,7 +1107,7 @@ class _ArrayIterator:
 
     @value.setter
     def value(self, value: Any) -> None:
-        self._array[self._index] = value
+        self._array[self._position] = value
 
 
 class TTreeReaderArray(_Read):
