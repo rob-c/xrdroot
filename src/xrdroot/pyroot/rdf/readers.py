@@ -27,21 +27,49 @@ def _canonical(name: str) -> str:
     return TYPES[name][1] if name in TYPES else name
 
 
-class _Reader:
+class RColumnReaderBase:
+    """``ROOT::Detail::RDF::RColumnReaderBase``: what a data source of a program's own hands
+    the event loop, which asks it for the address of the slot's value.
+
+    ``GetImpl(entry)`` is the ``void *`` C++ returns - here the object itself, which is what
+    a translated ``*reader->TryGet<T>(entry)`` dereferences - and ``TryGet<T>`` is the typed
+    pointer it is read as. A reader names a slot of a source rather than holding a value, so
+    a copy of it is the same reader: a ``std::vector<std::unique_ptr<RColumnReaderBase>>``
+    filled by a test keeps reading the slots the loop sets.
+    """
+
+    #: Translated GetColumnReaders<T> dereferences a pointer to the slot value.
+    _cint_cell = True
+
+    def GetImpl(self, entry: int) -> Any:
+        """The address of the slot's value for ``entry``, as C++'s pure virtual."""
+        raise NotImplementedError(
+            "A column reader gives its slot's value from GetImpl, as ROOT's does."
+        )
+
+    @typed
+    def TryGet(self, kind: Any, entry: int) -> Any:
+        return self.GetImpl(int(entry))
+
+    def __copy__(self) -> RColumnReaderBase:
+        return self
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> RColumnReaderBase:
+        return self
+
+
+class _Reader(RColumnReaderBase):
     """Keep a slot and a column together across entry changes and repeated loops."""
 
     def __init__(self, source: RDataSource, slot: int, name: str) -> None:
         self._source, self._slot, self._name = source, slot, name
 
-    #: Translated GetColumnReaders<T> dereferences a pointer to the slot value.
-    _cint_cell = True
-
     @property
     def value(self) -> Any:
         return self.TryGet(0)
 
-    @typed
-    def TryGet(self, kind: Any, entry: int) -> Any:
+    def GetImpl(self, entry: int) -> Any:
+        """The slot's current row of the column, which SetEntry put there."""
         row = self._source._positions.get(self._slot, int(entry))
         return self._source._value(self._name, row)
 

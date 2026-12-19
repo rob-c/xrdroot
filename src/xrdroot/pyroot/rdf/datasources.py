@@ -8,7 +8,7 @@ delimiter may come as a one-letter string or as a C ``char``'s number.
 from __future__ import annotations
 
 import os
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 
@@ -86,8 +86,15 @@ def _csv_report(chunk: int, rows: int, warning: str | None) -> None:
 
 
 def sqlite_source(fileName: Any, query: Any) -> Columns:
-    """The rows the query gives from the SQLite file."""
-    return from_sqlite(str(fileName), str(query))
+    """The rows the query gives from the SQLite file, SQLite's own complaint as ROOT's
+    ``std::runtime_error``: a C++ program catches what SQLite objects to, which Python raises
+    as an ``sqlite3.Error`` that no ``catch (std::runtime_error)`` would take."""
+    import sqlite3  # a call that reads no SQLite pays nothing for it
+
+    try:
+        return from_sqlite(str(fileName), str(query))
+    except sqlite3.Error as why:
+        raise RuntimeError(str(why)) from why
 
 
 #: The C++ type of a column of each NumPy kind of number, for a lazy frame's columns.
@@ -125,8 +132,16 @@ class RSqliteDS(RDataSource):
     _files_count = 1
     _chunk = 1
 
+    #: The names ROOT gives the types the engine spells its own way: a column whose declared
+    #: type SQLite does not keep - ``NULL``, which ``sqlite3_column_decltype`` answers nothing
+    #: for - is typed by its first value, and a test compares the name letter by letter.
+    NAMES: ClassVar[dict[str, str]] = {"void*": "void *"}
+
     def __init__(self, fileName: Any, query: Any) -> None:
         super().__init__(sqlite_source(fileName, query))
+
+    def _types(self) -> dict[str, str]:
+        return {name: self.NAMES.get(kind, kind) for name, kind in super()._types().items()}
 
     def SetNSlots(self, slots: int) -> None:
         if slots > 1:
