@@ -190,10 +190,12 @@ class TChain(TTree):
             self.LoadTree(0)
         return self.GetCurrentFile()
 
-    #: Which of :attr:`_files` that file is, or ``-1`` for none.
+    #: Which of the chain's files the file read last is, or ``-1`` for none.
     _file_number = -1
     #: The chain's number for the first entry of the file read last.
     _offset = 0
+    #: Was the chain told ``TTree::kMaxEntries`` entries - "nothing told me" - for its files.
+    _told_unknown = False
 
     def __init__(self, name: str = "", title: str = "", *rest: Any) -> None:
         self._loaded_trees: dict[int, Any] = {}
@@ -274,6 +276,20 @@ class TChain(TTree):
         self._patterns.append((str(pattern), int(bool(status))))
         self._propagate_branch_status(pattern, status)
 
+    def GetEntriesFast(self) -> int:
+        """``TChain::GetEntriesFast``: the entries the chain holds, opening no file for them.
+
+        A chain told a file's entries - ``Add(file, n)`` - answers their sum without opening
+        anything, as ROOT's does. One told ``TTree::kMaxEntries`` was told nothing, and
+        answers that count until its files are opened, which is how ROOT's
+        ``TChain::AddFile`` treats a count it was not given.
+        """
+        told = [element.GetEntries() for element in self.GetListOfFiles()]
+        unknown = bool(told) and all(count >= TTree.kMaxEntries for count in told)
+        if unknown and self._told_unknown:
+            return TTree.kMaxEntries
+        return sum(told) if told and not unknown else self.GetEntries()
+
     def Add(self, name: Any, nentries: int = -1) -> int:
         """Add a file, the files a wildcard matches, or another chain's; how many were added."""
         before = len(self._files)
@@ -284,6 +300,8 @@ class TChain(TTree):
             self._files.extend((each, tree) for each in _matching(path))
         if nentries > 0:
             self.GetListOfFiles()
+            if int(nentries) >= TTree.kMaxEntries:
+                self._told_unknown = True
             for element in self._elements[before:]:
                 element._entries = nentries
         self._release_source()

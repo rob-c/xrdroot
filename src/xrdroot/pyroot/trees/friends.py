@@ -12,7 +12,7 @@ from __future__ import annotations
 import os
 import re
 from bisect import bisect_right
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 
@@ -20,7 +20,16 @@ from ._base import ListOf
 from .core import as_root_reads
 from .reading import _Reading
 
-__all__ = ["TTreeIndex", "TChainIndex", "_Friends"]
+__all__ = [
+    "TTreeIndex",
+    "TChainIndex",
+    "RFriendInfo",
+    "FriendEntry",
+    "TreeUtils",
+    "get_friend_info",
+    "make_friends",
+    "_Friends",
+]
 
 
 class TTreeIndex:
@@ -485,3 +494,207 @@ def _opened(name: str, filename: Any) -> tuple[Any, str]:
     if named:
         found._friend_file = os.fspath(filename)
     return found, alias or tree_name
+
+
+class _SizedList(list):  # type: ignore[type-arg]  # a list, and ROOT's std::vector of it
+    """A ``std::vector`` as the translated macros see one: a list with ROOT's own methods."""
+
+    def size(self) -> int:
+        return len(self)
+
+    def empty(self) -> bool:
+        return not self
+
+    def push_back(self, value: Any) -> None:
+        self.append(value)
+
+    def at(self, index: int) -> Any:
+        return self[index]
+
+    def front(self) -> Any:
+        return self[0]
+
+    def back(self) -> Any:
+        return self[-1]
+
+
+class FriendEntry(NamedTuple):
+    """One friend's name and the alias it is known by: ROOT's ``std::pair`` of the two."""
+
+    first: str
+    second: str
+
+
+class RFriendInfo:
+    """``ROOT::TreeUtils::RFriendInfo``: the friends of a tree, as names, files and entries.
+
+    One entry per friend: ``fFriendNames`` its name and alias, ``fFriendFileNames`` the files
+    it is read from, ``fFriendChainSubNames`` the tree's name in each of them - empty for a
+    friend that is a tree and not a chain - and ``fNEntriesPerTreePerFriend`` the entries each
+    of those trees holds. That is what a distributed ``RDataFrame`` sends instead of a chain,
+    and what :func:`make_friends` builds the chains back from.
+    """
+
+    def __init__(self) -> None:
+        self.fFriendNames: _SizedList = _SizedList()
+        self.fFriendFileNames: _SizedList = _SizedList()
+        self.fFriendChainSubNames: _SizedList = _SizedList()
+        self.fNEntriesPerTreePerFriend: _SizedList = _SizedList()
+
+    def AddFriend(
+        self,
+        treeName: Any,
+        fileNameGlobs: Any = "",
+        alias: Any = "",
+        nEntries: Any = None,
+        indexInfo: Any = None,
+    ) -> None:
+        """``AddFriend``: one friend, or a list of them, as ROOT's three overloads take them.
+
+        Given a name and a file - or a list of files - one friend is added with those files.
+        Given a list of ``(tree, file)`` pairs, ROOT adds one friend holding every pair: the
+        tree's name in each file is kept, so the chain it makes reads every file's own tree.
+        The two forms take their arguments in different places - the pairs form's second is
+        the alias and its third the entries - which is what :func:`_the_arguments` sorts out.
+        """
+        del indexInfo
+        pairs, known, where = _the_arguments(treeName, fileNameGlobs, alias, nEntries)
+        if not pairs:
+            return
+        self.fFriendNames.append(FriendEntry(pairs[0][0], where))
+        self.fFriendFileNames.append(_SizedList(path for _, path in pairs))
+        self.fFriendChainSubNames.append(_SizedList(name for name, _ in pairs))
+        self.fNEntriesPerTreePerFriend.append(_SizedList(_entries_of(known, len(pairs))))
+
+    def __bool__(self) -> bool:
+        return bool(self.fFriendNames)
+
+
+def _the_arguments(
+    treeName: Any, second: Any, third: Any, fourth: Any
+) -> tuple[list[tuple[str, str]], Any, str]:
+    """One ``AddFriend`` call's pairs, its entries and its alias, whichever form it came in.
+
+    A name and its files, then the alias, then the entries; or a list of trees and files, then
+    the alias, then the entries. What tells them apart is the first argument: a name is text.
+    """
+    if isinstance(treeName, str):
+        files = _files_of(second)
+        return (
+            [(str(treeName), path) for path in files],
+            fourth,
+            str(third) if third is not None else "",
+        )
+    pairs = [(str(name), str(path)) for name, path in treeName]
+    entries = None if isinstance(third, str) or third is None else third
+    return pairs, entries, str(second)
+
+
+def _files_of(globs: Any) -> list[str]:
+    """The files an ``AddFriend`` argument names: one, or a list of them."""
+    if isinstance(globs, str):
+        return [str(globs)]
+    return [str(path) for path in globs]
+
+
+def _entries_of(nEntries: Any, count: int) -> list[int]:
+    """The entries told of each file, or ROOT's "not known" for each of them."""
+    from .tree import TTree
+
+    if nEntries is None:
+        return [TTree.kMaxEntries] * count
+    if isinstance(nEntries, int):
+        return [int(nEntries)] * count
+    found = [int(each) for each in nEntries]
+    return found if len(found) == count else [TTree.kMaxEntries] * count
+
+
+class TreeUtils:
+    """``ROOT::TreeUtils``: the namespace a friend's description is made in.
+
+    ``ROOT::TreeUtils::RFriendInfo`` is what a tree's friends are described with; the
+    functions that read and rebuild them are ``ROOT::Internal::TreeUtils``'s.
+    """
+
+    RFriendInfo = RFriendInfo
+
+
+def get_friend_info(tree: Any, retrieveEntries: Any = False) -> RFriendInfo:
+    """``ROOT::Internal::TreeUtils::GetFriendInfo``: what a tree's friends are made of.
+
+    A friend that is a chain gives every file it holds and the tree's name in each; one that
+    is a tree gives its file, and no tree name, as ROOT's own does. The entries are read only
+    when asked for: a chain told of a friend's entries opens its files to count them, which a
+    program sending the description elsewhere has no wish to do.
+    """
+    from .chain import TChain
+
+    info = RFriendInfo()
+    for alias, friend in getattr(tree, "_friends", []):
+        if isinstance(friend, TChain):
+            files = [str(element.GetTitle()) for element in friend.GetListOfFiles()]
+            subnames = [str(element.GetName()) for element in friend.GetListOfFiles()]
+        else:
+            files, subnames = [str(_file_of(friend))], []
+        counts = _counts_of(friend, files, retrieveEntries)
+        info.fFriendNames.append(FriendEntry(str(friend.GetName()), str(alias)))
+        info.fFriendFileNames.append(_SizedList(files))
+        info.fFriendChainSubNames.append(_SizedList(subnames))
+        info.fNEntriesPerTreePerFriend.append(_SizedList(counts))
+    return info
+
+
+def _counts_of(friend: Any, files: list[str], retrieveEntries: Any) -> list[int]:
+    """The entries of each tree of a friend, read only when they were asked for.
+
+    A chain counts its files only as it opens them, so asking it for its entries opens them
+    all - which the description a program sends elsewhere has no wish to do.
+    """
+    if not retrieveEntries:
+        return [_kMaxEntries()] * max(len(files), 1)
+    from .chain import TChain
+
+    if isinstance(friend, TChain) and files:
+        friend._report_through(len(files) - 1)
+        return [int(element.GetEntries()) for element in friend.GetListOfFiles()]
+    return [int(friend.GetEntries())]
+
+
+def _kMaxEntries() -> int:
+    """``TTree::kMaxEntries``: the count a chain answers while nothing has told it one."""
+    from .tree import TTree
+
+    return int(TTree.kMaxEntries)
+
+
+def _file_of(tree: Any) -> Any:
+    """The file a friend read from one is in, by the name the file was opened under."""
+    current = tree.GetCurrentFile()
+    return "" if current is None else current.GetName()
+
+
+def make_friends(info: RFriendInfo) -> _SizedList:
+    """``ROOT::Internal::TreeUtils::MakeFriends``: one chain for each friend of ``info``.
+
+    A friend told of several files becomes the chain that reads them, each file's tree named
+    as the file named it, and the entries the description carried - ``TTree::kMaxEntries``
+    where it carried none, which a chain answers until its files are opened.
+    """
+    from .chain import TChain
+
+    friends = _SizedList()
+    for names, files, subnames, counts in zip(
+        info.fFriendNames,
+        info.fFriendFileNames,
+        info.fFriendChainSubNames,
+        info.fNEntriesPerTreePerFriend,
+        strict=True,
+    ):
+        made = TChain(names.first)
+        made.SetTitle(names.second)
+        for index, path in enumerate(files):
+            tree = subnames[index] if index < len(subnames) else names.first
+            count = counts[index] if index < len(counts) else _kMaxEntries()
+            made.Add(f"{path}?#{tree}", count)
+        friends.append(made)
+    return friends

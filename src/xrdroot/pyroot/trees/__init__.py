@@ -27,7 +27,7 @@ from .chain import TChain
 from .core import TClusterIterator
 from .entrylist import TEntryList, TEntryListArray, TEventList
 from .formula import TTreeFormula
-from .friends import TChainIndex, TTreeIndex
+from .friends import RFriendInfo, TChainIndex, TreeUtils, TTreeIndex
 from .ntuple import TNtuple, TNtupleD
 from .player import TTreePlayer
 from .processors import TTreeProcessorMP, TTreeProcessorMT
@@ -52,6 +52,8 @@ __all__ = [
     "TEventList",
     "TTreeIndex",
     "TChainIndex",
+    "RFriendInfo",
+    "TreeUtils",
     "TClusterIterator",
     "TTreeFormula",
     "TTreeReader",

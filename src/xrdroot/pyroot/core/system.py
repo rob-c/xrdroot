@@ -174,6 +174,20 @@ class _TreeUtilsNamespace:
         return std.vector["string"]([b.GetName() for b in tree.GetListOfBranches()])
 
     @staticmethod
+    def GetFriendInfo(tree: Any, retrieveEntries: Any = False) -> Any:
+        """``GetFriendInfo``: the names, files and entries of a tree's friends."""
+        from ..trees.friends import get_friend_info
+
+        return get_friend_info(tree, retrieveEntries)
+
+    @staticmethod
+    def MakeFriends(finfo: Any) -> Any:
+        """``MakeFriends``: the chains that read the friends a description names."""
+        from ..trees.friends import make_friends
+
+        return make_friends(finfo)
+
+    @staticmethod
     def ExpandGlob(pattern: Any) -> list[str]:
         """Expand a local glob pattern, raising ``RuntimeError`` if its directory is missing."""
         import glob as _glob
