@@ -182,6 +182,13 @@ class _TreeUtilsNamespace:
         return std.vector["string"]([b.GetName() for b in tree.GetListOfBranches()])
 
     @staticmethod
+    def GetFileNamesFromTree(tree: Any) -> list[str]:
+        """``GetFileNamesFromTree``: each file the tree or chain is read from, in order."""
+        from ..rdf.treeutils import file_names
+
+        return file_names(tree)
+
+    @staticmethod
     def GetFriendInfo(tree: Any, retrieveEntries: Any = False) -> Any:
         """``GetFriendInfo``: the names, files and entries of a tree's friends."""
         from ..trees.friends import get_friend_info

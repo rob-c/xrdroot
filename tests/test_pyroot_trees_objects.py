@@ -244,6 +244,52 @@ def test_a_collection_of_objects_whose_own_width_is_unknown_is_still_refused():
         tree.Branch("hv", held)
 
 
+def test_a_branch_of_a_tarrayd_is_the_count_word_and_the_values_and_nothing_else():
+    """``tree->Branch("arrD", &arrD)``: ROOT's branch of a ``TArray`` holds the array whole.
+
+    Measured on the 6.40 oracle, the branch is a ``TBranchElement`` of the whole class - one
+    ``TLeafElement``, ``fType`` -1 - and an entry is sixty bytes for seven doubles: the
+    ``TArray`` base's count word and then the values, with no record and no marker round
+    them, because ``TArrayD::Streamer`` writes those two things itself. A reader declared
+    ``TTreeReaderValue<TArrayD>`` reads the array back, as leafs.cxx's own case does.
+    """
+    arr = ROOT.TArrayD(7)
+    for i in range(7):
+        arr.SetAt(i + 2.0, i)
+    tree = ROOT.TTree("arrD", "an array")
+    branch = tree.Branch("arrD", arr)
+    assert branch.GetClassName() == "TArrayD"
+    for _ in range(3):
+        tree.Fill()
+    out = ROOT.TFile("arrd.root", "RECREATE")
+    tree.SetDirectory(out)
+    tree.Write()
+    out.Close()
+    back = ROOT.TFile("arrd.root").Get("arrD")
+    reader = ROOT.TTreeReader(back)
+    value = ROOT.TTreeReaderValue["TArrayD"](reader, "arrD")
+    seen = []
+    while reader.Next():
+        seen.append((value.GetSize(), value.__deref__()[0], value.__deref__()[2]))
+    assert seen == [(7, 2.0, 4.0)] * 3
+
+
+def test_a_reader_declared_for_one_array_hands_over_the_array_the_branch_holds():
+    """A branch of a ``TArrayF`` read by a reader declared ``TArrayD``: the branch's class is
+    what the entry holds, as a container reader over another container keeps the branch's."""
+    held = Cell(ROOT.TArrayF(3))
+    held.value.Set(3, [0.5, 1.5, 2.5])
+    out, _tree = _filled("arrf", lambda t: t.Branch("arrF", held.value), lambda i: None,
+                         entries=1)  # fmt: skip
+    out.Close()
+    back = ROOT.TFile("arrf.root").Get("T")
+    reader = ROOT.TTreeReader(back)
+    value = ROOT.TTreeReaderValue["TArrayD"](reader, "arrF")
+    assert reader.Next()
+    held = value.__deref__()
+    assert (type(held).__name__, value.GetSize(), held[1]) == ("TArrayF", 3, 1.5)
+
+
 def test_a_branch_of_a_bare_tobject_is_split_into_the_members_of_its_class():
     """``Branch("Abc", "TObject", &obj, 4000, 99)`` splits an object of a class ROOT
     describes member by member, as the 6.40 oracle's ``tref_test.root`` does: a branch per

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import difflib
 from collections import Counter
-from collections.abc import Collection, Iterator, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 
 from .objects import Whole
 
@@ -26,12 +26,21 @@ __all__ = ["Names"]
 class Names:
     """The branches an expression may name, and how to find one from what was written."""
 
-    __slots__ = ("names", "exact", "bare", "whole", "leaves")
+    __slots__ = ("names", "exact", "bare", "whole", "leaves", "spellings")
 
-    def __init__(self, names: Collection[str], whole: Whole | None = None) -> None:
+    def __init__(
+        self,
+        names: Collection[str],
+        whole: Whole | None = None,
+        spellings: Mapping[str, str] | None = None,
+    ) -> None:
         self.names = list(names)
         #: The members of the tree's whole objects, which a name may call by its getter.
         self.whole = whole
+        #: The leaf spellings of a branch - ``one.x`` of the column ``one`` - against the
+        #: column each is read as: ROOT names a leaf after the leaf list, and its formulas
+        #: write either.
+        self.spellings = {} if spellings is None else dict(spellings)
         self.exact = set(self.names)
         #: A name with its array size taken off, against the branch it is.
         self.bare: dict[str, str] = {}
@@ -58,7 +67,13 @@ class Names:
 
         ``None`` means no branch at all. Something left over is a member of an
         object the tree holds whole, which the caller refuses by name.
+
+        A leaf's own spelling - ``one.x`` of the column ``one``, or ``x`` where no other
+        leaf is called that - is the column it is read as, and is asked for before any
+        branch is, since the branch's name alone reads the same values.
         """
+        if written in self.spellings:
+            return self.spellings[written], ""
         parts = written.split(".")
         for stop in range(len(parts), 0, -1):
             for start in self._starts(parts, stop):

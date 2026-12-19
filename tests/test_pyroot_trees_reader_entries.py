@@ -316,6 +316,60 @@ def test_a_write_through_an_iterator_reaches_the_tree_s_own_block():
     assert [begin[index] for index in range(arr.GetSize())] == [42] * 6
 
 
+def test_a_branch_a_later_file_of_a_chain_has_not_stops_the_reader_there(tmp_path, capsys):
+    """ROOT-10019: ``col1`` is in the first file of a chain and not in the second, and a
+    reader over it reads the first file's entry and stops at the second, saying which branch
+    is not in which file - ROOT's ``TBranchProxy::Setup()`` and then ``SetEntryBase``'s
+    "There was an error while notifying the proxies".
+    """
+    made = []
+    for number, names in enumerate((("col0", "col1"), ("col0",))):
+        t = TTree("t", "t")
+        held = np.zeros(1, dtype=np.int32)
+        held[0] = 42
+        for name in names:
+            t.Branch(name, held)
+        t.Fill()
+        path = tmp_path / f"part{number}.root"
+        with xrdroot.create(str(path)) as f:
+            t.SetDirectory(f)
+            t.Write()
+        made.append(str(path))
+    chain = TChain("t")
+    for path in made:
+        chain.Add(path)
+    reader = TTreeReader(chain)
+    value = TTreeReaderValue["int"](reader, "col1")
+    assert reader.Next() is True
+    assert value.__deref__() == 42
+    assert reader.Next() is False
+    assert reader.GetEntryStatus() == TTreeReader.kEntryMissingBranchWhenSwitchingTree
+    errors = capsys.readouterr().err
+    assert (f"Error in <TBranchProxy::Setup()>: Branch 'col1' is not available from tree 't' "
+            f"in file '{made[1]}'.") in errors
+    assert ("Error in <TTreeReader::SetEntryBase()>: There was an error while notifying "
+            "the proxies.") in errors
+    chain.Reset()  # the files the chain opened are closed with it
+
+
+def test_a_write_through_an_iterator_reaches_a_counted_leaf_s_own_block():
+    """ROOT's ``*it = 42`` over ``arr[n]/I`` writes into the block the entry holds, whatever
+    its length is: the reader borrows the block, so every element the counter names is 42
+    after the walk and the entry after it - which counts none - still holds none.
+    """
+    reader = TTreeReader(_arrayed(counted=True))
+    arr = ROOT.TTreeReaderArray["int"](reader, "arr")
+    assert reader.Next()
+    it = arr.begin()
+    while it != arr.end():
+        it.value = 42
+        it += 1
+    begin = arr.begin()
+    assert [begin[index] for index in range(arr.GetSize())] == [42] * 6
+    assert reader.Next()
+    assert (arr.GetSize(), list(arr)) == (0, [])
+
+
 def test_a_reader_of_no_tree_is_invalid_and_has_no_entries(tree):
     reader = TTreeReader()
     assert (reader.IsInvalid(), reader.GetEntries(), reader.Next()) == (True, 0, False)

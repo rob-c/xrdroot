@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import re
 import weakref
+from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
 
@@ -26,6 +27,7 @@ import numpy as np
 from ..errors import UnsupportedFeatureError
 from ..jagged import Jagged, _bounds, take
 from ..library import convert
+from ..tree import _leaf_names
 from .formula import Formula, compile_formula
 from .objects import SAMPLE, Whole, _whole, learned
 from .ops import truth
@@ -93,6 +95,10 @@ class TreeNames(Mapping[str, int]):
         #: The members of the branches the tree holds whole, which are names too.
         self.whole = _members(source, self.names)
         self.names += [name for name in self.whole if name not in self.names]
+        #: The leaf spellings of a branch - ``one.x`` of the column ``one`` - which a formula
+        #: writes as readily as ROOT's own does, and which are no column of their own: ROOT
+        #: names a leaf after the leaf list the branch was given.
+        self.spellings = _spellings(source, self.names)
 
     def __iter__(self) -> Iterator[str]:
         return iter(self.names)
@@ -107,6 +113,39 @@ class TreeNames(Mapping[str, int]):
         if isinstance(name, str) and name in self.whole:
             return self.whole.dims[name]
         return dimensions(_underlying(self.source[name]))
+
+
+def _spellings(source: Any, names: Sequence[str]) -> dict[str, str]:
+    """The names a leaf answers to that are no column of the tree: ``one.x`` for ``one``.
+
+    ROOT names a leaf of a branch after the leaf list the branch was given - ``x`` of
+    ``Branch("one", &x, "x[3]/D")``, ``node.x`` of a struct's leaf list - so a formula may
+    write the branch's name with the leaf's on it, as ROOT's own ``TTree::Draw`` reads.
+    """
+    first = source.tree(source._first()) if hasattr(source, "_first") else source
+    leaves = [
+        (column, inside)
+        for column, branch in getattr(first, "branches", {}).items()
+        for inside in _leaf_names(str(getattr(getattr(branch, "leaf", None), "title", "")))
+        if inside != column
+    ]
+    counted = Counter(inside for _column, inside in leaves)
+    found: dict[str, str] = {}
+    for column, inside in leaves:
+        _spell(found, f"{column}.{inside}", column, names)
+        if counted[inside] == 1:  # a leaf named nowhere else is a name of its own
+            _spell(found, inside, column, names)
+    return found
+
+
+def _spell(found: dict[str, str], spelling: str, column: str, names: Sequence[str]) -> None:
+    """Offer ``spelling`` for ``column``, unless the tree has a column of that name already.
+
+    ROOT's ``TTree::FindLeaf`` finds a leaf by its own name as well as by the branch's and the
+    leaf's, and a column of its own is what that name means before any leaf is asked for.
+    """
+    if spelling not in names:
+        found.setdefault(spelling, column)
 
 
 #: The member tables learned from trees, by the tree and the names it offers as branches.

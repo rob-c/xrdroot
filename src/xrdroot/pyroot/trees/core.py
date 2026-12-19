@@ -428,7 +428,15 @@ class _TreeCore(_TObjectLike):
         held = self._reader_buffers.get(column)
         if held is not None and held.entry == self._read_entry:
             return held.peek()
-        return self._batch.value(column, self._read_entry)
+        return self._value_at(column, self._read_entry)
+
+    def _value_at(self, column: str, entry: int) -> Any:
+        """``column``'s value at one entry: the block of entries last read, or a read of it.
+
+        A chain answers this from the tree of the file the entry is in, and a friend from its
+        own tree, so this is the one place a reader's value comes from.
+        """
+        return self._batch.value(column, entry)
 
     def GetDirectory(self) -> Any:
         return self._directory

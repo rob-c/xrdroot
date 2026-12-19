@@ -65,17 +65,25 @@ class ReaderPointer:
 
 
 class ReaderBuffer:
-    """One fixed numeric leaf's current memory, not a view that can modify saved entries."""
+    """One numeric leaf's current memory, not a view that can modify saved entries.
+
+    A counted leaf's magnitude changes from entry to entry - ``arr[n]/I`` holds what its
+    counter says of each one - so the block the reader borrows is that long, and it is the
+    reader's own block rather than the fill's address: ROOT's reader writes into the block the
+    entry is loaded in, which is this one, and the entries a file saved are never touched.
+    """
 
     def __init__(self, tree: Any, leaf: Any, dtype: np.dtype[Any]) -> None:
         self.tree = tree
         self.leaf = leaf
         self.dtype = dtype
-        self.size: int = leaf.size
+        #: Does the leaf's own counter say how many values an entry holds?
+        self.counted: bool = leaf.counter is not None
+        self.size: int = 0 if self.counted else leaf.size
         self.entry = -1
         self.data = np.empty(self.size, dtype=dtype)
-        self.address = tree._addresses.get(leaf.column)
-        if self.address is None and tree._store is not None:
+        self.address = None if self.counted else tree._addresses.get(leaf.column)
+        if self.address is None and not self.counted and tree._store is not None:
             self.address = tree._store.slots[leaf.column].address
         self._pointers: dict[int, ReaderPointer] = {}
 
@@ -86,14 +94,27 @@ class ReaderBuffer:
 
     def reload(self, entry: int) -> None:
         # A direct branch GetEntry reads even the same entry into its existing storage.
-        value = self.tree._batch.value(self.leaf.column, entry)
-        if self.address is None:
+        value = self.tree._value_at(self.leaf.column, entry)
+        if self.counted:
+            self._hold(np.asarray(value).reshape(-1))
+        elif self.address is None:
             self.data[:] = np.asarray(value).reshape(-1)
         else:
             self.address.put(value.item() if isinstance(value, np.generic) else value)
         self.entry = entry
 
+    def _hold(self, values: Any) -> None:
+        """Take the values of a counted leaf into the block, as long as the entry says."""
+        self.size = int(values.size)
+        if len(self.data) < self.size:
+            # The block grows to the longest entry yet and no further: a loop over entries
+            # of the same length - the common case - allocates once.
+            self.data = np.empty(self.size, dtype=self.dtype)
+        self.data[: self.size] = values
+
     def peek(self) -> Any:
+        if self.counted:
+            return self.data[: self.size]
         if self.address is not None:
             return self.address.get(None if self.size == 1 else self.size)
         return self.data[0] if self.size == 1 else self.data
@@ -130,9 +151,10 @@ class ReaderBuffer:
 
 
 def buffer_for(tree: Any, leaf: Any) -> ReaderBuffer | None:
-    """Only fixed numeric leaves borrow mutable storage; collection/object reads stay intact."""
+    """A numeric leaf borrows mutable storage, whether its length is fixed or counted by its own
+    counter; a collection or an object branch is read whole and stays intact."""
     dtype = DTYPES.get(leaf.typename)
-    if dtype is None or leaf.text or leaf.vector or leaf.counter is not None:
+    if dtype is None or leaf.text or leaf.vector:
         return None
     buffers: dict[str, ReaderBuffer] = tree._reader_buffers
     if leaf.column not in buffers:

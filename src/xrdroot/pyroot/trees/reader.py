@@ -30,6 +30,7 @@ from ._base import _TObjectLike
 from .core import python_value
 from .layout import element_class
 from .readerbuffer import ReaderBuffer, buffer_for
+from .rebuild import rebuilt
 
 __all__ = ["TTreeReader", "TTreeReaderValue", "TTreeReaderArray"]
 
@@ -317,6 +318,7 @@ class TTreeReader(_TObjectLike):
     kEntryBadReader = ENTRY_BAD_READER
     kIndexedFriendNoMatch = ENTRY_INDEXED_FRIEND_NO_MATCH
     kMissingBranchWhenSwitchingTree = ENTRY_MISSING_BRANCH_WHEN_SWITCHING_TREE
+    kEntryMissingBranchWhenSwitchingTree = ENTRY_MISSING_BRANCH_WHEN_SWITCHING_TREE
     kEntryUnknownError = ENTRY_UNKNOWN_ERROR
 
     def __init__(self, tree: Any = None, where: Any = None, entrylist: Any = None) -> None:
@@ -393,8 +395,45 @@ class TTreeReader(_TObjectLike):
         if number < 0:  # an index no sub-list of the chain holds: no such entry
             return ENTRY_NOT_FOUND
         self._tree._read_entry = int(number)
+        if not self._notify():
+            return ENTRY_MISSING_BRANCH_WHEN_SWITCHING_TREE
         self._check_friends(self._entry)
         return ENTRY_VALID
+
+    def _read_file(self) -> str:
+        """The file of the chain the reader is at, named as the chain's file list names it.
+
+        ROOT's ``TBranchProxy`` says ``GetCurrentFile()->GetName()``, and a chain loads the
+        file of the entry it read, which this reader has just set.
+        """
+        tree = self._tree
+        if tree is None or not hasattr(tree, "_home") or not tree._files:
+            return ""
+        number, _local = tree._home(int(tree._read_entry))
+        return str(tree._files[number][0])
+
+    def _notify(self) -> bool:
+        """``SetEntryBase``'s notify of the proxies: ``False`` when one cannot be set up.
+
+        A chain's files need not hold the same branches - ROOT-10019's disappearing branch -
+        and ROOT's chain loads a tree a file at a time, so each proxy is asked whether the
+        tree of this entry has its branch: one that has not is that proxy's error, and the
+        entry is no entry the reader can walk. ROOT answers
+        ``kEntryMissingBranchWhenSwitchingTree`` and says so once for all the proxies.
+        """
+        tree = self._tree
+        if tree is None:
+            return True
+        here = tree.GetTree() if hasattr(tree, "_home") else tree
+        where = self._read_file()
+        missing = [read for read in self._reads if read._absent_from(here, where)]
+        if not missing:
+            return True
+        from ..core.messages import message
+
+        message("Error", "TTreeReader::SetEntryBase()",
+                "There was an error while notifying the proxies.")
+        return False
 
     def _walked_entry(self) -> int:
         """The entry of the tree (or of the chain) that index ``self._entry`` of the list is.
@@ -800,6 +839,33 @@ class _Read:
         self._read_status = self.kReadSuccess
         return value
 
+    def _absent_from(self, tree: Any, where: str = "") -> bool:
+        """Is the branch this reader reads not in ``tree``? Says ROOT's ``TBranchProxy::Setup()``.
+
+        A chain of files has a branch in some of them and not in others, and ROOT's proxy asks
+        each tree it is handed for its branch by name, naming the tree and the file when it is
+        not there - which is what a diagnostic of the disappearing branch is matched on.
+        """
+        if not self._resolved or self._leaf is None or tree is None:
+            return False
+        if self._holder is not None and self._holder is not self._reader._tree:
+            return False  # a friend's branch: the friend's own tree is where it is read
+        if self._matched_leaf(tree) is not None:
+            return False
+        from ..core.messages import message
+
+        message("Error", "TBranchProxy::Setup()",
+                f"Branch '{self._branch_name}' is not available from tree "
+                f"'{tree.GetName()}' in file '{where}'.")
+        return True
+
+    def _matched_leaf(self, tree: Any) -> Any:
+        """The leaf of this reader's name in ``tree``, or ``None``: found as the read finds it."""
+        try:
+            return self._matching_leaf(tree, self._name)[0]
+        except KeyError:
+            return None
+
     def _read_entry(self, entry: int) -> Any:
         """``self._leaf``'s value at the reader's entry, from the tree that holds it."""
         where = self._where()
@@ -817,6 +883,9 @@ class _Read:
         value = python_value(self._value(), self._leaf)
         if self._branch is None:
             return value
+        held = self._tarray(value, "")
+        if held is not None:
+            return held  # a branch of a ``TArrayD``: the values, as the array they were in
         if isinstance(value, (Mapping, list)) or hasattr(type(value), "__cpp_name__"):
             # A container of any kind - the rows a whole branch gave, the members a split
             # one did, or the very container the leaf dressed the value as - is asked what
@@ -850,7 +919,25 @@ class _Read:
             made = made_from(self._branch.classname, value)
         if made is None:
             made = _container_of(self._branch.classname, value)
+        if made is None:
+            made = self._tarray(value, spelled)
         return made
+
+    def _tarray(self, value: Any, spelled: str) -> Any:
+        """A whole ``TArrayD`` and its kin, as the array its class is in this kit.
+
+        The entry is the values the array held - its own ``Streamer`` writes the count and then
+        them, with no record round either - so the object a macro is handed is the array of
+        those values, which is what ``arr->GetSize()`` and ``(*arr)[i]`` of a
+        ``TTreeReaderValue<TArrayD>`` ask for. The branch's class is what the array is, and a
+        reader declared for a class the branch is not keeps the branch's, as a container reader
+        over another container does.
+        """
+        from ..vectors import TARRAYS
+
+        held = self._branch.classname
+        held = held if held in TARRAYS else spelled
+        return rebuilt(held, value, None) if held in TARRAYS else None
 
     def _buffer(self) -> ReaderBuffer | None:
         """The storage the leaf is borrowed from, worked out once for the tree it is in.

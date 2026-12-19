@@ -19,11 +19,33 @@ __all__ = ["rebuilt"]
 #: GenVector's Cartesian coordinates, in the order ``SetCoordinates`` takes them.
 COORDINATES = ("fX", "fY", "fZ", "fT")
 
+#: What a helper answers for a class it does not shape, which is no object of any class.
+_NOTHING = object()
+
 
 def rebuilt(classname: str, value: Any, current: Any, clones: str = "") -> Any:
     """The object ``value`` - one entry's members - stands for, ``current`` filled if it can be;
     ``clones`` is the class a ``TClonesArray`` branch says its objects are."""
+    from ..vectors import TARRAYS
+
+    if classname in TARRAYS:
+        return _tarray(TARRAYS[classname], value, current)
+    shaped = _shaped(classname, value, current)
+    if shaped is not _NOTHING:
+        return shaped
+    if classname == "TClonesArray":
+        return _clones(value, current, clones)
+    declared = _declared(classname, value, current)
+    return _streamed(classname, value, current) if declared is None else declared
+
+
+def _shaped(classname: str, value: Any, current: Any) -> Any:
+    """The classes whose members are no rows: a four-vector, a spatial one, a ``std::pair``.
+
+    ``_NOTHING`` for a class this does not shape, which the caller reads the other ways.
+    """
     from ...cppstd.containers import is_container_class
+    from ..core.reflection import _synthetic_pair
 
     if is_container_class(classname) and "PxPyPzE4D" in classname:
         return _four_vectors(value, current)
@@ -31,16 +53,9 @@ def rebuilt(classname: str, value: Any, current: Any, clones: str = "") -> Any:
         return _lorentz(value, current)
     if classname == "TVector3":
         return _spatial(value, current)
-    if classname == "TClonesArray":
-        return _clones(value, current, clones)
-    from ..core.reflection import _synthetic_pair
-
     if _synthetic_pair(classname):
         return _pair(classname, value, current)
-    declared = _declared(classname, value, current)
-    if declared is not None:
-        return declared
-    return _streamed(classname, value, current)
+    return _NOTHING
 
 
 def _streamed(classname: str, value: Any, current: Any) -> Any:
@@ -81,6 +96,19 @@ def _declared(classname: str, value: Any, current: Any) -> Any:
     if cls is None:
         return None
     return converted(value, parse_type(classname), current)
+
+
+def _tarray(cls: Any, value: Any, current: Any) -> Any:
+    """One of ROOT's ``TArray`` classes, read whole: the values its count word says.
+
+    A branch of a ``TArrayD`` holds each entry as that count and then the values, which is what
+    the class's own ``Streamer`` writes, so the object a reader hands a macro is the array of
+    them; an array the caller already holds is filled in place, as ROOT fills it.
+    """
+    made = current if isinstance(current, cls) else cls(0)
+    values = np.asarray(value).ravel()
+    made.Set(len(values), values)
+    return made
 
 
 def _four_vectors(value: dict[str, Any], current: Any) -> Any:

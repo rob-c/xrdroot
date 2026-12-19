@@ -68,6 +68,9 @@ __all__ = ["ObjectSlot", "object_slot", "row_object"]
 LORENTZ = "ROOT::Math::LorentzVector<ROOT::Math::PxPyPzE4D<double> >"
 #: Histogram classes ROOT streams by their description, and so writes as a TBranchElement.
 DESCRIBED = ("TH1C", "TH1S", "TH1I", "TH1F", "TH1D")
+#: ROOT's ``TArray`` family: one count and its values, which no description splits, so a branch
+#: of one is the ``TBranchObject`` ROOT makes of an unsplit ``TObject``.
+TARRAYS = ("TArrayC", "TArrayS", "TArrayI", "TArrayL", "TArrayL64", "TArrayF", "TArrayD")
 #: ``TObjString``: a ``TObject`` and the string it wraps, the one class here a branch of holds
 #: whole - a collection of them, as ``TTree::Branch(TCollection*)`` writes, is a branch each.
 OBJSTRING = "TObjString"
@@ -643,6 +646,31 @@ class Named(_Whole):
         return bytes(buf.data)[RECORD_HEAD:]
 
 
+class ArrayWhole(_Whole):
+    """A ``TArrayD`` and its kin, unsplit: the array whole, as the file's own layout writes it.
+
+    ``TTree::Branch("arrD", &arrD)`` with no leaf list gives ROOT a ``TBranchElement`` whose
+    element is the whole array - ``fType`` -1, one ``TLeafElement``, and no class name in front
+    of an entry - which is what the 6.40 oracle writes for ``arrD``: the ``TArray`` base's
+    count word and then the values, sixty bytes an entry for seven doubles. ``TArrayD::Streamer``
+    writes exactly those two things and no record round them, so that is the entry, and the
+    6.40 oracle reads a branch this writer makes as the array it was filled with.
+    """
+
+    def spec(self, obj: Any, split: int, bufsize: int | None) -> Spec:
+        return Whole(obj.ClassName(), split=0, basket_size=bufsize)
+
+    def entry(self, obj: Any) -> bytes:
+        from ...wdeclared import Catalogue
+        from ...wdobjects import ARRAY_STREAMS, _Writer
+
+        classname = obj.ClassName()
+        catalogue = Catalogue({})
+        buf = WBuffer()
+        _Writer(buf, catalogue)._root_array(classname, ARRAY_STREAMS[classname], obj)
+        return bytes(buf.data)
+
+
 class Histogram(_Whole):
     """A histogram, unsplit: as its key's payload would be, its class named for a TBranchObject."""
 
@@ -956,6 +984,8 @@ def _held_kind(obj: Any) -> Kind | None:
     """The kind of a container object, which says its class by what it holds rather than by
     what it is: a histogram of the file, four-vectors, a collection of collections, or a
     collection of the objects of a class a program declared."""
+    if _tarray(obj):
+        return ArrayWhole()
     if _histogram(obj):
         return Histogram()
     if _named(obj):
@@ -1007,6 +1037,12 @@ def _root_layout(obj: Any) -> Layout | None:
     """The layout of the class this object is, if ROOT describes that class by numbers alone."""
     name = obj.ClassName() if hasattr(obj, "ClassName") else ""
     return harvested(name) if name else None
+
+
+def _tarray(obj: Any) -> bool:
+    """Is this one of ROOT's own ``TArray`` objects, which a branch holds whole?"""
+    name = obj.ClassName() if hasattr(obj, "ClassName") else ""
+    return str(name) in TARRAYS
 
 
 def _histogram(obj: Any) -> bool:

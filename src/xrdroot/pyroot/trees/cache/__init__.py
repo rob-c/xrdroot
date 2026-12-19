@@ -726,6 +726,7 @@ class TTreePerfStats(_TObjectLike):
 
     def __init__(self, name: Any = "", tree: Any = None) -> None:
         super().__init__(str(name), "")
+        self._warn_implicit_mt()
         self._tree = tree
         self._reads: _Reads | None = None
         self._base = (0, 0, 0)
@@ -736,6 +737,20 @@ class TTreePerfStats(_TObjectLike):
         self._disk_time = 0.0
         if tree is not None:
             self._watch(tree)
+
+    @staticmethod
+    def _warn_implicit_mt() -> None:
+        """ROOT's warning over a measurement made while implicit multithreading is on.
+
+        ``TTreePerfStats`` counts the reads of one thread's cache, and a tree filled or read by
+        several threads does not make those reads in one order: ROOT says so once, where the
+        object is made, which is ROOT-10972's own case.
+        """
+        from ...rdf import IsImplicitMTEnabled
+
+        if IsImplicitMTEnabled():
+            message("Warning", "TTreePerfStats::TTreePerfStats",
+                    "Results obtained with ImplicitMT enabled are not reliable.")
 
     def _watch(self, tree: Any) -> None:
         """Count every read of every branch of every tree this one reads."""
