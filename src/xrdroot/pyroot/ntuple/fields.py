@@ -547,7 +547,69 @@ class _ListHolder(list[Any]):
 
 
 class _ChoiceVector(_ListHolder):
-    """A vector over a tagged field keeps the alternative index with every element."""
+    """A vector over a tagged field keeps the alternative index with every element.
+
+    A ``std::variant`` converts from any of its alternatives, so a vector of variants takes
+    one as readily as a variant - ``emplace_back(std::optional<int>(42))`` - and an item
+    that is no variant of the field's is held as the alternative it is, with the tag that
+    alternative's index is.
+    """
+
+    #: The tagged field the items are held as, which the entry hands to the vector it makes.
+    kind: FieldType
+
+    def __init__(self, kind: FieldType) -> None:
+        super().__init__()
+        self.kind = kind
+
+    def push_back(self, value: Any) -> None:
+        self.append(self._alternative(value))
+
+    emplace_back = push_back
+
+    def _alternative(self, value: Any) -> Any:
+        """``value`` as this vector's items are held: a variant, or the alternative it is.
+
+        A ``std::optional`` field's item is the value or nothing, which is what an entry
+        keeps; a variant's is the variant, made of the alternative the program named -
+        the converting constructor C++ would have used - or the variant itself when it is
+        already one of these alternatives, which is what a read hands the vector.
+        """
+        if not self.kind.choices:
+            return value
+        if isinstance(value, _variant_class(self.kind)):
+            return value
+        return _variant_of(self.kind, value)
+
+
+def _variant_of(kind: FieldType, value: Any) -> Any:
+    """A variant of ``kind``'s alternatives holding ``value``, as C++'s constructor makes one.
+
+    A value that is no number or string of its own - an ``std::optional``, a variant - takes
+    the alternative whose shape it is, because a variant here matches a value by its Python
+    kind alone and an ``std::optional<int>`` is not a ``float``.
+    """
+    held = _variant_class(kind)()
+    held.assigned_at(_alternative_index(kind, value), value)
+    return held
+
+
+def _alternative_index(kind: FieldType, value: Any) -> int:
+    """Which of ``kind``'s alternatives C++'s converting constructor takes for ``value``."""
+    for at, choice in enumerate(kind.choices):
+        if choice.nullable and (value is None or isinstance(value, cast(Any, std.optional))):
+            return at
+        if choice.choices and isinstance(value, cast(Any, std.variant)):
+            return at
+    made = _variant_class(kind)(value)  # a number, a string or a record: the engine's own
+    return int(made.index())
+
+
+def _choice_item(kind: FieldType) -> FieldType:
+    """The tagged field a vector's items are held as, walked down the collections above it."""
+    while kind.cxx.startswith("std::vector<") and kind.item is not None:
+        kind = kind.item
+    return kind
 
 
 def _field_holder(kind: FieldType) -> Any:
@@ -558,7 +620,7 @@ def _field_holder(kind: FieldType) -> Any:
         return RFieldPtr(kind)
     if kind.item is not None:
         if _choice_vector(kind):
-            return _ChoiceVector()
+            return _ChoiceVector(_choice_item(kind))
         if kind.array_size:
             return _array_holder(kind.item, kind.array_size)
         if kind.item.bits:  # a bitset is a value of its own, not an element type
@@ -1043,20 +1105,41 @@ class RFieldPtr:
         self.value = value
 
 
+#: The plain spelling of a fixed-width integer typedef, which names the same C++ type: a
+#: file keeps the normalised name - ``std::int32_t`` for an ``int`` - while a macro asks
+#: for the alternative by the name it wrote, ``std::get_if<int>``, and a ``std::variant``
+#: here tells its alternatives apart by name.
+PLAIN_INTS = {"std::int8_t": "signed char", "std::uint8_t": "unsigned char",
+              "std::int16_t": "short", "std::uint16_t": "unsigned short",
+              "std::int32_t": "int", "std::uint32_t": "unsigned int",
+              "std::int64_t": "long long", "std::uint64_t": "unsigned long long"}  # fmt: skip
+
+
 @cache
 def _variant_class(kind: FieldType) -> Any:
-    """The ``std::variant`` class an entry of this field holds its alternative in."""
-    return cast(Any, std.variant)[tuple(choice.cxx for choice in kind.choices)]
+    """The ``std::variant`` class an entry of this field holds its alternative in.
+
+    The alternatives are spelled as a macro spells them, not as the file keeps them: the
+    tag decides which one is held, and ``std::get_if<int>``, ``std::holds_alternative<int>``
+    and ``*p = 4`` all ask for it by the name the program wrote.
+    """
+    return cast(Any, std.variant)[tuple(PLAIN_INTS.get(choice.cxx, choice.cxx)
+                                         for choice in kind.choices)]
 
 
 def _store_variant(held: Any, value: Any) -> None:
     """``v = value``: C++'s ``std::variant::operator=`` into the variant already held.
 
     ``None`` is a variant nothing holds - what a file's tag of nothing reads back as - and
-    any other value, a variant included, is copied in as the operator copies it.
+    any other value, a variant included, is copied in as the operator copies it. A variant
+    assigned into a variant keeps the alternative *it* holds rather than one read back off
+    the Python value: two alternatives may be one Python type, and the tag is what C++
+    copies - which is how the file's own tag survives a read.
     """
     if value is None:
         held.assigned_at(std.variant.valueless_index)
+    elif isinstance(value, cast(Any, std.variant)):
+        held.assigned_at(int(value.index()), value.held)
     else:
         held.assigned(value)
 
