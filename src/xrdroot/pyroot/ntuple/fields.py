@@ -11,6 +11,7 @@ when it fills; a reader writes into them when it loads an entry.
 
 from __future__ import annotations
 
+import copy
 from functools import cache
 from typing import Any, cast
 
@@ -145,6 +146,12 @@ class FieldType:
         return self._leaf_value(data)
 
     def _leaf_value(self, data: Any) -> Any:
+        if isinstance(data, std.optional):
+            # A macro's ``std::optional`` handed to the item of a tagged field: the value it
+            # holds, or none at all, which is what the alternative's own column keeps. C++
+            # says the same thing with ``std::optional::value()``, which an empty one cannot
+            # be asked - so the emptiness is answered here rather than raised there.
+            return None if not data.has_value() else self._leaf_value(data.value())
         if self.vector:
             return _vector_value(self, data)
         if self.bits:
@@ -286,7 +293,7 @@ def _selected(kind: FieldType, data: Any) -> Any:
     what makes ``ptr->index()`` the answer the file's column gave.
     """
     if kind.item is not None:  # an optional or a unique_ptr: its value, or nothing
-        return None if data is None else kind.item.value(data)
+        return _optional_value(kind.item, data)
     held = _variant_class(kind)()
     if data is None:  # no alternative holds it: a copy that threw left it valueless
         held.assigned_at(std.variant.valueless_index)
@@ -296,6 +303,20 @@ def _selected(kind: FieldType, data: Any) -> Any:
         raise ValueError(f"Invalid alternative {index!r} for {kind.cxx}.")
     held.assigned_at(int(index), kind.choices[index].value(item))
     return held
+
+
+def _optional_value(kind: FieldType, data: Any) -> Any:
+    """A value a nullable field is given, as the file keeps it: the value, or ``None``.
+
+    A macro hands a field a filled ``std::optional`` - ``var1 = std::optional<int>(42)``, or
+    the empty ``std::optional<int>()`` the package of a variant's alternative is - where a
+    file's own column gives the value itself or nothing. So an optional the program made is
+    read as the value it holds or as none at all, which is what ``std::optional::value()``
+    would have to be asked for, and what the empty one cannot be asked at all.
+    """
+    if isinstance(data, std.optional):
+        return kind.value(data.value()) if data.has_value() else None
+    return None if data is None else kind.value(data)
 
 
 def _collection_value(kind: FieldType, data: Any) -> Any:
@@ -1139,9 +1160,27 @@ def _store_variant(held: Any, value: Any) -> None:
     if value is None:
         held.assigned_at(std.variant.valueless_index)
     elif isinstance(value, cast(Any, std.variant)):
-        held.assigned_at(int(value.index()), value.held)
+        index = int(value.index())
+        held.assigned_at(index, _copied_alternative(held, value.held, index))
     else:
         held.assigned(value)
+
+
+def _copied_alternative(held: Any, value: Any, index: int) -> Any:
+    """``value`` as C++'s copy assignment puts it in ``held``: a copy, and no alternative
+    at all when that copy throws.
+
+    ``std::variant::operator=(const variant &)`` destroys the alternative the target held
+    before it copy-constructs the one it takes, so a copy constructor that throws leaves
+    the target ``valueless_by_exception()`` - which is what
+    ``*ptrV = ThrowForVariant()`` asks of it afterwards, and what a file then writes as
+    no alternative at all.
+    """
+    try:
+        return copy.deepcopy(value)
+    except Exception:
+        held.assigned_at(std.variant.valueless_index)
+        raise
 
 
 #: The C++ spellings ROOT's files never keep, and the fixed-width names they become.
