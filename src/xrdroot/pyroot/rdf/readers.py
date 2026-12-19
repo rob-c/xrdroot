@@ -6,6 +6,7 @@ current row, while the entry passed to TryGet is the event loop's number.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import numpy as np
@@ -23,8 +24,13 @@ UNBOUNDED = (1 << 63) - 1
 
 
 def _canonical(name: str) -> str:
-    name = name.removeprefix("std::")
-    return TYPES[name][1] if name in TYPES else name
+    """The name two spellings of one type are compared by: a ``std::`` prefix and the spaces
+    around a pointer's ``*`` name no type - ROOT writes ``void *`` where a ``typeid`` writes
+    ``void*`` - and a name the type table knows is its C++ one."""
+    text = name.removeprefix("std::")
+    if text in TYPES:
+        return str(TYPES[text][1])
+    return re.sub(r"\s*\*\s*", "*", text)
 
 
 class RColumnReaderBase:
@@ -142,8 +148,15 @@ class RDataSource:
         return True
 
     def _value(self, name: str, row: int) -> Any:
+        """A column's value as the C++ type it has, which is what a reader's pointer names:
+        a number as Python's own, and a collection as the ``std::vector`` of its elements -
+        a BLOB is a row of bytes, whose ``size()`` a test asks for."""
         value = self._xrd.columns[name][row]
-        return value.item() if isinstance(value, np.generic) else value
+        if isinstance(value, np.generic):
+            return value.item()
+        if isinstance(value, np.ndarray) and value.ndim == 1:
+            return std.vector[value.dtype](value)
+        return value
 
     def _wrong_type(self, name: str, expected: str) -> str:
         return (f'The type selected for column "{name}" does not correspond to column type, '
