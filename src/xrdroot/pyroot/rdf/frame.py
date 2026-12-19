@@ -608,6 +608,9 @@ SIZE_COLUMNS = ("R_rdf_sizeof_", "#")
 #: a prefix: a column a macro calls ``tdfDummy`` or ``tdfDummyX`` is listed as any other.
 DUMMY_COLUMN = "tdfDummy_"
 
+#: What ROOT calls a filter a macro gave no name of its own.
+UNNAMED_FILTER = "Unnamed Filter"
+
 #: The methods that write or keep a column list, which ROOT refuses a size column in.
 SIZE_REFUSING = frozenset({"Cache", "Snapshot"})
 
@@ -923,6 +926,24 @@ class RDataFrame:
 
     def GetNFiles(self) -> int:
         return _file_count(self._inner._graph.source)
+
+    def GetFilterNames(self) -> list[str]:
+        """Every filter's name from the head of the graph down to here, and ROOT's own name
+        for a filter a macro gave none.
+
+        At the head - the frame a macro made before any ``Define`` - ROOT lists the filters
+        of *every* branch of the graph, in the order they were made
+        (``RLoopManager::GetFilterNames``); a node lists its own chain's
+        (``RInterface::GetFilterNames``).
+        """
+        from ...rdf.graph import Filter, chain_of
+
+        inner = self._inner
+        nodes = (
+            list(inner._graph.nodes) if inner._node is inner._graph.root
+            else chain_of(inner._node)
+        )  # fmt: skip
+        return [str(node.name or UNNAMED_FILTER) for node in nodes if isinstance(node, Filter)]
 
     def Describe(self) -> RDFDescription:
         description: RDFDescription = _wrapped(self._inner.Describe())
