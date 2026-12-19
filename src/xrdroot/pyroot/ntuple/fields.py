@@ -178,6 +178,10 @@ def _number(text: str, whole: str) -> np.dtype[Any] | None:
 #: How a ``std::bitset<N>`` is spelled once the ``std::`` is off, its width inside.
 BITSETS = "bitset<"
 
+#: How a ``std::atomic<T>`` is spelled once the ``std::`` is off: the number it holds is
+#: the column, and the field's type name keeps the atomic.
+ATOMICS = "atomic<"
+
 #: How a set or a map is spelled once the ``std::`` is off, and whether it is keyed.
 COLLECTIONS = {
     "set": False,
@@ -392,6 +396,13 @@ def _field_spec(kind: FieldType) -> Any:
 
 
 def _leaf_spec(kind: FieldType) -> Any:
+    if kind.cxx.startswith("std::atomic<"):
+        raise UnsupportedFeatureError(
+            f"an RNTuple field of type {kind.cxx} can be read here but not yet written: the "
+            "column is the number's, while the field's own type name must stay "
+            f"{kind.cxx}. Write the field as that number instead, or read an atomic field a "
+            "file already holds"
+        )
     if kind.leaf is not None and kind.leaf.precision is not None:
         return [kind.leaf.precision]
     return kind.cxx if (kind.bits or kind.dtype is not None) else str
@@ -628,6 +639,11 @@ def field_type(cxx: Any, seen: frozenset[str] = frozenset()) -> FieldType:
         return _alternative_type(text, seen)
     if text.startswith("ROOT::RNTupleCardinality<") and text.endswith(">"):
         return field_type(text.partition("<")[2][:-1], seen)
+    if text.startswith(ATOMICS) and text.endswith(">"):
+        # ``std::atomic<T>`` is stored as T's column and keeps its own type name, so a
+        # file ROOT wrote is read as the number it holds.
+        inner = field_type(text.partition("<")[2][:-1], seen)
+        return FieldType(f"std::{text}", inner.dtype, inner.vector, inner.members)
     bits = _bitset(text)
     if bits is not None:
         return FieldType(f"std::{BITSETS}{bits}>", None, False, bits=bits)

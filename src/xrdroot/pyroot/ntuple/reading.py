@@ -22,7 +22,7 @@ from ...errors import UnsupportedFeatureError
 from ..core.objects import typed
 from .context import Guarded
 from .details import print_details
-from .fields import FieldType, RFieldPtr, data_key, field_type
+from .fields import CXX, FieldType, RFieldPtr, data_key, field_type
 from .metrics import ReaderMetrics, RNTupleMetrics
 from .model import (
     ENTupleColumnType,
@@ -67,7 +67,7 @@ def _ntuple(name: Any, place: Any) -> tuple[Any, Any]:
         return name, None
     _location(name, place)
     name = str(name).lstrip("/")
-    reading = getattr(place, "_reading", None)
+    reading = _settled(place)
     if reading is not None:  # an open TFile
         return reading[str(name)], None
     from ...file import open_root
@@ -78,6 +78,34 @@ def _ntuple(name: Any, place: Any) -> tuple[Any, Any]:
     except Exception:
         opened.close()
         raise
+
+
+def _settled(place: Any) -> Any:
+    """What an open file holds, read from the bytes written into it where it is a file kept
+    in memory - a ``TMemFile`` - and one written into, with nothing yet to read.
+
+    An RNTuple written into a ``TMemFile`` goes into the file's bytes when the file is
+    finished, and ROOT reads it back while the file is still open; here the writing side
+    is let go first, so that what was written is the file the reading side finds. What
+    follows a read is a file open for reading, as a ``TMemFile`` is once written.
+    """
+    reading = getattr(place, "_reading", None)
+    if reading is not None:
+        return reading
+    writing, memory = getattr(place, "_writing", None), getattr(place, "_memory", None)
+    if writing is None or memory is None:
+        return None
+    from ...file import open_root
+
+    writing.close()
+    place._writing = None
+    place._reading = reading = open_root(memory)
+    place._keys_from(reading)
+    return reading
+
+
+#: ``ROOT::kInvalidDescriptorId``: the number no field, column or cluster has.
+kInvalidDescriptorId = 2**64 - 1
 
 
 class RFieldDescriptor:
@@ -97,6 +125,17 @@ class RFieldDescriptor:
 
     def GetLogicalId(self) -> int:
         return int(self._field.id)
+
+    def GetParentId(self) -> int:
+        return int(self._field.parent)
+
+    def IsProjectedField(self) -> bool:
+        """Whether the field is a projection: a name the model computed its value for."""
+        return bool(getattr(self._field, "projection", None) is not None)
+
+    def GetProjectionSourceId(self) -> int:
+        """The field a projected field's values come from."""
+        return int(getattr(self._field, "projection", None) or kInvalidDescriptorId)
 
 
 class RNTupleDescriptor:
@@ -154,6 +193,59 @@ class RNTupleDescriptor:
             for field in self._ntuple._store.schema.fields
             if getattr(field, "top", True)
         ]
+
+    def FindFieldId(self, name: Any) -> int:
+        """``FindFieldId(name)``: the field's logical id, or ``kInvalidDescriptorId``."""
+        for field in self._ntuple._store.schema.fields:
+            if field.name == str(name):
+                return int(field.id)
+        return kInvalidDescriptorId
+
+    def FindPhysicalColumnId(self, fieldId: Any, representationIndex: Any = 0,
+                             index: Any = 0) -> int:
+        """``FindPhysicalColumnId(fieldId, rep, index)``: which column of the descriptor
+        holds the ``index``-th column of a field's ``rep``-th representation.
+
+        A field's value may be spread over several columns and over more than one
+        representation; the number is the column's place in the cluster's own columns.
+        """
+        wanted = [column for column in self._ntuple._store.schema.columns
+                  if int(column.field) == int(fieldId)
+                  and int(getattr(column, "rep", 0)) == int(representationIndex)]  # fmt: skip
+        at = int(index)
+        if not 0 <= at < len(wanted):
+            return kInvalidDescriptorId
+        return int(wanted[at].id)
+
+    def FindClusterId(self, columnId: Any, index: Any) -> int:
+        """``FindClusterId(columnId, i)``: the cluster whose column holds the ``i``-th
+        element of that column, or ``kInvalidDescriptorId`` when the column stops first."""
+        seen, number = 0, 0
+        store = self._ntuple._store
+        for group in range(len(store.groups)):
+            for cluster in store.clusters(group):
+                held = self._elements_of(cluster, int(columnId))
+                if seen <= int(index) < seen + held:
+                    return number
+                seen += held
+                number += 1
+        return kInvalidDescriptorId
+
+    def _elements_of(self, cluster: Any, column: int) -> int:
+        """How many elements one column of a cluster holds."""
+        if 0 <= column < len(cluster.columns):
+            return int(cluster.columns[column].total)
+        return 0
+
+    def GetFieldDescriptor(self, which: Any) -> RFieldDescriptor:
+        """``GetFieldDescriptor(id)``, by a field's logical id or by its name."""
+        fields = self._ntuple._store.schema.fields
+        if isinstance(which, str):
+            return RFieldDescriptor(fields[self.FindFieldId(which)])
+        for field in fields:
+            if int(field.id) == int(which):
+                return RFieldDescriptor(field)
+        raise KeyError(f"there is no field {which} in this RNTuple")
 
     def GetClusterDescriptor(self, index: int) -> RClusterDescriptor:
         """The ``index``-th cluster, in the order the groups list them."""
@@ -239,6 +331,20 @@ class RPageRange:
     def GetNPages(self) -> int:
         return 0 if self._pages is None else len(self._pages.counts)
 
+    def Find(self, index: Any) -> RPageInfo:
+        """``Find(i)``: the ``i``-th page of this column, which is the page holding the
+        column's element number ``i`` - pages hold elements in order, one after another."""
+        started = 0
+        for at in range(self.GetNPages()):
+            page = RPageInfo(self._pages, at)
+            if started <= int(index) < started + page.GetNElements():
+                return page
+            started += page.GetNElements()
+        raise RException(
+            f"column {self._column} has no page holding element {index}: its pages hold "
+            f"{started} elements"
+        )
+
     def GetPageInfos(self) -> Any:
         """The pages as ROOT's ``std::vector<RPageInfo>``, which the macro indexes with ``at``."""
         from ..stl import std
@@ -270,9 +376,42 @@ class RPageInfo:
     def GetSize(self) -> int:
         return int(self._pages.sizes[self._index])
 
-    def GetLocator(self) -> tuple[int, int]:
-        """Where the page lies: its byte offset in the file and its size."""
-        return int(self._pages.offsets[self._index]), self.GetSize()
+    def GetLocator(self) -> RPageLocator:
+        """``GetLocator()``: where the page lies in the file, and how many bytes it takes."""
+        return RPageLocator(int(self._pages.offsets[self._index]), self.GetSize())
+
+
+class RPageLocator:
+    """``RPageStorage::RPageLocator``: a page's byte offset and how many bytes it has there.
+
+    A pair, for a caller that unpacks one - which is how a page's place was first read
+    here - and ROOT's two getters, which is how a program asks for it.
+    """
+
+    __slots__ = ("_offset", "_nbytes")
+
+    def __init__(self, offset: int, nbytes: int) -> None:
+        self._offset, self._nbytes = int(offset), int(nbytes)
+
+    def GetOffset(self) -> int:
+        return self._offset
+
+    def GetNBytesOnStorage(self) -> int:
+        return self._nbytes
+
+    def __iter__(self) -> Any:
+        """The pair itself: ``offset, size = page.GetLocator()`` unpacks as it always did."""
+        return iter((self._offset, self._nbytes))
+
+    def __eq__(self, other: object) -> bool:
+        return (isinstance(other, RPageLocator)
+                and (other._offset, other._nbytes) == (self._offset, self._nbytes))  # fmt: skip
+
+    def __hash__(self) -> int:
+        return hash((self._offset, self._nbytes))
+
+    def __repr__(self) -> str:
+        return f"<RPageLocator at {self._offset} for {self._nbytes} bytes>"
 
 
 def _columns(schema: Any) -> list[str]:
@@ -506,14 +645,52 @@ class RNTupleReader(Guarded):
             rule.Apply(value, held)
 
     @typed
-    def GetView(self, kind: Any, name: Any) -> RNTupleView:
-        """``GetView<T>(name)``: one field's values by number, ``view(i)``."""
-        return RNTupleView(self, str(name), kind)
+    def GetView(self, kind: Any, name: Any, *rest: Any) -> RNTupleView:
+        """``GetView<T>(name[, ptr])``, or ``GetView(name, ptr[, typeName])``: one field's
+        values by number, ``view(i)`` - as ``T``, or into memory the program lends the view.
+
+        ROOT makes four calls of one name here: a view of ``T``; a view of ``T`` that
+        reads into a pointer; a view of no type that reads into a pointer, its type
+        being the file's; and that one with a type named, ``typeid(T)`` or its
+        spelling, which the values are converted to as a ``GetView<T>`` would.
+        """
+        field_name = str(name)
+        self._check_field(field_name)
+        pointer = rest[0] if rest else None
+        if len(rest) > 1:
+            target = _named_type(rest[1])
+            return RNTupleView(self, field_name, None, bound=pointer, type_name=target.cxx,
+                               target=target)  # fmt: skip
+        if _is_void(kind):
+            return RNTupleView(self, field_name, kind, bound=pointer)
+        return RNTupleView(self, field_name, kind, bound=pointer)
+
+    @typed
+    def GetDirectAccessView(self, kind: Any, name: Any) -> RNTupleView:
+        """``GetDirectAccessView<T>(name)``: one field's values by the number each has
+        from the start of its column, every entry's without a load."""
+        field_name = str(name)
+        self._check_field(field_name)
+        return RNTupleView(self, field_name, kind)
+
+    def _check_field(self, name: str) -> None:
+        """A field of this RNTuple, by name, or a refusal naming it and the RNTuple.
+
+        A collection's items are fields of their own, named ``_0`` under it, and a
+        vector of vectors nests one deeper; they are asked for the same way.
+        """
+        if name in self._ntuple:
+            return
+        head, _, rest = name.partition(".")
+        if rest and set(rest.split(".")) == {"_0"} and _is_collection(self._ntuple, head):
+            return
+        raise RException(f"no field named '{name}' in RNTuple '{self._ntuple.name}'")
 
     def GetCollectionView(self, name: Any) -> Any:
         """``GetCollectionView(name)``: a vector field's sizes, and views of its items."""
         from .views import RNTupleCollectionView
 
+        self._check_field(str(name))
         return RNTupleCollectionView(self, str(name))
 
     def PrintInfo(self, what: Any = ENTupleInfo.kSummary, output: ostream | None = None) -> None:
@@ -616,6 +793,11 @@ class RActiveEntryToken:
         self._entry = None
 
 
+def _field_of(ntuple: Any, name: str) -> Any:
+    """A field of an RNTuple by name - a record's member by its dotted path - or ``KeyError``."""
+    return ntuple[name]
+
+
 def _held_as(reader: Any, name: str, kind: Any) -> Any:
     """The type a view hands its values out as: the one it was made with, else the file's.
 
@@ -634,35 +816,347 @@ def _held_as(reader: Any, name: str, kind: Any) -> Any:
         return None
 
 
-class RNTupleView:
-    """``RNTupleView<T>``: a field's values by entry number, or a vector's items by theirs."""
+#: The letter ROOT names a number type by in a column cast's refusal, by NumPy type.
+TYPE_LETTERS = {
+    "bool": "O", "int8": "B", "uint8": "b", "int16": "S", "uint16": "s",
+    "int32": "i", "uint32": "I", "int64": "L", "uint64": "l", "float32": "f",
+    "float64": "d",
+}  # fmt: skip
 
-    def __init__(self, reader: RNTupleReader, name: str, kind: Any = None) -> None:
+#: ``ROOT::Experimental::RNTupleView<void>``, spelled the ways a program may name it.
+VOID_TYPES = frozenset({"void", "None", "NoneType", ""})
+
+
+class RFieldValue:
+    """``ROOT::RFieldBase::RValue``: the value a void view has read, and its type."""
+
+    def __init__(self, view: RNTupleView) -> None:
+        self._view = view
+
+    @typed
+    def GetRef(self, kind: Any, *rest: Any) -> Any:
+        """``GetRef<T>()``: the value, read as that type."""
+        return self._view._value
+
+
+class _ViewField:
+    """``ROOT::RFieldBase``, as far as a view of one shows it: its name and its type."""
+
+    def __init__(self, name: str, type_name: str) -> None:
+        self._name, self._type = name, type_name
+
+    def GetFieldName(self) -> str:
+        return self._name
+
+    def GetQualifiedFieldName(self) -> str:
+        return self._name
+
+    def GetTypeName(self) -> str:
+        return self._type
+
+    def __repr__(self) -> str:
+        return f"<RField {self._name}: {self._type}>"
+
+
+class _FieldRange:
+    """The numbers of a view's elements, in the words the view takes them in.
+
+    ROOT hands a range of local indices back, which a program walks to read a
+    field cluster by cluster; here the numbers are the ones the view takes.
+    """
+
+    def __init__(self, numbers: list[Any]) -> None:
+        self._numbers = numbers
+
+    def size(self) -> int:
+        return len(self._numbers)
+
+    def __len__(self) -> int:
+        return len(self._numbers)
+
+    def __iter__(self) -> Any:
+        return iter(self._numbers)
+
+
+class RNTupleView:
+    """``RNTupleView<T>``: a field's values by number - T's, or a vector's items'.
+
+    A view made with a type hands each value out as that type, converting what the
+    file keeps where ROOT allows it - a ``double`` view of a ``float`` field, a
+    ``char`` of an ``int16`` - and refusing a value the target cannot hold. A view
+    made as ``void`` reads into memory the program lends it, and ``GetValue`` then
+    shows what it last read.
+    """
+
+    def __init__(
+        self,
+        reader: RNTupleReader,
+        name: str,
+        kind: Any = None,
+        local: bool = False,
+        bound: Any = None,
+        type_name: str | None = None,
+        target: FieldType | None = None,
+    ) -> None:
         self._reader, self._name = reader, name
         #: A view is what makes a field's columns active, so the metrics count its pages.
         reader._metrics.attach(name)
-        self._kind = _held_as(reader, name, kind)
+        self._void = type_name is not None or _is_void(kind)
+        self._disk = _disk_type(reader, name, None)
+        self._kind = target if target is not None else (
+            None if self._void else _held_as(reader, name, kind)
+        )
+        #: The name a view is asked for by, which a cast may differ from the file's.
+        self._cast_name = type_name
+        #: Whether the numbers handed in are local to a cluster, as a collection's are.
+        self._local = local
+        self._bound = bound
+        #: The value the view holds once ``EmplaceNew`` has given it one of its own.
+        self._owned: Any = None
+        #: What was read last, which ``GetValue`` hands back.
+        self._value: Any = None
         #: The NumPy scalar type of a number this view hands out as it is, or ``None``.
         self._plain = _plain_type(self._kind)
+
+    def __repr__(self) -> str:
+        return f"<RNTupleView of {self._name!r}>"
 
     def __class_getitem__(cls, kind: Any) -> Any:
         """``RNTupleView<T>(view)``: a view of the same values - the view itself."""
         return _same_view
 
     def __call__(self, index: Any) -> Any:
-        self._reader._metrics.reach(self._name, int(index))
-        found = self._reader.column(self._name)[int(index)]
+        entry = self._global(index)
+        self._reader._metrics.reach(self._name, entry)
+        found = self._converted(self._raw(entry))
+        if self._bound is not None:
+            self._store(self._bound, found)
+            self._value = found if not hasattr(self._bound, "assign") else self._bound
+        elif self._owned is not None:
+            self._store(self._owned, found)
+            self._value = found
+        else:
+            self._value = found
+        return None if self._void else found
+
+    def _raw(self, entry: int) -> Any:
+        column = self._reader.column(self._name)
+        if not 0 <= entry < len(column):
+            raise RException(
+                f"index {entry} is out of bounds for field '{self._name}', which has "
+                f"{len(column)} entries"
+            )
+        return column[entry]
+
+    def _converted(self, found: Any) -> Any:
+        """The file's value as this view's type, refusing what the type cannot hold."""
+        kind = self._kind
+        if kind is None:
+            return _plain(found)
         if type(found) is self._plain:  # a number the file keeps as the view's type
             return found.item()
-        if self._kind is not None:
-            raw = found
-            found = self._kind.value(raw)
-            self._reader._evolve(self._name, self._kind, raw, found)
-        return found.item() if isinstance(found, np.generic) else found
+        if self._disk is not None and kind.cxx == self._disk.cxx:
+            value = kind.value(found)
+            self._reader._evolve(self._name, kind, found, value)
+            return _plain(value)
+        return _cast(kind, found, self._disk)
 
-    def GetFieldRange(self) -> range:
-        """Every value's number: the entries, or a vector's items, all of them."""
-        return range(len(self._reader.column(self._name)))
+    def _store(self, target: Any, value: Any) -> None:
+        """The value in the memory a program bound, or in the view's own."""
+        if hasattr(target, "assign"):
+            target.assign(value)
+        elif hasattr(target, "value"):
+            target.value = value
+        else:
+            raise RException(f"cannot read '{self._name}' into {target!r}")
+
+    def _global(self, index: Any) -> int:
+        """The element's number from the start of the column, local index or not."""
+        from .views import RNTupleLocalIndex, _cluster_of
+
+        if not isinstance(index, RNTupleLocalIndex):
+            return int(index)
+        ntuple = self._reader._ntuple
+        _, first_entry, _ = _cluster_of(index.GetClusterId(), ntuple)
+        if not self._local:
+            return first_entry + index.GetIndexInCluster()
+        head = self._name.rpartition(".")[0]
+        from .views import RNTupleCollectionView
+
+        items = {number: (start, count) for number, _, _, start, count
+                 in RNTupleCollectionView(self._reader, head)._items()}  # fmt: skip
+        start, count = items[_cluster_of(index.GetClusterId(), ntuple)[0]]
+        local = index.GetIndexInCluster()
+        if not 0 <= local < count:
+            raise RException(
+                f"index {local} is out of bounds for cluster {index.GetClusterId()}, which "
+                f"holds {count} items"
+            )
+        return start + local
+
+    # -- what a void view offers -------------------------------------------------------
+
+    def GetValue(self) -> RFieldValue:
+        """``GetValue()``: the value read last, which ``GetRef<T>`` hands out as a type."""
+        return RFieldValue(self)
+
+    def GetField(self) -> _ViewField:
+        """``GetField()``: the field this view reads, under the name it was asked for."""
+        disk = self._reader._ntuple[self._name].cxx_type
+        return _ViewField(self._name, self._cast_name or str(disk))
+
+    def Bind(self, pointer: Any) -> None:
+        """``Bind(ptr)``: read into the program's memory from now on."""
+        self._bound, self._owned = pointer, None
+
+    def BindRawPtr(self, pointer: Any) -> None:
+        """``BindRawPtr(&value)``: the same, for a pointer the program owns."""
+        self._bound, self._owned = pointer, None
+
+    def EmplaceNew(self) -> None:
+        """``EmplaceNew()``: a value of the view's own, which the next read fills."""
+        self._owned, self._bound = RFieldPtr(self._kind) if self._kind is not None else None, None
+
+    def CreateBulk(self) -> Any:
+        """``CreateBulk()``: this view's values read a range at a time."""
+        from .views import RNTupleBulkRead
+
+        return RNTupleBulkRead(self)
+
+    def GetFieldRange(self) -> _FieldRange:
+        """``GetFieldRange()``: every element's number - the entries, or a collection's items."""
+        if "._0" not in self._name:
+            count = self._reader.GetNEntries()
+            if not count:
+                raise RException(
+                    "field iteration over empty fields is unsupported: this RNTuple has no "
+                    f"entries, so field '{self._name}' has no element to name"
+                )
+            return _FieldRange(list(range(count)))
+        return _FieldRange(self._item_numbers())
+
+    def _item_numbers(self) -> list[Any]:
+        """Every item of a collection, by the number this view takes - a local index where
+        the view counts within clusters, and the item's own number from the column's start
+        otherwise."""
+        from .views import RNTupleCollectionView, RNTupleLocalIndex
+
+        head = self._name.rpartition(".")[0]
+        numbers: list[Any] = []
+        for number, _, _, start, count in RNTupleCollectionView(self._reader, head)._items():
+            numbers.extend(
+                RNTupleLocalIndex(number, at) if self._local else start + at
+                for at in range(count)
+            )
+        if not numbers:
+            raise RException(
+                f"field iteration over empty fields is unsupported: field '{self._name}' has "
+                "no element to name"
+            )
+        return numbers
+
+
+def _is_collection(ntuple: Any, name: str) -> bool:
+    """Whether a field of an RNTuple holds items that are fields of their own."""
+    try:
+        kind = field_type(ntuple[name].cxx_type)
+    except (KeyError, UnsupportedFeatureError, AttributeError):
+        return False
+    return bool(kind.vector or kind.item is not None)
+
+
+def _named_type(given: Any) -> FieldType:
+    """The field type a program named: its spelling, or the ``std::type_info`` of one."""
+    spelled = given if isinstance(given, str) else getattr(given, "_spelled", str(given))
+    try:
+        return field_type(spelled)
+    except UnsupportedFeatureError:
+        raise RException(
+            f"cannot read a field as {spelled}: it is not a field type an RNTuple holds"
+        ) from None
+
+
+def _is_void(kind: Any) -> bool:
+    """Whether a view was asked for as ``void``: no type of its own to hand values out as."""
+    if kind is None:
+        return False
+    return isinstance(kind, str) and kind in VOID_TYPES
+
+
+def _disk_type(reader: RNTupleReader, name: str, kind: Any) -> FieldType | None:
+    """The type the file keeps a field as, which a cast view converts from."""
+    try:
+        return field_type(reader._ntuple[name].cxx_type)
+    except (AttributeError, KeyError, UnsupportedFeatureError):
+        return None
+
+
+def _plain(found: Any) -> Any:
+    """A value as C++ hands it out: a NumPy number as the Python one it holds."""
+    return found.item() if isinstance(found, np.generic) else found
+
+
+def _cast(kind: FieldType, found: Any, disk: FieldType | None) -> Any:
+    """A value of one type read as another, as ROOT converts it - or a refusal.
+
+    ROOT converts within a family: an integer to any integer, with the value's range
+    checked, and a ``float`` to a ``double`` - and a collection item by item. A
+    number read as a different family's is refused, since the file holds no value of
+    the asked-for shape.
+    """
+    if _collection_like(kind) or (disk is not None and _collection_like(disk)):
+        return _cast_collection(kind, found, disk)
+    if kind.dtype is None or (disk is not None and disk.dtype is None):
+        if kind.cxx == (disk.cxx if disk is not None else kind.cxx):
+            return _plain(found)
+        raise RException(
+            f"unexpected on-disk type {disk.cxx if disk is not None else '?'} for a view of "
+            f"<{kind.cxx}>: the file's field is not of the shape asked for"
+        )
+    value = int(found) if isinstance(found, (int, np.integer)) else float(found)
+    real = disk is not None and disk.dtype is not None and disk.dtype.kind in "f"
+    if kind.dtype.kind in "iu" and real:
+        raise RException(
+            f"unexpected on-disk type {disk.cxx} for a view of <{kind.cxx}>: a real number is "
+            "not read as an integer"
+        )
+    info = np.iinfo(kind.dtype) if kind.dtype.kind in "iu" else None
+    if info is not None and not info.min <= value <= info.max:
+        letter = TYPE_LETTERS.get(kind.dtype.name, "?")
+        raise RException(f"value out of range: {value} for type {letter}")
+    return kind.dtype.type(value).item()
+
+
+def _collection_like(kind: FieldType) -> bool:
+    """Whether a type holds items a column is read for: a vector, a set or a map."""
+    return bool(kind.vector or kind.item is not None)
+
+
+def _items_of(kind: FieldType) -> FieldType:
+    """The type of a collection's items: the field under it, or a vector's number type."""
+    if kind.item is not None:
+        return kind.item
+    assert kind.dtype is not None
+    return FieldType(CXX[kind.dtype.name], kind.dtype, False)
+
+
+def _cast_collection(kind: FieldType, found: Any, disk: FieldType | None) -> Any:
+    """A collection read as a collection of another number type, item by item."""
+    if (
+        disk is None
+        or not _collection_like(kind)
+        or not _collection_like(disk)
+        or kind.dtype is None
+        or disk.dtype is None
+    ):
+        raise RException(
+            f"unexpected on-disk type {disk.cxx if disk is not None else '?'} for a view of "
+            f"<{kind.cxx}>: a collection and a single value do not cast"
+        )
+    mine, theirs = _items_of(kind), _items_of(disk)
+    held = kind.holder()
+    held.assign([_cast(mine, value, theirs) for value in found])
+    return held
 
 
 def _same_view(view: RNTupleView) -> RNTupleView:
