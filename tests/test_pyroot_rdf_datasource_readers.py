@@ -125,3 +125,52 @@ def test_an_sqlite_query_sqlite_refuses_is_a_runtime_error(tmp_path: Any) -> Non
         RSqliteDS(str(path), "").GetColumnNames()
     with pytest.raises(RuntimeError, match="no such table"):
         RSqliteDS("", "SELECT * FROM t").GetColumnNames()
+
+
+def test_a_source_of_one_row_answers_for_its_columns_and_its_files() -> None:
+    source = _source()
+    expect(([str(name) for name in source.GetColumnNames()], ["n", "bytes", "nested"]),
+           (source.HasColumn("n"), True), (source.HasColumn("gone"), False),
+           (source.GetNFiles(), 0), (len(source._xrd), 1))  # fmt: skip
+
+
+def test_a_source_without_columns_is_refused() -> None:
+    with pytest.raises(NotImplementedError, match="Supply columns"):
+        len(RDataSource()._xrd)
+
+
+def test_a_column_the_source_does_not_have_is_refused_by_name() -> None:
+    source = _source()
+    with pytest.raises(RuntimeError, match='no column named "gone"'):
+        source.GetTypeName("gone")
+    with pytest.raises(RuntimeError, match='no column named "gone"'):
+        source.GetColumnReaders(0, "gone", "Long64_t")
+
+
+def test_a_reader_asked_for_another_type_than_the_column_has_is_refused() -> None:
+    source = _source()
+    with pytest.raises(RuntimeError, match='column "n" does not correspond to column type'):
+        source.GetColumnReaders(0, "n", "double")
+
+
+def test_a_slot_or_a_count_of_slots_a_source_cannot_have_is_refused() -> None:
+    source = _source()
+    with pytest.raises(ValueError, match="at least one slot"):
+        source.SetNSlots(0)
+    source.SetNSlots(1)
+    with pytest.raises(IndexError, match="outside this data source"):
+        source.InitSlot(1, 0)
+
+
+def test_a_reader_booked_for_a_type_reads_the_value_of_that_slots_row() -> None:
+    """``GetColumnReaders<T>(name)``: a reader per slot, reading that slot's current row."""
+    columns = Columns({"n": np.array([1, 2, 3], dtype=np.int64)}, {"n": "Long64_t"}, "TestDS")
+    source = RDataSource(columns)
+    source.SetNSlots(2)
+    readers = source.GetColumnReaders["long long"]("n")
+    # Booked before the loop has set a slot: the entry asked for decides the row.
+    expect((len(readers), 2), (readers[1].value, 1))
+    source.Initialize()
+    source.GetEntryRanges()
+    expect((source.SetEntry(1, 2), True), (readers[1].TryGet["long long"](2), 3),
+           (readers[1].value, 3))  # fmt: skip
