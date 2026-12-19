@@ -206,6 +206,8 @@ def _selected_value(held: Any, kind: FieldType) -> Any:
     return index, _member(item, kind.choices[index])
 
 
+
+
 def _items(held: Any, kind: FieldType | None) -> list[Any]:
     """A container's items as the collection field's writer takes them: a map's each a key
     with its value, a vector of a class's each the members of its object."""
@@ -413,6 +415,11 @@ class _Sink:
             page_checksums=options.GetEnablePageChecksums(),
             merge_pages=options.GetEnableSamePageMerging(), **sizes,
         )
+        #: The fields that are another field's values; the file records which one each reads.
+        for projected, projection in model.projected().items():
+            self.ntuple.project(
+                projected, projection.field.GetTypeName(), projection.source_of_top()
+            )
         self.lock = threading.Lock()
         self.names = list(specs)
         #: What this RNTuple's writer counts, joined to nothing until asked to count.
@@ -495,12 +502,18 @@ class _Filling:
         #: How many entries this writer has filled, and how many of them a cluster took:
         #: ``GetNEntries`` and ``GetLastFlushed``, which a parallel fill context reports.
         self._filled, self._last_flushed = 0, 0
+        #: What the last committed cluster group held: ``GetLastCommitted``, and how many
+        #: groups there have been; zero until a writer commits the dataset.
+        self._last_committed, self._last_group = 0, 0
+        #: Whether the dataset was committed, after which it takes no more entries.
+        self._committed = False
         self._metrics: Any = None
 
     def GetModel(self) -> RNTupleModel:
         return self._model
 
     def CreateEntry(self) -> REntry:
+        self._check_not_committed("CreateEntry")
         return self._model.CreateEntry()
 
     def CreateRawPtrWriteEntry(self) -> REntry:
@@ -508,7 +521,16 @@ class _Filling:
 
     def Fill(self, entry: REntry | None = None) -> int:
         """``Fill``: the entry's values - the default entry's when none is given - added."""
+        self._check_not_committed("Fill")
         return self._add(self._model.GetDefaultEntry() if entry is None else entry)
+
+    def _check_not_committed(self, what: str) -> None:
+        """ROOT's refusal to add to a dataset it has already committed."""
+        if self._committed:
+            raise RException(
+                f"cannot {what} after the dataset was committed: a committed RNTuple takes "
+                f"no more entries, and the next one goes in a file of its own"
+            )
 
     def FillNoFlush(self, entry: REntry, status: RNTupleFillStatus) -> None:
         """``FillNoFlush(entry, status)``: the entry added, and ``status`` told how full the
@@ -536,10 +558,14 @@ class _Filling:
 
         ``commitClusterGroup`` ends the cluster group the cluster is in with it, so the
         next cluster starts a group of its own; a writer here makes one group of every
-        cluster it is asked to end a group at, and one of all the rest.
+        cluster it is asked to end a group at, and one of all the rest. A cluster
+        flushed after the dataset was committed changes nothing, as ROOT's does not.
         """
+        if self._committed:
+            return
         self._flush(cluster=True)
         self._last_flushed = self._filled
+        self._last_committed, self._last_group = self._filled, self._last_group + 1
         self._since, self._unzipped = 0, 0
 
     CommitCluster = FlushCluster
@@ -560,6 +586,7 @@ class _Filling:
 
     def FlushColumns(self) -> None:
         """``FlushColumns``: entries are kept whole until their cluster is handed on."""
+        self._check_not_committed("FlushColumns")
 
 
 class RNTupleWriter(Guarded, _Filling):
@@ -612,8 +639,34 @@ class RNTupleWriter(Guarded, _Filling):
         attributes._closed = True
 
     def CommitDataset(self) -> None:
-        """``CommitDataset()``: finalise all clusters and close the dataset."""
+        """``CommitDataset()``: finalise all clusters and close the dataset.
+
+        What was filled is written and the file closed, once: a second commit finds
+        nothing left to write, and the writer's model - which a macro still holds - is
+        what it was.
+        """
+        if self._committed:
+            return
+        self._last_committed = self._last_flushed = self._filled
+        if self._last_committed:
+            self._last_group += 1
+        self._committed = True
         self._let_go()
+
+    def GetLastCommitted(self) -> int:
+        """``GetLastCommitted()``: how many entries the last committed cluster holds."""
+        return self._last_committed
+
+    def GetLastCommittedClusterGroup(self) -> int:
+        """``GetLastCommittedClusterGroup()``: the number of the last committed group."""
+        return self._last_group
+
+    def CreateModelUpdater(self) -> Any:
+        """``CreateModelUpdater()``: add fields to a written RNTuple, as a header extension."""
+        self._check_not_committed("CreateModelUpdater")
+        from .modelext import RNTupleModelUpdater
+
+        return RNTupleModelUpdater(self)
 
     def get(self) -> RNTupleWriter:
         """``unique_ptr::get()``: the writer itself, as every pointer is here."""
