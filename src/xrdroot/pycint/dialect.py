@@ -305,6 +305,7 @@ TMATH_OVERLOADED = frozenset("Abs Sign Min Max Hypot".split())
 #: What ROOT's decompositions give back by value - matrices and vectors, which ``auto x =
 #: y`` then copies, as C++ copies them - by class and method.
 RETURNED = {
+    ("RNTupleView", "operator()"): "T",
     **{("TDecompQRH", name): "TMatrixD" for name in ("GetOrthogonalMatrix", "GetQ", "GetR")},
     **{("TDecompQRH", name): "TVectorD" for name in ("GetUp", "GetW")},
     **{("TDecompSVD", name): "TMatrixD" for name in ("GetU", "GetV", "Invert")},
@@ -523,6 +524,7 @@ ROOT = Dialect(
     returns={"Form": CType("char", pointer=1)},
     numeric_namespaces={"TMath": (TMATH_INTEGERS, TMATH_OVERLOADED)},
     method_returns=RETURNED,
+    template_results={"Take": "RResultPtr<std::vector<T>>", "GetView": "RNTupleView<T>"},
     data_members=DATA_MEMBERS,
     addresses=frozenset({"Calc", "Macro", "ProcessLine", "ProcessLineFast", "ProcessLineSync"}),
     text_methods=TEXT_METHODS,

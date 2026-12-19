@@ -197,13 +197,8 @@ def _items(held: Any, kind: FieldType | None) -> list[Any]:
     with its value, a vector of a class's each the members of its object."""
     if isinstance(held, _Map):
         return [(_item(pair.first), _item(pair.second)) for pair in cast(Any, held)]
-    if (
-        kind is not None
-        and kind.item is not None
-        and kind.item.record
-        and kind.cxx.startswith("std::vector<")
-    ):
-        return [_record(each, kind.item) for each in cast(Any, held)]
+    if kind is not None and kind.item is not None:
+        return [_member(each, kind.item) for each in cast(Any, held)]
     return [_item(each) for each in cast(Any, held)]
 
 

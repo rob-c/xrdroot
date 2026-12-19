@@ -118,17 +118,41 @@ def _vector_of(values: Any, kinds: tuple[str, ...] = ()) -> Any:
     answer - the ``Jagged`` a row arrives in is a NumPy array, whose ``size`` is a number and
     not a call.
     """
+    if kinds and isinstance(values, (list, Jagged)):
+        return _typed_rows(values, kinds[0])
+    if not isinstance(values, np.ndarray):
+        return values
+    if kinds and values.ndim > 1:
+        return _typed_rows(list(values), kinds[0])
+    return _numeric_vector(values)
+
+
+def _numeric_vector(values: Any) -> Any:
     from ..stl import std
 
-    if kinds and isinstance(values, Jagged):
-        inner = std.vector[values.content.dtype]
-        return std.vector[inner]([inner(row) for row in values])
-    if isinstance(values, np.ndarray) and values.ndim == 1:
+    if values.ndim == 1:
         if values.dtype.kind in "biuf":
             return std.vector[values.dtype](values)
         if values.dtype.kind in "OUS" and all(isinstance(v, str) for v in values):
-            return std.vector["string"](values)  # a column of strings, not of rows
+            return std.vector["string"](values)
     return values
+
+
+def _typed_rows(values: Any, cxx: str) -> Any:
+    """Restore a typed row for each entry, including vectors of records."""
+    from ..stl import std
+    from .rvec import RVec
+
+    if isinstance(values, list):
+        from ..ntuple.fields import field_type
+
+        if values and not isinstance(values[0], (list, dict, np.ndarray, str, StdString)):
+            return values
+        kind = field_type(cxx)
+        return std.vector[kind.cxx]([kind.value(row) for row in values])
+    factory = RVec if "RVec" in cxx else std.vector
+    inner = factory[values.content.dtype]
+    return std.vector[inner]([inner(row) for row in values])
 
 
 class OfResults:
@@ -724,6 +748,9 @@ class RDataFrame:
             storage_options(options, given)
         if options is None or options.fVector2RVec:
             given["vector_factory"] = rvec_branch
+        from .snapshot import tree_fields
+
+        columns = tree_fields(inner, columns, given)
         warn_format(inner, options, given)
         bind_result("Snapshot", ())
         result = _Method("Snapshot", inner.Snapshot)(str(treename), str(filename), columns, **given)

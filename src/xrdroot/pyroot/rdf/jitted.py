@@ -46,6 +46,13 @@ def _body(text: str) -> str:
     return stated if stated.endswith((";", "}")) else stated + ";"
 
 
+def _argument_type(frame: Any, name: str) -> str:
+    from .readers import ntuple_column_type
+
+    kind = str(frame.GetColumnType(name))
+    return ntuple_column_type(kind) if frame._graph.source.data_source == "RNTupleDS" else kind
+
+
 def jitted(frame: Any, text: str) -> tuple[Any, list[str]]:
     """The C++ ``text`` as a function of the frame's columns it names, and those columns."""
     from .batched import compiled
@@ -53,7 +60,7 @@ def jitted(frame: Any, text: str) -> tuple[Any, list[str]]:
     run_source = plugins.require("interpreter.run_source")
 
     used = asked(n for n in NAME.findall(text) if frame.HasColumn(n))
-    parameters = ", ".join(f"{frame.GetColumnType(name)} {name}" for name in used)
+    parameters = ", ".join(f"{_argument_type(frame, name)} {name}" for name in used)
     source = f"auto rdf_jitted({parameters}) {{\n{_body(text)}\n}}\n"
     try:
         made = run_source(source, "<RDataFrame>", call=False, kept=False)

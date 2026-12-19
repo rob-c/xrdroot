@@ -16,7 +16,20 @@ from ...rdf import (
     use_stdio,
 )
 from .frame import RDF, RDataFrame, RDisplay
-from .rvec import RVec, RVecB, RVecD, RVecF, RVecI, RVecL, VecOps
+from .rvec import (
+    RVec,
+    RVecB,
+    RVecC,
+    RVecD,
+    RVecF,
+    RVecI,
+    RVecL,
+    RVecLL,
+    RVecU,
+    RVecUL,
+    RVecULL,
+    VecOps,
+)
 
 __all__ = [
     "RDataFrame",
@@ -28,6 +41,11 @@ __all__ = [
     "RVecI",
     "RVecL",
     "RVecB",
+    "RVecC",
+    "RVecU",
+    "RVecUL",
+    "RVecLL",
+    "RVecULL",
     "VecOps",
     "EnableImplicitMT",
     "DisableImplicitMT",

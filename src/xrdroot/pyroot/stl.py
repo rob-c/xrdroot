@@ -176,6 +176,15 @@ def _array_init(self: Any, values: Iterable[Any] = ()) -> None:
         self[index] = value
 
 
+def _array_assign(self: Any, values: Iterable[Any]) -> None:
+    """An assignment through a field pointer must replace the array's elements in place."""
+    replacement = list(values)
+    if len(replacement) != self._array_size:
+        raise ValueError(f"This array requires {self._array_size} elements.")
+    for index, value in enumerate(replacement):
+        self[index] = value
+
+
 def _array_tolist(self: Any) -> list[Any]:
     """Convert ``std::array<T, N>`` elements to plain Python values recursively."""
     return [item.tolist() if hasattr(item, "tolist") else item for item in self]
@@ -193,6 +202,7 @@ def _std_array_of(kind: Any, size: Any) -> type:
         made = type(name, (base,), {
             "__cpp_name__": f"std::{name}",
             "__init__": _array_init,
+            "_assign": _array_assign,
             "tolist": _array_tolist,
             "_is_std_array": True,
             "_array_size": count,

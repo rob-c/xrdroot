@@ -1070,6 +1070,11 @@ class RAtomicField(_SingleSubfield):
 class RVectorField(_SingleSubfield):
     """``ROOT::RVectorField``: ``std::vector`` field with ``_0`` item subfield."""
 
+    @staticmethod
+    def CreateUntyped(name: Any, item: Any) -> RField:
+        """Use the supplied item layout without naming a C++ collection class."""
+        return RField(name, FieldType("", None, False, item=_check_single_subfield(item).kind()))
+
 
 class RRVecField(_SingleSubfield):
     """``ROOT::RRVecField``: ``ROOT::RVec`` field with ``_0`` item subfield."""
@@ -1154,6 +1159,10 @@ class RRecordField(RFieldBase):
                 raise _RValueError(f"duplicate field name: '{sub_name}'")
             seen.add(sub_name)
             self._items.append(item)
+
+    def kind(self) -> FieldType:
+        members = [(str(item.GetFieldName()), item.kind()) for item in self._items]
+        return FieldType("", None, False, members=members)
 
     def GetFieldName(self) -> str:
         return self._name

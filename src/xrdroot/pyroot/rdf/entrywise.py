@@ -18,6 +18,7 @@ from typing import Any
 
 import numpy as np
 
+from ...cppstd.containers import NUMBERS
 from ...cppstd.containers import string as StdString
 from ...cppstd.objects import Pair
 from ...rdf.graph import ByEntry
@@ -51,6 +52,16 @@ def _entries(column: Any) -> list[Any]:
     return list(column)
 
 
+def _ntuple_entries(column: Any) -> list[Any]:
+    """RNTuple callbacks in the same loop see changes to an entry's RVec elements."""
+    from .rvec import RVec
+
+    if isinstance(column, Jagged):
+        vector = RVec[column.content.dtype]
+        return [vector(row, len(row)) for row in column]
+    return _entries(column)
+
+
 def is_macros(function: Any) -> bool:
     """Is ``function`` one a macro's translation defined - or a set of overloads of one?"""
     candidates = getattr(function, "candidates", None)
@@ -64,15 +75,17 @@ def entrywise(function: Callable[..., Any], slot: bool = False,
     """``function`` called once per entry of a batch, its answers the batch's column: after the
     slot, when it takes one; with nothing, when it reads no column but is ``counted`` by one."""
 
+    entries = _ntuple_entries if getattr(function, "_rdf_ntuple_rows", False) else _entries
+
     @functools.wraps(function)
     def batch(*given: Any) -> Any:
         first, columns = (list(given[:1]), given[1:]) if slot else ([], given)
-        rows = zip(*(_entries(c) for c in columns), strict=False)
+        rows = zip(*(entries(c) for c in columns), strict=False)
         return _column([function(*first, *([] if counted else values)) for values in rows])
 
     if not slot:  # a frame then calls it in turn with those defined beside it
         batch._rdf_by_entry = ByEntry(  # type: ignore[attr-defined]
-            (lambda _: function()) if counted else function, _entries, _column
+            (lambda _: function()) if counted else function, entries, _column
         )
     return batch
 
@@ -156,6 +169,15 @@ def per_entry(name: str, arguments: list[Any], frame: Any = None) -> list[Any]:
     return _each_entry(name, arguments, frame)
 
 
+def _bind_callback(frame: Any, given: list[Any], at: int, slot: bool) -> None:
+    from .readers import ntuple_callback
+
+    columns = given[at + 1] if len(given) > at + 1 else None
+    if frame is not None and isinstance(columns, (list, tuple)):
+        function = _select(frame, given[at], list(columns), slot)
+        given[at] = ntuple_callback(frame, function, columns, slot)
+
+
 def _each_entry(name: str, arguments: list[Any], frame: Any) -> list[Any]:
     """The arguments of a method ROOT calls a function of once an entry - ``Filter``,
     ``Define``, ``Foreach`` - with that function made to take whole batches."""
@@ -168,9 +190,7 @@ def _each_entry(name: str, arguments: list[Any], frame: Any) -> list[Any]:
         given[at] = _in_columns(batched)
         return given
     if is_macros(given[at]):
-        columns = given[at + 1] if len(given) > at + 1 else None
-        if frame is not None and isinstance(columns, (list, tuple)):
-            given[at] = _select(frame, given[at], list(columns), slot)
+        _bind_callback(frame, given, at, slot)
         return _made_entrywise(name, given, at, slot)
     if is_scripts(given[at]):
         named = _named_columns(given, at, slot)
@@ -229,6 +249,8 @@ def _is_ord_load(ins: dis.Instruction) -> bool:
 
 def _inferred_return_type(function: Callable[..., Any]) -> str | None:
     """Infer the C++ return type of a simple translated macro lambda from its bytecode."""
+    if result := getattr(function, "__cpp_return_type__", None):
+        return str(result)
     # Callable C++ objects carry their bytecode on operator(), when available.
     call = function if inspect.isroutine(function) else function.__call__  # type: ignore[operator]
     code = getattr(call, "__code__", None)
@@ -327,9 +349,13 @@ def _counted_function(function: Any) -> Any:
     if not is_macros(function):
         return function
 
+    dtype = NUMBERS.get(getattr(function, "__cpp_return_type__", ""))
+
     @functools.wraps(function)
     def counted() -> Any:
         value = function()
+        if dtype is not None:
+            return np.dtype(dtype).type(value)
         if type(value) is int and -(1 << 31) <= value < (1 << 31):
             return np.int32(value)
         # A translated lambda returning a captured graph by value makes a copy.
@@ -344,10 +370,35 @@ def _aggregating(given: list[Any]) -> list[Any]:
     accumulators' ``std::vector`` - ``void(std::vector<U>&)``, its first left the answer -
     given them two at a time, in order, which for ROOT's merging in turn is the same."""
     if is_macros(given[0]):
-        given[0] = _folding(given[0])
+        given[0] = _aggregate_handler(given)
     if is_macros(given[1]) and _arity(given[1]) == 1:
         given[1] = _vector_merger(given[1])
     return given
+
+
+def _aggregate_handler(given: list[Any]) -> Any:
+    signature: tuple[tuple[str, bool], ...] = getattr(given[0], "__cpp_parameters__", ())
+    if len(signature) != 2 or not signature[0][1]:
+        return _folding(given[0])
+    if len(given) == 3:
+        given.append(np.dtype(NUMBERS[signature[0][0]]).type(0).item())
+    return _mutating(given[0], signature[1][0])
+
+
+def _mutating(function: Callable[..., Any], cxx: str) -> Callable[..., Any]:
+    """A void aggregator writes its scalar result through the first argument."""
+    from ...cppstd.cells import Cell
+    from ..ntuple.fields import field_type
+
+    def batch(accumulated: Any, column: Any) -> Any:
+        total = Cell(accumulated)
+        for value in _entries(column):
+            if isinstance(value, (dict, list)):
+                value = field_type(cxx).value(value)
+            function(total, value)
+        return total.value
+
+    return batch
 
 
 def _folding(function: Callable[[Any, Any], Any]) -> Callable[[Any, Any], Any]:

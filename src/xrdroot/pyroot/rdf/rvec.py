@@ -39,7 +39,8 @@ from ..stl import (
 from ..vectorassign import register as _register_vector_assignment
 from ..vectorvalue import register as _register_vector_value
 
-__all__ = ["RVec", "RVecF", "RVecD", "RVecI", "RVecL", "RVecB", "VecOps"]
+__all__ = ["RVec", "RVecF", "RVecD", "RVecI", "RVecL", "RVecB",
+           "RVecC", "RVecU", "RVecUL", "RVecLL", "RVecULL", "VecOps"]
 
 
 class _RVec(np.lib.mixins.NDArrayOperatorsMixin, _Vector):  # type: ignore[misc]
@@ -181,6 +182,11 @@ RVecD = RVec["double"]
 RVecI = RVec["int"]
 RVecL = RVec["long"]
 RVecB = RVec["bool"]
+RVecC = RVec["char"]
+RVecU = RVec["unsigned int"]
+RVecUL = RVec["unsigned long"]
+RVecLL = RVec["long long"]
+RVecULL = RVec["unsigned long long"]
 
 
 def _made(values: Any) -> Any:
@@ -222,6 +228,13 @@ class _OneEntry:
         self.__doc__ = function.__doc__
 
     def __call__(self, *values: Any) -> Any:
+        if len(values) == 1 and self._function in (_batched.Max, _batched.Min):
+            # An empty row gives NaN. It contributes no candidate when reducing
+            # a vector of extrema, which may also contain non-empty rows.
+            row = np.asarray(values[0])
+            if row.size:
+                reduce = np.fmax if self._function is _batched.Max else np.fmin
+                return _made(reduce.reduce(row))
         return _unbatched(self._function(*(_batch(value) for value in values)))
 
     def __getitem__(self, kinds: Any) -> _OneEntry:

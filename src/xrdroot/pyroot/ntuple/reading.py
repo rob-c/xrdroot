@@ -35,6 +35,7 @@ from .model import (
     _put_members,
 )
 from .printing import info_text, json_text
+from .views import kInvalidDescriptorId
 
 __all__ = ["RNTupleReader", "RNTupleView", "ENTupleInfo", "RNTupleDescriptor", "RActiveEntryToken",
            "RClusterDescriptor", "RColumnRange", "RPageRange", "RPageInfo"]
@@ -146,13 +147,36 @@ class RNTupleDescriptor:
         """Every field, the hidden top one ROOT counts included."""
         return len(self._ntuple._store.schema.fields) + 1
 
-    def GetTopLevelFields(self) -> list[RFieldDescriptor]:
-        """``GetTopLevelFields()``: descriptors of top-level fields in schema order."""
-        return [
+    def FindFieldId(self, name: Any, parent: int = kInvalidDescriptorId) -> int:
+        """Look up a dotted path relative to its record, or to the top-level fields."""
+        for key in str(name).split("."):
+            parent = self._child_id(key, int(parent))
+            if parent == kInvalidDescriptorId:
+                break
+        return parent
+
+    def _child_id(self, name: str, parent: int) -> int:
+        for field in self._ntuple._store.schema.fields:
+            owner = kInvalidDescriptorId if field.top else field.parent
+            if owner == parent and field.name == name:
+                return int(field.id)
+        return kInvalidDescriptorId
+
+    def GetFieldDescriptor(self, index: int) -> RFieldDescriptor:
+        fields = self._ntuple._store.schema.fields
+        if not 0 <= int(index) < len(fields):
+            raise IndexError(f"There is no field with logical id {index}.")
+        return RFieldDescriptor(fields[int(index)])
+
+    def GetTopLevelFields(self) -> Any:
+        """A C++ range over the fields, in schema order."""
+        from ..stl import std
+
+        return std.vector["ROOT::RFieldDescriptor"]([
             RFieldDescriptor(field)
             for field in self._ntuple._store.schema.fields
             if getattr(field, "top", True)
-        ]
+        ])
 
     def GetClusterDescriptor(self, index: int) -> RClusterDescriptor:
         """The ``index``-th cluster, in the order the groups list them."""

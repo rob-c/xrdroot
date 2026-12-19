@@ -718,6 +718,7 @@ class TTree(Drawable):
         "stream_version",
         "index",
         "_own_names",
+        "_top_names",
         "qualified",
         # What formulas learn of the objects the tree holds whole is kept against the
         # tree itself, so a tree has to be pointable at: a table of names lives as long
@@ -767,6 +768,8 @@ class TTree(Drawable):
         self._own_names: dict[str, str] = {}
         #: A split member can also be read by its path from the top branch.
         self.qualified: dict[str, str] = {}
+        #: Reserve every top-level name before split children can claim it.
+        self._top_names = {record.name for record in records}
         for top in records:
             self._add(top, source)
 
@@ -776,9 +779,9 @@ class TTree(Drawable):
         members ``fMer`` both do - the top branch's name and its own, ``top2.fMer``, which is
         what ROOT's ``TTree::GetBranch`` finds the second one by too. So is a base of an object
         whose name has a dot in it, which ROOT's branch of it gives the object's own name."""
-        if not top or name not in self.branches:
+        if not top or (name not in self.branches and name not in self._top_names):
             return name
-        label = f"{top}.{name}"
+        label = f"{top.rstrip('.')}.{name}"
         self._own_names[label] = name
         return label
 

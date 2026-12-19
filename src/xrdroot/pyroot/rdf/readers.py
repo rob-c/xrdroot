@@ -183,7 +183,27 @@ def ntuple_column_type(kind: str) -> str:
     """An on-disk cardinality is read by RDF as the integer that holds the count."""
     if kind.startswith("ROOT::RNTupleCardinality<"):
         return kind.partition("<")[2][:-1]
-    return kind.replace("std::vector<", "ROOT::VecOps::RVec<")
+    if kind.startswith("std::vector<"):
+        return f"ROOT::VecOps::RVec<{ntuple_column_type(kind[12:-1])}>"
+    return kind
+
+
+def _ntuple_schema(source: Any) -> dict[str, str]:
+    """Expose anonymous collections of scalars and the members of anonymous records."""
+    fields = {}
+    for name in source.names():
+        kind = str(source.cxx_type(name))
+        if not kind:
+            node = source.parts()[0].table[name].node
+            item = node.item.field.type
+            if not item:
+                continue
+            kind = f"std::vector<{item}>"
+        fields[name] = ntuple_column_type(kind)
+    for size in source.size_columns():
+        if size.removeprefix("R_rdf_sizeof_") in fields:
+            fields[size] = ntuple_column_type(str(source.cxx_type(size)))
+    return fields
 
 
 class RNTupleDS(RDataSource):
@@ -201,10 +221,7 @@ class RNTupleDS(RDataSource):
             raise RuntimeError(f'RNTupleDS: "{ntuple}" is not an RNTuple.')
         self._source = source
         self._files_count = len(source.targets)
-        self._schema = {
-            name: ntuple_column_type(str(source.cxx_type(name)))
-            for name in source.names() + source.size_columns()
-        }
+        self._schema = _ntuple_schema(source)
 
     @property
     def _xrd(self) -> Any:
@@ -266,3 +283,86 @@ class RTrivialDS(RDataSource):
 
     def _wrong_type(self, name: str, expected: str) -> str:
         return f'The type specified for the column "{name}" is not {expected}.'
+
+
+def ntuple_callback(frame: Any, function: Any, columns: Any, slot: bool) -> Any:
+    """Bind the requested C++ argument types to physical RNTuple fields once per booking."""
+    from functools import wraps
+
+    source = frame._graph.source
+    if source.data_source != "RNTupleDS":
+        return function
+    parameters = getattr(function, "__cpp_parameters__", ())[int(slot):]
+    conversions = []
+    for index, (name, (kind, _)) in enumerate(zip(columns, parameters, strict=False)):
+        stored = source.cxx_type(name)
+        if stored:
+            convert = _conversion(name, kind, stored)
+            if convert is not None:
+                conversions.append((index + int(slot), convert))
+    if not conversions:
+        return function
+
+    @wraps(function)
+    def converted(*args: Any) -> Any:
+        values = list(args)
+        for position, convert in conversions:
+            values[position] = convert(values[position])
+        return function(*values)
+
+    converted._rdf_ntuple_rows = True  # type: ignore[attr-defined]
+    return converted
+
+
+def _conversion(name: str, requested: str, stored: str) -> Any:
+    from ...cppstd.containers import NUMBERS
+    from ..ntuple.fields import field_type
+
+    scalar = NUMBERS.get(requested)
+    if scalar and np.dtype(scalar).kind in "iu":
+        return _checked_integer(name, np.iinfo(scalar))
+    if requested == "auto":
+        return None
+    if stored.startswith(("std::vector<", "ROOT::VecOps::RVec<")):
+        return _collection_argument(name, requested, stored)
+    if requested == stored and requested not in ("std::string", "float", "double", "bool"):
+        return field_type(requested).value
+    return None
+
+
+def _checked_integer(name: str, limits: Any) -> Any:
+    from ..ntuple.model import RException
+
+    def checked(value: Any) -> int:
+        number = int(value)
+        if not limits.min <= number <= limits.max:
+            raise RException(f"RNTupleDS: integer overflow reading {name!r}.")
+        return number
+
+    return checked
+
+
+def _collection_argument(name: str, requested: str, stored: str) -> Any:
+    """A vector can bind to another sequence type with the same element schema."""
+    from ..ntuple.fields import field_type
+
+    wanted = field_type(requested)
+    actual = field_type(stored)
+    compatible = _element(wanted) == _element(actual)
+    widening = (_element(actual), _element(wanted)) == ("float", "double")
+    if not (wanted.vector or wanted.collection) or not (compatible or widening):
+        raise RuntimeError(f'RNTupleDS: invalid type "{wanted.cxx}" for column "{name}" '
+                           f'with on-disk type "{stored}"')
+    if wanted.vector and "RVec" in requested:
+        from .rvec import RVec
+
+        return RVec["double"] if widening else _unchanged
+    return wanted.value
+
+
+def _unchanged(row: Any) -> Any:
+    return row
+
+
+def _element(kind: Any) -> str:
+    return str(kind.cxx.partition("<")[2][:-1])

@@ -1519,14 +1519,16 @@ def _refilled(value: Any, found: Spelled, current: Any) -> Any:
     if not hasattr(current, "clear"):
         return value
     current.clear()
-    items = list(value.items()) if isinstance(value, Mapping) else list(value)
     if found.name in MAPS:
+        items = list(value.items()) if isinstance(value, Mapping) else list(value)
         key_type, value_type = found.args
         for key, item in map(_pair_of, items):
             _put(current, converted(key, key_type, None), converted(item, value_type, None))
         return current
+    from ..trees.rebuild import _objects
+
     add = getattr(current, "push_back", None) or _appender(current)
-    for item in items:
+    for item in _objects(value):
         add(converted(item, found.args[0], None))
     return current
 

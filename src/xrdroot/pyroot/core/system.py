@@ -120,6 +120,7 @@ RDF_UTILS = frozenset({
     "SelectColumns",
     "FindUnknownColumns",
     "TypeName2TypeID",
+    "TypeID2TypeName",
     "GetDatasetGlobalClusterBoundaries",
     "RColumnRegister",
     "ColumnNames_t",

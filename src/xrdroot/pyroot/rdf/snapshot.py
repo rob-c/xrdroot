@@ -150,3 +150,70 @@ def _warn_untriggered(written: Any) -> None:
 
     if not written.IsReady():
         Warning("Snapshot", "A lazy Snapshot action was booked but never triggered.")
+
+
+def tree_fields(frame: Any, columns: Any, options: dict[str, Any]) -> Any:
+    """Keep a tree's streamer layouts and the count leaves needed by selected arrays."""
+    from ...rdf import _schema
+    from ...tree import TTree
+    from .frame import _source_branch
+
+    tree = _schema(getattr(frame._graph.source, "table", None))
+    if not options.get("rntuple") or not isinstance(tree, TTree):
+        return columns
+    names = frame._names(columns, None, "Snapshot")
+    if columns is None:
+        names = _whole_branches(frame, tree, names)
+    fields = options.setdefault("ntuple_fields", {})
+    selected = set(names)
+    written = []
+    for name in names:
+        branch = _source_branch(frame._graph, frame._columns.get(name))
+        if branch is not None:
+            count = _tree_field(branch, name, fields, "vector_factory" in options)
+            if count and count not in selected:
+                written.append(count)
+                selected.add(count)
+        written.append(name)
+    return written
+
+
+def _whole_branches(frame: Any, tree: Any, names: list[str]) -> list[str]:
+    """Prefer a complete split record over its individually readable member columns."""
+    from ...tree import Group
+    from ..ntuple.importer import _children
+
+    selected = set(names)
+    for record in tree.records:
+        branch = tree.branches.get(record.name)
+        if not isinstance(branch, Group) or record.classname not in branch._source.streamers():
+            continue
+        if frame._made(record.name):
+            continue
+        members = _children(record)
+        selected.difference_update(
+            name for name, child in tree.branches.items()
+            if id(child.record) in members and not frame._made(name)
+        )
+        selected.add(record.name)
+    return [name for name in frame._in_order() if name in selected]
+
+
+def _tree_field(branch: Any, name: str, fields: dict[str, Any], rvec: bool) -> str | None:
+    from ...rntuple.writer import CXX, CollectionSpec
+    from ..ntuple.importer import _record
+
+    if branch.typename in ("dict", "list"):
+        layout = _record(branch)
+        spec = layout.spec()
+        if layout.vector and rvec:
+            spec = CollectionSpec(f"ROOT::VecOps::RVec<{layout.cxx}>", spec.item)
+        fields[name] = spec, layout.entries
+    elif branch.is_jagged and branch.typename in CXX:
+        count = branch.leaf.count
+        container = "ROOT::VecOps::RVec" if rvec or count else "std::vector"
+        item = CXX[branch.typename]
+        fields[name] = CollectionSpec(f"{container}<{item}>", item), None
+        if count:
+            return str(count.name)
+    return None

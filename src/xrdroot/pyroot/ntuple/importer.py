@@ -19,7 +19,7 @@ from ...chain import Chain
 from ...errors import UnsupportedFeatureError
 from ...rntuple.writer import CXX, CollectionSpec, RecordSpec
 from ...wclasses import TYPES
-from .fields import field_type
+from .fields import field_type, part
 from .model import RException, RField
 from .writing import RNTupleWriteOptions
 
@@ -48,20 +48,25 @@ class _Record(NamedTuple):
 
     def _convert(self, row: Any) -> Any:
         if self.vector:
-            return [self._one(item) for item in row]
+            from ..trees.rebuild import _objects
+
+            return [self._one(item) for item in _objects(row)]
         return self._one(row)
 
     def _one(self, row: Any) -> dict[str, Any]:
         """A stored base has a class name in a tree and a numbered field in an RNTuple."""
+        def member(name: str) -> Any:
+            return row[name] if isinstance(row, dict) else part(row, name)
+
         if self.cxx.startswith("pair<"):
-            return {"_0": row["first"], "_1": row["second"]}
+            return {"_0": member("first"), "_1": member("second")}
         result = {}
         for key, item in self.members:
             if isinstance(item, _Record):
-                value = row[item.cxx if key.startswith(":") else key]
-                result[key] = item._convert(value)
+                base = key.startswith(":") and isinstance(row, dict)
+                result[key] = item._convert(member(item.cxx if base else key))
             else:
-                result[key] = row[key]
+                result[key] = member(key)
         return result
 
     def spec(self) -> Any:

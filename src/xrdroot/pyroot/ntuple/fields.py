@@ -356,7 +356,9 @@ _RVEC_TYPES = {
     prefix + "RVec" + suffix: f"ROOT::RVec<{item}>"
     for prefix in ("", "ROOT::", "ROOT::VecOps::")
     for suffix, item in (("I", "int"), ("F", "float"), ("D", "double"),
-                         ("B", "bool"), ("L", "long"))
+                         ("B", "bool"), ("L", "long"), ("C", "char"),
+                         ("U", "unsigned int"), ("UL", "unsigned long"),
+                         ("LL", "long long"), ("ULL", "unsigned long long"))
 }
 
 
@@ -447,6 +449,8 @@ def _field_holder(kind: FieldType) -> Any:
     if kind.nullable:
         return RFieldPtr(kind)
     if kind.item is not None:
+        if not kind.cxx:
+            return []
         if _choice_vector(kind):
             return _ChoiceVector()
         return (
@@ -473,7 +477,7 @@ def _array_holder(item: FieldType, size: int) -> Any:
     """A fresh ``std::array<T, N>`` holder for a fixed-size array field."""
     if item.dtype is not None and not item.vector:
         return std.array[CPP_ITEMS[str(item.dtype)], size]()
-    return [item.holder() for _ in range(size)]
+    return std.array[item.cxx, size]([item.holder() for _ in range(size)])
 
 
 def _array_value(kind: FieldType, data: Any) -> Any:
@@ -582,7 +586,7 @@ def _vector_type(text: str, whole: str, seen: frozenset[str]) -> FieldType:
                                                     "variant<", "optional<", "unique_ptr<")):
             nested = field_type(inner, seen)
             return FieldType(f"std::vector<{nested.cxx}>", None, False, item=nested)
-        if not (text.startswith("vector<") and _is_class(inner)):
+        if not (_is_class(inner) and (text.startswith("vector<") or _declared(inner))):
             raise
         record = _record(inner, seen)
         return FieldType(f"std::vector<{record.cxx}>", None, False, item=record)

@@ -4281,6 +4281,28 @@ and `fEnableSamePageMerging` before booking a lazy snapshot. Merging
 identical pages requires checksums. In update mode an existing object
 requires `fOverwriteIfExists` when using `RSnapshotOptions`.
 
+For an RNTuple snapshot from a tree or chain, select the parent branch to
+keep a split record with its nested collections. The snapshot takes member
+types, versions and checksums from the input streamers. It includes the
+count branch of each selected variable-length array once. Such arrays become
+`ROOT::VecOps::RVec` fields. Set `fVector2RVec = False` to retain top-level
+`std::vector` branches as vectors. Typed `Take` and `GetView` reconstruct
+objects when the corresponding classes have been declared.
+
+For a collection with no declared C++ class, pass an item field called
+`_0` to `ROOT.RVectorField.CreateUntyped(name, item)`. An item may be
+a `ROOT.RRecordField` of named members. RNTupleDS exposes its members as
+columns and provides their collection sizes. The callbacks you pass to
+`Aggregate` can update a scalar accumulator by reference. RNTuple callbacks
+check integer ranges and accept compatible sequence types, including widening
+a vector of floats to doubles.
+
+Use `descriptor.FindFieldId("event.hits")` or pass the parent field ID as
+the second argument to `FindFieldId("hits", eventId)`. A missing field returns
+`ROOT.kInvalidDescriptorId`. Call `GetFieldDescriptor(id).GetTypeName()`
+to inspect the stored C++ type. The aliases `RVecC`, `RVecU`, `RVecUL`,
+`RVecLL` and `RVecULL` are also available in the PyROOT namespace.
+
 On a reader's descriptor, `GetClusterDescriptor(i).GetColumnRange(column)`
 returns an `RColumnRange` with the physical column number, first element,
 element count, compression settings and suppression state.
