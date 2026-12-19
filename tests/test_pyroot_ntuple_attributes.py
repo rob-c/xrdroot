@@ -116,7 +116,7 @@ def test_an_rntuple_without_attributes_links_none_and_its_model_says_what_it_is(
         writer.Fill()
     reader = ROOT.RNTupleReader.Open("plain", "b.root")
     assert reader.GetDescriptor().GetDescription() == "some numbers"
-    assert reader.GetDescriptor().GetAttrSetIterable() == []
+    assert list(reader.GetDescriptor().GetAttrSetIterable()) == []
     assert pyntuple.open("b.root").attribute_sets == []
 
 

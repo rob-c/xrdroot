@@ -48,6 +48,7 @@ __all__ = [
     "RFieldZero",
     "RAtomicField",
     "RVectorField",
+    "RStreamerField",
     "RRVecField",
     "ROptionalField",
     "RVariantField",
@@ -347,6 +348,18 @@ class RFieldBase:
     #: field tree shares with every subfield it makes: a record keeps no column of its own,
     #: so ``fSubfields[0].GetFirstEntry()`` is how a macro asks where its values begin.
     _principals: dict[str, Any] | None = None
+
+    #: ``fOnDiskId``: the field number the file gives this field, zero until told.
+    _on_disk = -1
+
+    def SetOnDiskId(self, field_id: Any) -> None:
+        """``SetOnDiskId(id)``: the number the field has in the file, which a page source reads
+        its columns by - a field a program made of its own has none until it is told one."""
+        self._on_disk = int(field_id)
+
+    def GetOnDiskId(self) -> int:
+        """``GetOnDiskId()``: the field's number in the file, or nothing where it has none."""
+        return int(self._on_disk)
 
     def GetParent(self) -> Any:
         """``GetParent()``: the record this field is a member of, and nothing at the top -
@@ -2033,6 +2046,13 @@ class RVectorField(_SingleSubfield):
 
     _head = "std::vector"
 
+    @staticmethod
+    def CreateUntyped(fieldName: Any, itemField: Any) -> RVectorField:
+        """``CreateUntyped(name, item)``: a vector field of an item a program made itself -
+        a record of fields, say, whose class C++ knows and this translation only sees as
+        fields."""
+        return RVectorField(fieldName, itemField)
+
 
 class RRVecField(_SingleSubfield):
     """``ROOT::RRVecField``: ``ROOT::RVec`` field with ``_0`` item subfield."""
@@ -2180,6 +2200,56 @@ class RPairField(_MultiSubfield):
     """``ROOT::RPairField``: ``std::pair`` field with ``_0`` and ``_1`` elements."""
 
     _head = "std::pair"
+
+
+class RStreamerField(RFieldBase):
+    """``ROOT::RStreamerField``: a value kept as the streamer of its class writes it.
+
+    ROOT learns a class from its streamer information and keeps the bytes a value streams
+    to, so a field made this way reads and writes what a dictionary describes. xrdroot lays
+    a class out from the members a dictionary declares, so a streamer field is one it can
+    name and not lay out: a model takes one - ROOT's does, and its own checks speak of the
+    kind - and the writer and the attribute sets refuse it, as ROOT's do.
+    """
+
+    def __init__(self, name: Any, className: Any, typeAlias: Any = "") -> None:
+        self._name = str(name)
+        _check_field_name(self._name)
+        self._class = str(className)
+        self._alias = str(typeAlias)
+        #: A class kept as bytes: its name and no members this kit could lay out.
+        self._type = FieldType(self._class, None, False, members=())
+
+    def GetFieldName(self) -> str:
+        return self._name
+
+    def GetTypeName(self) -> str:
+        return self._class
+
+    def GetTypeAlias(self) -> str:
+        return self._alias
+
+    def GetStructure(self) -> int:
+        """``GetStructure()``: a class's bytes, which is the streamer structure no walk of
+        fields - an attribute set's model, a late extension - is allowed to hold."""
+        from .descriptor import ENTupleStructure
+
+        return ENTupleStructure.kStreamer
+
+    def kind(self) -> FieldType:
+        return self._type
+
+    def GetSubFields(self) -> list[Any]:
+        return []
+
+    GetConstSubfields = GetSubFields
+
+    def Clone(self, name: Any) -> RStreamerField:
+        """``Clone(newName)``: the same class under another field name."""
+        return RStreamerField(name, self._class, self._alias)
+
+    def __repr__(self) -> str:
+        return f"<RStreamerField {self.GetQualifiedFieldName()!r} of {self._class}>"
 
 
 class RRecordField(RFieldBase):

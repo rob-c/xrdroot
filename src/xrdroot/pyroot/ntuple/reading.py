@@ -316,12 +316,14 @@ class RNTupleDescriptor:
         """
         return len(self._ntuple._store.groups)
 
-    def GetAttrSetIterable(self) -> list[Any]:
-        """The attribute sets the RNTuple's footer links, as ``RNTupleAttrSetDescriptor``\\ s."""
+    def GetAttrSetIterable(self) -> Any:
+        """The attribute sets the RNTuple's footer links, as ``RNTupleAttrSetDescriptor``\\ s -
+        a range, which a program walks or compares ``begin()`` and ``end()`` of."""
         from .attributes import RNTupleAttrSetDescriptor
+        from .descriptor import _Range
 
         linked = self._ntuple._store.schema.attributes
-        return [RNTupleAttrSetDescriptor(each) for each in linked]
+        return _Range(RNTupleAttrSetDescriptor(each) for each in linked)
 
     def GetNAttributeSets(self) -> int:
         return len(self._ntuple._store.schema.attributes)
