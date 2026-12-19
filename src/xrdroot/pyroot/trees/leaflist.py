@@ -83,8 +83,11 @@ CODE_LETTERS: dict[str, str] = {
     "?": "O",
 }
 
-#: One leaf: a name (ROOT allows leading digits like ``3A``), bracketed sizes, optional type.
-LEAF = re.compile(r"^([A-Za-z0-9_]+(?:[.][A-Za-z0-9_]+)*)((?:\[[^\[\]]+\])*)(?:/(.))?$")
+#: One leaf: a name (ROOT allows leading digits like ``3A``), bracketed sizes, an optional
+#: type letter, and - after a packed float's letter - the recipe that says how it is stored.
+LEAF = re.compile(
+    r"^([A-Za-z0-9_]+(?:[.][A-Za-z0-9_]+)*)((?:\[[^\[\]]+\])*)(?:/(.))?(\[[^\[\]]*\])?$"
+)
 SIZES = re.compile(r"\[([^\[\]]+)\]")
 
 
@@ -103,6 +106,10 @@ class Leaf(NamedTuple):
     counter: str | None
     #: How the leaf's title is written: its name and its brackets.
     title: str
+    #: A packed float's recipe as ``d[0,0,10]`` writes it - ``[0,0,10]``, the range and the
+    #: bits a ``Double32_t`` or ``Float16_t`` leaf is stored in - and ``""`` for a leaf stored
+    #: as its type says. The values read back are the type's, whatever the recipe says.
+    recipe: str = ""
 
 
 def _dimensions(name: str, sizes: str, text: str) -> tuple[int, str | None]:
@@ -129,7 +136,7 @@ def _leaf(part: str, before: str, text: str) -> Leaf:
             f"{part!r} in the leaf list {text!r} is not a leaf; a leaf is a name, any "
             f"sizes in brackets, and a slash and a type letter, as in x[n]/F"
         )
-    name, sizes, letter = found.groups()
+    name, sizes, letter, recipe = found.groups()
     if letter is not None and letter not in LETTERS:
         raise ValueError(
             f"{letter!r} is not a type ROOT has a letter for, in {text!r}; the letters are "
@@ -137,7 +144,7 @@ def _leaf(part: str, before: str, text: str) -> Leaf:
         )
     size, counter = _dimensions(name, sizes, text)
     code = LETTERS[letter] if letter is not None else before
-    return Leaf(name, code, size, counter, f"{name}{sizes}")
+    return Leaf(name, code, size, counter, f"{name}{sizes}", recipe or "")
 
 
 def parse(text: str) -> list[Leaf]:
