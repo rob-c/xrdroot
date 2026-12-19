@@ -18,6 +18,7 @@ from ..core.objects import typed
 __all__ = [
     "RNTupleReadOptions",
     "RNTupleCollectionView",
+    "RNTupleLocalIndex",
     "RNTupleLocalRange",
     "kInvalidDescriptorId",
 ]
@@ -73,6 +74,46 @@ class _RangeIterator:
     __hash__ = None  # type: ignore[assignment]
 
 
+class RNTupleLocalIndex:
+    """``RNTupleLocalIndex``: where an element is, said in its own cluster's numbers.
+
+    A page's place in a column is counted twice over: from the column's start, which is
+    what a reader walks, and from the start of its cluster, which is what a page pool's
+    pages are found by. A program that knows only the second - a page-level reader, or a
+    field read cluster by cluster - says so with this pair.
+    """
+
+    __slots__ = ("_cluster", "_index")
+
+    def __init__(self, cluster_id: Any, index_in_cluster: Any) -> None:
+        self._cluster, self._index = int(cluster_id), int(index_in_cluster)
+
+    def GetClusterId(self) -> int:
+        return self._cluster
+
+    def GetIndexInCluster(self) -> int:
+        return self._index
+
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, RNTupleLocalIndex)
+            and other._cluster == self._cluster
+            and other._index == self._index
+        )
+
+    def __ne__(self, other: object) -> bool:
+        return not self.__eq__(other)
+
+    def __lt__(self, other: RNTupleLocalIndex) -> bool:
+        return (self._cluster, self._index) < (other._cluster, other._index)
+
+    def __hash__(self) -> int:
+        return hash((self._cluster, self._index))
+
+    def __repr__(self) -> str:
+        return f"<RNTupleLocalIndex cluster {self._cluster} index {self._index}>"
+
+
 class RNTupleLocalRange:
     """``RNTupleLocalRange``: the numbers of one entry's items, ``begin()`` to ``end()``."""
 
@@ -111,8 +152,11 @@ class RNTupleCollectionView:
             from itertools import accumulate
 
             rows = self.reader.column(self.name)
-            self._bounds = (list(accumulate(map(len, rows), initial=0))
-                            if isinstance(rows, list) else rows.offsets)
+            self._bounds = (
+                list(accumulate(map(len, rows), initial=0))
+                if isinstance(rows, list)
+                else rows.offsets
+            )
         return self._bounds
 
     def __call__(self, entry: Any) -> int:

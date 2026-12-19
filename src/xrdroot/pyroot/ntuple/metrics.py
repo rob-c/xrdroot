@@ -400,8 +400,7 @@ def _counter_class(kind: Any) -> type:
         from ...errors import UnsupportedFeatureError
 
         raise UnsupportedFeatureError(
-            f"ROOT has no RNTuple counter class {name}; xrdroot has "
-            f"{', '.join(sorted(COUNTERS))}."
+            f"ROOT has no RNTuple counter class {name}; xrdroot has {', '.join(sorted(COUNTERS))}."
         )
     return found
 
@@ -469,6 +468,12 @@ class ReaderMetrics:
         self.values = {name: 0 for name, _, _ in COUNTED}
         self.cached = {"nCluster": 0, "nPage": 0}
         self._counted: set[str] = set()
+        #: The fields a view reads: their columns are the source's active ones, and a page
+        #: of any of them is unsealed with the cluster it is in.
+        self._active: set[str] = set()
+        #: The clusters whose pages are unsealed now, by number: a cluster the reading has
+        #: moved past is dropped and costs reading again when the reading returns to it.
+        self._resident: set[int] = set()
         counters = [self._kept(*spec) for spec in COUNTED] + self._worked_out()
         pools = [
             RNTupleMetrics("RClusterPool", [self._cache("nCluster", "clusters")], []),
@@ -502,9 +507,67 @@ class ReaderMetrics:
         return [RNTuplePerfCounter(*spec) for spec in worked]
 
     def counts(self, name: str) -> bool:
-        """Whether reading the field ``name`` now would be counted: the counters are on and
-        have not yet counted it."""
-        return self.metrics.IsEnabled() and name not in self._counted
+        """Whether reading the field ``name`` now would be counted: the counters are on, the
+        field is not read through a view - which counts cluster by cluster, as ROOT does -
+        and have not yet counted it."""
+        return self.metrics.IsEnabled() and name not in self._counted and name not in self._active
+
+    def attach(self, name: str) -> None:
+        """Register a field a view reads: its columns stay active, and the cluster of every
+        entry the view is given is unsealed for all of them, as ROOT's page source does."""
+        self._active.add(name)
+
+    def reach(self, name: str, entry: int) -> None:
+        """Count what a view's reading of ``entry`` costs the page source.
+
+        ROOT reads an entry by unsealing the pages of the whole cluster it is in - every
+        active column's - and evicts the clusters it moved past, so a field read entry by
+        entry costs its clusters once each, and a cluster returned to costs its pages
+        again. That is what is counted here, in the order the reading asks for it.
+        """
+        if not self.metrics.IsEnabled():
+            return
+        clusters = list(_clusters(self._store))
+        found = next(
+            (
+                at
+                for at, cluster in enumerate(clusters)
+                if cluster.first_entry <= entry < cluster.first_entry + cluster.entries
+            ),
+            None,
+        )
+        if found is None:  # an entry number that is not in any cluster: nothing was read
+            return
+        self._resident = {at for at in self._resident if at >= found}
+        if found in self._resident:
+            return
+        columns = self._columns_at(clusters[found])
+        if not columns:
+            return
+        self._resident.add(found)
+        self._loaded(
+            sorted(
+                (
+                    (offset, size, checked, column, count)
+                    for column in columns
+                    for offset, size, checked, count in _pages(clusters[found].columns[column.id])
+                ),
+                key=lambda page: page[0],
+            )
+        )
+
+    def _columns_at(self, cluster: Any) -> list[Any]:
+        """The columns of the active fields that this cluster has pages for."""
+        found: list[Any] = []
+        for name in self._active:
+            for column in _columns_of(self._store.schema, name):
+                if (
+                    column.id < len(cluster.columns)
+                    and not cluster.columns[column.id].suppressed
+                    and column not in found
+                ):
+                    found.append(column)
+        return found
 
     def reading(self, name: str, read: Callable[[], Any]) -> Any:
         """``read()``'s result, the field ``name``'s pages counted the first time it is read

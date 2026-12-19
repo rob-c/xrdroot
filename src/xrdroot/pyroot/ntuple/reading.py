@@ -639,6 +639,8 @@ class RNTupleView:
 
     def __init__(self, reader: RNTupleReader, name: str, kind: Any = None) -> None:
         self._reader, self._name = reader, name
+        #: A view is what makes a field's columns active, so the metrics count its pages.
+        reader._metrics.attach(name)
         self._kind = _held_as(reader, name, kind)
         #: The NumPy scalar type of a number this view hands out as it is, or ``None``.
         self._plain = _plain_type(self._kind)
@@ -648,6 +650,7 @@ class RNTupleView:
         return _same_view
 
     def __call__(self, index: Any) -> Any:
+        self._reader._metrics.reach(self._name, int(index))
         found = self._reader.column(self._name)[int(index)]
         if type(found) is self._plain:  # a number the file keeps as the view's type
             return found.item()

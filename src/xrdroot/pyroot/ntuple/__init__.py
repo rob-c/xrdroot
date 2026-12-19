@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from . import pages as _pages
 from .attributes import (
     RNTupleAttrPendingRange,
     RNTupleAttrRange,
@@ -134,8 +135,10 @@ NTupleSize_t = int
 #: ``ROOT::kInvalidNTupleIndex``: the number no entry has.
 kInvalidNTupleIndex = 2**64 - 1
 
-#: ``ROOT::Internal``'s RNTuple names: ROOT 6.40 keeps the page sources there.
-INTERNAL: dict[str, Any] = {"RPageSource": RPageSourceFile}
+#: ``ROOT::Internal``'s RNTuple names: ROOT 6.40 keeps the page sources, the pages they
+#: hand out and the pools that hold them there, and the descriptor builders a test that
+#: wants a source without a file builds one with.
+INTERNAL: dict[str, Any] = {**_pages.INTERNAL}
 
 #: ``ROOT::Experimental::Internal``'s: what a join and a descriptor builder are kept under.
 EXPERIMENTAL_INTERNAL: dict[str, Any] = {"RNTupleJoinTable": RNTupleJoinTable, "Detail": Detail}
