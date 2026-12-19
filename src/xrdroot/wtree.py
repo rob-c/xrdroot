@@ -42,6 +42,7 @@ from .errors import UnsupportedFeatureError
 from .objects import LEAF_TYPES
 from .tree import Jagged
 from .wmeasure import Measuring, basket_slots, version
+from .wpacking import DOUBLE32, FLOAT16, pack_member, packed_size
 from .writer import BASKET_BYTES, BITS, WBuffer, _checked
 
 if TYPE_CHECKING:  # pragma: no cover - for the type checker, not for running
@@ -65,6 +66,9 @@ SUBLEAF_VERSION = 1
 OBJARRAY_VERSION = 3
 BASKET_VERSION = 3
 ATTRIBUTE_VERSION = 2
+#: The version ROOT streams each leaf class's own record at: the two packed floats were
+#: changed when their range was moved into the recipe, and everything else is still 1.
+LEAF_VERSIONS = {"TLeafF16": 2, "TLeafD32": 2}
 #: ``TAttMarker``'s own version, which ROOT 6.40 streams a tree's marker base at.
 MARKER_VERSION = 3
 #: The fill style every ``TBranch`` ROOT makes carries in its ``TAttFill``.
@@ -575,6 +579,110 @@ class _Column:
         self.buffer = bytearray()
         self.pending = 0
 
+    @property
+    def len_type(self) -> int:
+        """``fLenType``: the bytes one value takes in memory, which a packed float's is not
+        the three or four bytes the same value takes on file."""
+        return self.itemsize
+
+
+class _Packed(_Column):
+    """A ``Float16_t`` or ``Double32_t`` column: a float squeezed as its recipe says.
+
+    A value holds four or eight bytes in the address and takes three or four on file - the
+    numbers are written by :mod:`xrdroot.wpacking`, the arithmetic of ROOT's
+    ``TBufferFile::WriteFloat16`` and ``WriteDouble32``, done on a whole column at once. The
+    leaf keeps the width of the value in memory as its ``fLenType``, as ROOT's own
+    ``TLeafF16`` answers four and ``TLeafD32`` eight, and its title is the leaf list whole -
+    ``arr[n]/d[0,100,32]`` - because that recipe is all a reader has to unpick the bytes by.
+    """
+
+    __slots__ = ("double32", "given")
+
+    def __init__(
+        self,
+        name: str,
+        code: str,
+        length: int,
+        basket_size: int,
+        recipe: str,
+        part: tuple[str, str] | None = None,
+    ) -> None:
+        self.double32 = code == "d"
+        #: The recipe as the leaf list wrote it, ``[0,1000000,20]`` - or empty, which is the
+        #: type's own packing: a ``Double32_t`` kept as a float, a ``Float16_t`` with twelve
+        #: bits of mantissa.
+        self.given = recipe
+        super().__init__(name, code, length, basket_size, part)
+
+    @property
+    def stype(self) -> int:
+        """``TStreamerInfo``'s type of the member this leaf is: ``kFloat16`` or ``kDouble32``."""
+        return DOUBLE32 if self.double32 else FLOAT16
+
+    def _leaf_class(self) -> tuple[str, str, int, bool]:
+        """The leaf class, its letter, how many bytes a value takes on file, and unsigned."""
+        classname = "TLeafD32" if self.double32 else "TLeafF16"
+        return classname, "d" if self.double32 else "f", packed_size(self.stype, self.given), False
+
+    @property
+    def len_type(self) -> int:
+        return 8 if self.double32 else 4
+
+    @property
+    def leaf_title(self) -> str:
+        """The leaf's title: the leaf list whole when it wrote a recipe, its name otherwise.
+
+        ROOT titles the leaf of a plain ``ddef/d`` by the name alone and one of
+        ``single/d[0,100,32]`` by the whole list - the recipe is what a reader has to
+        unpick the bytes by, so it is kept where it was written.
+        """
+        if self.part is not None:
+            base = self.part[1]
+        else:
+            base = self.name if self.length == 1 else f"{self.name}[{self.length}]"
+        return f"{base}/{self.letter}{self.given}" if self.given else base
+
+    @property
+    def title(self) -> str:
+        """The branch's title, which ROOT writes as the leaf list it was made from."""
+        return self.leaf_title
+
+    def pack(self, value: Any) -> bytes:
+        """One entry's bytes, squeezed as the recipe says."""
+        values = (value,) if self.length == 1 else _row(value, self.length, self.name)
+        return pack_member(self.stype, self.given, np.asarray(values, dtype=self.typecode))
+
+    def pack_one(self, value: Any) -> Packed:
+        """One entry, as :meth:`pack_many` gives many."""
+        return self.pack(value), None
+
+    def pack_many(self, values: Any) -> Packed:
+        """A whole column of entries, packed at once."""
+        given = np.asarray(values, dtype=self.typecode)
+        want = (len(given),) if self.length == 1 else (len(given), self.length)
+        if given.ndim == 0 or int(np.prod(given.shape[1:])) != self.length:
+            raise ValueError(
+                f"{self.name!r} takes {self.length} values per entry, and these are "
+                f"shaped {given.shape}; give an array of shape {('n', *want[1:])}"
+            )
+        return pack_member(self.stype, self.given, given.reshape(-1)), None
+
+
+def _row(value: Any, length: int, name: str) -> list[Any]:
+    """One entry of a fixed-size array column, refused when it holds another number."""
+    try:
+        values = list(value)
+    except TypeError:
+        raise ValueError(
+            f"{name!r} takes {length} values per entry, and {value!r} is not a sequence of them"
+        ) from None
+    if len(values) != length:
+        raise ValueError(
+            f"{name!r} takes {length} values per entry, and this one has {len(values)}"
+        )
+    return values
+
 
 class _Counter(_Column):
     """The branch saying how many values each entry of a varying column holds.
@@ -610,6 +718,21 @@ class LeafList(NamedTuple):
 
     code: str
     parts: tuple[tuple[str, str, int], ...]
+
+
+class PackedFloat(NamedTuple):
+    """A leaf whose values are a ``Float16_t`` or a ``Double32_t``, squeezed as it says.
+
+    ROOT spells the two with the type letters ``f`` and ``d`` - the same letters as
+    ``F`` and ``D`` to a plain :mod:`array` code - so what makes a leaf packed is the
+    letter and the recipe after it: ``[xmin,xmax,nbits]`` of whole steps across a range,
+    or ``[0,0,nbits]`` of a mantissa cut short. What is written on file is three or four
+    bytes a value against the four or eight the address holds.
+    """
+
+    code: str
+    size: int
+    recipe: str
 
 
 class _Record(_Column):
@@ -1087,11 +1210,11 @@ def _leaf(
     name, title, length, offset = part or (
         column.leaf_name, column.leaf_title, column.leaf_len, 0)  # fmt: skip
     at = buf.tag(column.classname)
-    outer = buf.start(SUBLEAF_VERSION)
+    outer = buf.start(LEAF_VERSIONS.get(column.classname, SUBLEAF_VERSION))
     inner = buf.start(LEAF_VERSION)
     buf.named(name, title)
     buf.i32(length)
-    buf.i32(column.itemsize)
+    buf.i32(column.len_type)
     buf.i32(offset)  # fOffset: where in an entry the leaf's value starts
     buf.u8(int(column.is_range))
     buf.u8(int(column.unsigned))
@@ -1217,6 +1340,8 @@ def _declared(
         return _Text(name, basket_size, spec.width, part)
     if isinstance(spec, LeafList):
         return _Record(name, spec, basket_size)
+    if isinstance(spec, PackedFloat):
+        return _Packed(name, spec.code, spec.size, basket_size, spec.recipe, part)
     typecode, length = _typecode(name, spec)
     if isinstance(length, int):
         return _Column(name, typecode, length, basket_size, part)

@@ -9,6 +9,7 @@ tree being filled as for one read from a file.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -85,6 +86,51 @@ class TLeaf(_TObjectLike):
         counter = self._info.counter
         return None if counter is None else self._tree.GetLeaf(counter)
 
+    def GetLeafCounter(self, countval: Any = None) -> TLeaf | None:
+        """``GetLeafCounter(countval)``: what counts this leaf, and how many values it holds.
+
+        ``countval`` is the C++ ``Int_t&`` of ROOT's signature, which is told the number of
+        values one entry holds - the fixed size the leaf's brackets give, or one for a leaf
+        another one counts - and the answer is that other leaf, or ``None``. ROOT reads the
+        title up to its type letter and looks for the leaf named in the first bracket of it,
+        in the branch and then in the tree; a bracket holding a number is the size itself, and
+        one that is neither names a count this tree cannot find, which ROOT answers ``-1`` for.
+        """
+        title = str(self._info.title)
+        head = title.split("/")[0]
+        _told(countval, 1)
+        beg = head.find("[")
+        if beg < 0:  # a leaf of one value, or of none: nothing brackets it
+            return None
+        found = _bracketed(head[beg + 1 :])
+        if found is None:  # a bracket with no end: ROOT answers -1 and no leaf
+            _told(countval, -1)
+            return None
+        token, rest = found
+        leaf = self._counter_named(token)
+        if leaf is not None:
+            _told(countval, _sizes(rest))
+            return leaf
+        if not token.isdigit():  # a name no leaf of this tree has
+            _told(countval, -1)
+            return None
+        _told(countval, int(token) * _sizes(rest))
+        return None
+
+    def _counter_named(self, token: str) -> TLeaf | None:
+        """The leaf named ``token`` - in this leaf's branch first, then in its tree, and by
+        the name with the rest of this leaf's dotted path, as ROOT looks for one."""
+        branch = self.GetBranch()
+        found = branch.GetLeaf(token) if branch is not None else None
+        if found is not None:
+            return found
+        found = self._tree.GetLeaf(token)
+        if found is not None:
+            return found
+        if "." in self.GetName():
+            return self._tree.GetLeaf(f"{self.GetName().rpartition('.')[0]}.{token}")
+        return self._tree.FindLeaf(token)
+
     def GetLenStatic(self) -> int:
         return self._info.size
 
@@ -135,6 +181,29 @@ class TLeaf(_TObjectLike):
         backing = self._tree._backing()
         arr = np.asarray(backing[self._info.column].array())
         return arr.min().item() if arr.size else 0
+
+
+def _told(countval: Any, value: int) -> None:
+    """Tell the ``Int_t&`` of ``GetLeafCounter`` what it is to hold, when one was given."""
+    if countval is not None:
+        from ..core.refs import store
+
+        store(countval, int(value))
+
+
+def _bracketed(text: str) -> tuple[str, str] | None:
+    """The first bracket's inside, and whatever brackets follow it, of a leaf's title."""
+    end = text.find("]")
+    return None if end < 0 else (text[:end], text[end + 1 :])
+
+
+def _sizes(rest: str) -> int:
+    """The product of the numbered brackets in ``rest``, which is one less than 1 when none."""
+    size = 1
+    for part in re.findall(r"\[([^\[\]]+)\]", rest):
+        if part.strip().isdigit():
+            size *= int(part)
+    return size
 
 
 class TBranch(_TObjectLike):

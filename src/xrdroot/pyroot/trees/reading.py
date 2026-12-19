@@ -501,6 +501,14 @@ class _Reading(_TreeCore):
         """``TTree::FindBranch``: alias for :meth:`GetBranch` across this tree and its friends."""
         return self.GetBranch(name)
 
+    def FindLeaf(self, name: str) -> TLeaf | None:
+        """``TTree::FindLeaf``: a leaf by its own name, or by ``branch.leaf``.
+
+        ROOT finds a leaf of a branch of several leaves by the name the branch gives it,
+        which is what a program reading ``arr[n]``'s count by asks for.
+        """
+        return self.GetLeaf(str(name))
+
     def GetListOfBranches(self) -> ListOf:
         return ListOf(TBranch(self, branch) for branch in self._layout())
 

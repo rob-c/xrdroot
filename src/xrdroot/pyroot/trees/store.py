@@ -32,6 +32,7 @@ from ...errors import UnsupportedFeatureError
 from ...jagged import take
 from ...tree import Jagged, concatenate
 from ...wbranch import Vector
+from ...wpacking import DOUBLE32, FLOAT16
 from .addresses import Address
 from .leaflist import LEAF_CLASSES, TYPE_NAMES
 
@@ -81,9 +82,14 @@ class Slot:
         counter: str | None = None,
         title: str | None = None,
         own: tuple[str, str] | None = None,
+        packed: tuple[str, str] = ("", ""),
     ) -> None:
         self.name = name
         self.branch = branch
+        #: The type letter the leaf list spelled - ``f`` and ``d`` are the two packed floats,
+        #: and ``F`` and ``D`` the plain ones with the same :mod:`array` codes - and the
+        #: recipe that follows it, ``[0,1000000,20]``; both empty for a leaf stored whole.
+        self.letter, self.recipe = packed
         #: The leaf's own name and bracket text when the branch was given a leaf list: ROOT
         #: names the leaf after the list's token - ``Branch("i", &i, "ianalias/I")`` writes a
         #: leaf called ``ianalias`` in a branch called ``i`` - where this kit's column is the
@@ -99,11 +105,7 @@ class Slot:
         self.kind = _kind(code, address, size, counter)
         #: The bytes one value of the leaf takes, for the kinds that are a number or a row of
         #: them: what a fill adds up, without asking NumPy the size of every value it read.
-        self.itemsize = (
-            sum(_itemsize(member) for _member, member in self.members)
-            if self.members
-            else _itemsize(code)
-        )
+        self.itemsize = self._itemsize()
         self.pending: list[Any] = []
         self.chunks: list[Any] = []
         #: ``TTree::Branch``'s split level and basket size, which a vector's branch keeps.
@@ -114,6 +116,22 @@ class Slot:
         return f"<Slot {self.name!r} of {self.typename} ({self.kind})>"
 
     @property
+    def packed(self) -> bool:
+        """Is this leaf a ``Float16_t`` or a ``Double32_t``, a float squeezed into 3 or 4
+        bytes by the recipe after its type letter?"""
+        return self.letter in ("f", "d")
+
+    def _itemsize(self) -> int:
+        """The bytes one value of the leaf takes on file: fewer for a packed float."""
+        if self.members:
+            return sum(_itemsize(member) for _member, member in self.members)
+        if self.packed:
+            from ...wpacking import packed_size
+
+            return packed_size(FLOAT16 if self.letter == "f" else DOUBLE32, self.recipe)
+        return _itemsize(self.code)
+
+    @property
     def dtype(self) -> np.dtype[Any]:
         if self.kind in (ROWS, TEXTS):
             return np.dtype(object)
@@ -122,6 +140,8 @@ class Slot:
     @property
     def typename(self) -> str:
         """What ``TLeaf::GetTypeName`` says: ``Float_t``, ``string``, or a container's own class."""
+        if self.packed:
+            return "Float16_t" if self.letter == "f" else "Double32_t"
         if self.kind == TEXT and not self.title.endswith("/C"):
             return "string"
         if self.kind in (ROWS, VECTOR, TEXTS):
@@ -134,7 +154,10 @@ class Slot:
 
     @property
     def classname(self) -> str:
-        """The leaf's class: ``TLeafF`` and its kin, or ``TLeafElement`` for a vector."""
+        """The leaf's class: ``TLeafF`` and its kin, ``TLeafElement`` for a vector, and
+        ``TLeafF16`` or ``TLeafD32`` for a packed float, as ROOT's own leaves are."""
+        if self.packed:
+            return "TLeafF16" if self.letter == "f" else "TLeafD32"
         if self.kind in (VECTOR, ROWS, TEXTS):
             return "TLeafElement"
         return LEAF_CLASSES[self.code]
@@ -244,6 +267,10 @@ class Slot:
                           basket_size=self.basket_size)
         if self.kind == COUNTED:
             return (self.code, self.counter)
+        if self.packed and self.kind in (SCALAR, FIXED):
+            from ...wtree import PackedFloat
+
+            return PackedFloat(self.code, self.size, self.recipe)
         return (self.code, self.size) if self.kind == FIXED else self.code
 
 

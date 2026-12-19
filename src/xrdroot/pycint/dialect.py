@@ -261,6 +261,11 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     ("GetAngles", 3): (0, 1, 2),
     ("ShiftToNext", 1): (0,),
     ("GetEntryAndTree", 2): (1,),
+    # ``TLeaf::GetLeafCounter(countval)`` answers the leaf counting this one's values and
+    # tells the macro's own local how many values an entry holds - ``arr[64]/d[0,100,32]``
+    # says 64 and no leaf counts it - which is what
+    # gtest/tree/tree/testTTreeTruncatedDatatypes reads back.
+    ("GetLeafCounter", 1): (0,),
     ("ShiftToNext", 2): (0,),
     ("GetAngles", 6): (0, 1, 2, 3, 4, 5),
     ("Det", 2): (0, 1),

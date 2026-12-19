@@ -151,6 +151,7 @@ def _slot(branch: str, leaf: Leaf, address: Any, title: str | None) -> Slot:
         counter=leaf.counter,
         title=leaf.title if title is None else title,
         own=(leaf.name, leaf.title) if title is not None else None,
+        packed=(leaf.letter, leaf.recipe),
     )
 
 
