@@ -983,6 +983,15 @@ class RFieldPtr:
         """``*p``: what the object pointed at holds now."""
         return self._value
 
+    def reset(self) -> None:
+        """``p->reset()``: the pointer the field points at is let go - ``unique_ptr::reset``.
+
+        A macro writes ``fielduniqueptr->reset()`` for the pointer a field of
+        ``std::unique_ptr<T>`` holds, which is this holder's value; what it holds becomes
+        nothing, and the entry reads the field as empty until it is stored again.
+        """
+        self._value = self.kind.zero()
+
     @value.setter
     def value(self, value: Any) -> None:
         """``*p = value``: stored into the object pointed at, as C++ stores it.
@@ -996,12 +1005,21 @@ class RFieldPtr:
             return
         self._value = value
 
+    def assigned(self, value: Any) -> Any:
+        """``*p = v`` where ``p`` points at a value that keeps its identity, as an atomic's.
+
+        A ``*p = v`` that is the whole statement - an atomic's store, which replaces the
+        value the object holds - is what the translated macro writes as ``p.assigned(v)``.
+        The value is answered back, so that the same call reads in an expression.
+        """
+        self.value = value
+        return value
+
     def __getattr__(self, name: str) -> Any:
         """``p->name``: what the object pointed at answers - ``index()`` of a variant."""
         if name.startswith("_"):
             raise AttributeError(name)
         return getattr(self._value, name)
-
     def c_str(self) -> str:
         return str(self.value)
 
@@ -1034,11 +1052,6 @@ def _store_variant(held: Any, value: Any) -> None:
         held.assigned_at(std.variant.valueless_index)
     else:
         held.assigned(value)
-
-    def assigned(self, value: Any) -> Any:
-        """``*p = v`` where ``p`` points at a value that keeps its identity, as an atomic's."""
-        self.value = value
-        return value
 
 
 #: The C++ spellings ROOT's files never keep, and the fixed-width names they become.
