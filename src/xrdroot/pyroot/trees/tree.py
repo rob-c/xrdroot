@@ -223,15 +223,19 @@ def _arranged(address: Any, leaflist: Any, bufsize: int, splitlevel: int) -> tup
 
 
 def _text(value: Any) -> Any:
-    """ROOT's implicit ``const char*``: a ``TString`` is the characters it holds.
+    """ROOT's implicit ``const char*``: a string of C++'s is the characters it holds.
 
     ``tree->Branch(lname, &var, lname)`` with a ``TString`` is ROOT's own idiom - the C++ layer
-    converts it - and a macro that writes one must not be refused for it. Anything else is left as
-    it is, for the layer that refuses it to name.
+    converts it - and a macro that writes one must not be refused for it. So is a name read out
+    of a ``std::vector<std::string>``, which is ``for (const auto &b : names) t.Branch(b, &var)``
+    and the shape ``tree/readspeed``'s own test fills with. Anything else is left as it is, for
+    the layer that refuses it to name.
     """
     from ..core.strings import TString
 
-    return str(value) if isinstance(value, TString) else value
+    if isinstance(value, TString) or (hasattr(value, "c_str") and not isinstance(value, bytes)):
+        return str(value)
+    return value
 
 
 def _is_collection(obj: Any) -> bool:
