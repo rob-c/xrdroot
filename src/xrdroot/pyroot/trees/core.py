@@ -460,12 +460,19 @@ def _cluster_boundaries(tree: Any, total: int) -> list[int]:
 
 
 def _basket_starts(source: Any) -> list[int]:
-    """Read cluster start entries from a file-backed tree's ``clustering``, if present."""
+    """Every cluster's first entry, as the file recorded them - the last cluster's too.
+
+    ``fClusterRangeEnd`` ends each cluster ``FlushBaskets`` marked but the last, whose end
+    is the tree's own entry count: a tree flushed every ten entries holds clusters from 0,
+    10, 20 and so on, and :class:`Clustering.ranges` walks them the way ROOT's
+    ``TTree::TClusterIterator`` does, from the ends and their sizes, or from ``fAutoFlush``
+    where the tree recorded none.
+    """
     clustering = getattr(source, "clustering", None)
-    ends = getattr(clustering, "range_ends", ()) if clustering is not None else ()
-    if not ends:
+    ranges = getattr(clustering, "ranges", None)
+    if ranges is None:
         return []
-    return [0, *(int(e) + 1 for e in ends[:-1])]
+    return [start for start, _stop in ranges()]
 
 
 def _first_tree(source: Any) -> Any:
