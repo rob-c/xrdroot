@@ -153,26 +153,6 @@ def _container(kinds: tuple[str, ...], std: Any) -> Any:
     return getattr(std, named)
 
 
-def _default_of(kind: str) -> Any:
-    """ROOT's ``T()`` for a column's C++ type: what ``Reduce(f, column)`` starts at.
-
-    ``Reduce(F f, columnName)`` is ``Reduce(f, columnName, T())`` with ``T`` the callable's
-    return type, which for a reduction of one column is the column's own: an empty
-    ``std::string``, not the ``0`` a sum of numbers starts at. Without it, adding the first
-    text to an integer is what the accumulator does - and a test's ``a + b`` fails on it.
-    """
-    from ..stl import std
-
-    inner = kind.removeprefix("std::vector<").removesuffix(">")
-    if kind == "std::string" or kind == "string":
-        return ""
-    if kind.startswith("std::vector<") and kind.endswith(">"):
-        return std.vector[inner]()
-    if kind == "bool":
-        return False
-    return 0.0 if kind in ("double", "float") else 0
-
-
 def _vector_of(values: Any, kinds: tuple[str, ...] = ()) -> Any:
     """What ``Take`` gives back: the container of a column - numbers, or strings - as
     ROOT's does, so that ``Take['string']('name').at(0)`` reads one.
@@ -641,8 +621,6 @@ class _Method:
         if self.name == "Stats":
             _check_stats(self.types, given)
         frame = getattr(self.found, "__self__", None)
-        if self.name == "Reduce" and len(given) == 2:
-            given = [*given, _default_of(str(frame.GetColumnType(given[1])))]
         if self.name == "Display" and "columnList" not in options and "columns" not in options:
             _display_columns(frame, given)
         _check_script_signature(self.name, frame, given)
@@ -1113,15 +1091,8 @@ def _from_csv(*arguments: Any, **options: Any) -> RDataFrame:
 
 
 def _from_sqlite(fileName: Any, query: Any) -> RDataFrame:
-    """``RDF.FromSqlite``: a frame over an ``RSqliteDS`` of the rows the query gives.
-
-    ROOT makes the source and lets the loop tell it how many slots it runs - which is where
-    the warning its own ``SetNSlots`` writes is emitted - so the frame is built over the
-    source and not over the columns alone.
-    """
-    source = RSqliteDS(fileName, query)
-    source.SetNSlots(max(1, int(_rdf.GetThreadPoolSize())))
-    return RDataFrame(source)
+    """``RDF.FromSqlite``: a frame over the rows an SQL query gives."""
+    return RDataFrame(sqlite_source(fileName, query))
 
 
 def _from_results(*pairs: Any) -> RDataFrame:
