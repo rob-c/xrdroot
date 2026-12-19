@@ -36,10 +36,15 @@ from .proxies import *  # noqa: F403  # ROOT's branch proxies, each by its own n
 from .proxies import __all__ as _proxies
 from .reader import TTreeReader, TTreeReaderArray, TTreeReaderValue, _Read
 from .readerfast import TTreeReaderFast, TTreeReaderValueFast
+from .readspeed import EvalThroughput, EvalThroughputMT, EvalThroughputST, ParseArgs
+from .readspeed import ReadSpeed, ReadSpeedRegex
 from .selector import TSelector, TSelectorList
 from .tree import TTree
 from .viewer import TTreeViewer
 
+#: ``ROOT::ReadSpeed``'s free functions, also here: a translated test calls one unqualified
+#: inside a method of a class derived from ``testing::Test``, and the translation asks the
+#: host for such a name - which is this namespace - rather than the namespace it used.
 __all__ = [
     "TTree",
     "TBulkBranchRead",
@@ -74,6 +79,12 @@ __all__ = [
     "TTreeProcessorMP",
     "TTreeCache",
     "TTreePerfStats",
+    "ReadSpeed",
+    "ReadSpeedRegex",
+    "EvalThroughput",
+    "EvalThroughputMT",
+    "EvalThroughputST",
+    "ParseArgs",
     *_proxies,
 ]
 
