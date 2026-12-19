@@ -316,6 +316,24 @@ def test_a_write_through_an_iterator_reaches_the_tree_s_own_block():
     assert [begin[index] for index in range(arr.GetSize())] == [42] * 6
 
 
+def test_a_write_through_an_iterator_reaches_a_counted_leaf_s_own_block():
+    """ROOT's ``*it = 42`` over ``arr[n]/I`` writes into the block the entry holds, whatever
+    its length is: the reader borrows the block, so every element the counter names is 42
+    after the walk and the entry after it - which counts none - still holds none.
+    """
+    reader = TTreeReader(_arrayed(counted=True))
+    arr = ROOT.TTreeReaderArray["int"](reader, "arr")
+    assert reader.Next()
+    it = arr.begin()
+    while it != arr.end():
+        it.value = 42
+        it += 1
+    begin = arr.begin()
+    assert [begin[index] for index in range(arr.GetSize())] == [42] * 6
+    assert reader.Next()
+    assert (arr.GetSize(), list(arr)) == (0, [])
+
+
 def test_a_reader_of_no_tree_is_invalid_and_has_no_entries(tree):
     reader = TTreeReader()
     assert (reader.IsInvalid(), reader.GetEntries(), reader.Next()) == (True, 0, False)
