@@ -1473,6 +1473,17 @@ class WritableTree:
         self.friends: list[Friendship] = []
         #: Each cycle's key this tree has written, where it went and how much of it there is.
         self._keys_written: list[tuple[int, int, int, int]] = []
+        #: ``TBranch::SetBasketSize`` told after the tree had entries, by branch: the entry
+        #: count from which each size holds, in the order it was told. ROOT's basket closes
+        #: when the bytes it holds reach the size in force at that ``Fill``, so a size told
+        #: again half way through the fill changes where the baskets after it end - which is
+        #: what ``gtest/tree/tree/testTTreeCluster`` counts the baskets of.
+        self.basket_resizes: dict[str, list[tuple[int, int]]] = {}
+        #: How far each branch's basket sizes have been told, for a feed that walks them.
+        self._resized_at: dict[str, int] = {}
+        #: The entry each branch's basket size was last worked out at, by
+        #: ``TTree::OptimizeBaskets``, which a size told after it overrides.
+        self.optimised_at: dict[str, int] = {}
         self._columns: dict[str, _Column] = {}
         self._counters: dict[str, _Counter] = {}
         #: Each branch at the top of the tree: a column, or a branch of objects (see
@@ -1703,35 +1714,85 @@ class WritableTree:
     def _feed(self, column: _Column, packed: Packed) -> Iterator[int]:
         raw, sizes = packed
         if sizes is None:
-            return self._feed_fixed(column, raw)
-        return self._feed_rows(column, raw, sizes)
+            return self._feed_fixed(column, raw, self._entries)
+        return self._feed_rows(column, raw, sizes, self._entries)
 
-    def _feed_fixed(self, column: _Column, raw: bytes) -> Iterator[int]:
+    def _feed_fixed(self, column: _Column, raw: bytes, start: int = 0) -> Iterator[int]:
         """Pour many entries into one column, a basket's worth at a time.
 
         A basket goes out by ROOT's rule (see the module's docstring), which for
         a column of fixed-size entries is a fixed number of them - the same
         number a row at a time would have reached - so the file is the same
-        whichever way the entries were given.
+        whichever way the entries were given. A basket size told again while the
+        fill is going on changes that number from the entry it was told at, and a
+        size smaller than what the basket already holds sends it out with one
+        entry more in it, which is what ROOT's own ``Fill`` then finds.
         """
         if self.only_at_cluster:  # ROOT's one-basket-per-cluster: nothing closes on size
             column.keep(raw, None)
             return
-        room = column.basket_size - self._basket_keylen(column) - column.size
-        per = max(1, -(-room // column.size))
+        size = column.size
+        total = len(raw) // size
         at = 0
-        while at < len(raw):
-            take = (per - column.pending) * column.size
-            chunk = raw[at : at + take]
+        while at < total:
+            self._resized(column, start + at)
+            per = self._per_basket(column)
+            if column.pending >= per:  # the size shrank under the basket: it goes next entry
+                column.keep(raw[at * size : (at + 1) * size], None)
+                at += 1
+                yield at
+                self._flush(column, start + at)
+                continue
+            take = min(per - column.pending, self._before_resize(column, start + at, total - at))
+            chunk = raw[at * size : (at + take) * size]
             column.keep(chunk, None)
-            at += len(chunk)
+            at += len(chunk) // size
             if column.pending >= per:
-                filled = at // column.size  # the entry that fills the basket, before it goes
-                yield filled
-                self._flush(column, self._entries + filled)
+                yield at  # the entry that fills the basket, before it goes out
+                self._flush(column, start + at)
+
+    def _before_resize(self, column: _Column, entry: int, room: int) -> int:
+        """How many entries may still be filled before this column's size is told again.
+
+        A basket closes by the size in force, so the entry a size was told at ends the run
+        the current size may fill: ROOT's own ``Fill`` reads the branch's size afresh at
+        every entry, and the basket the smaller size no longer holds goes out at the next.
+        """
+        told = self._next_resize(column, entry)
+        return room if told is None else max(1, min(room, told - entry))
+
+    def _next_resize(self, column: _Column, entry: int) -> int | None:
+        """The entry at which this column's basket size is told again, if it is."""
+        schedule = self.basket_resizes.get(column.name)
+        at = self._resized_at.get(column.name, 0)
+        if not schedule or at >= len(schedule):
+            return None
+        return schedule[at][0]
+
+    def _per_basket(self, column: _Column) -> int:
+        """How many entries of a fixed column a basket holds at the size in force now."""
+        room = column.basket_size - self._basket_keylen(column) - column.size
+        return max(1, -(-room // column.size))
+
+    def _resized(self, column: _Column, entry: int) -> None:
+        """Take in the basket size told for ``column`` at or before ``entry``, if any.
+
+        ROOT keeps one size per branch and a program that sets it again mid-fill changes
+        where the baskets after that entry close; the sizes are applied once each, in the
+        order they were told, so a size ``TTree::OptimizeBaskets`` worked out later is not
+        undone by an older one.
+        """
+        schedule = self.basket_resizes.get(column.name)
+        if not schedule:
+            return
+        at = self._resized_at.get(column.name, 0)
+        while at < len(schedule) and schedule[at][0] <= entry:
+            column.basket_size = schedule[at][1]
+            at += 1
+        self._resized_at[column.name] = at
 
     def _feed_rows(
-        self, column: _Column, raw: bytes, sizes: np.ndarray[Any, Any]
+        self, column: _Column, raw: bytes, sizes: np.ndarray[Any, Any], start: int = 0
     ) -> Iterator[int]:
         """Pour entries of different sizes into one column, a basket at a time.
 
@@ -1746,6 +1807,7 @@ class WritableTree:
         keylen = self._basket_keylen(column)
         done = 0
         while done < len(sizes):
+            self._resized(column, start + done)
             base = int(ends[done - 1]) if done else 0
             held = len(column.buffer) - base
             counts = column.pending + np.arange(1, len(sizes) - done + 1)
@@ -1756,7 +1818,7 @@ class WritableTree:
             done = stop
             if len(over):
                 yield done
-                self._flush(column, self._entries + done)
+                self._flush(column, start + done)
 
     def _basket_keylen(self, column: _Column) -> int:
         """How long the key of each of a column's baskets is: the wide key ROOT gives them."""
@@ -1870,6 +1932,27 @@ class WritableTree:
             if size is not None:
                 floor = 100 + len(holder.name) + holder.entry_offset_len
                 holder.basket_size = max(size, floor)
+                self.optimised_at[holder.name] = self._entries
+
+    def settle_basket_sizes(self, told: Mapping[str, int]) -> None:
+        """Give each branch the basket size it ended with, as ``TBranch::GetBasketSize`` says.
+
+        A size told to a branch part way through the fill is where its size ends - the ones
+        its baskets closed by are the ones it had at the time - unless
+        ``TTree::OptimizeBaskets`` worked one out after that, which ROOT keeps for the rest
+        of the fill. The record the branch is written with carries whichever came last.
+        """
+        for name, size in told.items():
+            if self.optimised_at.get(name, -1) > self._last_told(name):
+                continue
+            column = self._columns.get(name)
+            if column is not None:
+                column.basket_size = int(size)
+
+    def _last_told(self, name: str) -> int:
+        """The entry at which a branch's basket size was last told, or -1 for never."""
+        schedule = self.basket_resizes.get(name) or []
+        return schedule[-1][0] if schedule else -1
 
     def _leaf_rows(self) -> list[tuple[Any, bool]]:
         """Every leaf of the tree as ``TTree::OptimizeBaskets`` walks them: the baskets of the

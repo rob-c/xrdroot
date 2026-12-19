@@ -343,7 +343,11 @@ class TBranch(_TObjectLike):
         store = getattr(self._tree, "_store", None)
         if store is None:  # a tree read from a file: the size it was written with is the answer
             return
-        store.basket_sizes[self.GetName()] = max(int(bufsize), 100 + len(self.GetName()))
+        size = max(int(bufsize), 100 + len(self.GetName()))
+        store.basket_sizes[self.GetName()] = size
+        # The entry count it holds from: told mid-fill, the baskets from here on close where
+        # this size says, which ROOT applies at the next Fill's own check.
+        store.basket_starts.setdefault(self.GetName(), []).append((store.entries, size))
 
     def GetTotalSize(self, option: str = "") -> int:
         """Include each branch record and its baskets, recursively when requested."""

@@ -364,8 +364,14 @@ class Store:
         #: The name the tree had when its branches were made, when it has been renamed since:
         #: what its baskets' keys are titled with. ``None`` for a tree never renamed.
         self.basket_tree: str | None = None
-        #: ``TBranch::SetBasketSize``: a branch's own basket size, by branch.
+        #: ``TBranch::SetBasketSize``: a branch's own basket size, by branch - the last size
+        #: told, which is what ``GetBasketSize`` answers.
         self.basket_sizes: dict[str, int] = {}
+        #: Every ``SetBasketSize``, by branch, with the entry count it was told at: the size
+        #: in force from that entry on. ROOT's baskets close where the size in force says, so
+        #: a size told a hundred entries in changes where the baskets after it end, which is
+        #: what ``TTreeClusterTest`` counts.
+        self.basket_starts: dict[str, list[tuple[int, int]]] = {}
         #: What the entries have come to unpacked, summed as ``TTree::Fill`` sums it: the
         #: measure of whether the fill can have reached the autoflush's thirty million yet.
         self.raw = 0
@@ -380,6 +386,17 @@ class Store:
         self.live_first: int | None = None
         #: Whether a ``Write`` finished the live tree, so that a later one is a new cycle.
         self.live_done = False
+
+    def initial_basket_sizes(self) -> dict[str, int]:
+        """The basket size each branch had before its first entry.
+
+        A branch told a size while the tree was still empty is written with it from the
+        start; one told a size part way through the fill keeps the default it was made with
+        until then, which is where ROOT's own first basket stops being the size it was.
+        """
+        return {
+            name: told[0][1] for name, told in self.basket_starts.items() if told[0][0] == 0
+        }
 
     def add(self, slot: Slot) -> None:
         self.slots[slot.name] = slot
@@ -576,16 +593,18 @@ class Store:
                 self._clustered(tree, columns, finish, first)
             else:
                 tree._entries = self.entries
+        tree.settle_basket_sizes(self.basket_sizes)
         return tree
 
     def _made(self, directory: Any, name: str, title: str, classname: str, empty: bool) -> Any:
         """The tree, branches and all, made in ``directory`` with nothing in it yet."""
         tree = directory.tree(
             name, self.specs(), title=title, counters=self.counters(), classname=classname,
-            empty=empty, basket_sizes=self.basket_sizes, leaf_parts=self.leaf_parts(),
+            empty=empty, basket_sizes=self.initial_basket_sizes(), leaf_parts=self.leaf_parts(),
             allow_dots=True,
         )  # fmt: skip
         tree.only_at_cluster = self.only_at_cluster
+        tree.basket_resizes = {name: list(told) for name, told in self.basket_starts.items()}
         tree.basket_tree = self.basket_tree or tree.name
         for slot in self.slots.values():
             codes = self.compressions.get(slot.branch)
