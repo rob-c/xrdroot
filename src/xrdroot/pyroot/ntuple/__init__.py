@@ -25,6 +25,7 @@ from .join import RNTupleJoinTable
 from .metrics import Detail
 from .model import (
     ENTupleColumnType,
+    RArrayAsRVecField,
     RArrayField,
     RAtomicField,
     REntry,
@@ -60,6 +61,7 @@ from .views import (
     RNTupleReadOptions,
     kInvalidDescriptorId,
 )
+from .visitors import RFieldVisitor, RPrepareVisitor, RPrintSchemaVisitor
 from .writing import (
     RNTupleFillContext,
     RNTupleFillStatus,
@@ -85,6 +87,7 @@ __all__ = [
     "RTupleField",
     "RPairField",
     "RArrayField",
+    "RArrayAsRVecField",
     "RSetField",
     "RMapField",
     "RRecordField",
@@ -145,7 +148,12 @@ kInvalidNTupleIndex = 2**64 - 1
 #: ``ROOT::Internal``'s RNTuple names: ROOT 6.40 keeps the page sources, the pages they
 #: hand out and the pools that hold them there, and the descriptor builders a test that
 #: wants a source without a file builds one with.
-INTERNAL: dict[str, Any] = {**_pages.INTERNAL}
+INTERNAL: dict[str, Any] = {
+    **_pages.INTERNAL,
+    "RFieldVisitor": RFieldVisitor,
+    "RPrepareVisitor": RPrepareVisitor,
+    "RPrintSchemaVisitor": RPrintSchemaVisitor,
+}
 
 #: ``ROOT::Experimental::Internal``'s: what a join and a descriptor builder are kept under.
 EXPERIMENTAL_INTERNAL: dict[str, Any] = {"RNTupleJoinTable": RNTupleJoinTable, "Detail": Detail}
