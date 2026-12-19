@@ -214,6 +214,13 @@ class _Internal:
     TreeUtils = _TreeUtilsNamespace()
 
     @staticmethod
+    def BrowseRNTuple(ntuple: Any, browser: Any) -> None:
+        """``BrowseRNTuple(ntuple, browser)``: the RNTuple in a browser, and each of its fields."""
+        from ..ntuple.browsing import BrowseRNTuple
+
+        BrowseRNTuple(ntuple, browser)
+
+    @staticmethod
     def GetCryptoRandom(buffer: Any, length: Any) -> int:
         """``GetCryptoRandom(buf, len)``: ``len`` bytes from the system's secure source written
         into ``buf``; how many, as ROOT returns it."""

@@ -428,7 +428,9 @@ class TDirectoryFile(TDirectory):
     def _fetched(self, label: str, key: TKey) -> Any:
         """Read one record; a histogram or tree of the newest cycle stays in memory here."""
         if key.GetClassName() == "ROOT::RNTuple":  # an RNTuple is read by its own reader
-            return self._reading[key.GetName()]
+            from ..ntuple.browsing import RNTuple
+
+            return RNTuple(self._reading[key.GetName()])
         read = self._record_of(label, key)
         found = _object_of(key, read)
         settle(found, read, self.GetFile())

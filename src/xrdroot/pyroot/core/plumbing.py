@@ -14,7 +14,7 @@ from typing import Any
 #: real class the interpreter's runtime owns and this list's stub would shadow.
 NAMES = (
 "TApplicationImp", "TArrayL64", "TAttBBox", "TAttBBox2D", "TAttPad", "TBase64",
-"TBrowserImp", "TBtInnerNode", "TBtItem", "TBtLeafNode", "TBtNode", "TBtree", "TBtreeIter",
+"TBtInnerNode", "TBtItem", "TBtLeafNode", "TBtNode", "TBtree", "TBtreeIter",
 "TBuffer3D", "TBuffer3DCutTube", "TBuffer3DSphere", "TBuffer3DTube", "TBuffer3DTubeSeg",
 "TBuffer3DTypes", "TCanvasImp", "TClassGenerator", "TClassRef",
 "TClassStreamer", "TColorNumber", "TContextMenuImp", "TControlBarImp",

@@ -18,20 +18,31 @@ from typing import Any
 from ...rootobject import TObjectBase
 from ..core.messages import Warning
 
-__all__ = ["TBrowser"]
+__all__ = ["TBrowser", "TBrowserImp"]
 
 
-class _BrowserImp:
-    """``TBrowserImp``: the window's stand-in, which a batch run leaves inert.
+class TBrowserImp:
+    """``TBrowserImp``: the window behind a browser, which a program may implement itself.
 
-    The methods are the ones ``TRootBrowserImp`` answers; each records what was
-    asked so a macro that drives its browser can be read back, and ``Close`` is
-    the one with a consequence - the browser stops refreshing.
+    ROOT's browser does nothing on its own: every entry it shows is handed to an implementation
+    - ``TBrowserImp::Add`` - and a program derives one to hear of each, calling
+    ``TBrowser(name, title, imp)``. This base does nothing with what it is told, which is what
+    makes it derivable: a program overrides ``Add`` and the browser calls that instead.
+
+    A batch run leaves the entries in the model: the browser's own window cannot open, and what
+    a click would draw is drawn offscreen instead.
     """
+
+    classname = "TBrowserImp"
 
     def __init__(self) -> None:
         self.shown = False
         self.iconified = False
+        self._status = ""
+
+    def Add(self, obj: Any = None, name: Any = "", check: int = 0) -> None:
+        """``Add(obj, name, check)``: one entry of the browser, which its base does nothing with."""
+        return None
 
     def Show(self) -> None:
         self.shown, self.iconified = True, False
@@ -41,6 +52,37 @@ class _BrowserImp:
 
     def Close(self) -> None:
         self.shown = False
+
+    def GetStatusText(self) -> str:
+        return self._status
+
+    def SetStatusText(self, text: Any, col: int = 0) -> None:
+        """``SetStatusText(text, col)``: the text the window's status bar would show."""
+        del col
+        self._status = str(text)
+
+    def GetName(self) -> str:
+        """``GetName()``: the class's name, as an interface of ROOT names itself."""
+        return self.classname
+
+    def InheritsFrom(self, classname: Any) -> bool:
+        """``InheritsFrom``: whether this is a ``TBrowserImp``, by ROOT's own name for it."""
+        wanted = classname.GetName() if hasattr(classname, "GetName") else str(classname)
+        return wanted == self.classname
+
+
+class _BrowserImp(TBrowserImp):
+    """The implementation a batch run makes for itself: it keeps the browser's state."""
+
+
+def _is_implementation(given: Any) -> bool:
+    """Whether one of ``TBrowser``'s arguments is a ``TBrowserImp``: the window's implementation.
+
+    A program derives one to be handed every entry the browser adds - ``TBrowser("", "", imp)``
+    - and the one thing asked of it is ``Add``. The object a browser is opened on is browsable
+    rather than an implementation, and it names itself, which an implementation does not.
+    """
+    return isinstance(given, TBrowserImp)
 
 
 class TBrowser(TObjectBase):
@@ -60,7 +102,7 @@ class TBrowser(TObjectBase):
 
     def __init__(self, *args: Any) -> None:
         self._name, self._title = "Browser", "ROOT Object Browser"
-        opened, numbers = None, []
+        opened, numbers, implementation = None, [], None
         for given in args:
             if isinstance(given, str):
                 if self._name == "Browser":
@@ -69,6 +111,8 @@ class TBrowser(TObjectBase):
                     self._title = given
             elif isinstance(given, (int, float)) and not isinstance(given, bool):
                 numbers.append(int(given))
+            elif _is_implementation(given):
+                implementation = given
             elif given is not None:
                 opened = given
         self._window: Any = None
@@ -79,7 +123,7 @@ class TBrowser(TObjectBase):
         self._status = ""
         self._refresh = True
         self._embedding = False
-        self._imp: Any = _BrowserImp()
+        self._imp: Any = implementation if implementation is not None else _BrowserImp()
         self._pad: Any = None
         if not self.InitGraphics():
             if opened is not None:
@@ -189,15 +233,22 @@ class TBrowser(TObjectBase):
         """``Add(obj, name, check)``: one more thing to browse, named as given.
 
         A name replaces the object's own in the panel; ``check`` at or above
-        zero puts a checkbox on the entry, set to it.
+        zero puts a checkbox on the entry, set to it. ROOT's browser hands
+        every entry to its ``TBrowserImp``, which is where a window learns of
+        it - and where a program's own implementation, ``TBrowser(name, title,
+        imp)``'s, hears of it too.
         """
+        told = str(name) if name else ""
         if self._window is not None:
             if obj is not None:
-                self._window.Add(obj, str(name) if name else None, int(check))
-            return
-        self._items.append((obj, str(name) if name else ""))
-        if check >= 0:
-            self._boxes[id(obj)] = int(bool(check))
+                self._window.Add(obj, told or None, int(check))
+        else:
+            self._items.append((obj, told))
+            if check >= 0:
+                self._boxes[id(obj)] = int(bool(check))
+        ask = getattr(self._imp, "Add", None)
+        if callable(ask) and not isinstance(self._imp, _BrowserImp):
+            ask(obj, told, int(check))
 
     def AddCheckBox(self, obj: Any, checked: bool = False) -> None:
         """``AddCheckBox(obj, checked)``: a checkbox on an entry."""

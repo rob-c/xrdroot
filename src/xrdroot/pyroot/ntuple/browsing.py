@@ -1,0 +1,110 @@
+"""Browsing an RNTuple: ``ROOT::Internal::BrowseRNTuple``, and the ``RNTuple`` a file hands out.
+
+ROOT's classic ``TBrowser`` shows what is browsable, and an RNTuple is browsable by being added
+as itself and then one entry per top-level field - the names a ``TBrowserImp`` derived from
+``TBrowserImp`` reads back in its ``Add``. That is all ``ROOT::Internal::BrowseRNTuple`` does,
+and all ROOT's own ``tree/ntuplebrowse`` test asks of it. ``RNTuple`` is the class
+``TFile::Get<ROOT::RNTuple>`` answers: the reader's RNTuple behind ROOT's five accessors,
+``get()`` included, which is how a macro passes a ``unique_ptr``'s object along.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+__all__ = ["BrowseRNTuple", "RNTuple"]
+
+
+class RNTuple:
+    """``ROOT::RNTuple``: an RNTuple read out of a file, as ``TFile::Get<RNTuple>`` hands it.
+
+    ROOT 7's ``RNTuple`` is the type of the record a file keeps under a ``ROOT::RNTuple`` key -
+    the schema and the pages a reader walks - so what a program does with one it got from a file
+    is ask its name, its descriptor and how many entries it holds.
+    """
+
+    classname = "ROOT::RNTuple"
+
+    def __init__(self, ntuple: Any) -> None:
+        self._ntuple = ntuple
+
+    def __repr__(self) -> str:
+        return (
+            f"<RNTuple {self.GetName()!r} with {len(self._ntuple.fields)} fields "
+            f"and {self.GetNEntries()} entries>"
+        )
+
+    def __getattr__(self, name: str) -> Any:
+        """Whatever else a reader asks of it - its ``name``, its ``fields``, the pages it keeps -
+        is the file's own RNTuple, which this class stands in front of rather than copies."""
+        if name == "_ntuple":
+            raise AttributeError(name)
+        return getattr(self._ntuple, name)
+
+    def __len__(self) -> int:
+        return self.GetNEntries()
+
+    def __getitem__(self, name: str) -> Any:
+        """A field of it by name, as the file's own RNTuple is indexed - ``ntuple["x"]``."""
+        return self._ntuple[name]
+
+    def get(self) -> RNTuple:
+        """``get()``: the object itself, as the ``unique_ptr`` a macro holds points at it."""
+        return self
+
+    def GetName(self) -> str:
+        """``GetName()``: the name the RNTuple was written under."""
+        return str(self._ntuple.name)
+
+    def GetDescription(self) -> str:
+        """``GetDescription()``: the description its header holds, empty for none."""
+        return str(getattr(self._ntuple, "description", ""))
+
+    def GetNEntries(self) -> int:
+        """``GetNEntries()``: how many entries the file says it holds."""
+        return int(self._ntuple.num_entries)
+
+    def GetDescriptor(self) -> Any:
+        """``GetDescriptor()``: the schema and the clusters, as the footer describes them."""
+        from .reading import RNTupleDescriptor
+
+        return RNTupleDescriptor(self._ntuple)
+
+    def GetModel(self) -> Any:
+        """``GetModel()``: a model of the fields the file holds - its descriptor's own."""
+        return self.GetDescriptor().CreateModel()
+
+    @staticmethod
+    def version_written() -> tuple[int, int, int, int]:
+        """The format version this library writes: epoch, major, minor and patch.
+
+        A file's anchor keeps the four as they are, and a descriptor of them packs them
+        into one number - which is what :meth:`GetCurrentVersion` answers.
+        """
+        from ...rntuple.writer import VERSION
+
+        return tuple(int(part) for part in VERSION)  # type: ignore[return-value]
+
+    @staticmethod
+    def GetCurrentVersion() -> int:
+        """``RNTuple::GetCurrentVersion()``: the version, epoch above major above the rest.
+
+        ROOT packs the four 16-bit numbers of an anchor's version into one 64-bit word: the
+        epoch in the top half, then the major version, the minor one and the patch.
+        """
+        epoch, major, minor, patch = RNTuple.version_written()
+        return epoch << 48 | major << 32 | minor << 16 | patch
+
+
+def BrowseRNTuple(ntuple: Any, browser: Any) -> None:
+    """``ROOT::Internal::BrowseRNTuple(ntuple, browser)``: the RNTuple and each of its fields.
+
+    ROOT adds the RNTuple under its own name and then a field of it for each top-level field,
+    with no object behind the name - a field is not a ``TObject`` - which is why a browser's
+    implementation is asked for the field's name alone. Browsing a field a second time, by
+    ``TBrowser::ExecuteDefaultAction``, draws the column it holds.
+    """
+    held = ntuple.get() if hasattr(ntuple, "get") else ntuple
+    browser.Add(held, held.GetName(), 0)
+    for field in held.GetDescriptor().GetTopLevelFields():
+        browser.Add(None, field.GetFieldName(), 0)

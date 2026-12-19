@@ -19,6 +19,7 @@ from .attributes import (
     RNTupleAttrSetReader,
     RNTupleAttrSetWriter,
 )
+from .browsing import BrowseRNTuple, RNTuple
 from .fields import RFieldPtr, needs_meta_name_as_alias, normalised_name
 from .importer import RNTupleImporter, RNTupleInspector, RNTupleMergeOptions, RNTupleMerger
 from .join import RNTupleJoinTable
@@ -88,6 +89,8 @@ from .zip import (
 
 __all__ = [
     "RException",
+    "RNTuple",
+    "BrowseRNTuple",
     "ENTupleColumnType",
     "RNTupleModel",
     "REntry",

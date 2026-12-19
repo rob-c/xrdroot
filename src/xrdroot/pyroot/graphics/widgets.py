@@ -18,11 +18,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from .browser import TBrowser
+from .browser import TBrowser, TBrowserImp
 from .pads import TPad
 from .text import TLatex
 
-__all__ = ["TButton", "TControlBar", "TSlider", "TGroupButton", "TBrowser"]
+__all__ = ["TButton", "TControlBar", "TSlider", "TGroupButton", "TBrowser", "TBrowserImp"]
 
 #: ``TAttText(22, 0, 1, 61, 0.65)``: how a button's title is written.
 TITLE_TEXT = {"align": 22, "color": 1, "font": 61, "size": 0.65}
