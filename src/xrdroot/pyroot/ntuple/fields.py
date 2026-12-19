@@ -82,6 +82,11 @@ class FieldType:
         #: For a record of a class the dictionary knows, its version and checksum, which
         #: ROOT writes on the class's field; ``None`` for a ``std::pair`` and the rest.
         self.stamp: tuple[int, int] | None = None
+        #: The column representatives a field of this type was told to be stored in -
+        #: ``[[ENTupleColumnType.kReal32]]`` for a float kept as a float - and nothing while
+        #: the type's own default stands. It is the type's, so that a subfield met again on
+        #: a later walk of the model, and the same field of a clone, still answers it.
+        self.column_reps: list[list[int]] = []
 
     @property
     def collection(self) -> bool:

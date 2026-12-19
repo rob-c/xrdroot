@@ -453,14 +453,12 @@ class RField(RFieldBase, metaclass=_FieldClass):
             self._description: str = name._description
             self._parent: str = name._parent
             self._alias = str(alias) or name._alias
-            self._column_reps: list[list[int]] = [list(group) for group in name._column_reps]
             return
         self._name = str(name)
         self._type = kind if isinstance(kind, FieldType) else field_type(kind or self.kind_name)
         self._description = str(description)
         #: The qualified name of the field this one is a subfield of; empty at the top.
         self._parent = parent
-        self._column_reps = []
 
     #: The C++ type an ``RField<T>`` made by ``RField[T]`` is of.
     kind_name = "double"
@@ -507,15 +505,31 @@ class RField(RFieldBase, metaclass=_FieldClass):
         self._description = str(description)
 
     def SetColumnRepresentatives(self, reps: Any) -> None:
-        """``SetColumnRepresentatives``: override on-disk column encoding representatives."""
+        """``SetColumnRepresentatives``: override on-disk column encoding representatives.
+
+        The representatives are the type's, not this field object's: a walk over a model
+        makes a field for each subfield every time it is asked, and a clone of the model
+        makes its own, so what was told to one of them has to be where the type keeps it -
+        which is what makes ``SetColumnRepresentatives`` on ``v._0`` a change the clone of
+        the model still answers.
+        """
         selected = [[int(code) for code in group] for group in reps]
         if selected == [[ENTupleColumnType.kReal16]]:
             self.SetHalfPrecision()
-        self._column_reps = selected
+        self._type.column_reps = selected
 
     def GetColumnRepresentatives(self) -> list[list[int]]:
         """``GetColumnRepresentatives``: the configured column encoding representatives."""
-        return [list(group) for group in self._column_reps]
+        return [list(group) for group in self._type.column_reps]
+
+    @property
+    def _column_reps(self) -> list[list[int]]:
+        """The representatives the field's type is stored in, which every walk shares."""
+        return self._type.column_reps
+
+    @_column_reps.setter
+    def _column_reps(self, given: Any) -> None:
+        self._type.column_reps = [list(group) for group in given]
 
     def Clone(self, name: Any) -> RField:
         """``Clone(newName)``: a field of the same type under another name.
