@@ -75,6 +75,30 @@ class _BrowserImp(TBrowserImp):
     """The implementation a batch run makes for itself: it keeps the browser's state."""
 
 
+def _unpacked(args: tuple[Any, ...]) -> tuple[str, str, Any, list[int], Any]:
+    """``TBrowser``'s arguments read as ROOT's overloads take them.
+
+    A name, a title, a window's size or its place and size, an object to browse at once, and the
+    ``TBrowserImp`` a program brings its own window implementation in - told apart by what each
+    one is, which is what the C++ overloads do by their signatures.
+    """
+    name, title = "Browser", "ROOT Object Browser"
+    opened, numbers, implementation = None, [], None
+    for given in args:
+        if isinstance(given, str):
+            if name == "Browser":
+                name = given
+            else:
+                title = given
+        elif isinstance(given, (int, float)) and not isinstance(given, bool):
+            numbers.append(int(given))
+        elif _is_implementation(given):
+            implementation = given
+        elif given is not None:
+            opened = given
+    return name, title, opened, numbers, implementation
+
+
 def _is_implementation(given: Any) -> bool:
     """Whether one of ``TBrowser``'s arguments is a ``TBrowserImp``: the window's implementation.
 
@@ -101,20 +125,7 @@ class TBrowser(TObjectBase):
     kNoHidden = 1 << 9
 
     def __init__(self, *args: Any) -> None:
-        self._name, self._title = "Browser", "ROOT Object Browser"
-        opened, numbers, implementation = None, [], None
-        for given in args:
-            if isinstance(given, str):
-                if self._name == "Browser":
-                    self._name = given
-                else:
-                    self._title = given
-            elif isinstance(given, (int, float)) and not isinstance(given, bool):
-                numbers.append(int(given))
-            elif _is_implementation(given):
-                implementation = given
-            elif given is not None:
-                opened = given
+        self._name, self._title, opened, numbers, implementation = _unpacked(args)
         self._window: Any = None
         self._items: list[tuple[Any, str]] = []
         self._boxes: dict[int, int] = {}

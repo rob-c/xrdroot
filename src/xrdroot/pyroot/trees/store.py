@@ -762,10 +762,7 @@ class Store:
         )  # fmt: skip
         tree.only_at_cluster = self.only_at_cluster
         tree.io_features = int(self.io_features)
-        for branch, bits in self.basket_bits.items():
-            column = tree._columns.get(branch)
-            if column is not None:  # a branch of objects keeps its baskets in its columns
-                column.io_bits = bits
+        self._hand_basket_bits(tree)
         tree.basket_resizes = {name: list(told) for name, told in self.basket_starts.items()}
         tree.basket_tree = self.basket_tree or tree.name
         for slot in self.slots.values():
@@ -775,6 +772,15 @@ class Store:
         for joined in self.joined().keys() & self.titles.keys():
             tree.title_leaves(joined, self.titles[joined])
         return tree
+
+    def _hand_basket_bits(self, tree: Any) -> None:
+        """Tell the writer the IO-feature bits each branch's baskets carry, where a program
+        changed them on the basket ``GetBasket`` handed it - ROOT writes that basket out as it is.
+        """
+        for branch, bits in self.basket_bits.items():
+            column = tree._columns.get(branch)
+            if column is not None:  # a branch of objects keeps its baskets in its columns
+                column.io_bits = bits
 
     def advance(self, directory: Any, named: tuple[str, str, str]) -> None:
         """Lay out what the fill has come to in ``directory``, as ROOT's ``TTree::Fill`` does.
