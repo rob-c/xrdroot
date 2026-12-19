@@ -306,3 +306,14 @@ def test_a_macro_using_roots_maths_still_finds_the_vectors_own_any():
     host = RootProxy()  # its own: what a macro says it uses, the session's host keeps
     host.use("Math")
     assert host.Any(ROOT.RVecB([0, 1])) and not host.Any(ROOT.RVecB([0, 0]))
+
+
+def test_a_booked_graphs_axes_are_titled_with_the_columns_it_plots():
+    """ROOT's graph action names each axis after the column it plots, which the engine's
+    graph has no reason to know."""
+    frame = _frame().Define("y", "2 * x")
+    graph = frame.Graph("x", "y").GetValue()
+    assert graph.GetXaxis().GetTitle() == "x" and graph.GetYaxis().GetTitle() == "y"
+    assert graph.GetName() == "y_vs_x" and graph.GetTitle() == "y vs x"
+    errors = frame.GraphAsymmErrors("x", "y", "1", "1", "1", "1").GetValue()
+    assert errors.GetXaxis().GetTitle() == "x" and errors.GetYaxis().GetTitle() == "y"

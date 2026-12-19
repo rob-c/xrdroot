@@ -253,11 +253,13 @@ class RResultPtr:
         return self._inner
 
     def _shown(self, value: Any) -> Any:
-        """What the loop made, as the PyROOT object of the type that was booked."""
+        """What the loop made, as the PyROOT object of the type that was booked, its axes
+        titled where ROOT titles them."""
         found = _as_named(self._inner, self._kinds, value)
         if isinstance(found, RDisplay):
             _display_types(found, self._inner, self._kinds)
-        return presented(_vector_of(found, self._kinds) if self._taken else found)
+        given = presented(_vector_of(found, self._kinds) if self._taken else found)
+        return _titled(getattr(self._inner, "_action", None), given)
 
     #: ``RResultPtr::kOnce``: a callback for one call, before the loop has read an entry.
     kOnce = 0
@@ -410,6 +412,22 @@ def _as_named(inner: Any, kinds: tuple[str, ...], found: Any) -> Any:
     if kind not in NAMED or not isinstance(found, int):
         return found
     return float(found) if not kinds or REAL.search(kinds[0]) else found
+
+
+#: The actions whose value is a ``TGraph``: ROOT titles each axis with the column it plots.
+GRAPHS = frozenset({"Graph", "GraphAsymmErrors"})
+
+
+def _titled(action: Any, found: Any) -> Any:
+    """A booked graph's axes named after the columns it plots, as ROOT's are - the first
+    column along x, the second along y - which ROOT's own graph action sets and the engine's
+    has no reason to know."""
+    if getattr(action, "kind", None) not in GRAPHS or not hasattr(found, "GetXaxis"):
+        return found
+    across, up = (column.name for column in action.inputs[:2])
+    found.GetXaxis().SetTitle(across)
+    found.GetYaxis().SetTitle(up)
+    return found
 
 
 def presented(found: Any, style: bool = True) -> Any:
