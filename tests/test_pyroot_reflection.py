@@ -1803,8 +1803,10 @@ def test_a_files_classes_are_warned_of_in_the_order_root_wrote_them(capfd):
 def test_a_class_the_namespace_holds_is_found_once_and_kept_by_name() -> None:
     """``_class_named`` answers from a cache of what it found, so a hot loop that asks for
     the same handful of names does not walk ``sys.modules`` every time - 152 million
-    ``getattr``s in ``execmanydirs`` before this - while a name it did *not* find is asked
-    again, because a dictionary loaded since can declare one."""
+    ``getattr``s in ``execmanydirs`` before this, and a file's streamer info naming every
+    class it describes at every open. A name it did *not* find is kept too, until a module
+    or a dictionary could have brought one: what a dictionary changes is counted, and the
+    counting is what empties the cache, so the class a dictionary declared is found."""
     reflection = _reflection()
 
     found = reflection._class_named("TNamed")
@@ -1813,7 +1815,15 @@ def test_a_class_the_namespace_holds_is_found_once_and_kept_by_name() -> None:
     assert reflection._class_named("TNamed") is found  # the cached answer
 
     assert reflection._class_named("NoSuchClassAnywhere") is None
-    assert "NoSuchClassAnywhere" not in reflection._FOUND_CLASSES  # a miss is never kept
+    assert reflection._FOUND_CLASSES["NoSuchClassAnywhere"] is None  # the miss, kept
+    assert reflection._class_named("NoSuchClassAnywhere") is None  # and answered from it
+    # A dictionary arriving can declare the class the miss was about, so every name is
+    # asked again: noting it is counted, and the counting empties the cache.
+    at = reflection._classes_at()
+    reflection.note_generated_dictionary("NoSuchClassAnywhere", "libLate")
+    assert reflection._classes_at() != at
+    assert reflection._class_named("TNamed") is ROOT.TNamed
+    assert set(reflection._FOUND_CLASSES) == {"TNamed"}  # the miss was not carried over
 
 
 def test_forgetting_the_dictionaries_forgets_the_classes_found_by_name() -> None:

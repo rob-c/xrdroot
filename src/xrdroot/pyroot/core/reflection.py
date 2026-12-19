@@ -1097,10 +1097,11 @@ def _pair_fields(name: str) -> list[tuple[str, str, str, tuple[Any, ...]]] | Non
 
 
 #: The namespace's classes by name, and the number of modules loaded when the index was
-#: built: a module imported since then can add a class, so a changed count rebuilds it.
-#: Scanning for the name on every call cost 152 million ``getattr``s in ``execmanydirs`` -
-#: 42 s of a 105 s macro - because each scan walked every module in ``sys.modules``.
-_NAMESPACE_CLASSES: tuple[int, dict[str, type]] | None = None
+#: built: a module imported since then can add a class, and so can a dictionary, so either
+#: rebuilds it. Scanning for the name on every call cost 152 million ``getattr``s in
+#: ``execmanydirs`` - 42 s of a 105 s macro - because each scan walked every module in
+#: ``sys.modules``.
+_NAMESPACE_CLASSES: tuple[tuple[int, ...], dict[str, type]] | None = None
 
 
 def _scan_namespace_classes() -> dict[str, type]:
@@ -1122,37 +1123,58 @@ def _namespace_classes() -> dict[str, type]:
     class to it: a name asked for repeatedly is answered from the index.
     """
     global _NAMESPACE_CLASSES
-    loaded = len(sys.modules)
-    if _NAMESPACE_CLASSES is None or _NAMESPACE_CLASSES[0] != loaded:
-        _NAMESPACE_CLASSES = (loaded, _scan_namespace_classes())
+    state = _classes_at()
+    if _NAMESPACE_CLASSES is None or _NAMESPACE_CLASSES[0] != state:
+        _NAMESPACE_CLASSES = (state, _scan_namespace_classes())
     return _NAMESPACE_CLASSES[1]
 
 
-#: The classes ``_class_named`` has found, by name. Only hits are kept: a name with no class
-#: now can have one after a dictionary is loaded, and a cached miss would hide it - which is
-#: what ``roottest``'s ``CheckMissingDictionaries`` caught when this answered from an index of
-#: every module's namespace instead. A hit cannot go stale the same way: a class declared
-#: again replaces the module attribute, and ``forget_dictionaries`` empties this.
-_FOUND_CLASSES: dict[str, type] = {}
+#: The classes ``_class_named`` has looked for, by name, and what it found - ``None`` for a
+#: name none of the modules defines. Only an import can add a class to the namespace, or a
+#: dictionary loaded, so what the whole index was built at is kept beside it: a name asked
+#: for repeatedly - a file's streamer info names every class it describes, at every open -
+#: is answered from here, and a name with no class is not walked for again. A cached miss is
+#: what ``roottest``'s ``CheckMissingDictionaries`` caught when the index was of every
+#: module's namespace and a dictionary then declared a class into one: so the count that
+#: decides is of the classes as well as the modules, and a dictionary changes it.
+_FOUND_CLASSES: dict[str, type | None] = {}
+
+#: The modules and dictionaries loaded when ``_FOUND_CLASSES`` was last emptied.
+_FOUND_AT: tuple[int, ...] = ()
+
+
+def _classes_at() -> tuple[int, ...]:
+    """What can have added a class since a name was last looked for, cheaply: how many
+    modules there are, and how many classes each kind of dictionary has given.
+
+    ``LOADED_CLASSES`` is not one of them: it holds the ``TClass`` of every name
+    ``TClass::GetClass`` has been asked for, which is no declaration at all - counting it
+    would empty the classes found on every new name asked for.
+    """
+    return (
+        len(sys.modules), len(GENERATED), len(NATIVE_CLASSES), len(PCM_CLASSES),
+        len(INTERPRETED), len(PROVIDERS),
+    )  # fmt: skip
 
 
 def _class_named(name: str) -> type | None:
     """The namespace's class called ``name``, wherever it was defined in the kit.
 
     What it found is kept by name - a fill asks for the same handful of classes ten million
-    times over - but a name it did *not* find is asked again, because a dictionary loaded
-    since can declare one.
+    times over, and opening a file asks for every class its streamer info names - as is a name
+    that found nothing, until a module or a dictionary could have brought one.
     """
-    known = _FOUND_CLASSES.get(name)
-    if known is not None:
-        return known
-    for module in list(sys.modules.values()):
-        if getattr(module, "__name__", "").startswith("xrdroot.pyroot"):
-            found = getattr(module, name, None)
-            if isinstance(found, type) and issubclass(found, TObject):
-                _FOUND_CLASSES[name] = found
-                return found
-    return None
+    global _FOUND_AT
+    state = _classes_at()
+    if state != _FOUND_AT:
+        _FOUND_CLASSES.clear()
+        _FOUND_AT = state
+    if name in _FOUND_CLASSES:
+        return _FOUND_CLASSES[name]
+    found = _namespace_classes().get(name)
+    kept = found if isinstance(found, type) and issubclass(found, TObject) else None
+    _FOUND_CLASSES[name] = kept
+    return kept
 
 
 #: A native dictionary may also provide a session for streaming public scalar records.
