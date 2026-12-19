@@ -38,6 +38,7 @@ __all__ = [
     "RTupleField",
     "RPairField",
     "RArrayField",
+    "RArrayAsRVecField",
     "RSetField",
     "RMapField",
     "RRecordField",
@@ -46,6 +47,15 @@ __all__ = [
     "RRawPtrWriteEntry",
     "RFieldToken",
     "RNTupleModel",
+    "kTraitTriviallyConstructible",
+    "kTraitTriviallyDestructible",
+    "kTraitMappable",
+    "kTraitTypeChecksum",
+    "kTraitInvalidField",
+    "kTraitEmulatedField",
+    "kTraitExtensible",
+    "kTraitSoACollection",
+    "kTraitTrivialType",
 ]
 
 
@@ -241,12 +251,34 @@ class RFieldBase:
     :func:`~.fields.field_type` refuses what is neither, in a sentence.
     """
 
+    #: The traits ``GetTraits`` reports: what is known of a field's type without a value.
+    kTraitTriviallyConstructible = 0x01
+    kTraitTriviallyDestructible = 0x02
+    kTraitMappable = 0x04
+    kTraitTypeChecksum = 0x08
+    kTraitInvalidField = 0x10
+    kTraitEmulatedField = 0x20
+    kTraitExtensible = 0x40
+    kTraitSoACollection = 0x80
+    #: Both of the traits a type with no constructor and no destructor has.
+    kTraitTrivialType = kTraitTriviallyConstructible | kTraitTriviallyDestructible
+
     class ColumnRepresentation_t(list[int]):
         """Column codes, including a translated braced list of one element."""
 
         def __init__(self, *codes: Any) -> None:
             values = codes[0] if len(codes) == 1 and isinstance(codes[0], Iterable) else codes
             super().__init__(values)
+
+    def AcceptVisitor(self, visitor: Any) -> None:
+        """``AcceptVisitor(v)``: hand this field to the method the visitor has for its kind."""
+        from .visitors import accept
+
+        accept(visitor, self)
+
+    def _visitor_method(self) -> str:
+        """The ``Visit*Field`` method of ROOT's visitor this field's kind is visited by."""
+        return "VisitField"
 
     @staticmethod
     def Create(name: Any, type_name: Any, description: Any = "") -> RResult:
@@ -392,6 +424,25 @@ class RField(RFieldBase, metaclass=_FieldClass):
     def kind(self) -> FieldType:
         return self._type
 
+    def GetTraits(self) -> int:
+        """``GetTraits()``: what is known of the field's type without reading a value.
+
+        A record of a class the dictionary describes carries the class's checksum, as
+        ROOT's ``RClassField`` does - a class declared without a checksum in its
+        ``ClassDef`` has the trait all the same, its layout being one the file names.
+        """
+        kind = self._type
+        if kind.record and _dictionary_knows(kind.cxx):
+            return kTraitTypeChecksum
+        if kind.dtype is not None and not kind.vector and not kind.nullable:
+            return kTraitTrivialType | kTraitMappable
+        return 0
+
+    def _child_fields(self) -> list[RField]:
+        """The fields right under this one: a record's members, a vector's items, ``_0``,
+        and nothing under the field of one value."""
+        here = self.GetQualifiedFieldName()
+        return [RField(name, kind, parent=here) for name, kind in _children(self._type)]
     def _subfields(self) -> list[RField]:
         """Every field under this one, depth first: ``for (auto &field : *parent)``.
 
@@ -401,12 +452,30 @@ class RField(RFieldBase, metaclass=_FieldClass):
         what it is told changes how the parent is written.
         """
         if self._walked is None:
-            here = self.GetQualifiedFieldName()
             self._walked = []
-            for name, kind in _children(self._type):
-                child = RField(name, kind, parent=here)
+            for child in self._child_fields():
                 self._walked += [child, *child._subfields()]
         return self._walked
+
+    def GetMutableSubfields(self) -> list[RField]:
+        """``GetMutableSubfields()``: the fields under this one, to be told how they are
+        written."""
+        return self._subfields()
+
+    def GetConstSubfields(self) -> list[RField]:
+        """``GetConstSubfields()``: the fields under this one, as a walk reports them."""
+        return self._subfields()
+
+    def AcceptVisitor(self, visitor: Any) -> None:
+        """``AcceptVisitor(v)``: hand this field to the method the visitor has for its kind."""
+        from .visitors import accept
+
+        accept(visitor, self)
+
+    def _visitor_method(self) -> str:
+        """The ``Visit*Field`` method of ROOT's field visitor this field's kind is visited by."""
+        return _visitor_method(self._type)
+
 
     def __len__(self) -> int:
         return len(self._subfields())
@@ -479,6 +548,64 @@ def _children(kind: FieldType) -> list[tuple[str, FieldType]]:
             kind.leaf = FieldType(kind.cxx[len("std::vector<") : -1], kind.dtype, False)
         return [("_0", kind.leaf)]
     return []
+
+
+#: ``ROOT::RFieldBase::kTraitTriviallyConstructible``: any bit pattern is a value of the type.
+kTraitTriviallyConstructible = RFieldBase.kTraitTriviallyConstructible
+#: ``ROOT::RFieldBase::kTraitTriviallyDestructible``: freeing the memory is the cleanup.
+kTraitTriviallyDestructible = RFieldBase.kTraitTriviallyDestructible
+#: ``ROOT::RFieldBase::kTraitMappable``: a fundamental type that maps as-is to one column.
+kTraitMappable = RFieldBase.kTraitMappable
+#: ``ROOT::RFieldBase::kTraitTypeChecksum``: the class's checksum is known, and kept.
+kTraitTypeChecksum = RFieldBase.kTraitTypeChecksum
+#: ``ROOT::RFieldBase::kTraitInvalidField``: the field stands for a type no dictionary has.
+kTraitInvalidField = RFieldBase.kTraitInvalidField
+#: ``ROOT::RFieldBase::kTraitEmulatedField``: a class rebuilt from what a file says.
+kTraitEmulatedField = RFieldBase.kTraitEmulatedField
+#: ``ROOT::RFieldBase::kTraitExtensible``: item fields can be attached once connected.
+kTraitExtensible = RFieldBase.kTraitExtensible
+#: ``ROOT::RFieldBase::kTraitSoACollection``: a collection in struct-of-arrays layout.
+kTraitSoACollection = RFieldBase.kTraitSoACollection
+#: ``ROOT::RFieldBase::kTraitTrivialType``: a type with no constructor or destructor.
+kTraitTrivialType = RFieldBase.kTraitTrivialType
+
+#: The ``Visit*Field`` method of ROOT's visitor each number type is visited by.
+_NUMBER_VISITS = {
+    "bool": "VisitBoolField",
+    "std::byte": "VisitByteField",
+    "char": "VisitCharField",
+    "double": "VisitDoubleField",
+    "float": "VisitFloatField",
+    "std::int8_t": "VisitInt8Field",
+    "std::int16_t": "VisitInt16Field",
+    "std::int32_t": "VisitInt32Field",
+    "std::int64_t": "VisitInt64Field",
+    "std::uint8_t": "VisitUInt8Field",
+    "std::uint16_t": "VisitUInt16Field",
+    "std::uint32_t": "VisitUInt32Field",
+    "std::uint64_t": "VisitUInt64Field",
+}
+
+
+def _visitor_method(kind: FieldType) -> str:
+    """The ``Visit*Field`` method a field of ``kind`` is handed to, by what it holds."""
+    if kind.choices:
+        return "VisitVariantField"
+    if kind.cxx.startswith("std::atomic<"):
+        return "VisitAtomicField"
+    if kind.cxx.startswith("ROOT::RNTupleCardinality<"):
+        return "VisitCardinalityField"
+    if kind.nullable:
+        return "VisitNullableField"
+    if kind.bits:
+        return "VisitBitsetField"
+    if kind.cxx == "std::string":
+        return "VisitStringField"
+    if kind.vector:
+        return "VisitVectorBoolField" if kind.dtype == np.bool_ else "VisitVectorField"
+    if kind.record:
+        return "VisitRecordField"
+    return _NUMBER_VISITS.get(kind.cxx, "VisitField")
 
 
 def _stores_one_float(kind: FieldType) -> bool:
@@ -805,15 +932,107 @@ class RValue:
         self._held = self._field.kind().holder()
 
 
+class _Projection:
+    """A projected field, and the field each of its fields reads its values from.
+
+    ``sources`` maps the projected field's qualified name - and every subfield's - to
+    the qualified name of the field whose values it shows, the answer the mapping
+    function gave for it.
+    """
+
+    __slots__ = ("field", "sources")
+
+    def __init__(self, field: Any, sources: dict[str, str]) -> None:
+        self.field, self.sources = field, sources
+
+    def __repr__(self) -> str:
+        return f"<projection of {self.field.GetFieldName()!r} onto {self.sources}>"
+
+    def source_of_top(self) -> str:
+        """The source the writer records for the projected field itself: for a vector,
+        the items under its source, which is what the file's field is made from."""
+        name = self.field.GetQualifiedFieldName()
+        if self.field.kind().vector:
+            return self.sources[f"{name}._0"]
+        return self.sources[name]
+
+
+def _source_of(mapping: Any, field: Any) -> str:
+    """What the mapping answers for a projected field: the qualified name it reads from.
+
+    ROOT asks the mapping once for the field and once for each of its subfields, so a
+    projected ``std::vector<float>`` names the source vector for itself and the source
+    vector's items for its ``_0``.
+    """
+    return str(mapping(field.GetQualifiedFieldName()))
+
+
+def _dictionary_knows(cxx: str) -> bool:
+    """Whether the dictionary describes a class, so that a field of it knows its layout."""
+    from ..core.reflection import TClass
+
+    try:
+        return TClass.GetClass(cxx) is not None
+    except Exception:  # a dictionary xrdroot cannot read describes nothing
+        return False
+
+
+def _tree(field: Any) -> list[Any]:
+    """A field and every field under it, depth first, as a projection maps them."""
+    return [field, *field._subfields()]
+
+
+def _check_projection(model: Any, where: str, source: str, wanted: FieldType) -> None:
+    """ROOT's refusals for a mapping: a field that is not there, one that is a projection
+    already, the projected field itself, and one whose type or structure does not fit."""
+    if source == where:
+        raise RException(
+            f"projection of itself: the field {where} is projected onto {source}"
+        )
+    if source in model._projected:
+        raise RException(
+            f"projection of an already projected field: {source} is a projection, and a "
+            "projection reads a field the model holds"
+        )
+    if not model._has_field(source):
+        raise RException(
+            f"no such field: {source}, which the projection of {where} reads from"
+        )
+    _check_projection_types(where, source, wanted, model.GetField(source).kind())
+
+
+def _check_projection_types(where: str, source: str, wanted: FieldType, found: FieldType) -> None:
+    """A projection shows the same type as the field it reads: a vector of a vector's
+    items, or the very type - never a scalar where a vector is, nor ``int`` for a float."""
+    if wanted.vector:
+        # A projected vector shows a collection's items, so the field it reads must be a
+        # collection of its own; the items are compared one field lower, as ``_0``.
+        if not (found.vector or found.collection):
+            raise RException(
+                f"field mapping structural mismatch: {where} is a {wanted.cxx} and {source} "
+                f"is a {found.cxx}, which a vector cannot be projected onto"
+            )
+        return
+    if wanted.cxx != found.cxx:
+        raise RException(
+            f"field mapping type mismatch: {where} is a {wanted.cxx} and {source} is a "
+            f"{found.cxx}, and a projection shows the field it reads"
+        )
+
+
 class RNTupleModel:
     """``ROOT::RNTupleModel``: the fields, in order, and - unless it is bare - a default entry."""
 
     def __init__(self, bare: bool = False) -> None:
         self._fields: dict[str, RField] = {}
         self._registered: dict[str, RField] = {}
+        #: The projected fields, by name: a field whose values another field already holds.
+        self._projected: dict[str, _Projection] = {}
         self._model_id = self._schema_id = self._schema = next(_SCHEMAS)
         self._entry: REntry | None = None if bare else REntry({}, self._schema)
         self._frozen = False
+        #: Whether the model is past its end: frozen, then let go, and never again changed.
+        self._expired = False
         self._description = ""
 
     @staticmethod
@@ -840,9 +1059,7 @@ class RNTupleModel:
         if field is None:
             raise RException("Cannot add a null field to an RNTuple model.")
         name = field.GetFieldName()
-        if self._frozen:
-            raise RException("invalid attempt to modify frozen model: a model a writer or a "
-                             "reader holds has the fields it was given")  # fmt: skip
+        self._check_mutable()
         _check_field_name(name)
         if name in self._fields:
             raise _RValueError(f"field name '{name}' already exists in NTuple model")
@@ -858,12 +1075,77 @@ class RNTupleModel:
         found = self._fields.get(wanted)
         if found is not None:
             return found
+        if wanted in self._projected:
+            return self._projected[wanted].field
         head, sep, _ = wanted.partition(".")
         if sep and head in self._fields:
             for sub in self._fields[head]._subfields():
                 if sub.GetQualifiedFieldName() == wanted:
                     return sub
+        if sep and head in self._projected:
+            for sub in self._projected[head].field._subfields():
+                if sub.GetQualifiedFieldName() == wanted:
+                    return sub
         raise _RKeyError(f"invalid field: {name}")
+
+    def AddProjectedField(self, field: Any, mapping: Any) -> RResult:
+        """``AddProjectedField(field, mapping)``: a field whose values another field holds.
+
+        ``mapping`` is called with the projected field's qualified name, and with each of
+        its subfields', and answers the qualified name of the field the values are read
+        from: ``[](const auto &name) { return "met"; }`` projects onto ``met``, and a
+        projected ``std::vector<float>`` maps its own name onto the source vector and
+        ``alias._0`` onto the vector's items. The source is a field the model already
+        has - a projected field's source is never another projection, and never itself -
+        and it holds the same type, or for a collection the same items. A projected
+        field has no column of its own: the writer records which field it reads.
+        """
+        self._check_mutable()
+        if field is None:
+            raise RException("Cannot add a null field to an RNTuple model.")
+        name = field.GetFieldName()
+        _check_field_name(name)
+        if name in self._fields or name in self._projected:
+            raise _RValueError(f"field name '{name}' already exists in NTuple model")
+        projection = _Projection(field, self._mapped(field, mapping))
+        self._projected[name] = projection
+        return RResult(None)
+
+    def _mapped(self, field: Any, mapping: Any) -> dict[str, str]:
+        """Every source name the mapping gives, checked against the fields the model has."""
+        sources = {field.GetQualifiedFieldName(): _source_of(mapping, field)}
+        for sub in field._subfields():
+            sources[sub.GetQualifiedFieldName()] = _source_of(mapping, sub)
+        for wanted in _tree(field):
+            where = wanted.GetQualifiedFieldName()
+            _check_projection(self, where, sources[where], wanted.kind())
+        return sources
+
+    def _has_field(self, name: str) -> bool:
+        """Whether a qualified name is a field the model holds - one of its own, or a
+        projected field's."""
+        try:
+            self.GetField(name)
+        except KeyError:
+            return False
+        return True
+
+    def _check_mutable(self) -> None:
+        """ROOT's refusal to change a model a writer or a reader holds, or one let go."""
+        if self._expired:
+            raise RException(
+                "invalid attempt to modify expired model: it was expired by its writer, "
+                "and nothing can be added to it again"
+            )
+        if self._frozen:
+            raise RException(
+                "invalid attempt to modify frozen model: a model a writer or a reader "
+                "holds has the fields it was given"
+            )
+
+    def projected(self) -> dict[str, _Projection]:
+        """The projected fields, by name, as a writer records them in the file."""
+        return self._projected
 
     def GetConstField(self, name: Any) -> RField:
         """``GetConstField(name)``: look up a top-level or nested field by qualified name."""
@@ -871,8 +1153,7 @@ class RNTupleModel:
 
     def GetMutableField(self, name: Any) -> RField:
         """``GetMutableField(name)``: look up a field while the model is unfrozen."""
-        if self._frozen:
-            raise RException("invalid attempt to modify frozen model")
+        self._check_mutable()
         return self.GetField(name)
 
     def GetConstFieldZero(self) -> RFieldZero:
@@ -884,8 +1165,7 @@ class RNTupleModel:
 
     def GetMutableFieldZero(self) -> RFieldZero:
         """``GetMutableFieldZero()``: mutable root field, refused once the model is frozen."""
-        if self._frozen:
-            raise RException("invalid attempt to modify frozen model")
+        self._check_mutable()
         return self.GetConstFieldZero()
 
     def GetFieldNames(self) -> list[str]:
@@ -898,8 +1178,7 @@ class RNTupleModel:
 
     def RegisterSubfield(self, name: Any) -> None:
         """Expose a record member through the same storage as its enclosing field."""
-        if self._frozen:
-            raise RException("invalid attempt to modify frozen model")
+        self._check_mutable()
         key = str(name)
         field = self.GetField(key)
         parent = key.rpartition(".")[0]
@@ -922,13 +1201,68 @@ class RNTupleModel:
         """``CreateEntry()``: an entry of fresh values, one per field."""
         from ..core.troot import gInterpreter
 
+        self._check_live()
         if not self._frozen and gInterpreter.GetCurrentMacroName():
             raise RException("invalid attempt to create entry from unfrozen model")
         return self._identify(REntry(self._fields, self._schema))
 
     def CreateBareEntry(self) -> REntry:
         """A frozen model can bind external addresses without allocating field holders."""
+        self._check_live()
         return self._identify(REntry(self._fields, self._schema, bare=self._frozen))
+
+    def CreateBulk(self, name: Any) -> Any:
+        """``CreateBulk(name)``: a top-level field's values read a range at a time.
+
+        A model holds fields, not the pages they are written to, so what a macro asks
+        for is the bulk of a field a reader is reading: ``reader->GetView<T>(name)
+        .CreateBulk()`` reads the range from the file.
+        """
+        self._check_live()
+        if str(name) not in self._fields:
+            raise _RKeyError(f"invalid field name: {name}")
+        raise UnsupportedFeatureError(
+            f"the bulk values of {name!r} are read from a file rather than from a model: "
+            f"call CreateBulk() on the field's view, reader->GetView<T>(name).CreateBulk(), "
+            f"which reads the range a page at a time"
+        )
+
+    def _check_live(self) -> None:
+        """ROOT's refusal to make an entry from, or read bulk values out of, a model let go."""
+        if self._expired:
+            raise RException(
+                "invalid attempt to use an expired model: its entry was let go with it"
+            )
+
+    def Expire(self) -> None:
+        """``Expire()``: let the model go, once what it built has been written.
+
+        ROOT frees the fields a model owns when the writer that took it is done with
+        them, and what a caller still holds - the default entry, and the tokens taken
+        from it - keeps the values they were given, under no model id at all. A model
+        is expired only once; one that was never frozen cannot be expired, because
+        nothing has been written from it yet.
+        """
+        if self._expired:
+            return
+        if not self._frozen:
+            raise RException(
+                "invalid attempt to expire unfrozen model: a model is expired once a "
+                "writer has written it, and freezing it first is what lets a writer "
+                "take it"
+            )
+        self._expired = True
+        self._model_id = 0
+        self._registered = {}
+        self._projected = {}
+        self._description = ""
+
+    def IsExpired(self) -> bool:
+        return self._expired
+
+    def GetRegisteredSubfieldNames(self) -> Any:
+        """``GetRegisteredSubfieldNames()``: the members exposed through their parent."""
+        return std.set[str](self._registered)
 
     def _identify(self, entry: REntry) -> REntry:
         entry._registered = self._registered
@@ -964,6 +1298,11 @@ class RNTupleModel:
 
     def Unfreeze(self) -> None:
         """Invalidate old entries and tokens before allowing schema changes."""
+        if self._expired:
+            raise RException(
+                "invalid attempt to unfreeze expired model: it is past the point of "
+                "taking fields again"
+            )
         if self._frozen:
             self._frozen = False
             self._model_id = self._schema_id = self._schema = next(_SCHEMAS)
@@ -979,18 +1318,24 @@ class RNTupleModel:
 
     def SetDescription(self, description: Any) -> None:
         """``SetDescription(text)``: what the RNTuple written from this model says it is."""
-        if self._frozen:
-            raise RException("invalid attempt to modify frozen model")
+        self._check_mutable()
         self._description = str(description)
 
     def GetDescription(self) -> str:
         return self._description
 
     def Freeze(self) -> None:
+        """``Freeze()``: no field can be added after this, and a writer can take the model."""
+        if self._expired:
+            raise RException(
+                "invalid attempt to freeze expired model: it was let go by its writer, "
+                "and there is nothing left to freeze"
+            )
         self._frozen = True
 
     def IsFrozen(self) -> bool:
-        return self._frozen
+        """``IsFrozen()``: whether fields are fixed - also once the model is expired."""
+        return self._frozen or self._expired
 
     def EstimateWriteMemoryUsage(self, options: Any = None) -> int:
         """``EstimateWriteMemoryUsage(options)``: estimated page and cluster buffer bytes."""
@@ -1023,6 +1368,10 @@ class RNTupleModel:
             made.AddField(field.Clone(field.GetFieldName()))
         for name in self._registered:
             made.RegisterSubfield(name)
+        for name, projection in self._projected.items():
+            made._projected[name] = _Projection(
+                projection.field.Clone(name), dict(projection.sources)
+            )
         made._frozen = self._frozen
         return made
 
@@ -1036,6 +1385,11 @@ class RNTupleModel:
         through, so the clone keeps the caller's default entry: ``Fill()``
         with no entry writes what the caller put in it.
         """
+        if self._expired:
+            raise RException(
+                "invalid attempt to use an expired model: a writer or a reader takes a "
+                "model whose fields are still there to write or to read"
+            )
         made = self.Clone()
         made._model_id, made._schema_id = self._model_id, self._schema_id
         made._entry = self._entry
@@ -1043,7 +1397,12 @@ class RNTupleModel:
 
 
 class RFieldZero(RFieldBase):
-    """``ROOT::RFieldZero``: synthetic root field owning an RNTuple's top-level fields."""
+    """``ROOT::RFieldZero``: synthetic root field owning an RNTuple's top-level fields.
+
+    A walk over a model's fields goes through it - ``for (auto &f :
+    model->GetMutableFieldZero())`` - which yields the top-level fields in the order
+    they were added, as ROOT's own iteration does.
+    """
 
     def __init__(self) -> None:
         self._children: dict[str, Any] = {}
@@ -1063,6 +1422,33 @@ class RFieldZero(RFieldBase):
 
     def GetSubFields(self) -> list[Any]:
         return list(self._children.values())
+
+    def GetMutableSubfields(self) -> list[Any]:
+        """``GetMutableSubfields()``: the top-level fields, to be told how they are written."""
+        return self.GetSubFields()
+
+    def GetField(self, name: Any) -> Any:
+        """``GetField(name)``: a top-level field by name, or ROOT's refusal."""
+        wanted = str(name)
+        if wanted not in self._children:
+            raise _RKeyError(f"invalid field name: {wanted}")
+        return self._children[wanted]
+
+    def __len__(self) -> int:
+        return len(self._children)
+
+    def __iter__(self) -> Iterator[Any]:
+        """``for (auto &f : fieldZero)``: the top-level fields, in the order they were added."""
+        return iter(list(self._children.values()))
+
+    def AcceptVisitor(self, visitor: Any) -> None:
+        """``AcceptVisitor(v)``: every top-level field handed to the visitor in turn."""
+        from .visitors import accept
+
+        accept(visitor, self)
+
+    def _visitor_method(self) -> str:
+        return "VisitFieldZero"
 
     def GetConstSubfields(self) -> list[Any]:
         """``GetConstSubfields()``: the top-level fields, as a const model hands them out.
@@ -1107,6 +1493,43 @@ class RArrayField(_SingleSubfield):
     def __init__(self, name: Any, item: Any, array_length: int) -> None:
         super().__init__(name, item)
         self._array_length = int(array_length)
+
+
+class RArrayAsRVecField(RFieldBase):
+    """``ROOT::RArrayAsRVecField``: a fixed-size array read as a ``ROOT::VecOps::RVec<T>``.
+
+    The field's type name stays the RVec's, which is what a file written from it says,
+    and its single subfield ``_0`` holds the item; the array length is what the column
+    says, zero for an RVec whose length is a column of its own.
+    """
+
+    def __init__(self, name: Any, item: Any, array_length: int = 0) -> None:
+        self._name = str(name)
+        _check_field_name(self._name)
+        self._item = _check_single_subfield(item)
+        self._array_length = int(array_length)
+        inner = self._item.kind()
+        self._type = FieldType(
+            f"ROOT::VecOps::RVec<{inner.cxx}>", inner.dtype, True, item=inner
+        )
+
+    def GetFieldName(self) -> str:
+        return self._name
+
+    def GetTypeName(self) -> str:
+        return self._type.cxx
+
+    def kind(self) -> FieldType:
+        return self._type
+
+    def _child_fields(self) -> list[RField]:
+        return [self._item]
+
+    def _visitor_method(self) -> str:
+        return "VisitArrayAsRVecField"
+
+    def GetArrayLength(self) -> int:
+        return self._array_length
 
 
 class RSetField(_SingleSubfield):

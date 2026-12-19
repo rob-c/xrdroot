@@ -47,6 +47,19 @@ class Guarded:
     def _close(self) -> None:
         """What the end of the ``with`` block does to the object: ROOT's lets its pointer go."""
 
+    def reset(self) -> None:
+        """``reset()``: give the object up, as the end of a ``with`` block does.
+
+        ROOT's Python layer holds a ``shared_ptr`` to the reader or the writer, and a
+        macro that calls ``reset()`` on it lets it go there and then - the file is
+        closed, and what the object still is refuses every name, as it does after the
+        block. What other things the macro took hold of first - an entry token, whose
+        own ``SetEntryNumber`` keeps working - is what they were.
+        """
+        self._close()
+        self._in_context, self._closed = False, True
+        self.__class__ = _refusing(type(self))
+
 
 #: Each class's refusing subclass, made the first time an object of the class is given up.
 _REFUSING: dict[type[Guarded], type[Guarded]] = {}
