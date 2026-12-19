@@ -639,6 +639,14 @@ UNNAMED_FILTER = "Unnamed Filter"
 #: The methods that write or keep a column list, which ROOT refuses a size column in.
 SIZE_REFUSING = frozenset({"Cache", "Snapshot"})
 
+#: What a size column is prefixed with: ``#var`` is the ``R_rdf_sizeof_var`` column.
+SIZE_PREFIX = "R_rdf_sizeof_"
+
+#: ``#var`` in a column name or an expression: ROOT's shorthands for the ``R_rdf_sizeof_var``
+#: column a data source offers. Only a name the frame has a size column for is rewritten, so
+#: that the ``#ifdef`` of a jitted expression stays the preprocessor directive it is.
+SIZE_SHORTHAND = re.compile(r"#([A-Za-z_]\w*)")
+
 #: The actions on one column, whose name C++ takes as a ``std::string_view``.
 ONE_COLUMN = frozenset({"Sum", "Mean", "Min", "Max", "StdDev", "Stats", "Take"})
 
@@ -702,6 +710,34 @@ def _display_columns(frame: Any, given: list[Any]) -> None:
     given.append(names)
 
 
+def _sized(given: list[Any], frame: Any) -> list[Any]:
+    """``#var`` as ROOT reads it: the ``R_rdf_sizeof_var`` column, in a column name as well as
+    in the text of a jitted expression (``Filter("#var > 3")``).
+
+    ROOT rewrites the shorthand wherever a column is named; a name with no size column behind
+    it is left alone, which is what keeps ``#ifdef``/``#endif`` in an expression the
+    preprocessor's and not a column's.
+    """
+
+    def rewritten(text: str) -> str:
+        def sized(found: re.Match[str]) -> str:
+            name = SIZE_PREFIX + found.group(1)
+            return name if frame.HasColumn(name) else found.group(0)
+
+        return SIZE_SHORTHAND.sub(sized, text)
+
+    def of(value: Any) -> Any:
+        if isinstance(value, str):
+            return rewritten(value)
+        if isinstance(value, list):
+            return [of(each) for each in value]
+        if isinstance(value, tuple):
+            return tuple(of(each) for each in value)
+        return value
+
+    return [of(value) for value in given]
+
+
 def _refuse_size_columns(given: list[Any]) -> None:
     """ROOT's refusal of a size column asked for by name: it is written through an ``Alias`` of
     it - ``Alias("n", "#var")`` - and never as itself, so a column list naming it is an error
@@ -737,6 +773,8 @@ class _Method:
             given = [_folded(given[0], kind), given[1], _default_of(kind)]
         if self.name in SIZE_REFUSING:
             _refuse_size_columns(given)
+        else:
+            given = _sized(given, frame)
         if self.name in JIT_METHODS:
             refused_assignment(frame, self.name, given)
         if self.name == "Display" and "columnList" not in options and "columns" not in options:
@@ -794,10 +832,11 @@ class _Named(_Method):
         from .vary import unvaried
 
         inner = self.found.__self__  # type: ignore[attr-defined]
-        naming.CHECKS[self.name](inner, self.name, arguments)
+        sized = tuple(_sized(list(arguments), inner))  # ``#var`` resolved before a name is checked
+        naming.CHECKS[self.name](inner, self.name, sized)
         if self.name.startswith("Redefine"):
-            unvaried(inner, arguments[0] if arguments else None, self.name)
-        return super().__call__(*arguments, **options)
+            unvaried(inner, sized[0] if sized else None, self.name)
+        return super().__call__(*sized, **options)
 
 
 def _given(name: str, arguments: tuple[Any, ...]) -> list[Any]:

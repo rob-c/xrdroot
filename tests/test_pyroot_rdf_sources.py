@@ -329,3 +329,19 @@ def test_a_program_sources_size_column_is_written_through_an_alias_only() -> Non
                   lambda: frame.Snapshot("t", "/tmp/x3_no_write.root", ["#var"])):
         with pytest.raises(RuntimeError, match=r"Column name\(s\) \{#var\} will be ignored"):
             asked()
+
+
+def test_a_size_column_is_named_by_its_shorthand_wherever_a_column_is_named() -> None:
+    """``#var`` is ROOT's shorthand for ``R_rdf_sizeof_var`` - an action's column, an
+    ``Alias``'s, a ``Define``'s column list, and a name inside a jitted expression - while a
+    ``#`` that begins no size column (``#ifdef``) stays the preprocessor directive it is."""
+    frame = ROOT.RDataFrame(1).Define("R_rdf_sizeof_x", lambda: 42)
+    expect((frame.Max["int"]("#x").GetValue(), 42),
+           (frame.Max("#x").GetValue(), 42.0),
+           (frame.Define("y", lambda xs: xs, ["#x"]).Sum("y").GetValue(), 42),
+           (frame.Filter("2 + pow(#x, 2) > 0").Count().GetValue(), 1),
+           (frame.Alias("szx", "#x").Max["int"]("szx").GetValue(), 42))
+    # a shorthand with no size column behind it is left as it was, so the name that is
+    # refused is the one the macro wrote
+    with pytest.raises(RuntimeError, match=r'Unknown column: "#nothing"'):
+        frame.Alias("nothing_here", "#nothing")
