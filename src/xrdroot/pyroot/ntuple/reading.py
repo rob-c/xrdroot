@@ -104,6 +104,10 @@ def _settled(place: Any) -> Any:
     return reading
 
 
+#: ``ROOT::kInvalidDescriptorId``: the number no field, column or cluster has.
+kInvalidDescriptorId = 2**64 - 1
+
+
 class RFieldDescriptor:
     """``ROOT::RFieldDescriptor``: metadata of one field inside an :class:`RNTupleDescriptor`."""
 
@@ -121,6 +125,17 @@ class RFieldDescriptor:
 
     def GetLogicalId(self) -> int:
         return int(self._field.id)
+
+    def GetParentId(self) -> int:
+        return int(self._field.parent)
+
+    def IsProjectedField(self) -> bool:
+        """Whether the field is a projection: a name the model computed its value for."""
+        return bool(getattr(self._field, "projection", None) is not None)
+
+    def GetProjectionSourceId(self) -> int:
+        """The field a projected field's values come from."""
+        return int(getattr(self._field, "projection", None) or kInvalidDescriptorId)
 
 
 class RNTupleDescriptor:
@@ -178,6 +193,59 @@ class RNTupleDescriptor:
             for field in self._ntuple._store.schema.fields
             if getattr(field, "top", True)
         ]
+
+    def FindFieldId(self, name: Any) -> int:
+        """``FindFieldId(name)``: the field's logical id, or ``kInvalidDescriptorId``."""
+        for field in self._ntuple._store.schema.fields:
+            if field.name == str(name):
+                return int(field.id)
+        return kInvalidDescriptorId
+
+    def FindPhysicalColumnId(self, fieldId: Any, representationIndex: Any = 0,
+                             index: Any = 0) -> int:
+        """``FindPhysicalColumnId(fieldId, rep, index)``: which column of the descriptor
+        holds the ``index``-th column of a field's ``rep``-th representation.
+
+        A field's value may be spread over several columns and over more than one
+        representation; the number is the column's place in the cluster's own columns.
+        """
+        wanted = [column for column in self._ntuple._store.schema.columns
+                  if int(column.field) == int(fieldId)
+                  and int(getattr(column, "rep", 0)) == int(representationIndex)]  # fmt: skip
+        at = int(index)
+        if not 0 <= at < len(wanted):
+            return kInvalidDescriptorId
+        return int(wanted[at].id)
+
+    def FindClusterId(self, columnId: Any, index: Any) -> int:
+        """``FindClusterId(columnId, i)``: the cluster whose column holds the ``i``-th
+        element of that column, or ``kInvalidDescriptorId`` when the column stops first."""
+        seen, number = 0, 0
+        store = self._ntuple._store
+        for group in range(len(store.groups)):
+            for cluster in store.clusters(group):
+                held = self._elements_of(cluster, int(columnId))
+                if seen <= int(index) < seen + held:
+                    return number
+                seen += held
+                number += 1
+        return kInvalidDescriptorId
+
+    def _elements_of(self, cluster: Any, column: int) -> int:
+        """How many elements one column of a cluster holds."""
+        if 0 <= column < len(cluster.columns):
+            return int(cluster.columns[column].total)
+        return 0
+
+    def GetFieldDescriptor(self, which: Any) -> RFieldDescriptor:
+        """``GetFieldDescriptor(id)``, by a field's logical id or by its name."""
+        fields = self._ntuple._store.schema.fields
+        if isinstance(which, str):
+            return RFieldDescriptor(fields[self.FindFieldId(which)])
+        for field in fields:
+            if int(field.id) == int(which):
+                return RFieldDescriptor(field)
+        raise KeyError(f"there is no field {which} in this RNTuple")
 
     def GetClusterDescriptor(self, index: int) -> RClusterDescriptor:
         """The ``index``-th cluster, in the order the groups list them."""
