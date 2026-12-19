@@ -36,8 +36,14 @@ from .proxies import *  # noqa: F403  # ROOT's branch proxies, each by its own n
 from .proxies import __all__ as _proxies
 from .reader import TTreeReader, TTreeReaderArray, TTreeReaderValue, _Read
 from .readerfast import TTreeReaderFast, TTreeReaderValueFast
-from .readspeed import EvalThroughput, EvalThroughputMT, EvalThroughputST, ParseArgs
-from .readspeed import ReadSpeed, ReadSpeedRegex
+from .readspeed import (
+    EvalThroughput,
+    EvalThroughputMT,
+    EvalThroughputST,
+    ParseArgs,
+    ReadSpeed,
+    ReadSpeedRegex,
+)
 from .selector import TSelector, TSelectorList
 from .tree import TTree
 from .viewer import TTreeViewer
