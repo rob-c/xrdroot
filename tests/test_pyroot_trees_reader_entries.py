@@ -255,25 +255,38 @@ def _arrayed(counted: bool = False):
     return t
 
 
-def test_an_array_reader_s_walk_is_root_s_random_access_iterator():
+def _walked_array():
+    """The six elements of the one entry ``_arrayed()`` holds, and the reader over them."""
     reader = TTreeReader(_arrayed())
     arr = ROOT.TTreeReaderArray["int"](reader, "arr")
     assert reader.Next()
-    begin, end = arr.begin(), arr.end()
+    return arr, arr.begin(), arr.end()
+
+
+def test_an_array_s_places_are_counted_from_its_first_element_to_one_past_the_last():
+    arr, begin, end = _walked_array()
+    assert (begin, end) == (arr.cbegin(), arr.cend())
     assert (begin, begin) == (begin, arr.cbegin())
     assert begin != end
-    assert (end, end) == (end, arr.cend())
     assert (arr.GetSize(), end - begin, begin + arr.GetSize()) == (6, 6, end)
+
+
+def test_an_array_s_places_are_ordered_and_read_as_root_orders_and_reads_them():
+    _arr, begin, end = _walked_array()
     assert (begin < begin + 2, begin + 1 <= begin + 1) == (True, True)
     assert (begin + 1 >= begin + 1, end > begin, end < begin) == (True, True, False)
     assert (begin[2], (begin + 2).__deref__()) == (2, 2)
     assert (2 + begin) - 1 == begin + 1
+
+
+def test_a_macro_s_own_place_in_an_array_moves_without_moving_the_array_s_begin():
+    _arr, begin, _end = _walked_array()
     it = begin
     it += 1
     assert it == begin + 1
     it -= 1
     assert it == begin
-    assert it.__deref__() == 0 and it.value == 0
+    assert (it.__deref__(), it.value) == (0, 0)
 
 
 def test_the_places_past_an_array_s_last_element_are_all_one_place():

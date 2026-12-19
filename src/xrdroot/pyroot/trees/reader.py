@@ -656,19 +656,27 @@ class _Read:
 
     def _leaf_named(self, where: Any, name: str | None = None) -> Any:
         """``where``'s leaf of this name, or ``None``: the first of several, warned of."""
-        name = self._name if name is None else name
+        wanted = self._name if name is None else name
+        leaf, matches = self._matching_leaf(where, wanted)
+        if leaf is not None and len(matches) > 1:
+            _ambiguous(wanted)
+        return leaf
+
+    def _matching_leaf(self, where: Any, name: str) -> tuple[Any, list[Any]]:
+        """``where``'s leaf called ``name`` and the leaves that answer to that name.
+
+        A tree asks by the leaf's own column or name first; failing that, by a leaf list's
+        name, ``one.x``; failing that, by a leaf's name alone, which a split branch of objects
+        names twice - there ROOT reads the first branch that holds one of that name.
+        """
         leaf = where._leaf_info(name)
         matches = self._direct_matches(where, name)
-        if leaf is None and matches:
-            leaf = matches[0]
-        if leaf is None:
-            # A name of the leaf alone, which a split branch of objects names twice: ROOT
-            # reads the first branch that holds one of that name.
-            matches = [one for one in where._leaves() if _unqualified(one) == name]
-            leaf = matches[0] if matches else None
-        if leaf is not None and len(matches) > 1:
-            _ambiguous(name)
-        return leaf
+        if leaf is not None:
+            return leaf, matches
+        if matches:
+            return matches[0], matches
+        matches = [one for one in where._leaves() if _unqualified(one) == name]
+        return (matches[0] if matches else None), matches
 
     def _value(self) -> Any:
         self._attach()
