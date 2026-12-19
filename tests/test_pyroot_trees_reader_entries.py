@@ -311,3 +311,60 @@ def test_a_write_through_an_iterator_reaches_the_tree_s_own_block():
         it += 1
     begin = arr.begin()
     assert [begin[index] for index in range(arr.GetSize())] == [42] * 6
+
+
+def test_a_reader_of_no_tree_is_invalid_and_has_no_entries(tree):
+    reader = TTreeReader()
+    assert (reader.IsInvalid(), reader.GetEntries(), reader.Next()) == (True, 0, False)
+    reader.SetTree(tree)
+    assert reader.IsInvalid() is False and reader.Next()
+    # ROOT's reader given no tree again has none to read, and says so of every entry.
+    reader.SetTree(None)
+    assert (reader.IsInvalid(), reader.GetEntryStatus()) == (
+        True, TTreeReader.kEntryNoTree)
+
+
+def test_a_reader_can_be_set_to_an_entry_of_the_file_it_is_at(tree):
+    reader = TTreeReader(tree)
+    value = TTreeReaderValue["double"](reader, "x")
+    assert reader.SetLocalEntry(3) == TTreeReader.kEntryValid
+    assert value.__deref__() == 3.0
+
+
+def test_a_value_reader_of_a_tree_taken_away_is_set_up_nowhere(tree):
+    reader = TTreeReader(tree)
+    value = TTreeReaderValue["double"](reader, "x")
+    assert reader.Next()
+    reader.SetTree(None)
+    assert value.GetSetupStatus() == TTreeReaderValue.kSetupTreeDestructed
+    assert not value.IsValid()
+
+
+def test_a_reader_s_own_iterators_compare_and_subtract_as_numbers(tree):
+    reader = TTreeReader(tree)
+    begin = reader.begin()
+    assert (begin == 3, begin != 3) == (False, True)
+    assert (begin + 1) - begin == 1 and begin + 2 == begin + 1 + 1
+
+
+def test_a_chain_with_a_file_its_entry_list_does_not_name_reads_none_of_it(files):
+    only = TEntryList("only", "only", "t", files[1])
+    only.Enter(0)
+    whole = TEntryList()
+    whole.Add(only)
+    chain = TChain("t")
+    for path in files:
+        chain.Add(path)
+    chain.SetEntryList(whole)
+    try:
+        reader = TTreeReader(chain, whole)
+        value = TTreeReaderValue["double"](reader, "x")
+        seen = []
+        while reader.Next():
+            seen.append((reader.GetCurrentEntry(), value.__deref__()))
+        # The first file has no sub-list of its own, so the walk passes over it: index 0 of
+        # the list is the second file's entry 0, which is entry 2 of the chain.
+        assert seen == [(0, 2.0)]
+    finally:
+        chain.SetEntryList(None)
+        chain._xrd.close()

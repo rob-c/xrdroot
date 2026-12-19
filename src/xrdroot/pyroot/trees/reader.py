@@ -366,11 +366,18 @@ class TTreeReader(_TObjectLike):
         """
         if self._list is None:
             return self._entry
-        subs = getattr(self._list, "_lists", None)
-        chain = self._tree
-        if subs is None or not hasattr(chain, "_sub_lists"):
+        if not hasattr(self._tree, "_sub_lists") or not self._of_the_files():
             return int(self._list.GetEntry(self._entry))
         return self._chain_entry()
+
+    def _of_the_files(self) -> bool:
+        """Does the entry list number its entries in the trees of the chain's files, so that
+        they have to be placed in the chain's own numbering? A list of one file's tree does,
+        as does the list of a chain; a list of the chain's own entries - what
+        ``TEntryList::Enter`` of a chain writes - is already in the chain's numbering."""
+        if getattr(self._list, "_lists", None) is not None:
+            return True
+        return bool(str(self._list.GetFileName()))
 
     def _chain_entry(self) -> int:
         """``self._entry`` of a chain's sub-listed entry list, in the chain's own numbering."""
