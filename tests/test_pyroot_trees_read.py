@@ -437,3 +437,31 @@ def test_a_counted_leaf_list_reads_the_memory_of_a_std_array_address(tmp_path) -
         while reader.Next():
             seen.append(list(read))
         assert seen == [[1, 2, 3, 4, 5, 6], [], [1, 2, 3]]
+
+
+def test_a_leaf_list_may_repeat_a_leaf_name_of_another_branch(tmp_path) -> None:
+    """ROOT-10397: ``Branch("z", &z, "n/I:z[n]/F")`` beside ``Branch("n", &n, "n/I")`` is a
+    branch whose own leaves are ``n`` and ``z``; a leaf listed this way belongs to its branch,
+    so its column is ``z.n`` and the tree's ``n`` is another column, not a clash. The array a
+    reader takes from it is ``z.z``, counted by the branch's own ``n``."""
+    rec = np.zeros(1, dtype=[("n", "i4"), ("z", "f4", (10,))])
+    n = np.zeros(1, "i4")
+    with TFile(str(tmp_path / "clash.root"), "RECREATE"):
+        made = TTree("t", "t")
+        made.Branch("n", n, "n/I")
+        made.Branch("rec", rec, "n/I:z[n]/F")
+        for count in (7, 3):
+            n[0], rec["n"][0] = count, count
+            rec["z"][0][:count] = np.arange(count, dtype="f4")
+            made.Fill()
+        made.Write()
+    with TFile.Open(str(tmp_path / "clash.root")) as handle:
+        tree = handle.Get("t")
+        # The branch's own leaves are named after it, which is the column a reader asks for.
+        assert {leaf.GetName() for leaf in tree.GetListOfLeaves()} == {"n", "rec.n", "rec.z"}
+        reader = TTreeReader(tree)
+        arr = TTreeReaderArray["float"](reader, "rec.z")
+        seen = []
+        while reader.Next():
+            seen.append([float(one) for one in arr])
+        assert seen == [[0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0], [0.0, 1.0, 2.0]]
