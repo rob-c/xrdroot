@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import functools
 import inspect
+import os
 import re
 from collections.abc import Callable, Iterable, Iterator
 from typing import Any
@@ -293,6 +294,9 @@ class RResultPtr:
             try:
                 value = result.GetValue()
             except Exception as why:
+                if isinstance(why, FileNotFoundError):
+                    graph = getattr(result, "_graph", None)
+                    raise _unread(why, getattr(graph, "source", None)) from why
                 raise _refused_shape(getattr(result, "_action", None), why) from why
             self._given.append(self._shown(value))
             bind(type(self._given[0]))
@@ -728,7 +732,13 @@ class RDataFrame:
             return
         special = source_of(arguments[0]) if len(arguments) == 1 else None
         given = [special] if special is not None else [_unwrapped(each) for each in arguments[:3]]
+        named = len(given) > 1 and isinstance(given[0], str)  # (treename, file or files)
+        missing = _not_there(given[1]) if named else None
+        if missing is not None and not isinstance(given[1], list):
+            raise _unopened(missing)
         self._inner = _with_entry_list(_rdf.RDataFrame(*given, **options), arguments)
+        if missing is not None:  # a chain's member is found missing when the loop reads it
+            self._inner._graph.source.missing_file = missing
 
     def GetColumnType(self, name: str) -> str:
         """Split objects retain their class even when only the file describes it."""
@@ -1104,6 +1114,63 @@ def draws_progress(graph: Any) -> bool:
     return found
 
 
+#: What a file name may name and a disk may not have: ROOT's own error says the file is not
+#: there, and its ``TTreeReader`` says so again when the loop finds it missing.
+NOT_THERE = "file %s does not exist"
+
+
+def _local_names(files: Any) -> list[str]:
+    """The local paths a frame's second argument names - not a URL's, which needs no disk, and
+    not a chain spec's ``?#tree`` - as they were given."""
+    made = files if isinstance(files, list) else [files]
+    names = []
+    for each in made:
+        if isinstance(each, str):
+            text = each
+        else:  # a ``TFile`` names itself, as one given as a source does
+            text = str(each.GetName()) if hasattr(each, "GetName") else str(each)
+        if "://" in text or not text:
+            continue
+        names.append(text.split("?")[0].split("#")[0])
+    return names
+
+
+def _not_there(files: Any) -> str | None:
+    """The first of a frame's files that is not there, as it was named, or ``None``."""
+    return next((name for name in _local_names(files) if not os.path.exists(name)), None)
+
+
+def _unopened(name: str) -> RuntimeError:
+    """ROOT's refusals of a frame of a file that is not there: the ``TFile::TFile`` error, and
+    the ``std::runtime_error`` a frame that reads no tree of it is - a single file a frame
+    names is opened when the frame is made, and a chain's members only as the loop gets to
+    them."""
+    message("Error", "TFile::TFile", NOT_THERE, os.path.abspath(name))
+    return RuntimeError(f"RDataFrame: the file {name} does not exist.")
+
+
+def _unread(why: Exception, source: Any = None) -> Exception:
+    """A file of a chain that is not there when the loop reads it: ROOT's ``TFile`` error and
+    then, in ``TTreeReader``'s or ``TTreeProcessorMT``'s words, the ``std::runtime_error`` the
+    loop throws - the status code of a reader that could not open its file is 5.
+
+    The file is named as the frame was given it - ROOT's ``TTreeProcessorMT`` quotes the name
+    the chain was told - where the source remembers it, and by its path otherwise."""
+    if not isinstance(why, FileNotFoundError):
+        return why
+    name = str(getattr(source, "missing_file", None) or why.filename or why)
+    message("Error", "TFile::TFile", NOT_THERE, os.path.abspath(name))
+    if _rdf.IsImplicitMTEnabled():
+        return RuntimeError(
+            f'TTreeProcessorMT::Process: an error occurred while opening file "{name}"')
+    message(
+        "Warning", "TTreeReader::SetEntryBase()",
+        "There was an issue opening the last file associated to the TChain being processed.",
+    )  # fmt: skip
+    return RuntimeError(
+        "An error was encountered while processing the data. TTreeReader status code is: 5")
+
+
 def _refused_shape(action: Any, why: Exception) -> Exception:
     """ROOT's ``std::runtime_error`` for a graph whose columns hold different numbers of
     elements in one entry - ``Graph<std::vector<double>, std::vector<double>>`` of columns of
@@ -1146,7 +1213,7 @@ def _run_graphs(results: Iterable[Any]) -> int:
     if not results:
         message("Warning", "RunGraphs", "Got an empty list of handles, now quitting.")
         return 0
-    ready = sum(1 for each in results if getattr(each, "IsReady", bool)())
+    ready = sum(1 for each in results if isinstance(each, RResultPtr) and each.IsReady())
     if ready:
         message(
             "Warning", "RunGraphs",

@@ -189,3 +189,19 @@ def test_a_tree_is_read_from_a_tfile_given_as_the_source(tmp_path):
     ROOT.RDataFrame(10).Define("x", "rdfentry_").Snapshot("t", str(path), ["x"])
     as_file = ROOT.TFile(str(path))
     assert ROOT.RDataFrame("t", as_file).Count().GetValue() == 10
+
+
+def test_a_frame_of_a_file_that_is_not_there_is_refused_in_roots_words(tmp_path, capsys):
+    """ROOT opens a file a frame names when the frame is made, and says `file <path> does not
+    exist` before it throws; a chain's member is found missing when the loop reads it."""
+    missing = str(tmp_path / "nothere.root")
+    with pytest.raises(RuntimeError, match=r"the file .*nothere\.root does not exist"):
+        ROOT.RDataFrame("t", missing)
+    assert f"file {missing} does not exist" in capsys.readouterr().err
+    good = tmp_path / "here.root"
+    ROOT.RDataFrame(2).Define("x", "1.").Snapshot("t", str(good), ["x"])
+    chained = ROOT.RDataFrame("t", [str(good), str(tmp_path / "gone.root")])
+    with pytest.raises(RuntimeError, match="TTreeReader status code is: 5"):
+        chained.Count().GetValue()
+    said = capsys.readouterr()
+    assert "There was an issue opening the last file associated to the TChain" in said.err
