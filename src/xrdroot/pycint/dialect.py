@@ -165,6 +165,9 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     ("GetRandom2", 2): (0, 1),
     ("GetRandom2", 3): (0, 1),
     ("GetColorByName", 2): (1,),
+    # ``NeedsMetaNameAsAlias(name, alias)`` writes the alias a type name must keep through
+    # the ``std::string&`` it is given - which is how ``ntuple_type_name`` reads it.
+    ("NeedsMetaNameAsAlias", 2): (1,),
     ("GetPosition", 2): (0, 1),
     ("GetRandom3", 3): (0, 1, 2),
     ("GetRandom3", 4): (0, 1, 2),
