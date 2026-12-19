@@ -100,11 +100,12 @@ def test_a_view_reads_a_field_by_entry_and_a_vectors_items_by_theirs() -> None:
 
 
 def test_a_view_of_a_type_xrdroot_cannot_hold_hands_the_column_out_as_it_is() -> None:
-    """A view named for a type this layer refuses - a vector of strings - gives the
-    column's own value rather than refusing the read of a field it can still give."""
+    """A view named for a type this layer refuses - an atomic, whose field RNTuple writes
+    from the item under it - gives the column's own value rather than refusing the read
+    of a field it can still give."""
     _write()
     reader = ROOT.RNTupleReader.Open("events", "r.root")
-    plain = ROOT.RNTupleView(reader, "n", "std::vector<std::string>")
+    plain = ROOT.RNTupleView(reader, "n", "std::atomic<int>")
     assert plain(0) == 1
     #: A view made by its name alone reads the type the file keeps for the field, and a
     #: field the file does not have is a view that hands the column out as it is.
@@ -217,7 +218,7 @@ def test_a_model_of_every_field_leaves_a_record_to_the_views_of_its_members() ->
         def cxx_types(self) -> dict[str, str]:
             return {"n": "int", "rec": "TLorentzVector", "vs": "std::vector<std::string>"}
 
-    assert _model_of(_Written()).GetFieldNames() == ["n"]
+    assert _model_of(_Written()).GetFieldNames() == ["n", "vs"]
 
 
 # -- the descriptor's clusters and pages -----------------------------------------
