@@ -126,11 +126,12 @@ class _Experimental:
             from ..core import parallel
 
             return parallel.TTaskGroup
-        from .. import ntuple, rcanvas, rfile
+        from .. import ntuple, rcanvas, rfile, trees
 
         if name in rcanvas.__all__:  # ROOT 7's graphics
             return getattr(rcanvas, name)
-        found = {**ntuple.EXPERIMENTAL, **rfile.EXPERIMENTAL}  # RNTuple's, and the file
+        # RNTuple's, the file's, and the tree reader that reads a basket at a time
+        found = {**ntuple.EXPERIMENTAL, **rfile.EXPERIMENTAL, **trees.INTERNAL}
         if name in found:
             return found[name]
         raise UnsupportedFeatureError(f"ROOT::Experimental::{name} is not supported: of ROOT 7's "

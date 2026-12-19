@@ -376,6 +376,20 @@ class TBranch(_TObjectLike):
         self._tree._baskets_in_memory.setdefault(record.name, {})[number] = basket
         return TBasket(basket, self)
 
+    def GetBulkRead(self) -> Any:
+        """``GetBulkRead()``: this branch's bulk read, which ROOT keeps as a member.
+
+        What it answers is what ``TBranch::GetBulkRead`` answers in ROOT - the one object
+        through which a basket of this branch's entries is read whole - and it is the same
+        object each time the branch is asked, as ROOT's member is.
+        """
+        from .bulkread import TBulkBranchRead
+
+        held = getattr(self, "_bulk_read", None)
+        if held is None:
+            held = self._bulk_read = TBulkBranchRead(self)
+        return held
+
     def GetListOfBaskets(self) -> ListOf:
         """``GetListOfBaskets``: one slot per basket of the branch, held in memory or not.
 

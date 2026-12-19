@@ -14,6 +14,8 @@ from __future__ import annotations
 import struct
 from typing import Any
 
+import numpy as np
+
 from ...buffer import Buffer as Cursor
 from ...rdobjects import flat_reader_for, reader_for
 from ...wdeclared import Catalogue, parse_type
@@ -47,6 +49,16 @@ class TBuffer(TObject):
 
     kRead, kWrite = 0, 1
     kInitialSize = 1024
+
+    class EMode:
+        """``TBuffer::EMode``: which way a buffer goes, which ``TBufferFile``'s maker takes."""
+
+        kRead, kWrite = 0, 1
+
+    #: The element type of what a bulk read left at the offset, as a NumPy dtype: ROOT holds a
+    #: ``void*`` that the caller ``reinterpret_cast``\ s to the branch's type, and the cast is
+    #: done for it here, so ``GetCurrent`` can answer an array a caller indexes and slices.
+    _current: Any = None
 
     def __init__(self, mode: int = 1, bufsize: int = 1024, *rest: Any) -> None:
         super().__init__()
@@ -209,6 +221,19 @@ class TBuffer(TObject):
 
     def SetBufferOffset(self, offset: int = 0) -> None:
         self._pos = int(offset)
+
+    def GetCurrent(self) -> Any:
+        """``GetCurrent()``: where the bytes read last begin, as the numbers they are.
+
+        ROOT answers a ``void*`` into the buffer that a caller casts to the type of the
+        branch it bulk-read - ``reinterpret_cast<float*>(buf.GetCurrent())`` - and indexes.
+        A cast is not something the kit can be handed, so the bulk read leaves the element
+        type on the buffer and this answers an array of them: the same bytes, written
+        through as the caller writes through a cast pointer.
+        """
+        if self._current is None:
+            return memoryview(self._data)[self._pos :]
+        return np.frombuffer(self._data, dtype=self._current, offset=self._pos)
 
     def ResetMap(self, classCount: int = -1, objectCount: int = -1) -> None:
         """``ResetMap``: forget the objects and classes this buffer has already read.

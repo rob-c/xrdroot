@@ -226,9 +226,12 @@ class _Internal:
         # for ``ROOT::Internal::RPageSource`` in a class's base list, before any other of
         # its names has gathered the modules the namespace holds only some of.
         from ..ntuple import INTERNAL as _ntuple_internal
+        from ..trees import INTERNAL as _trees_internal
 
         if name in _ntuple_internal:
             return _ntuple_internal[name]
+        if name in _trees_internal:  # a value reader's shared base, and ROOT 7's fast reader
+            return _trees_internal[name]
         if name in ("RSlotStack", "RSlotStackRAII"):
             from ..rdf import treeutils
 

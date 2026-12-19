@@ -22,6 +22,7 @@ from typing import Any
 from ._base import hooks as hooks
 from .basket import TBasket
 from .branches import TBranch, TBranchElement, TBranchObject, TLeaf
+from .bulkread import TBulkBranchRead, frombuf
 from .cache import TTreeCache, TTreePerfStats
 from .chain import TChain
 from .core import TClusterIterator
@@ -33,13 +34,16 @@ from .player import TTreePlayer
 from .processors import TTreeProcessorMP, TTreeProcessorMT
 from .proxies import *  # noqa: F403  # ROOT's branch proxies, each by its own name
 from .proxies import __all__ as _proxies
-from .reader import TTreeReader, TTreeReaderArray, TTreeReaderValue
+from .reader import TTreeReader, TTreeReaderArray, TTreeReaderValue, _Read
+from .readerfast import TTreeReaderFast, TTreeReaderValueFast
 from .selector import TSelector, TSelectorList
 from .tree import TTree
 from .viewer import TTreeViewer
 
 __all__ = [
     "TTree",
+    "TBulkBranchRead",
+    "frombuf",
     "TNtuple",
     "TNtupleD",
     "TChain",
@@ -58,6 +62,8 @@ __all__ = [
     "TTreeFormula",
     "TTreeReader",
     "TTreeReaderValue",
+    "TTreeReaderFast",
+    "TTreeReaderValueFast",
     "TTreeReaderArray",
     "TSelector",
     "TSelectorList",
@@ -91,3 +97,10 @@ def wrap(source: Any, classname: str = "TTree", key: Any = None) -> Any:
     made = CLASSES.get(classname, TTree)._over(source, classname)
     made._tree_key = key
     return made
+
+
+#: ``ROOT::Internal``'s and ``ROOT::Experimental``'s reader names, for the namespaces that
+#: gather them: the experimental reader is ROOT 7's, and the class a value reader shares -
+#: ``TTreeReaderValueBase`` - is the one ``kSetupMatch`` belongs to.
+INTERNAL: dict[str, Any] = {"TTreeReaderValueBase": _Read, "TTreeReaderFast": TTreeReaderFast,
+                            "TTreeReaderValueFast": TTreeReaderValueFast}  # fmt: skip

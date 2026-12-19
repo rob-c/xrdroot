@@ -563,7 +563,8 @@ ROOT = Dialect(
                      "RNTupleFillContext",
                      "TServerSocket", "TTaskGroup", "TThread", "ROOT::Experimental::TTaskGroup",
                      "ofstream", "std::ofstream"}),  # TIter deletes the iterator it holds
-    value_readers=frozenset({"TTreeReaderValue"}),
+    value_readers=frozenset({"TTreeReaderValue", "TTreeReaderValueFast",
+                             "ROOT::Experimental::TTreeReaderValueFast"}),
     array_readers=frozenset({"TTreeReaderArray"}),
     held_results=frozenset({"RResultPtr", "RDF::RResultPtr", "ROOT::RDF::RResultPtr",
                             "RFieldObject"}),
