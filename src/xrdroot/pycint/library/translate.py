@@ -352,7 +352,12 @@ def _namespace(decl: Namespace, scope: list[str], found: Declared, members: Any)
 
 def _nested(owner: ClassDecl, scope: list[str], found: Declared) -> None:
     """A class's data members, and the classes, typedefs and enums declared inside it:
-    ``Outer::Inner``, known to a rootmap and a LinkDef by that name."""
+    ``Outer::Inner``, known to a rootmap and a LinkDef by that name.
+
+    A class template declared inside another - ``DataVector<int>::Nested<int>`` - is a
+    template of its own, with parameters and defaults of its own, which a name spelling
+    the instance leaves to be filled in.
+    """
     found.members[as_written("::".join(scope))] = [
         each.name for member in owner.members if isinstance(member, DeclStmt)
         for each in member.decls
@@ -362,6 +367,7 @@ def _nested(owner: ClassDecl, scope: list[str], found: Declared) -> None:
             _add(found.classes, as_written("::".join([*scope, decl.name])))
         if isinstance(decl, ClassDecl):
             _nested(decl, [*scope, decl.name], found)
+            _template_of(decl, scope, found)
 
 
 def enums_of(unit: Unit) -> list[EnumNote]:
