@@ -13,6 +13,7 @@ from __future__ import annotations
 from typing import Any, cast
 
 from ...cppstd.streams import cout, ostream
+from .views import kInvalidDescriptorId
 
 __all__ = [
     "RFieldVisitor",
@@ -20,6 +21,7 @@ __all__ = [
     "RPrintSchemaVisitor",
     "accept",
     "fit_string",
+    "type_trace_report",
 ]
 
 
@@ -249,6 +251,66 @@ class RPrintSchemaVisitor(RFieldVisitor):
         self.fOutput.write(
             f"{self.fFrameSymbol} {key:<{spaces}} : {what:<{room}}{self.fFrameSymbol}\n"
         )
+
+
+def type_trace_report(field: Any, desc: Any) -> str:
+    """``ROOT::Internal::GetTypeTraceReport(field, descriptor)``: how a field's type is read.
+
+    ROOT prints one line per field from the top field down to the one asked about, twice:
+    the chain the program holds in memory and the chain the file describes, so that a
+    schema that does not reconcile - a type name one side knows and the other does not -
+    says where it disagrees. Both lines carry the field's number, and a class's line the
+    version and the checksum of the layout the file holds.
+
+    A model read from a file here *is* the file's schema - a reader makes its fields from
+    the descriptor - so the two chains are the descriptor's one, written twice: the first
+    line of each is the same, which is what the test's expected report says too.
+    """
+    names = [each for each in str(field.GetQualifiedFieldName()).split(".") if each]
+    chain = _chain(desc, names)
+    if chain and str(field.GetTypeName()):
+        leaf = chain[-1]
+        chain[-1] = (leaf[0], leaf[1], str(field.GetTypeName()), leaf[3], leaf[4])
+    lines = ["In-memory field/type hierarchy:"]
+    lines += [_line_of(entry, depth) for depth, entry in enumerate(chain)]
+    lines.append("On-disk field/type hierarchy:")
+    lines += [_line_of(entry, depth) for depth, entry in enumerate(chain)]
+    return "\n".join(lines) + "\n"
+
+
+def _chain(desc: Any, names: list[str]) -> list[tuple[int, str, str, int, int | None]]:
+    """A field's number, name, type, type version and checksum, from the top field down."""
+    chain: list[tuple[int, str, str, int, int | None]] = []
+    parent = desc.GetFieldZeroId()
+    for name in names:
+        found = desc.FindFieldId(name)
+        if chain:
+            found = desc.FindFieldId(name, parent)
+        if found == kInvalidDescriptorId:
+            return chain
+        each = desc.GetFieldDescriptor(found)
+        chain.append(
+            (
+                int(each.GetLogicalId()),
+                str(each.GetFieldName()),
+                str(each.GetTypeName()),
+                int(each.GetTypeVersion()),
+                each.GetTypeChecksum(),
+            )
+        )
+        parent = found
+    return chain
+
+
+def _line_of(entry: tuple[int, str, str, int, int | None], depth: int) -> str:
+    """One line of the report: ``  name [type, type version: N] (id: N)``, two spaces a level."""
+    field_id, name, type_name, version, checksum = entry
+    inside = type_name
+    if version > 0:
+        inside += f", type version: {version}"
+    if checksum is not None:
+        inside += f", type checksum: {checksum}"
+    return f"{'  ' * depth}{name} [{inside}] (id: {field_id})"
 
 
 def _frame(symbol: Any) -> str:

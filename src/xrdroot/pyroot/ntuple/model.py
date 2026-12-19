@@ -903,6 +903,12 @@ class REntry:
     def __iter__(self) -> Iterator[RValue]:
         return (RValue(self._fields[name], held) for name, held in self._values.items())
 
+    def begin(self) -> RValue:
+        """``begin()``: the entry's first value, as ``entry.begin()->GetField()`` reads it."""
+        for value in self:
+            return value
+        raise RException("this entry has no field to begin at")
+
     def GetToken(self, name: Any) -> RFieldToken:
         """``GetToken(name)``: the field's token, which names it in this entry's schema."""
         return _token(self._values | self._registered, name, self._schema)

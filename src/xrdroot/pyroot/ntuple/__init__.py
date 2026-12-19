@@ -71,7 +71,12 @@ from .views import (
     RNTupleReadOptions,
     kInvalidDescriptorId,
 )
-from .visitors import RFieldVisitor, RPrepareVisitor, RPrintSchemaVisitor
+from .visitors import (
+    RFieldVisitor,
+    RPrepareVisitor,
+    RPrintSchemaVisitor,
+    type_trace_report,
+)
 from .writing import (
     RNTupleFillContext,
     RNTupleFillStatus,
@@ -182,6 +187,7 @@ INTERNAL: dict[str, Any] = {
     "RPageSinkFile": RPageSinkFile,
     "RPagePersistentSink": RPagePersistentSink,
     "GetRenormalizedTypeName": normalised_name,
+    "GetTypeTraceReport": type_trace_report,
     "NeedsMetaNameAsAlias": needs_meta_name_as_alias,
     "GetProjectedFieldsOfModel": GetProjectedFieldsOfModel,
     "RProjectedFields": RProjectedFields,

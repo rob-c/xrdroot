@@ -132,6 +132,30 @@ class RFieldDescriptor:
     def GetFieldDescription(self) -> str:
         return str(self._field.description)
 
+    def GetFieldVersion(self) -> int:
+        """``GetFieldVersion()``: the version of the mechanics that wrote this field."""
+        return int(getattr(self._field, "version", 0))
+
+    def GetTypeVersion(self) -> int:
+        """``GetTypeVersion()``: the class's own version, which its ``ClassDef`` declares."""
+        return int(getattr(self._field, "type_version", 0))
+
+    def GetTypeChecksum(self) -> int | None:
+        """``GetTypeChecksum()``: the checksum of the class's layout, where the file has one.
+
+        Only a field of a class with a dictionary records one, which the field's flags say:
+        ``kTypeChecksum`` of ``ROOT::ENTupleFieldFlag``.
+        """
+        if not int(getattr(self._field, "flags", 0)) & 0x04:
+            return None
+        return int(getattr(self._field, "checksum", 0))
+
+    def GetStructure(self) -> int:
+        """``GetStructure()``: what the field's value is made of, as the file records it."""
+        from .descriptor import ENTupleStructure
+
+        return int(getattr(self._field, "role", ENTupleStructure.kPlain))
+
     def GetLogicalId(self) -> int:
         return int(self._field.id)
 
