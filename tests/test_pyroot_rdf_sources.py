@@ -259,3 +259,73 @@ def test_a_column_of_an_alias_is_of_the_type_of_the_column_it_names(tmp_path):
     ROOT.RDataFrame(2).Define("x", "rdfentry_").Snapshot("t", str(path), ["x"])
     assert ROOT.RDataFrame("t", str(path)).Alias("y", "x").GetColumnType("y") == "ULong64_t"
     assert ROOT.RDataFrame(1).Define("x", "1").Alias("y", "x").GetColumnType("y") == "int"
+
+
+class _Arrays(ROOT.RDF.RDataSource):
+    """``RArraysDS``: a program's own data source, as ROOT's ``datasource_more`` test writes
+    one - a ``std::vector<int>`` column and the ``R_rdf_sizeof_var`` its frame knows as
+    ``#var`` - offering one range once, and one reader per column."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._var = ROOT.std.vector["int"]([42])
+        self._size = 1
+        self._offered = False
+
+    def GetColumnNames(self) -> Any:
+        return ROOT.std.vector["string"](["R_rdf_sizeof_var", "var"])
+
+    def HasColumn(self, name: Any) -> bool:
+        return str(name) in ("var", "R_rdf_sizeof_var")
+
+    def GetTypeName(self, name: Any) -> str:
+        return "std::size_t" if str(name).startswith("R_rdf_sizeof_") else "std::vector<int>"
+
+    def GetEntryRanges(self) -> Any:
+        ranges = ROOT.std.vector["std::pair<unsigned long long,unsigned long long>"]
+        if self._offered:
+            return ranges([])
+        self._offered = True
+        return ranges([(0, 1)])
+
+    def SetEntry(self, slot: Any, entry: Any) -> bool:
+        return True
+
+    def Initialize(self) -> None:
+        self._offered = False
+
+    def GetLabel(self) -> str:
+        return "ArraysDS"
+
+    def GetColumnReaders(self, slot: Any, name: Any, kind: Any) -> Any:
+        value = self._size if str(name).startswith("R_rdf_sizeof_") else self._var
+
+        class _Reader(ROOT.Detail.RDF.RColumnReaderBase):
+            def GetImpl(self, entry: Any) -> Any:
+                return value
+
+        return _Reader()
+
+
+def test_a_frame_is_driven_over_a_programs_own_data_source() -> None:
+    """``RDataFrame(source)`` for a C++ class of a macro's own: ROOT's loop protocol - the
+    ranges the source offers, ``SetEntry`` per entry and the reader's value - gives the columns
+    a frame reads, and ``#var`` is the size column ROOT hides from ``GetColumnNames``."""
+    source = _Arrays()
+    frame = ROOT.RDataFrame(source)
+    expect((frame.GetColumnNames(), ["var"]),
+           (frame.GetColumnType("var"), "std::vector<int>"),
+           (frame.GetColumnType("#var"), "std::size_t"),
+           (frame.Count().GetValue(), 1),
+           (list(frame.Take["std::size_t"]("#var").GetValue()), [1]),
+           (frame.Take["std::vector<int>"]("var").GetValue()[0][0], 42))
+
+
+def test_a_program_sources_size_column_is_written_through_an_alias_only() -> None:
+    """ROOT writes a collection and never the count it derives: ``#var`` is no column of a
+    ``Snapshot`` or a ``Cache``, which refuse it in ROOT's words, and an ``Alias`` of it is."""
+    frame = ROOT.RDataFrame(_Arrays())
+    for asked in (lambda: frame.Cache["std::size_t"](["#var"]),
+                  lambda: frame.Snapshot("t", "/tmp/x3_no_write.root", ["#var"])):
+        with pytest.raises(RuntimeError, match=r"Column name\(s\) \{#var\} will be ignored"):
+            asked()

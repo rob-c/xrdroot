@@ -590,6 +590,13 @@ KEYWORDS = {
 }
 
 
+#: What ROOT prefixes a data source's size column with - ``R_rdf_sizeof_var``, which a frame
+#: knows as ``#var`` - and the short spelling itself: no ``GetColumnNames`` lists either.
+SIZE_COLUMNS = ("R_rdf_sizeof_", "#")
+
+#: The methods that write or keep a column list, which ROOT refuses a size column in.
+SIZE_REFUSING = frozenset({"Cache", "Snapshot"})
+
 #: The actions on one column, whose name C++ takes as a ``std::string_view``.
 ONE_COLUMN = frozenset({"Sum", "Mean", "Min", "Max", "StdDev", "Stats", "Take"})
 
@@ -653,6 +660,21 @@ def _display_columns(frame: Any, given: list[Any]) -> None:
     given.append(names)
 
 
+def _refuse_size_columns(given: list[Any]) -> None:
+    """ROOT's refusal of a size column asked for by name: it is written through an ``Alias`` of
+    it - ``Alias("n", "#var")`` - and never as itself, so a column list naming it is an error
+    in ROOT's own words."""
+    columns = given[-1] if given else None
+    if not isinstance(columns, (list, tuple)):
+        return
+    refused = [str(each) for each in columns if str(each).startswith("#")]
+    if refused:
+        raise RuntimeError(
+            f"Column name(s) {{{', '.join(refused)}}} will be ignored. Please go through a "
+            f"valid Alias to Snapshot an array size column"
+        )
+
+
 class _Method:
     """A frame's method, called with PyROOT's objects; ``m['double']`` - a macro's C++ template
     arguments - is the same method, since a column's type is read from the data."""
@@ -671,6 +693,8 @@ class _Method:
         if self.name == "Reduce" and len(given) == 2:
             kind = str(frame.GetColumnType(given[1]))
             given = [_folded(given[0], kind), given[1], _default_of(kind)]
+        if self.name in SIZE_REFUSING:
+            _refuse_size_columns(given)
         if self.name == "Display" and "columnList" not in options and "columns" not in options:
             _display_columns(frame, given)
         _check_script_signature(self.name, frame, given)
@@ -760,6 +784,26 @@ def _with_entry_list(frame: Any, arguments: tuple[Any, ...]) -> Any:
     return frame.Filter(lambda entries: np.isin(entries, selected), ["rdfentry_"])
 
 
+def _programs_own(source: Any) -> bool:
+    """Whether ``source`` is a data source a program declared itself, and not one of the kit's.
+
+    A macro's ``struct S : ROOT::RDF::RDataSource`` is translated into a class of the macro's
+    own, while ``RDF.FromCSV``'s, ``FromSqlite``'s and ``RTrivialDS`` are classes of this
+    package that bring a table of columns with them.
+    """
+    if not isinstance(source, RDataSource):
+        return False
+    return not type(source).__module__.startswith("xrdroot.")
+
+
+def _program_source(source: Any) -> Any:
+    """A frame's source for a ``ROOT::RDF::RDataSource`` a macro declared itself, which ROOT's
+    loop drives through the protocol of that source's own (see :mod:`.programsource`)."""
+    from .programsource import ProgramSource
+
+    return ProgramSource(source, max(1, int(_rdf.GetThreadPoolSize())))
+
+
 class RDataFrame:
     """``ROOT.RDataFrame``, and every node a transformation of it makes."""
 
@@ -792,7 +836,11 @@ class RDataFrame:
             self._inner = arguments[0].frame(**options)
             return
         special = source_of(arguments[0]) if len(arguments) == 1 else None
-        given = [special] if special is not None else [_unwrapped(each) for each in arguments[:3]]
+        if special is None and len(arguments) == 1 and _programs_own(arguments[0]):
+            given = [_program_source(arguments[0])]
+        else:
+            given = [special] if special is not None else [
+                _unwrapped(each) for each in arguments[:3]]
         named = len(given) > 1 and isinstance(given[0], str)  # (treename, file or files)
         if named:
             given[1] = _as_files(given[1])
@@ -823,6 +871,14 @@ class RDataFrame:
 
     def __repr__(self) -> str:
         return repr(self._inner)
+
+    def GetColumnNames(self) -> list[str]:
+        """Every column this frame can use, in ROOT's own order - a data source's size columns
+        left out. ROOT hides them: ``#var`` is a way of asking for the size of the collection,
+        and a ``Snapshot`` of every column writes the collection, never a count of its rows.
+        """
+        return [str(name) for name in self._inner.GetColumnNames()
+                if not str(name).startswith(SIZE_COLUMNS)]
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):

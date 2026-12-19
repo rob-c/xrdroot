@@ -120,6 +120,13 @@ class RDataSource:
             raise ValueError("A data source needs at least one slot.")
         self._slots = int(slots)
 
+    @property
+    def fNSlots(self) -> int:
+        """ROOT's protected ``fNSlots``: the slots the loop runs with - which a source of a
+        program's own reads to hand out one range per slot (``RStreamingDS``) - set by
+        ``SetNSlots``, as ROOT sets it."""
+        return self._slots
+
     def Initialize(self) -> None:
         self._next = 0
         self._positions.clear()
