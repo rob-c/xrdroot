@@ -774,8 +774,12 @@ class _Read:
         return self._read_status
 
     def ProxyRead(self) -> int:
-        """``ProxyRead``: read the branch at the reader's entry, as ROOT's proxy reads it."""
-        if self._read_status == self.kReadNothingYet:
+        """``ProxyRead``: read the branch at the reader's entry, as ROOT's proxy reads it.
+
+        With no entry set there is nothing to read: ROOT's proxy answers ``kReadNothingYet``
+        for the reader it has not been given an entry by yet.
+        """
+        if self._read_status == self.kReadNothingYet and self._reader.GetCurrentEntry() >= 0:
             try:
                 self._value()
             except (ValueError, KeyError):

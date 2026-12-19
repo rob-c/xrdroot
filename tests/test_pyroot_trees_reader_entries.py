@@ -1,0 +1,238 @@
+"""``TTreeReader``'s entry statuses, its entry lists, its iterators and its value statuses.
+
+ROOT's reader answers four things a macro checks and this kit had to learn: what became
+of the entry it was last asked for (``EEntryStatus``), which index of an entry list it is
+on and what entry that is, where ``begin``/``end`` are, and whether the branch a value
+reader names was set up and read. Each is pinned here against ROOT's own answers.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+import xrdroot
+import xrdroot.pyroot as ROOT
+from xrdroot.pyroot.stl import std
+from xrdroot.pyroot.trees import TChain, TEntryList, TTree, TTreeReader, TTreeReaderValue
+
+ENTRIES = 10
+
+
+@pytest.fixture
+def tree():
+    x = np.zeros(1)
+    t = TTree("t", "t")
+    t.Branch("x", x, "x/D")
+    for i in range(ENTRIES):
+        x[0] = float(i)
+        t.Fill()
+    yield t
+
+
+@pytest.fixture
+def files(tmp_path):
+    made = []
+    for number in range(2):
+        x = np.zeros(1)
+        t = TTree("t", "t")
+        t.Branch("x", x, "x/D")
+        for i in range(2):
+            x[0] = float(number * 2 + i)
+            t.Fill()
+        path = tmp_path / f"part{number}.root"
+        with xrdroot.create(str(path)) as f:
+            t.SetDirectory(f)
+            t.Write()
+        made.append(str(path))
+    return made
+
+
+def test_a_reader_says_what_became_of_the_entry_it_was_asked_for(tree):
+    reader = TTreeReader(tree)
+    assert reader.GetEntryStatus() == TTreeReader.kEntryNotLoaded
+    assert reader.SetEntry(3) == TTreeReader.kEntryValid
+    assert reader.GetEntryStatus() == TTreeReader.kEntryValid
+    assert reader.SetEntry(ENTRIES) == TTreeReader.kEntryBeyondEnd
+    assert (reader.GetEntryStatus(), reader.GetCurrentEntry()) == (
+        TTreeReader.kEntryBeyondEnd, ENTRIES)
+
+
+def test_a_range_that_begins_past_the_tree_is_refused_and_the_old_range_kept(tree, capsys):
+    reader = TTreeReader(tree)
+    assert reader.SetEntriesRange(4, 6) == TTreeReader.kEntryValid
+    assert reader.SetEntriesRange(ENTRIES, 0) == TTreeReader.kEntryNotFound
+    assert "Error in <TTreeReader::SetEntriesRange()>" in capsys.readouterr().err
+    assert reader.Next() and reader.GetCurrentEntry() == 4
+
+
+def test_an_end_at_or_before_the_begin_means_the_last_entry(tree):
+    reader = TTreeReader(tree)
+    assert reader.SetEntriesRange(8, 8) == TTreeReader.kEntryValid
+    assert [reader.Next(), reader.Next(), reader.Next()] == [True, True, False]
+    assert (reader.GetCurrentEntry(), reader.GetEntriesRange().second) == (ENTRIES, -1)
+
+
+def test_a_reader_walks_the_indices_of_an_entry_list_and_says_which_entry_they_are(tree):
+    chosen = TEntryList()
+    tree.SetEntryList(chosen)
+    for entry in (1, 2, 8, 9):
+        chosen.Enter(entry)
+    try:
+        reader = TTreeReader(tree, chosen)
+        assert (reader.GetEntryList(), reader.GetEntries()) == (chosen, 4)
+        x = TTreeReaderValue["double"](reader, "x")
+        assert (reader.Next(), reader.GetCurrentEntry(), x.__deref__()) == (True, 0, 1.0)
+        assert (reader.Next(), x.__deref__()) == (True, 2.0)
+        assert (reader.Next(), x.__deref__()) == (True, 8.0)
+    finally:
+        tree.SetEntryList(None)
+
+
+def test_a_chain_s_entry_list_is_numbered_in_the_chain_not_in_its_files(files):
+    first, second = TEntryList("l1", "l1", "t", files[0]), TEntryList("l2", "l2", "t", files[1])
+    first.Enter(0)
+    second.Enter(0)
+    whole = TEntryList()
+    whole.Add(first)
+    whole.Add(second)
+    chain = TChain("t")
+    for path in files:
+        chain.Add(path)
+    chain.SetEntryList(whole)
+    try:
+        reader = TTreeReader(chain, whole)
+        x = TTreeReaderValue["double"](reader, "x")
+        seen = []
+        while reader.Next():
+            seen.append((reader.GetCurrentEntry(), x.__deref__()))
+        # The second file's entry 0 is entry 2 of the chain, which is what SetEntry takes.
+        assert seen == [(0, 0.0), (1, 2.0)]
+    finally:
+        chain.SetEntryList(None)
+        chain._xrd.close()
+
+
+def test_a_reader_built_with_an_entry_list_and_a_warning_switch(tree):
+    chosen = TEntryList()
+    chosen.Enter(2)
+    reader = TTreeReader(tree, chosen, False)
+    assert (reader.GetEntryList(), reader.Next(), reader.GetCurrentEntry()) == (chosen, True, 0)
+    assert TTreeReaderValue["double"](reader, "x").__deref__() == 2.0
+
+
+def test_a_tree_name_is_looked_for_in_the_current_directory(tmp_path):
+    x = np.zeros(1)
+    t = TTree("named", "t")
+    t.Branch("x", x, "x/D")
+    x[0] = 7.0
+    t.Fill()
+    path = tmp_path / "named.root"
+    with xrdroot.create(str(path)) as f:
+        t.SetDirectory(f)
+        t.Write()
+    opened = ROOT.TFile(str(path))
+    try:
+        # ROOT's own TTreeReader(keyname) reads the tree of that name in gDirectory, which
+        # opening a file makes current.
+        reader = TTreeReader("named")
+        assert reader.GetTree() is not None and reader.Next()
+        assert TTreeReaderValue["double"](reader, "x").__deref__() == 7.0
+    finally:
+        opened.Close()
+
+
+def test_the_iterators_of_an_empty_tree_are_all_the_same_spent_one(tree):
+    empty = TTree("empty", "empty")
+    reader = TTreeReader(empty)
+    begin, end = reader.begin(), reader.end()
+    assert (begin, end) == (end, begin)
+    assert not reader.Next()
+    # Past the end, ++ on a spent iterator keeps it spent, as ROOT's own does (#16249).
+    assert (begin + 1) - 1 == begin
+
+
+def test_a_value_reader_says_whether_its_branch_was_set_up_and_read(tree):
+    reader = TTreeReader(tree)
+    value = TTreeReaderValue["double"](reader, "x")
+    assert (value.GetSetupStatus(), value.GetReadStatus()) == (
+        TTreeReaderValue.kSetupMatch, TTreeReaderValue.kReadNothingYet)
+    assert (value.GetAddress(), value.GetLeaf().GetName()) == (None, "x")
+    # With no entry set there is nothing to read yet, and ROOT's proxy says so.
+    assert value.ProxyRead() == TTreeReaderValue.kReadNothingYet
+    assert not value.IsValid()  # nothing is at an entry until the reader is
+    assert reader.Next() and value.ProxyRead() == TTreeReaderValue.kReadSuccess
+    assert value.__deref__() == 0.0
+    assert (value.IsValid(), value.GetReadStatus()) == (True, TTreeReaderValue.kReadSuccess)
+    assert value.GetBranchName() == "x"
+
+
+def test_a_value_reader_of_a_branch_of_an_array_is_not_set_up_and_says_why(capsys):
+    held = np.zeros(2)
+    t = TTree("arrayed", "t")
+    t.Branch("arr", held, "arr[2]/D")
+    t.Fill()
+    reader = TTreeReader(t)
+    value = TTreeReaderValue["double"](reader, "arr")
+    reader.Next()
+    assert value.Get() is None
+    said = capsys.readouterr().err
+    assert "Must use TTreeReaderArray to read branch arr" in said
+    assert "contains data of type" in said and "not properly initialized" in said
+    assert value.GetSetupStatus() == TTreeReaderValue.kSetupMismatch and not value.IsValid()
+
+
+def test_a_value_reader_of_an_empty_tree_says_the_entry_is_beyond_the_end():
+    t = TTree("nothing", "t")
+    held = std.vector["int"]()
+    t.Branch("b1", held)
+    reader = TTreeReader(t)
+    value = TTreeReaderValue["std::vector<int>"](reader, "b1")
+    reader.Next()
+    assert value.GetSetupStatus() == TTreeReaderValue.kSetupMatchButEntryBeyondEnd
+
+
+def test_a_leaf_list_names_a_leaf_this_tree_names_after_its_branch(tree):
+    x = np.zeros(3)
+    named = TTree("named", "t")
+    named.Branch("one", x, "x[3]/D")
+    x[1] = 42.0
+    named.Fill()
+    reader = TTreeReader(named)
+    leaves = ROOT.TTreeReaderArray["double"](reader, "one.x")
+    assert reader.Next() and leaves.GetSize() == 3 and leaves[1] == 42.0
+    assert leaves.GetBranchName() == "one"
+
+
+def test_a_value_reader_of_a_string_answers_c_str_as_std_string_does(tree):
+    text = std.string()
+    holding = TTree("text", "t")
+    holding.Branch("s", text)
+    text.assign("first")
+    holding.Fill()
+    reader = TTreeReader(holding)
+    value = TTreeReaderValue["std::string"](reader, "s")
+    assert reader.Next() and value.c_str() == "first"
+
+
+def test_a_processor_gives_each_tree_of_a_chain_its_own_task(files):
+    chain = TChain("t")
+    for path in files:
+        chain.Add(path)
+    seen = []
+
+    def each(reader: TTreeReader) -> None:
+        value = TTreeReaderValue["double"](reader, "x")
+        entries = []
+        while reader.Next():
+            entries.append(value.__deref__())
+        seen.append(entries)
+
+    ROOT.TTreeProcessorMT(chain).Process(each)
+    assert seen == [[0.0, 1.0], [2.0, 3.0]]
+    chain._xrd.close()
+
+
+def test_a_processor_refuses_a_chain_with_no_trees_at_all():
+    with pytest.raises(RuntimeError, match="Cannot process a chain with no trees"):
+        ROOT.TTreeProcessorMT(TChain("nothing"))
