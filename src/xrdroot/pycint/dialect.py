@@ -111,14 +111,17 @@ PREDEFINED = f"""
 #define Q_OBJECT
 #define R__CLING_PTRCHECK(on)
 #define _QUOTE_(name) #name
+#define _R_QUOTEVAL_(name) _QUOTE_(name)
 """
 
 #: ``ROOT/TestSupport.hxx``'s macros, past GoogleTest's own: the check of the diagnostics a
 #: statement prints, which call ``::testing::internal``'s ``ExpectDiag``.
 DIAGNOSTIC_MACROS = r"""
 #define ROOT_EXPECT_DIAG(level, e, where, expected, full) \
-   ::testing::internal::ExpectDiag([&]() { e; }, level, where, expected, full, __FILE__, __LINE__)
-#define ROOT_EXPECT_NODIAG(e) ::testing::internal::ExpectNoDiag([&]() { e; }, __FILE__, __LINE__)
+   { ::testing::internal::ExpectDiag([&]() { e; }, level, where, expected, full, \
+      __FILE__, __LINE__); }
+#define ROOT_EXPECT_NODIAG(e) \
+   { ::testing::internal::ExpectNoDiag([&]() { e; }, __FILE__, __LINE__); }
 """
 
 
