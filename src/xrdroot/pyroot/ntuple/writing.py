@@ -195,17 +195,18 @@ def _sequence_snapshot(held: Any, kind: FieldType | None) -> Any:
 
 
 def _selected_value(held: Any, kind: FieldType) -> Any:
+    """A variant's or an optional's value as the field's writer takes it: a tagged
+    alternative - ``(index, value)``, or ``None`` for a variant nothing holds - or an
+    optional's value with ``None`` for an empty one."""
     value = held.value if isinstance(held, RFieldPtr) else held
-    if value is None:
-        return None
     if kind.item is not None:
-        return _member(value, kind.item)
-    index, item = value
+        return None if value is None else _member(value, kind.item)
+    if value is None or value.valueless_by_exception():
+        return None
+    index = int(value.index())
     if not 0 <= index < len(kind.choices):
         raise ValueError(f"Invalid alternative {index!r} for {kind.cxx}.")
-    return index, _member(item, kind.choices[index])
-
-
+    return index, _member(value.held, kind.choices[index])
 
 
 def _items(held: Any, kind: FieldType | None) -> list[Any]:
@@ -432,15 +433,17 @@ class _Sink:
         it is in was closed by whoever opened it."""
         return self._closed or bool(self.ntuple.closed)
 
-    def commit(self, taken: tuple[dict[str, list[Any]], int], cluster: bool = False) -> None:
+    def commit(self, taken: tuple[dict[str, list[Any]], int], cluster: bool = False,
+               group: bool = False) -> None:
         """Entries joining the RNTuple, whole, after those any other thread is adding - and,
-        with ``cluster``, the cluster they are in ended there, as ``CommitCluster`` ends one."""
+        with ``cluster``, the cluster they are in ended there, as ``CommitCluster`` ends one -
+        and with ``group``, the cluster group it is in ended with it."""
         columns, count = taken
         with self.lock:
             if count:
                 self.ntuple.extend(columns or [{}] * count)
             if cluster:
-                self.ntuple.commit_cluster()
+                self.ntuple.commit_cluster(group)
                 self.writer_metrics.committed(len(self.ntuple._schema.columns))
 
     def close(self) -> None:
@@ -563,7 +566,7 @@ class _Filling:
         """
         if self._committed:
             return
-        self._flush(cluster=True)
+        self._flush(cluster=True, group=bool(commit_cluster_group))
         self._last_flushed = self._filled
         self._last_committed, self._last_group = self._filled, self._last_group + 1
         self._since, self._unzipped = 0, 0
@@ -579,10 +582,11 @@ class _Filling:
         many entries the clusters handed on so far hold."""
         return self._last_flushed
 
-    def _flush(self, cluster: bool = False) -> None:
+    def _flush(self, cluster: bool = False, group: bool = False) -> None:
         """The flush itself, private so that letting a closed writer go still works: the batch
-        handed on, and with ``cluster`` the cluster it is in ended."""
-        self._sink.commit(self._batch.take(), cluster)
+        handed on, and with ``cluster`` the cluster it is in ended - and with ``group``, the
+        cluster group that cluster was in."""
+        self._sink.commit(self._batch.take(), cluster, group)
 
     def FlushColumns(self) -> None:
         """``FlushColumns``: entries are kept whole until their cluster is handed on."""
@@ -788,11 +792,11 @@ class RNTupleFillContext(_Filling):
         the entries it gathered join the RNTuple now, before anything filled later."""
         self._destruct()
 
-    def _flush(self, cluster: bool = False) -> None:
+    def _flush(self, cluster: bool = False, group: bool = False) -> None:
         """A staging context keeps its entries until a cluster is flushed, and then keeps the
         cluster back: what it gathers goes to the file only when it commits."""
         if not self._staging:
-            super()._flush(cluster)
+            super()._flush(cluster, group)
         elif cluster and self._batch.size:
             self._staged.append(self._batch.take())
 
