@@ -668,12 +668,11 @@ class RNTupleFillContext(_Filling):
         """``EnableMetrics``: count what this context's page sink does, as a reader counts."""
         from .metrics import RNTupleMetrics, RNTuplePerfCounter
 
-        self._metrics = RNTupleMetrics(
-            "RNTupleFillContext.RPageSinkBuf",
-            [RNTuplePerfCounter(name, unit, text, self._parallel_zip)
-             for name, unit, text in self.COUNTED],  # fmt: skip
-            [],
-        )
+        counters = [
+            RNTuplePerfCounter(name, unit, text, self._parallel_zip)
+            for name, unit, text in self.COUNTED
+        ]
+        self._metrics = RNTupleMetrics("RNTupleFillContext.RPageSinkBuf", counters, [])
         self._metrics.Enable()
 
     def _parallel_zip(self) -> int:

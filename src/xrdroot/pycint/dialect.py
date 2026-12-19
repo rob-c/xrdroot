@@ -315,6 +315,13 @@ RETURNED = {
                                                   "RooHelpers::HijackMessageStream")},
     **{(kind, "Invert"): "TMatrixDSym" for kind in ("TDecompChol", "TDecompBK")},
     **{("RNTupleWriter", name): "RNTupleWriter" for name in ("Recreate", "Append")},
+    **{("RNTupleParallelWriter", name): "RNTupleParallelWriter"
+       for name in ("Recreate", "Append")},
+    #: A fill context is a ``shared_ptr`` in ROOT; here the context is the object itself, as
+    #: every smart pointer's object is, so giving the pointer up is giving the context up -
+    #: which is what flushes what it gathered, in the order its holder was let go.
+    **{(kind, "CreateFillContext"): "RNTupleFillContext"
+       for kind in ("RNTupleWriter", "RNTupleParallelWriter")},
     ("RField", "CreateObject"): "RFieldObject",
     **{("RFile", name): "RFile" for name in ("Open", "Update", "Recreate")},
     #: Where a base class's part of an object starts, in bytes - so ``((char*)obj) + offset`` is
@@ -541,7 +548,8 @@ ROOT = Dialect(
     string_methods={"Data": _data},
     guards=frozenset({"TFile", "TMemFile", "FileRaii", "ROOT::TestSupport::FileRaii",
                      "TIter", "RNTupleWriter", "RFieldObject", "RFile",
-                     "RPageSourceFile", "RPageSinkFile",
+                     "RPageSourceFile", "RPageSinkFile", "RPageRef", "RNTupleParallelWriter",
+                     "RNTupleFillContext",
                      "TServerSocket", "TTaskGroup", "TThread", "ROOT::Experimental::TTaskGroup",
                      "ofstream", "std::ofstream"}),  # TIter deletes the iterator it holds
     value_readers=frozenset({"TTreeReaderValue"}),
