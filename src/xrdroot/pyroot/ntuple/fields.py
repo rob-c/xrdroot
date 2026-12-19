@@ -27,7 +27,7 @@ from ...rntuple.writer import (
 )
 from ..stl import _spelled, _split_arguments, element_type, std, string
 
-__all__ = ["FieldType", "RFieldPtr", "field_type"]
+__all__ = ["FieldType", "RFieldPtr", "field_type", "unstorable_fields"]
 
 
 class FieldType:
@@ -484,6 +484,111 @@ def _fixed_array(text: str) -> tuple[str, int] | None:
     if len(args) != 2 or not args[1].strip().isdigit():
         return None
     return args[0].strip(), int(args[1].strip())
+
+
+#: The alternatives a ``std::variant`` field may hold. ROOT's ``RVariantField`` keeps the
+#: tag in a byte, which most compilers give up at 255 alternatives - MSVC at 128 - so
+#: ``kMaxVariants`` is 125 and a wider variant has no field to be written with.
+MAX_VARIANT_ALTERNATIVES = 125
+
+#: The type names a C++ compiler lays out and ROOT's ``Create`` has no branch for: a
+#: ``long double``'s width is the platform's, so no field of it is written - and ROOT
+#: says so as an unknown type, not as one it knows and cannot store.
+_NO_FIELD_TYPE = frozenset({"long double"})
+
+
+def _class_missing(text: str) -> bool:
+    """Whether a class-like name is one no dictionary in the session describes.
+
+    A component of a type name is a class when it is capitalised, so a misspelt
+    ``flaot`` is not one; a class nothing describes has no dictionary, and that is what
+    makes its name unknown rather than one ROOT knows and cannot store.
+    """
+    if not _is_class(text):
+        return False
+    from ..core.reflection import TClass
+
+    found = TClass.GetClass(text)
+    return found is None or not found.HasDictionary() or TClass.GetDict(text) is None
+
+
+def _member_spellings(cxx: str) -> list[tuple[str, str]]:
+    """The names and type names of the data members a class's dictionary declares.
+
+    A member's type is not resolved here: a check walks the members itself, and one
+    member whose type no field can hold must not stop the others being reported.
+    """
+    from ..core.reflection import TClass
+
+    try:
+        found = TClass.GetClass(cxx)
+        declared = [] if found is None else found._fields()
+    except Exception:  # a dictionary xrdroot cannot read: no member of it is known
+        return []
+    return [(str(name), str(spelled)) for name, spelled, _comment, _dims in declared]
+
+
+def _why_no_field(qualified: str, type_name: str, text: str) -> list[tuple[str, str, str]]:
+    """ROOT's reason a type name no field can hold is not a field's.
+
+    A type of the standard library that RNTuple has no field for - ``std::random_device``
+    - is one ROOT knows and cannot store; a name that is no type at all - ``flaot`` - is
+    one it does not know, which it says differently.
+    """
+    if not _is_class(text) and "::" not in type_name:
+        return [(qualified, type_name, f"unknown type: {type_name}")]
+    return [(qualified, type_name, f"{type_name} is not supported")]
+
+
+def _unstorable_members(
+    qualified: str, type_name: str, text: str, seen: frozenset[str]
+) -> list[tuple[str, str, str]]:
+    """The members of a record that no field can hold, or the reason the record is not one.
+
+    A class the dictionary describes is a record, and a walk of it reports what of each
+    member is not storable, member by member, as ROOT's walk of the field tree does.
+    """
+    members = [] if type_name.startswith("std::") else _member_spellings(type_name)
+    # A class holding itself by value is one the walk has already reported, and one no
+    # dictionary describes has no member to walk into: neither has a member to report.
+    if not members or type_name in seen:
+        return _why_no_field(qualified, type_name, text)
+    inner = seen | {type_name}
+    return [
+        found
+        for member, spelled in members
+        for found in unstorable_fields(f"{qualified}.{member}", spelled, inner)
+    ]
+
+
+def unstorable_fields(
+    qualified: str, type_name: str, seen: frozenset[str] = frozenset()
+) -> list[tuple[str, str, str]]:
+    """What of a type an RNTuple cannot store, as ``(field name, type name, why)`` triples.
+
+    ROOT's ``RFieldBase::Check`` makes the field a type name declares and lets a part
+    its dictionary cannot describe stand as an ``RInvalidField`` rather than throw, then
+    reports every one a walk of the field tree finds: the field itself where its type is
+    unknown, or the members of a record whose class is known and whose member types are
+    not - ``Unsupported`` holds a ``std::chrono::time_point`` and a ``std::random_device``.
+    Nothing here is raised, so a check reports every reason a type is not storable.
+    """
+    name = " ".join(str(type_name).split())
+    if not name:
+        return [(qualified, "", f"no type name specified for field '{qualified}'")]
+    text = _spelled(name)
+    if text.startswith("array<") and _fixed_array(text) is None:
+        return [(qualified, name, "the template list for std::array must have exactly "
+                 "two elements")]
+    if text in _NO_FIELD_TYPE:
+        return [(qualified, name, f"unknown type: {name}")]
+    if _class_missing(text):
+        return [(qualified, name, f"unknown type: {name}")]
+    try:
+        field_type(name, seen)
+    except UnsupportedFeatureError:
+        return _unstorable_members(qualified, name, text, seen)
+    return []
 
 
 def field_type(cxx: Any, seen: frozenset[str] = frozenset()) -> FieldType:

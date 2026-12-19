@@ -21,13 +21,14 @@ from ...rntuple.writer import LowPrecisionSpec
 from ..core.objects import typed
 from ..core.stringmembers import MemberString
 from ..stl import std
-from .fields import FieldType, RFieldPtr, field_type, inherited, is_base
+from .fields import FieldType, RFieldPtr, field_type, inherited, is_base, unstorable_fields
 
 __all__ = [
     "RException",
     "ENTupleColumnType",
     "RField",
     "RFieldBase",
+    "RCheckResult",
     "RFieldZero",
     "RAtomicField",
     "RVectorField",
@@ -208,6 +209,26 @@ class _FieldObject:
             message("Warning", "[ROOT.NTuple]", "Unreleased void pointer, possibly leaking memory.")
 
 
+class RCheckResult:
+    """``ROOT::RFieldBase::RCheckResult``: a field of a type an RNTuple cannot store.
+
+    ``Check`` reports one of these per field it could not make, as ROOT's walk over a
+    field tree reports every ``RInvalidField`` it finds: the top field itself where no
+    dictionary describes its type, or one of a record's members where the class is known
+    and the member's type is not - ``Unsupported`` holds a ``std::chrono::time_point``.
+    """
+
+    __slots__ = ("fFieldName", "fTypeName", "fErrMsg")
+
+    def __init__(self, field_name: str, type_name: str, err_msg: str) -> None:
+        self.fFieldName = field_name
+        self.fTypeName = type_name
+        self.fErrMsg = err_msg
+
+    def __repr__(self) -> str:
+        return f"<RCheckResult {self.fFieldName!r} of {self.fTypeName}: {self.fErrMsg}>"
+
+
 class RFieldBase:
     """``ROOT::RFieldBase``: a field made from its C++ type's name, as ``Create`` makes one.
 
@@ -237,6 +258,21 @@ class RFieldBase:
         if excess > 0 and spelling.endswith(">" * excess):
             spelling = spelling[:-excess]
         return RResult(RField(name, spelling, description))
+
+    @staticmethod
+    def Check(field_name: Any, type_name: Any) -> list[RCheckResult]:
+        """``Check(name, typeName)``: what of that type no RNTuple field can hold, and why.
+
+        ROOT builds the field with a create that hands back an invalid field instead of
+        throwing, so that one question - is this type storable - answers with every
+        reason it is not, rather than with the first one. The answer is empty for a type
+        RNTuple can store, and a ``std::vector`` of a list for the walk's every finding.
+        """
+        _check_field_name(str(field_name))
+        return [
+            RCheckResult(name, spelled, why)
+            for name, spelled, why in unstorable_fields(str(field_name), str(type_name))
+        ]
 
 
 class _FieldClass(type):
@@ -320,7 +356,12 @@ class RField(RFieldBase, metaclass=_FieldClass):
         return [list(group) for group in self._column_reps]
 
     def Clone(self, name: Any) -> RField:
-        """``Clone(newName)``: a field of the same type under another name."""
+        """``Clone(newName)``: a field of the same type under another name.
+
+        ROOT's clone makes the copy a field is made with, so the new name is held to
+        the naming rules a field's own is: a derived field cannot be named ``a.b``.
+        """
+        _check_field_name(str(name))
         made = RField(self)
         made._name = str(name)
         return made
