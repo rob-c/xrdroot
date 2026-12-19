@@ -48,6 +48,17 @@ class RNTuple:
         """A field of it by name, as the file's own RNTuple is indexed - ``ntuple["x"]``."""
         return self._ntuple[name]
 
+    def __contains__(self, name: Any) -> bool:
+        """Whether a field of that name is here - ``ntuple["x"] in ntuple``, and a reader
+        asking whether the file holds a field before it makes a view of it.
+
+        Without this, Python looks a name up by indexing - ``self[0]``, ``self[1]`` - which
+        a name-keyed RNTuple cannot answer, since index 0 is a field called ``"0"`` or
+        nothing at all. A collection's items are fields of their own here, ``_0`` under the
+        field that holds them, so a dotted name is looked for whole and then by its head.
+        """
+        return isinstance(name, str) and name in self._ntuple
+
     def get(self) -> RNTuple:
         """``get()``: the object itself, as the ``unique_ptr`` a macro holds points at it."""
         return self
