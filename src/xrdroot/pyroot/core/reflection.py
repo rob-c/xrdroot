@@ -3903,7 +3903,7 @@ def _autoload_shared_lib(text: str, load: bool, spelled: Any = None) -> None:
         from .system import gSystem
 
         gSystem.Load(lib)
-    elif "::" in text:
+    else:
         from .troot import gInterpreter
 
         if gInterpreter.autoloading:

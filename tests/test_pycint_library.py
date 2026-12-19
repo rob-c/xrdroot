@@ -506,6 +506,19 @@ def test_a_library_with_no_rootmap_is_autoloaded_for_what_a_rootmap_file_beside_
     assert not loading.autoload("Kept")  # its library is loaded already
 
 
+def test_a_class_asked_for_by_name_is_autoloaded_as_rootmaps_allow_roottest() -> None:
+    """roottest's gtests use a test library's classes without loading it - ROOT finds the
+    library through the rootmap its dictionary carries when the class is asked for."""
+    from xrdroot.pyroot.core.reflection import TClass
+
+    write("Shape.h", "struct Shape { float fSize; };\n")
+    build_dictionary("Shape", [Path("Shape.h")])
+    assert ours() == []  # nothing loaded the dictionary yet
+    found = TClass.GetClass("Shape")
+    assert found is not None and found._cxx_fields() == [("fSize", "float", "", ())]
+    assert ours() == ["libShape"]
+
+
 def test_a_rootmap_file_says_which_library_each_outermost_name_is_in() -> None:
     said = loading.parse_rootmap(HELD_ROOTMAP + "[]\nclass Nobodys\n")
     assert said == {"held": "libHeld", "Kept": "libHeld", "Lost": "libGone", "Mislaid": "libGone"}
