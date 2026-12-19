@@ -668,6 +668,12 @@ def _candidates() -> list[Path]:
     return [path for place in search_directories() for path in sorted(place.glob(f"*{SUFFIX}"))]
 
 
+#: The names nothing on the search path provides, and the libraries that were there when it
+#: was asked: a name is looked for again only once the search path holds another library, so
+#: that a macro asking for a class nobody has does not list the directories again each time.
+UNPROVIDED: dict[str, tuple[str, ...]] = {}
+
+
 #: The libraries being autoloaded now: a name their own Python looks up finds no other.
 AUTOLOADING: set[str] = set()
 
@@ -695,12 +701,34 @@ def _providing_loaded(name: str) -> bool:
     """Load the library on the search path that provides ``name``; whether one was loaded."""
     if name.startswith("_"):
         return False
-    for path in _candidates():
-        key = str(path.resolve())
-        library = None if key in LOADED or key in AUTOLOADING else _indexed(path)
+    if _mapped_loaded(name):
+        return True
+    searched = _searched()
+    if UNPROVIDED.get(name) == searched:
+        return False
+    for key, _stamp in searched:
+        if not key.endswith(SUFFIX):
+            continue
+        library = None if key in LOADED or key in AUTOLOADING else _indexed(Path(key))
         if library is not None and provides(library, name):
             return _autoloaded(key, library)
-    return _mapped_loaded(name)
+    UNPROVIDED[name] = searched
+    return False
+
+
+def _searched() -> tuple[tuple[str, int], ...]:
+    """The libraries and rootmap files on the search path now, each with its stamp: what a
+    name is looked for among, and what tells one search from an earlier one whose answer may
+    differ - a library added, removed or rewritten, or a rootmap written beside it."""
+    found: list[tuple[str, int]] = []
+    for place in search_directories():
+        for suffix in (SUFFIX, ROOTMAP_SUFFIX):
+            for path in sorted(place.glob(f"*{suffix}")):
+                try:
+                    found.append((str(path.resolve()), path.stat().st_mtime_ns))
+                except OSError:  # a file that went away while the directory was read
+                    continue
+    return tuple(found)
 
 
 def _autoloaded(key: str, library: Library) -> bool:
