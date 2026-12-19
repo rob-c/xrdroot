@@ -341,6 +341,8 @@ class TTreeReader(_TObjectLike):
         #: a reader that has a tree before it reads, so a value asks for its branch only
         #: once an entry is set, and before that its setup is ``kSetupNotSetup``.
         self._proxies_set = False
+        #: The tree and the file the proxies were last told of, as ``fLastTree`` is ROOT's.
+        self._notified: tuple[Any, str] | None = None
 
     def __iter__(self) -> Iterator[int]:
         while self.Next():
@@ -426,6 +428,15 @@ class TTreeReader(_TObjectLike):
             return True
         here = tree.GetTree() if hasattr(tree, "_home") else tree
         where = self._read_file()
+        if self._notified is not None and self._notified[0] is here and self._notified[1] == where:
+            # The tree of this entry is the tree of the one before, in the same file: no proxy
+            # of ROOT's is asked again either, because ``TBranchProxy::Notify`` answers at once
+            # when the tree it is handed is ``fLastTree``. Asking is a search of every leaf of
+            # the tree for every reader - 2 M leaves searched and 1 M name sets built for one
+            # million entries of one reader - and the answer can only change when the tree or
+            # the file does, which a chain does as it walks its files.
+            return True
+        self._notified = (here, where)
         missing = [read for read in self._reads if read._absent_from(here, where)]
         if not missing:
             return True
