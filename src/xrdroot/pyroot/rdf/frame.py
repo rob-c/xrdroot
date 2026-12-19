@@ -12,6 +12,7 @@ once as PyROOT's does - a NumPy array for each entry of a collection - and
 from __future__ import annotations
 
 import functools
+import glob
 import inspect
 import os
 import re
@@ -959,7 +960,7 @@ class _CacheSource(Columns):
 
     def __init__(self, taken: dict[str, Any], types: dict[str, str]) -> None:
         self._taken = taken
-        super().__init__(_unread(types), types, "a cache of columns in memory", "LazyDS")
+        super().__init__(_unfilled(types), types, "a cache of columns in memory", "LazyDS")
 
     def _read(self) -> Columns:
         """The takes' values, as the columns of a source of their own - once."""
@@ -980,8 +981,11 @@ class _CacheSource(Columns):
         return self.columns[name][start:stop]
 
 
-def _unread(types: dict[str, str]) -> dict[str, Any]:
-    """A column of no values, for a source that knows only its columns' names so far."""
+def _unfilled(types: dict[str, str]) -> dict[str, Any]:
+    """A column of no values, for a source that knows only its columns' names so far.
+
+    Named apart from :func:`_unread`, which builds the refusal of a file that is not there:
+    two helpers of one name meant the cache was filled with its columns' *types*."""
     return {name: np.zeros(0) for name in types}
 
 
@@ -1135,9 +1139,23 @@ def _local_names(files: Any) -> list[str]:
     return names
 
 
+#: What a file name ROOT reads as a pattern of several: ``TChain::Add`` expands a glob, so
+#: ``dataframe_samplecallback``'s ``prefix*`` names the files it wrote and not a file called
+#: ``prefix*``.
+PATTERN = re.compile(r"[*?[]")
+
+
+def _there(name: str) -> bool:
+    """Whether a name a frame was given names a file of the disk - a chain's pattern, which
+    ROOT expands, naming the files it matches."""
+    if not PATTERN.search(name):
+        return os.path.exists(name)
+    return bool(glob.glob(name))
+
+
 def _not_there(files: Any) -> str | None:
     """The first of a frame's files that is not there, as it was named, or ``None``."""
-    return next((name for name in _local_names(files) if not os.path.exists(name)), None)
+    return next((name for name in _local_names(files) if not _there(name)), None)
 
 
 def _unopened(name: str) -> RuntimeError:
