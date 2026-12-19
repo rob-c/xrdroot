@@ -19,7 +19,7 @@ from .attributes import (
     RNTupleAttrSetReader,
     RNTupleAttrSetWriter,
 )
-from .fields import RFieldPtr
+from .fields import RFieldPtr, normalised_name
 from .importer import RNTupleImporter, RNTupleInspector, RNTupleMergeOptions, RNTupleMerger
 from .join import RNTupleJoinTable
 from .metrics import Detail
@@ -153,6 +153,7 @@ INTERNAL: dict[str, Any] = {
     "RFieldVisitor": RFieldVisitor,
     "RPrepareVisitor": RPrepareVisitor,
     "RPrintSchemaVisitor": RPrintSchemaVisitor,
+    "GetRenormalizedTypeName": normalised_name,
 }
 
 #: ``ROOT::Experimental::Internal``'s: what a join and a descriptor builder are kept under.

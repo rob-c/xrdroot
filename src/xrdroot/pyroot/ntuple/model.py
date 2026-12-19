@@ -21,7 +21,16 @@ from ...rntuple.writer import LowPrecisionSpec
 from ..core.objects import typed
 from ..core.stringmembers import MemberString
 from ..stl import std
-from .fields import FieldType, RFieldPtr, field_type, inherited, is_base, unstorable_fields
+from .fields import (
+    FieldType,
+    RFieldPtr,
+    field_type,
+    inherited,
+    is_base,
+    normalised_name,
+    type_alias,
+    unstorable_fields,
+)
 
 __all__ = [
     "RException",
@@ -282,14 +291,21 @@ class RFieldBase:
 
     @staticmethod
     def Create(name: Any, type_name: Any, description: Any = "") -> RResult:
-        """``Create(name, typeName)``: the field of that type, in an ``RResult``."""
+        """``Create(name, typeName)``: the field of that type, in an ``RResult``.
+
+        The name is the one a macro wrote, which ROOT normalises before it builds the
+        field - ``class CustomStruct``, ``signed``, ``SG::sgkey_t[2]`` - and the
+        spelling it wrote, where normalising changed what it names, is kept as the
+        field's alias.
+        """
         _check_field_name(str(name))
-        spelling = str(type_name).strip()
         # Textual ROOT type declarations may include surplus closing angle brackets.
-        excess = spelling.count(">") - spelling.count("<")
-        if excess > 0 and spelling.endswith(">" * excess):
-            spelling = spelling[:-excess]
-        return RResult(RField(name, spelling, description))
+        excess = str(type_name).count(">") - str(type_name).count("<")
+        written = str(type_name)
+        if excess > 0 and written.rstrip().endswith(">" * excess):
+            written = written.rstrip()[:-excess]
+        return RResult(RField(name, normalised_name(written), description,
+                              alias=type_alias(written)))  # fmt: skip
 
     @staticmethod
     def Check(field_name: Any, type_name: Any) -> list[RCheckResult]:
@@ -325,20 +341,37 @@ class _FieldClass(type):
             return False
 
 
+class _TypeNames:
+    """``RField<T>::TypeName()``, as a macro asks it: ``RField<float>::TypeName()``.
+
+    ROOT's is a ``static constexpr`` of the field class, so the type is a template
+    argument rather than an argument of a call: the translated macro subscripts this
+    with the C++ type's name and calls what it gets back.
+    """
+
+    def __getitem__(self, kind: Any) -> Any:
+        """The answer for one type: its name as ROOT's files keep it."""
+        return lambda: normalised_name(kind)
+
+
 class RField(RFieldBase, metaclass=_FieldClass):
     """``RField<T>``: a field's name and type, before a model holds it."""
 
     def __init__(
-        self, name: Any, kind: Any = None, description: Any = "", parent: str = ""
+        self, name: Any, kind: Any = None, description: Any = "", parent: str = "",
+        alias: str = "",
     ) -> None:
         self._walked: list[RField] | None = None
         self._callbacks: list[Any] = []
+        #: The spelling a macro wrote where normalising it changed what it names.
+        self._alias = str(alias)
         if isinstance(name, RField):
             self._callbacks = name._callbacks.copy()
             self._name: str = name._name
             self._type: FieldType = name._type
             self._description: str = name._description
             self._parent: str = name._parent
+            self._alias = str(alias) or name._alias
             self._column_reps: list[list[int]] = [list(group) for group in name._column_reps]
             return
         self._name = str(name)
@@ -350,6 +383,9 @@ class RField(RFieldBase, metaclass=_FieldClass):
 
     #: The C++ type an ``RField<T>`` made by ``RField[T]`` is of.
     kind_name = "double"
+
+    #: ``RField<T>::TypeName()``: the name of ``T`` as ROOT's files keep it.
+    TypeName = _TypeNames()
 
     def __class_getitem__(cls, kind: Any) -> type:
         return _FieldClass(f"RField<{kind}>", (cls,), {"kind_name": str(kind), "_typed": True})
@@ -367,6 +403,11 @@ class RField(RFieldBase, metaclass=_FieldClass):
     def GetTypeName(self) -> str:
         """The type as ROOT's files keep it: ``std::int32_t`` for ``int``."""
         return self._type.cxx
+
+    def GetTypeAlias(self) -> str:
+        """``GetTypeAlias()``: the name a macro wrote where normalising it changed what
+        it names - ``SG::sgkey_t`` for ``std::uint32_t`` - and nothing where it did not."""
+        return self._alias
 
     def GetDescription(self) -> str:
         return self._description

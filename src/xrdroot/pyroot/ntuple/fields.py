@@ -1010,3 +1010,237 @@ def _store_variant(held: Any, value: Any) -> None:
         """``*p = v`` where ``p`` points at a value that keeps its identity, as an atomic's."""
         self.value = value
         return value
+
+
+#: The C++ spellings ROOT's files never keep, and the fixed-width names they become.
+FUNDAMENTAL_NAMES: dict[str, str] = {
+    "signed": "std::int32_t",
+    "signed int": "std::int32_t",
+    "int": "std::int32_t",
+    "unsigned": "std::uint32_t",
+    "unsigned int": "std::uint32_t",
+    "long": "std::int64_t",
+    "long int": "std::int64_t",
+    "long long": "std::int64_t",
+    "unsigned long": "std::uint64_t",
+    "unsigned long int": "std::uint64_t",
+    "unsigned long long": "std::uint64_t",
+    "short": "std::int16_t",
+    "short int": "std::int16_t",
+    "unsigned short": "std::uint16_t",
+    "unsigned short int": "std::uint16_t",
+    "signed char": "std::int8_t",
+    "unsigned char": "std::uint8_t",
+    "char": "char",
+    "bool": "bool",
+    "float": "float",
+    "double": "double",
+    "void": "void",
+}
+
+#: ROOT's own spellings of a type that no table of typedefs here resolves.
+ROOT_SPELLINGS: dict[str, str] = {
+    "string": "std::string",
+    "wstring": "std::wstring",
+    "Double32_t": "double",
+    "Double64_t": "double",
+    "Float16_t": "float",
+    "std::string::value_type": "char",
+    "string::value_type": "char",
+}
+
+#: The containers ROOT's files name with their ``std::``: a macro may write either.
+STD_CONTAINERS = frozenset({
+    "vector", "map", "multimap", "set", "multiset", "unordered_map", "unordered_set",
+    "unordered_multimap", "unordered_multiset", "pair", "tuple", "array", "string",
+    "bitset", "variant", "optional", "unique_ptr", "shared_ptr",
+})  # fmt: skip
+
+
+def normalised_name(text: Any) -> str:
+    """A C++ type name as ROOT's files keep it, from the name a macro wrote.
+
+    ``RFieldBase::Create`` and ``ROOT::Internal::GetRenormalizedTypeName`` both answer
+    this: ``class``/``struct``/``enum`` and a leading ``::`` go, ``signed`` and the
+    other fundamentals become the fixed-width names of the columns, an array suffix
+    ``T[N]`` becomes ``std::array<T,N>`` - outermost first, so ``T[2][3]`` is a two of
+    three - an integer template argument loses its suffix and its base, and a container
+    ROOT keeps under ``std`` is given it. CV qualifiers are kept only inside the
+    template arguments of a user's own class, which is where the type is the user's to
+    qualify. A typedef ROOT knows - ``size_t``, ``Bool_t``, ``Double32_t`` - is
+    resolved.
+    """
+    return _normalised(_squashed(text), False, "all")
+
+
+def type_alias(text: Any) -> str:
+    """The name as the macro wrote it, where normalising it changed what it names.
+
+    ROOT keeps an alias only for a name a typedef hides a type behind - ``SG::sgkey_t``
+    for ``std::uint32_t``, ``size_t`` for ``std::uint64_t`` - and not for a fundamental
+    ROOT spells differently, nor for the ``class`` and ``const`` it drops: ``signed`` is
+    ``std::int32_t`` and nothing else.
+    """
+    spelled = _normalised(_squashed(text), False, "keywords")
+    return "" if spelled == normalised_name(text) else spelled
+
+
+def _squashed(text: Any) -> str:
+    """A type name with its runs of whitespace made one space, and its ends trimmed."""
+    return " ".join(str(text).split())
+
+
+def _normalised(s: str, keep_cv: bool, spell: str) -> str:
+    """``s`` normalised; ``keep_cv`` keeps ``const``/``volatile`` where a user's class is
+    the template being filled, and ``spell`` says how far a name is resolved: ``all``
+    resolves the typedefs too, ``keywords`` only the fundamentals."""
+    s = _stripped(s)
+    base, count = _array_suffix(s)
+    if count is not None:
+        return f"std::array<{_normalised(base, keep_cv, spell)},{count}>"
+    head, inside = _template(s)
+    if inside is None:
+        return _plain(s, keep_cv, spell)
+    inner = ",".join(
+        _normalised(argument, _is_user_template(head), spell)
+        for argument in _split_arguments(inside)
+    )
+    return f"{_head(head, keep_cv)}<{inner}>"
+
+
+def _stripped(s: str) -> str:
+    """A name without the ``class``/``struct``/``enum`` ROOT never keeps, or a leading ``::``."""
+    while True:
+        for word in ("class ", "struct ", "enum "):
+            if s.startswith(word):
+                s = s[len(word) :].lstrip()
+                break
+        else:
+            return s[2:].lstrip() if s.startswith("::") else s
+
+
+def _array_suffix(s: str) -> tuple[str, str | None]:
+    """The name and the outermost array suffix's length - ``SG::sgkey_t[2]`` is one of
+    two - or the name alone, with ``None`` for a name that is not an array of a length.
+
+    The outermost suffix is the first one: ``T[2][3]`` is two arrays of three, which is
+    how ROOT wraps it, ``std::array<std::array<T,3>,2>``.
+    """
+    at = _first_suffix(s)
+    if at is None:
+        return s, None
+    close = s.find("]", at)
+    count = _integer(s[at + 1 : close].strip())
+    if count is None:
+        return s, None
+    return s[:at].rstrip() + s[close + 1 :], count
+
+
+def _first_suffix(s: str) -> int | None:
+    """Where the first ``[`` outside any angle brackets is, if there is one."""
+    depth = 0
+    for at, char in enumerate(s):
+        depth += (char == "<") - (char == ">")
+        if char == "[" and depth == 0:
+            return at if "]" in s[at:] else None
+    return None
+
+
+def _template(s: str) -> tuple[str, str | None]:
+    """A template's name and what stands between its angle brackets, or the name alone."""
+    at = s.find("<")
+    if at <= 0 or not s.endswith(">"):
+        return s, None
+    return s[:at].strip(), s[at + 1 : -1]
+
+
+def _integer(text: str) -> str | None:
+    """An integer template argument as ROOT's files keep it: ``0x02`` is ``2``, and
+    ``1000lu`` is ``1000``."""
+    digits = text.rstrip("lLuU")
+    try:
+        return str(int(digits, 0))
+    except ValueError:
+        return None
+
+
+def _is_user_template(head: str) -> bool:
+    """Whether a template's name is a user's own class, which keeps CV qualifiers."""
+    name = _stripped(head).strip()
+    return bool(name) and name[:1].isupper() and not name.startswith(("std::", "ROOT::"))
+
+
+def _head(head: str, keep_cv: bool) -> str:
+    """A template's name, with ``std::`` where ROOT keeps a container there, and with the
+    CV qualifiers of the template itself dropped unless they are the argument's to keep."""
+    qualifiers, bare = _qualifiers(_stripped(head).strip())
+    return f"{' '.join(qualifiers)} {_head_name(bare)}" if keep_cv and qualifiers else (
+        _head_name(bare)
+    )  # fmt: skip
+
+
+def _head_name(bare: str) -> str:
+    """A template's name with the ``std::`` - or ``ROOT::VecOps::`` - ROOT's meta names
+    leave off a container or an RVec."""
+    if bare in STD_CONTAINERS:
+        return f"std::{bare}"
+    return {
+        "RVec": "ROOT::VecOps::RVec",
+        "ROOT::RVec": "ROOT::VecOps::RVec",
+        "atomic": "std::atomic",
+    }.get(bare, bare)
+
+
+def _plain(name: str, keep_cv: bool, spell: str) -> str:
+    """A name that is not a template: its CV qualifiers as far as they are kept, the
+    integer it is where it is one, and the type it names."""
+    qualifiers, bare = _qualifiers(name)
+    count = _integer(bare)
+    if count is not None:
+        return count
+    spelled = _resolve(bare, spell == "all")
+    if keep_cv and qualifiers and spelled is not None:
+        return f"{' '.join(qualifiers)} {spelled}"
+    return bare if spelled is None else spelled
+
+
+def _qualifiers(name: str) -> tuple[list[str], str]:
+    """A name's ``const`` and ``volatile``, in ROOT's order, and the name they qualify."""
+    found: set[str] = set()
+    bare = name
+    while True:
+        for word in ("const", "volatile"):
+            if bare.startswith(word + " "):
+                found.add(word)
+                bare = bare[len(word) :].lstrip()
+                break
+            if bare.endswith(" " + word):
+                found.add(word)
+                bare = bare[: -len(word) - 1].rstrip()
+                break
+        else:
+            break
+    return [word for word in ("const", "volatile") if word in found], bare
+
+
+def _resolve(bare: str, typedefs: bool) -> str | None:
+    """The name ROOT's files keep for a non-template spelling, or ``None`` where the
+    spelling is a name of its own - a class, or a typedef no table here knows."""
+    seen = bare
+    for _ in range(4):
+        found = FUNDAMENTAL_NAMES.get(seen)
+        if found is None and typedefs:
+            found = ROOT_SPELLINGS.get(seen) or _known_typedef(seen)
+        if found is None:
+            return None if seen == bare else seen
+        if seen == found:
+            return found
+        seen = found
+    return seen
+
+
+def _known_typedef(name: str) -> str | None:
+    """A typedef of ROOT's own from the table of them the interpreter keeps."""
+    from ..core.reflection import TYPEDEFS
+
+    return TYPEDEFS.get(name)
