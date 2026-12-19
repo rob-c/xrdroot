@@ -11,6 +11,7 @@ from xrdroot import open_root
 from xrdroot import pyroot as ROOT
 from xrdroot.errors import UnsupportedFeatureError
 from xrdroot.pyroot.ntuple import RException, RPageSinkFile, RPageSourceFile
+from xrdroot.pyroot.ntuple.fields import MAX_VARIANT_ALTERNATIVES, field_type
 from xrdroot.session import gROOT
 
 
@@ -246,3 +247,15 @@ def test_a_field_modifier_leaves_imported_record_layouts_intact():
     assert fields == ["a"]
     with open_root("out.root") as f:
         assert f["t"]["p"].array()[0]["x"] == 2.5
+
+
+def test_a_variant_wider_than_root_s_tagger_is_refused_where_the_field_is_made():
+    """ROOT keeps a variant's alternative in the tag its layout gives, and its
+    ``RVariantField`` refuses more than 125 of them rather than write a tag that wraps:
+    ``rfield_variant``'s ``VariantLimits`` asks for 126 and 125."""
+    assert MAX_VARIANT_ALTERNATIVES == 125
+    widest = ",".join(["char"] * MAX_VARIANT_ALTERNATIVES)
+    assert len(field_type(f"std::variant<{widest}>").choices) == MAX_VARIANT_ALTERNATIVES
+    too_wide = r"invalid number of variant fields \(outside \[1\.\.125\]\)"
+    with pytest.raises(RException, match=too_wide):
+        field_type(f"std::variant<{widest},bool>")

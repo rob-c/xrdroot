@@ -653,10 +653,27 @@ def _alternative_type(text: str, seen: frozenset[str]) -> FieldType:
     kinds = tuple(field_type(arg, seen) for arg in _split_arguments(rest[:-1]))
     name = f"std::{head}<{','.join(kind.cxx for kind in kinds)}>"
     if head == "variant":
+        _check_variant_alternatives(kinds)
         return FieldType(name, None, False, choices=kinds)
     if len(kinds) != 1:
         raise _refusal(text)
     return FieldType(name, None, False, item=kinds[0])
+
+
+def _check_variant_alternatives(kinds: tuple[FieldType, ...]) -> None:
+    """Refuse a variant wider than ROOT's ``RVariantField`` can tag, as its constructor does.
+
+    ROOT keeps the alternative's index in the tag its compiler lays a ``std::variant``
+    out with, and refuses more than ``kMaxVariants`` of them rather than write a tag
+    that wraps: the file would say the entry holds an alternative it does not.
+    """
+    if 0 < len(kinds) <= MAX_VARIANT_ALTERNATIVES:
+        return
+    from .model import RException
+
+    raise RException(
+        f"invalid number of variant fields (outside [1..{MAX_VARIANT_ALTERNATIVES}])"
+    )
 
 
 def _plain_or_record(text: str, cxx: str, seen: frozenset[str]) -> FieldType:
