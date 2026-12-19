@@ -16,6 +16,7 @@ from typing import Any
 
 import numpy as np
 
+from ...objects import IndexRecord
 from ._base import ListOf
 from .core import as_root_reads
 from .reading import _Reading
@@ -39,19 +40,44 @@ class TTreeIndex:
         self._tree = tree
         #: Every entry's two values, by entry: what is written, sorted, with the tree.
         self.keys = list(keys or ())
+        self._order: np.ndarray[Any, Any] | None = None
+        self._rebuild()
+
+    def _rebuild(self) -> None:
         self.entries: dict[tuple[int, int], int] = {}
         for entry, key in enumerate(self.keys):
             self.entries.setdefault(key, entry)
         self._sorted: list[tuple[tuple[int, int], int]] = sorted(self.entries.items())
 
-    def record(self) -> Any:
+    def record(self) -> IndexRecord:
         """The ``TTreeIndex`` as a file keeps it: the entries in the order their major and
         then minor values sort, each with its two values."""
-        from ...objects import IndexRecord
-
         pairs = np.asarray(self.keys, dtype=np.int64).reshape(-1, 2)
-        order = np.lexsort((pairs[:, 1], pairs[:, 0]))
+        order = self.GetIndex()
         return IndexRecord(self.major, self.minor, pairs[order, 0], pairs[order, 1], order)
+
+    def GetIndex(self) -> np.ndarray[Any, Any]:
+        """Entries in key order, or in the order of blocks during a delayed merge."""
+        if self._order is None:
+            pairs = np.asarray(self.keys, dtype=np.int64).reshape(-1, 2)
+            self._order = np.lexsort((pairs[:, 1], pairs[:, 0]))
+        return self._order
+
+    def GetIndexValues(self) -> np.ndarray[Any, Any]:
+        return self.record().majors
+
+    def GetIndexValuesMinor(self) -> np.ndarray[Any, Any]:
+        return self.record().minors
+
+    def Append(self, index: TTreeIndex | None, delaySort: bool = False) -> None:
+        """Offset incoming entries by the previous size. A final null append sorts all blocks."""
+        if index is not None:
+            if delaySort:
+                self._order = np.concatenate((self.GetIndex(), index.GetIndex() + len(self.keys)))
+            self.keys.extend(index.keys)
+            self._rebuild()
+        if not delaySort:
+            self._order = None
 
     def find(self, major: Any, minor: Any) -> int:
         return self.entries.get((int(major), int(minor)), -1)
@@ -83,7 +109,10 @@ class TTreeIndex:
 
     def Clone(self, newname: Any = "") -> TTreeIndex:
         del newname
-        return type(self)(self.major, self.minor, list(self.keys), tree=self._tree)
+        made = type(self)(self.major, self.minor, list(self.keys), tree=self._tree)
+        if self._order is not None:
+            made._order = self._order.copy()
+        return made
 
     def IsValid(self) -> bool:
         return bool(self.major)
@@ -116,6 +145,12 @@ class TChainIndex(TTreeIndex):
 
     def ClassName(self) -> str:
         return "TChainIndex"
+
+    def GetN(self) -> int:
+        """A chain index stores one range per non-empty tree."""
+        if self._tree is None:
+            return super().GetN()
+        return sum(1 for count in self._tree._backing().counts if count)
 
 
 def _chain_index(counts: list[int], keys: list[tuple[int, int]]) -> type[TTreeIndex]:

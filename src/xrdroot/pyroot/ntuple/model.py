@@ -269,12 +269,14 @@ class RField(RFieldBase, metaclass=_FieldClass):
             self._callbacks = name._callbacks.copy()
             self._name: str = name._name
             self._type: FieldType = name._type
+            self._cardinality: bool = name._cardinality
             self._description: str = name._description
             self._parent: str = name._parent
             self._column_reps: list[list[int]] = [list(group) for group in name._column_reps]
             return
         self._name = str(name)
         self._type = kind if isinstance(kind, FieldType) else field_type(kind or self.kind_name)
+        self._cardinality = str(kind or self.kind_name).startswith("ROOT::RNTupleCardinality<")
         self._description = str(description)
         #: The qualified name of the field this one is a subfield of; empty at the top.
         self._parent = parent
@@ -298,6 +300,8 @@ class RField(RFieldBase, metaclass=_FieldClass):
 
     def GetTypeName(self) -> str:
         """The type as ROOT's files keep it: ``std::int32_t`` for ``int``."""
+        if self._cardinality:
+            return f"ROOT::RNTupleCardinality<{self._type.cxx}>"
         return self._type.cxx
 
     def GetDescription(self) -> str:
@@ -762,6 +766,7 @@ class RNTupleModel:
     def __init__(self, bare: bool = False) -> None:
         self._fields: dict[str, RField] = {}
         self._registered: dict[str, RField] = {}
+        self._projected: dict[str, tuple[str, str]] = {}
         self._model_id = self._schema_id = self._schema = next(_SCHEMAS)
         self._entry: REntry | None = None if bare else REntry({}, self._schema)
         self._frozen = False
@@ -788,6 +793,13 @@ class RNTupleModel:
 
     def AddField(self, field: RField) -> None:
         """``AddField``: a field made apart - an ``RField`` or a clone of another model's."""
+        name = self._new_name(field)
+        self._fields[name] = field
+        if self._entry is not None:
+            self._entry._values[name] = field.kind().holder()
+            self._entry._fields = self._fields
+
+    def _new_name(self, field: RField) -> str:
         if field is None:
             raise RException("Cannot add a null field to an RNTuple model.")
         name = field.GetFieldName()
@@ -795,12 +807,33 @@ class RNTupleModel:
             raise RException("invalid attempt to modify frozen model: a model a writer or a "
                              "reader holds has the fields it was given")  # fmt: skip
         _check_field_name(name)
-        if name in self._fields:
+        if name in self._fields or name in self._projected:
             raise _RValueError(f"field name '{name}' already exists in NTuple model")
-        self._fields[name] = field
-        if self._entry is not None:
-            self._entry._values[name] = field.kind().holder()
-            self._entry._fields = self._fields
+        return name
+
+    def AddProjectedField(self, field: RField, mapping: Any) -> RResult:
+        """A projection reuses existing columns without adding a value to the fill entry."""
+        name = self._new_name(field)
+        target = str(mapping(name))
+        source = self.GetField(target)
+        if field._cardinality:
+            if not (source.kind().vector or source.kind().collection):
+                raise RException("A cardinality projection requires a collection.")
+        elif field.kind().vector:
+            member = str(mapping(f"{name}._0"))
+            if not member.startswith(f"{target}._0."):
+                raise RException("A vector projection must map its item within the collection.")
+            self._check_projection(field[0], self.GetField(member))
+            target = member
+        else:
+            self._check_projection(field, source)
+        self._projected[name] = (field.GetTypeName(), target)
+        return RResult(None)
+
+    @staticmethod
+    def _check_projection(field: RField, source: RField) -> None:
+        if len(field) or field.GetTypeName() != source.GetTypeName():
+            raise RException("Projected leaves must match the type of their source.")
 
     def GetField(self, name: Any) -> RField:
         wanted = str(name)
@@ -909,6 +942,7 @@ class RNTupleModel:
         """Release the model's storage without disturbing entries that outlive it."""
         self._fields = {}
         self._registered = {}
+        self._projected = {}
         self._entry = None
         self._frozen = True
         self._model_id = self._schema_id = self._schema = next(_SCHEMAS)
@@ -972,6 +1006,7 @@ class RNTupleModel:
         made._description = self._description
         for field in self._fields.values():
             made.AddField(field.Clone(field.GetFieldName()))
+        made._projected = self._projected.copy()
         for name in self._registered:
             made.RegisterSubfield(name)
         made._frozen = self._frozen

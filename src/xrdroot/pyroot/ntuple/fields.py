@@ -351,6 +351,15 @@ def _bitset(text: str) -> int | None:
 VECTORS = ("vector<", "ROOT::VecOps::RVec<", "ROOT::RVec<", "RVec<")
 
 
+#: Shorthand names used in translated declarations and nested fields.
+_RVEC_TYPES = {
+    prefix + "RVec" + suffix: f"ROOT::RVec<{item}>"
+    for prefix in ("", "ROOT::", "ROOT::VecOps::")
+    for suffix, item in (("I", "int"), ("F", "float"), ("D", "double"),
+                         ("B", "bool"), ("L", "long"))
+}
+
+
 def _record_width(members: tuple[tuple[str, FieldType], ...]) -> int | None:
     """Total fixed byte width of a record's members, or ``None`` if any varies."""
     widths = [member.width for _name, member in members]
@@ -494,6 +503,7 @@ def field_type(cxx: Any, seen: frozenset[str] = frozenset()) -> FieldType:
     rather than descended into for ever.
     """
     text = _spelled(str(cxx))
+    text = _RVEC_TYPES.get(text, text)
     if text.startswith(("variant<", "optional<", "unique_ptr<")):
         return _alternative_type(text, seen)
     if text.startswith("ROOT::RNTupleCardinality<") and text.endswith(">"):
@@ -568,9 +578,8 @@ def _vector_type(text: str, whole: str, seen: frozenset[str]) -> FieldType:
     try:
         item = _number(inner, whole)
     except UnsupportedFeatureError:
-        if text.startswith("vector<") and inner.startswith(("std::vector<", "vector<",
-                                                        "pair<", "tuple<", "variant<",
-                                                        "optional<", "unique_ptr<")):
+        if inner in _RVEC_TYPES or inner.startswith((*VECTORS, "array<", "pair<", "tuple<",
+                                                    "variant<", "optional<", "unique_ptr<")):
             nested = field_type(inner, seen)
             return FieldType(f"std::vector<{nested.cxx}>", None, False, item=nested)
         if not (text.startswith("vector<") and _is_class(inner)):

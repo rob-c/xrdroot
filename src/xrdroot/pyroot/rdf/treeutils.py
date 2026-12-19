@@ -156,6 +156,9 @@ class ColumnNames_t(list[str]):
     def size(self) -> int:
         return len(self)
 
+    def push_back(self, name: Any) -> None:
+        self.append(str(name))
+
 
 def _find_leaf(tree: Any, col_name: str) -> Any:
     """Locate the ``TLeaf`` (or layout leaf info) corresponding to ``col_name`` in ``tree``."""

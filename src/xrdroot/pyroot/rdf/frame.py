@@ -40,7 +40,7 @@ from .experimental import Experimental
 from .helpers import Not, PassAsVec
 from .histmodels import MODELLED, of_histogram, weighted_by_type
 from .jitted import retried
-from .readers import UNBOUNDED, RDataSource, RTrivialDS
+from .readers import UNBOUNDED, RDataSource, RNTupleDS, RTrivialDS
 from .savegraph import save_graph
 from .snapshot import ESnapshotOutputFormat, RSnapshotOptions
 
@@ -547,6 +547,8 @@ class _Method:
             found.typed = found.typed or bool(self.types)
             bind_result(self.name, self.types)
             return RResultPtr(found, taken=self.name == "Take", kinds=self.types)
+        if self.name == "Snapshot" and isinstance(found, _rdf.RDataFrame):
+            return _SnapshotFrame._of(found)
         return _wrapped(found)
 
     def __getitem__(self, types: Any) -> _Method:
@@ -644,6 +646,10 @@ class RDataFrame:
         """Split objects retain their class even when only the file describes it."""
         text = str(name)
         kind = str(self._inner.GetColumnType(text))
+        if kind.startswith("ROOT::RNTupleCardinality<"):
+            from .readers import ntuple_column_type
+
+            return ntuple_column_type(kind)
         if kind == "std::string":
             branch = _source_branch(self._inner._graph, self._inner._columns[text])
             if isinstance(branch, Group) and branch.record.branches:
@@ -668,6 +674,12 @@ class RDataFrame:
             return found
 
         return (_Named if name in naming.CHECKS else _Method)(name, found)
+
+    def GetColumnNames(self) -> list[str]:
+        """Each call returns a fresh vector that translated code can extend."""
+        from .treeutils import ColumnNames_t
+
+        return ColumnNames_t(self._inner.GetColumnNames())
 
     def GetDatasetTopLevelFieldNames(self) -> Any:
         """List the physical fields before definitions, aliases and member projections."""
@@ -696,7 +708,7 @@ class RDataFrame:
     ) -> Any:
         """``Snapshot``: as xrdroot's, with ROOT's ``RSnapshotOptions`` as the fourth argument
         and its column list as a list, a tuple, a vector or a regular expression."""
-        from .snapshot import keywords_of, rvec_branch, storage_options
+        from .snapshot import keywords_of, rvec_branch, storage_options, warn_format, watch_lazy
 
         columns = _unwrapped(columnNameRegexp)
         if isinstance(columns, tuple):
@@ -712,9 +724,11 @@ class RDataFrame:
             storage_options(options, given)
         if options is None or options.fVector2RVec:
             given["vector_factory"] = rvec_branch
+        warn_format(inner, options, given)
         bind_result("Snapshot", ())
-        return _Method("Snapshot", inner.Snapshot)(str(treename), str(filename), columns,
-                                                   **given)  # fmt: skip
+        result = _Method("Snapshot", inner.Snapshot)(str(treename), str(filename), columns, **given)
+        watch_lazy(result, given)
+        return result
 
     def Vary(self, *arguments: Any, **keywords: Any) -> RDataFrame:
         """``Vary(column, expression, ...)``: other values for a column, one for each tag,
@@ -760,6 +774,18 @@ class RDataFrame:
         bind_result("AsNumpy", ())  # its columns' ``Take``s
         made = AsNumpyResult(lambda: inner.AsNumpy(names, left_out), columns_of)
         return made if lazy else made.GetValue()
+
+
+class _SnapshotFrame(RDataFrame):
+    """An eager snapshot can be used directly or accessed through its ready result."""
+
+    def GetValue(self) -> RDataFrame:
+        return self
+
+    GetPtr = GetValue
+
+    def IsReady(self) -> bool:
+        return True
 
 
 def _friend_tables(inner: Any) -> list[tuple[str, Any]]:
@@ -922,6 +948,7 @@ class _RDF:
     RSqliteDS = RSqliteDS
     RCsvDS = RCsvDS
     RTrivialDS = RTrivialDS
+    RNTupleDS = RNTupleDS
     TH1DModel = staticmethod(_model)
     TH2DModel = staticmethod(_model)
     TH3DModel = staticmethod(_model)

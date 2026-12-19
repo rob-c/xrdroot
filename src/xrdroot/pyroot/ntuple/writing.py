@@ -363,6 +363,8 @@ class _Sink:
             page_checksums=options.GetEnablePageChecksums(),
             merge_pages=options.GetEnableSamePageMerging(), **sizes,
         )
+        for projected, (kind, source) in model._projected.items():
+            self.ntuple.project(projected, kind, source)
         self.lock = threading.Lock()
         self.names = list(specs)
         self._closed = False

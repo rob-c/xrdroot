@@ -19,7 +19,6 @@ from __future__ import annotations
 import datetime
 import functools
 import math
-import re
 from collections.abc import Callable, Mapping
 from contextvars import ContextVar
 from typing import Any, NamedTuple, cast
@@ -182,19 +181,13 @@ def declaration_of(cls: type, name: str | None = None) -> Declaration:
     return _declaration_of(cls, name)
 
 
-#: ``std::unique_ptr<T>`` streams in ROOT identically to raw pointer ``T*``.
-_UNIQUE_PTR = re.compile(r"(?:std::)?unique_ptr\s*<\s*(?:const\s+)?([^<>]+?)\s*>")
-
-
 def _unwrap_unique_ptrs(spelled: str) -> str:
-    """Replace ``unique_ptr<T>`` spellings (including inside containers) with ``T*``."""
-    prev = spelled
-    while "unique_ptr" in prev:
-        nxt = _UNIQUE_PTR.sub(lambda m: f"{m.group(1).strip()}*", prev)
-        if nxt == prev:
-            break
-        prev = nxt
-    return prev
+    """Use the same nested pointer spelling as the dictionary and class reflection."""
+    from ...cppstd.typenames import name_for_io
+
+    if "unique_ptr" not in spelled or spelled.count("<") != spelled.count(">"):
+        return spelled
+    return name_for_io(spelled)
 
 
 @functools.lru_cache(maxsize=CATALOGUES_KEPT)

@@ -111,3 +111,42 @@ def storage_options(options: RSnapshotOptions, given: dict[str, Any]) -> None:
         "page_checksums": checksums,
         "merge_pages": checksums and bool(options.fEnableSamePageMerging),
     })
+
+
+def warn_format(frame: Any, options: Any, given: dict[str, Any]) -> None:
+    """Tell callers which file format and tuning options the writer will use."""
+    from ..core.messages import Warning
+
+    if given.get("rntuple"):
+        defaults = RSnapshotOptions()
+        for name in ("fAutoFlush", "fSplitLevel", "fBasketSize"):
+            if getattr(options, name, None) not in (None, getattr(defaults, name)):
+                Warning("Snapshot", f"The TTree-specific {name} option in RSnapshotOptions has "
+                        "been set, but the output format is set to RNTuple, so this option won't "
+                        "have any effect. Use the fNTupleWriteOptions option available in "
+                        "RSnapshotOptions to configure the output RNTuple. Alternatively, change "
+                        "fOutputFormat to snapshot to TTree instead.")
+    elif (getattr(options, "fOutputFormat", 0) == ESnapshotOutputFormat.kDefault
+          and getattr(frame._graph.source, "data_source", "") == "RNTupleDS"):
+        Warning("Snapshot", "The default Snapshot output data format is TTree, but the input "
+                "data format is RNTuple. If you want to Snapshot to RNTuple or suppress this "
+                "warning, set the appropriate fOutputFormat option in RSnapshotOptions. Note "
+                "that this current default behaviour might change in the future.")
+
+
+def watch_lazy(result: Any, given: dict[str, Any]) -> None:
+    """Copies of a result share a booking, so watch the booking itself."""
+    import weakref
+
+    if given.get("lazy"):
+        booking = result._inner
+        finaliser = weakref.finalize(booking, _warn_untriggered, booking._written)
+        finaliser.atexit = False
+
+
+def _warn_untriggered(written: Any) -> None:
+    """The last reference to a lazy snapshot can disappear before any event loop runs."""
+    from ..core.messages import Warning
+
+    if not written.IsReady():
+        Warning("Snapshot", "A lazy Snapshot action was booked but never triggered.")

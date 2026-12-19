@@ -4161,11 +4161,20 @@ or its `Describe()` result counts the inputs, including repeated paths in
 a chain. An in-memory tree contributes no files.
 
 `ROOT.RDF.RDataSource` provides the column and slot interface for
-`RCsvDS`, `RSqliteDS`, `RLazyDS` and `RTrivialDS`. Call `SetNSlots`,
+`RCsvDS`, `RSqliteDS`, `RLazyDS`, `RNTupleDS` and `RTrivialDS`. Call `SetNSlots`,
 book a typed reader with `GetColumnReaders(slot, name, typeName)`, then
 call `Initialize()`. Each `GetEntryRanges()` gives the next batch of
 half-open ranges. When `SetEntry(slot, entry)` succeeds, read the value
 with `reader.TryGet[typeName](entry)`. Slots keep independent positions.
+
+`ROOT.RDF.RNTupleDS("events", "part*.root")` exposes record members such
+as `jets.pt` and their size columns. In a frame, use `#jets` or
+`R_rdf_sizeof_jets` to read lengths. Nested collections keep the outer
+grouping and report the length of each innermost collection. An RNTuple
+snapshot of a record preserves its fields. Selecting a single member writes
+its dotted name with underscores. Use `RNTupleModel.AddProjectedField`
+to reuse a scalar column, project a vector member or expose a collection
+count without adding storage to each entry.
 
 `ROOT.Internal.RDF.RRootDS("events", "part*.root")` exposes a tree or chain
 through this interface. Use `source.GetColumnReaders["int"]("x")` for a reader
@@ -4551,6 +4560,13 @@ chain of them, is a `TNtuple`), `TChain.Add` with wildcards, `TChain.Merge`
 into a file, and
 `Draw`, `Scan`, `Show` and `Print` with ROOT's arguments, return values and
 text all work the same on a tree being filled and on one read from a file.
+When a split branch is bound through a base pointer, the branch supplies
+the derived layout. A nested `TClonesArray` keeps the class of its elements
+when rebinding an address. For a tree index, `GetIndex()` returns the entry
+numbers in the same order as `GetIndexValues()` and `GetIndexValuesMinor()`.
+Use `Append(index, True)` to defer sorting and `Append(None)` to finish.
+A `TChainIndex` counts the non-empty input trees in `GetN()`.
+
 Use `chain.Write("index")` to store a `TChain` in a ROOT file. Reopen it
 with `file.Get("index")`. The key preserves the ordered input paths,
 per-file tree names, known or deferred entry counts and disabled branches.

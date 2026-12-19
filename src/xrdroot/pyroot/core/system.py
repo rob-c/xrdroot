@@ -192,6 +192,13 @@ class _Internal:
     TreeUtils = _TreeUtilsNamespace()
 
     @staticmethod
+    def GetRenormalizedTypeName(info: Any) -> str:
+        """Use the RNTuple schema spelling for the type described by C++ type information."""
+        from ..ntuple.fields import field_type
+
+        return field_type(str(info)).cxx
+
+    @staticmethod
     def GetCryptoRandom(buffer: Any, length: Any) -> int:
         """``GetCryptoRandom(buf, len)``: ``len`` bytes from the system's secure source written
         into ``buf``; how many, as ROOT returns it."""

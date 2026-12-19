@@ -6,6 +6,7 @@ current row, while the entry passed to TryGet is the event loop's number.
 
 from __future__ import annotations
 
+from os import PathLike
 from typing import Any
 
 import numpy as np
@@ -23,7 +24,10 @@ UNBOUNDED = (1 << 63) - 1
 
 
 def _canonical(name: str) -> str:
+    from ..ntuple.fields import CPP_ITEMS
+
     name = name.removeprefix("std::")
+    name = CPP_ITEMS.get(name.removesuffix("_t"), name)
     return TYPES[name][1] if name in TYPES else name
 
 
@@ -173,6 +177,52 @@ class RRootDS(RDataSource):
 
     def _wrong_type(self, name: str, expected: str) -> str:
         return f'The type of column "{name}" is {expected} but a different one has been selected.'
+
+
+def ntuple_column_type(kind: str) -> str:
+    """An on-disk cardinality is read by RDF as the integer that holds the count."""
+    if kind.startswith("ROOT::RNTupleCardinality<"):
+        return kind.partition("<")[2][:-1]
+    return kind.replace("std::vector<", "ROOT::VecOps::RVec<")
+
+
+class RNTupleDS(RDataSource):
+    """Expose RNTuple fields, projections and collection sizes through the slot interface."""
+
+    def __init__(self, ntuple: str, files: Any) -> None:
+        from ...rdf.sources import Joined, open_named
+
+        super().__init__()
+        single = isinstance(files, (str, string, PathLike))
+        paths = str(files) if single else [str(p) for p in files]
+        source = open_named(str(ntuple), paths)
+        if not isinstance(source, Joined):
+            source.close()
+            raise RuntimeError(f'RNTupleDS: "{ntuple}" is not an RNTuple.')
+        self._source = source
+        self._files_count = len(source.targets)
+        self._schema = {
+            name: ntuple_column_type(str(source.cxx_type(name)))
+            for name in source.names() + source.size_columns()
+        }
+
+    @property
+    def _xrd(self) -> Any:
+        return self._source
+
+    def _types(self) -> dict[str, str]:
+        return self._schema
+
+    def GetTypeName(self, name: str) -> Any:
+        if not self.HasColumn(name):
+            raise RuntimeError(f'RNTupleDS: There is no column with name "{name}"')
+        return super().GetTypeName(name)
+
+    def _value(self, name: str, row: int) -> Any:
+        return self._source.read(name, row, row + 1)[0]
+
+    def close(self) -> None:
+        self._source.close()
 
 
 class _Counter(Columns):
