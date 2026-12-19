@@ -21,7 +21,7 @@ from typing import Any, NoReturn
 
 from ...objects import DEFAULT_CACHE
 from ...wtree import Friendship
-from .addresses import Collection, Map, Vector, address_of, members_of
+from .addresses import Collection, Map, Vector, address_of, is_member, members_of
 from .branches import TBranch, TBranchRef
 from .cache import TTreeCache
 from .copying import clone
@@ -122,13 +122,19 @@ def _declared(address: Any, name: str) -> list[Leaf]:
 
 
 def _single_leaf(address: Any, what: str, leaf: Leaf) -> Any:
-    """A signed or unsigned byte leaf may use the entire character buffer, including NULs."""
+    """A signed or unsigned byte leaf may use the entire character buffer, including NULs.
+
+    A leaf list over a translated ``struct`` names its members - ``Branch("v", &v, "a/I")``
+    reads and fills ``v.a`` - and one over an array or a collection names the whole of it.
+    """
     from ...cppstd.buffers import CharBuffer
 
     if isinstance(address, CharBuffer) and leaf.code in ("b", "B"):
         import numpy as np
 
         address = np.asarray(address)
+    if is_member(address, leaf.name):
+        return members_of(address, [leaf.name], [leaf.size], what)[0]
     return address_of(address, what, leaf.code == "C")
 
 

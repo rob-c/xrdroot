@@ -144,6 +144,35 @@ def _row_names(found: Any) -> tuple[str, str] | None:
     return None
 
 
+def _of_a_branch(where: Any, name: str) -> Any:
+    """The leaf a dotted name leads to by its branch, walked back over its dots, or none.
+
+    ``TTreeReaderValueBase::SearchBranchWithCompositeName`` splits the name at its last dot
+    and asks the tree for the branch, then the branch for the leaf; while no branch has that
+    name it takes one more part into the leaf's name and asks again - which is how ``v.a``
+    of a leaf list and ``w.v.a`` of a split class are both found.
+    """
+    head, dot, tail = name.rpartition(".")
+    while dot:
+        found = _leaf_of_branch(where, head, tail)
+        if found is not None:
+            return found
+        head, dot, piece = head.rpartition(".")
+        tail = f"{piece}.{tail}"
+    return None
+
+
+def _leaf_of_branch(where: Any, branch: str, leaf: str) -> Any:
+    """The leaf ``branch`` holds under the name ``leaf`` - the leaf list's own name for it,
+    or its column's - or ``None``."""
+    for one in where._leaves():
+        if str(one.branch).rstrip(".") != branch:
+            continue
+        if leaf in _spellings(one):
+            return one
+    return None
+
+
 def _ambiguous(name: str) -> None:
     """ROOT's ``AddReader`` warning: one name, several branches, and the first one read."""
     print(f"Warning in <AddReader>: Ignored branch {name} because a branch with the same name "
@@ -682,10 +711,17 @@ class _Read:
     def _matching_leaf(self, where: Any, name: str) -> tuple[Any, list[Any]]:
         """``where``'s leaf called ``name`` and the leaves that answer to that name.
 
-        A tree asks by the leaf's own column or name first; failing that, by a leaf list's
-        name, ``one.x``; failing that, by a leaf's name alone, which a split branch of objects
-        names twice - there ROOT reads the first branch that holds one of that name.
+        A dotted name is ROOT's ``SearchBranchWithCompositeName``: the branch is what is asked
+        first, and its own leaf by the last part of the name, before the tree is asked for a
+        leaf of that name - a tree holding a branch ``v`` with a leaf ``a`` and a branch of
+        objects ``w`` whose member is ``v.a`` has two leaves named ``v.a``, and ROOT reads
+        ``v.a`` from the branch ``v``. Failing that, a tree asks by the leaf's own column or
+        name, then by a leaf list's name, ``one.x``, then by a leaf's name alone, which a
+        split branch of objects names twice - there ROOT reads the first of them.
         """
+        asked = _of_a_branch(where, name)
+        if asked is not None:
+            return asked, [asked]
         leaf = where._leaf_info(name)
         matches = self._direct_matches(where, name)
         if leaf is not None:

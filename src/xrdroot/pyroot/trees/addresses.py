@@ -562,6 +562,18 @@ def _require_members(given: Any, names: list[str], what: str) -> None:
         )
 
 
+def is_member(given: Any, name: str) -> bool:
+    """Is ``given`` an object one of whose members the leaf ``name`` is?
+
+    A translated ``struct V { int a; };`` is a class with a layout and an attribute per
+    member, and ``Branch("v", &v, "a/I")`` reads and fills ``v.a`` through it - the same
+    in-place member a NumPy structured array's field is. ``hasattr`` alone would take a
+    cell's ``.value`` and a ``std.vector``'s methods for members, so a declared class is
+    what is looked for.
+    """
+    return getattr(type(given), "_cxx_layout_", None) is not None and hasattr(given, name)
+
+
 def _member(given: Any, name: str, what: str) -> Address:
     """A struct's member: a view if it is memory, or the attribute itself if it is a number."""
     value = getattr(given, name)
