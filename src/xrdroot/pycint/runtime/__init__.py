@@ -22,6 +22,7 @@ from ...pycxx.runtime import LIBRARY as _LIBRARY
 from . import diags as _diags  # noqa: F401  - ROOT's unit tests' GoogleTest, readied
 from .adapters import *  # type: ignore[assignment]  # noqa: F403
 from .adapters import __all__ as _adapters
+from .printing import print_value
 from .root import ROOT, RootProxy
 from .spinning import atomic  # over the runtime's: a spin on one must share the GIL
 
@@ -47,6 +48,7 @@ def __getattr__(name: str) -> Any:
 
 __all__ = [
     "ROOT",
+    "print_value",
     "atomic",
     "fill_ntuple_histogram",  # noqa: F405 - defined by __getattr__ above, not imported here
     "fill_reader_histogram",  # noqa: F405 - defined by __getattr__ above, not imported here

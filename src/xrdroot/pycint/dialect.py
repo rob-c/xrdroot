@@ -551,6 +551,8 @@ ROOT = Dialect(
         "basic_string": emit.text_from_pointer,
     },
     call_classes=frozenset({"TString"}),
+    # ``gInterpreter->ToString(typeName, obj)`` prints a value, which the runtime does.
+    member_calls={"ToString": emit.value_printed},
     member_statement=emit.changing,
     out_parameters=OUT_PARAMETERS,
     returns={"Form": CType("char", pointer=1)},

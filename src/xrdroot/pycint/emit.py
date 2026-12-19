@@ -16,12 +16,12 @@ from typing import Any
 
 from ..pycxx.base import Out, P
 from ..pycxx.ctype import CType
-from ..pycxx.nodes import Block, Call, Expr, For, Name, RangeFor, VarDecl, While
+from ..pycxx.nodes import Block, Call, Expr, For, Member, Name, RangeFor, VarDecl, While
 from .fill_loops import VectorDraw, vector_fill
 from .tree_loops import ArrayFill, NtupleFill, array_fill, ntuple_fill, reader_fill
 
 __all__ = ["formatted", "class_version", "changing", "counted_loop", "range_loop",
-            "while_loop", "text_from_pointer", "SEQUENCES", "CLASS_VERSION"]
+            "while_loop", "text_from_pointer", "value_printed", "SEQUENCES", "CLASS_VERSION"]
 
 #: The function ``RootClassVersion`` is written as: not one a program calls, so that the
 #: class it names keeps the version as a class of the translation rather than as a call.
@@ -36,6 +36,18 @@ def formatted(emitter: Any, func: Name, node: Call) -> Out | None:
     if func.parts != ["TString", "Format"]:
         return None
     return f"ROOT.TString(cformat({emitter.arguments(node)}))", P.POSTFIX
+
+
+def value_printed(emitter: Any, func: Member, node: Call) -> Out | None:
+    """``gInterpreter->ToString(typeName, obj)``: ROOT's value printer of the object given.
+
+    cling prints a value, which is no question for an interpreter object to answer, so the
+    call is the runtime's - and the runtime reads nothing the program has not read, which is
+    what ROOT-11006 was (a reader array printed before the reader was at an entry).
+    """
+    if getattr(func.obj, "parts", None) != ["gInterpreter"]:
+        return None
+    return f"print_value({emitter.arguments(node)})", P.POSTFIX
 
 
 def text_from_pointer(emitter: Any, func: Name, node: Call) -> Out | None:
