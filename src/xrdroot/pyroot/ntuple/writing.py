@@ -735,10 +735,23 @@ class RPageSinkFile:
             raise RException("This RNTuple page sink is already initialised.")
         self._writer = RNTupleWriter.Recreate(model, self._name, self._path, self._options)
 
+    def CommitSealedPage(self, columnId: Any, sealedPage: Any) -> None:
+        """``CommitSealedPage(columnId, sealed)``: a page's bytes, as they lie on disk."""
+        self._ntuple_of("commit a sealed page").commit_sealed(
+            int(columnId),
+            _sealed_bytes(sealedPage),
+            int(sealedPage.GetNElements()),
+            bool(sealedPage.GetHasChecksum()),
+        )
+
+    def CommitCluster(self, nEntries: Any) -> None:
+        """``CommitCluster(nEntries)``: the pages given since the last cluster are its."""
+        self._ntuple_of("commit a cluster").commit_sealed_cluster(int(nEntries))
+
     def CommitClusterGroup(self) -> None:
         if self._writer is None:
             raise RException("Initialise this page sink before committing a cluster group.")
-        self._writer.FlushCluster()
+        self._ntuple_of("commit a cluster group").commit_group()
 
     def CommitDataset(self) -> None:
         if self._writer is not None:
@@ -746,6 +759,12 @@ class RPageSinkFile:
             self._writer = None
 
     _destruct = CommitDataset
+
+    def _ntuple_of(self, what: str) -> Any:
+        """The RNTuple being written, or the refusal that nothing has been made yet."""
+        if self._writer is None:
+            raise RException(f"Initialise this page sink before you {what}.")
+        return self._writer._sink.ntuple
 
 
 class RPagePersistentSink:
@@ -779,15 +798,11 @@ class RPagePersistentSink:
     def CommitSealedPage(self, columnId: Any, sealedPage: Any) -> None:
         """``CommitSealedPage(columnId, sealed)``: one page's bytes, as it lies on disk."""
         ntuple = self._ntuple_of("commit a sealed page")
-        buffer = sealedPage.GetBuffer()
-        if buffer is None:
-            raise RException(
-                "a sealed page given to a page sink holds no bytes: the page source that "
-                "read it was asked for its size only, so there is nothing to write"
-            )
-        raw = np.asarray(buffer).astype(np.uint8).tobytes()[: sealedPage.GetBufferSize()]
         ntuple.commit_sealed(
-            int(columnId), raw, int(sealedPage.GetNElements()), bool(sealedPage.GetHasChecksum())
+            int(columnId),
+            _sealed_bytes(sealedPage),
+            int(sealedPage.GetNElements()),
+            bool(sealedPage.GetHasChecksum()),
         )
 
     def CommitCluster(self, nEntries: Any) -> None:
@@ -812,6 +827,17 @@ class RPagePersistentSink:
         if self._sink is None:
             raise RException(f"Initialise this page sink before you {what}.")
         return self._sink.ntuple
+
+
+def _sealed_bytes(sealedPage: Any) -> bytes:
+    """The bytes a sealed page's buffer holds, as many as the page takes on disk."""
+    buffer = sealedPage.GetBuffer()
+    if buffer is None:
+        raise RException(
+            "a sealed page given to a page sink holds no bytes: the page source that read "
+            "it was asked for its size only, so there is nothing to write"
+        )
+    return np.asarray(buffer).astype(np.uint8).tobytes()[: sealedPage.GetBufferSize()]
 
 
 class RNTupleFillContext(_Filling):

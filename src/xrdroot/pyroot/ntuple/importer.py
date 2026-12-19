@@ -15,6 +15,8 @@ from __future__ import annotations
 import os
 from typing import Any, NamedTuple
 
+import numpy as np
+
 from ...chain import Chain
 from ...errors import UnsupportedFeatureError
 from ...rntuple.writer import CXX, CollectionSpec, RecordSpec
@@ -491,12 +493,21 @@ class RNTupleMerger:
         ntuple_name: str = "",
         options: RNTupleMergeOptions | None = None,
     ) -> None:
-        """Merge RNTuple ``(name, path)`` specs into ``destination``."""
+        """Merge RNTuples into ``destination``, from page sources or from ``(name, path)``.
+
+        A merger made over a page sink is given page sources, and copies their pages
+        sealed: each cluster's pages of each column, in the order the file keeps them, as
+        they lie on disk. A page whose checksum is not the checksum of its bytes stops the
+        merge where it is read, as ROOT's page source stops it.
+        """
         del options
+        given = list(sources)
+        if destination is None and _is_page_sink(self._destination):
+            return self._merge_sealed(given)
         from .reading import RNTupleReader
 
         target = str(destination or self._destination)
-        specs = list(sources)
+        specs = given
         if not specs:
             raise RException("RNTupleMerger::Merge requires at least one source")
         first_name, first_path = specs[0]
@@ -511,3 +522,57 @@ class RNTupleMerger:
                 if int(reader.GetNEntries()) > 0 and fields:
                     batch = {fname: reader.column(fname) for fname in fields}
                     ntuple.extend(batch)
+
+
+    def _merge_sealed(self, sources: list[Any]) -> None:
+        """Copy every source's clusters into the destination sink, page by page, sealed."""
+        from .views import RNTupleLocalIndex
+
+        if not sources:
+            raise RException("RNTupleMerger::Merge requires at least one source")
+        sink = self._destination
+        sources[0].Attach()
+        model = sources[0].GetSharedDescriptorGuard().CreateModel()
+        sink.Init(model)
+        for source in sources:
+            source.Attach()
+            descriptor = source.GetSharedDescriptorGuard()
+            for cluster in range(descriptor.GetNClusters()):
+                entries = descriptor.GetClusterDescriptor(cluster)
+                for column in _physical_columns(descriptor):
+                    held = entries.GetColumnRange(column).GetNElements()
+                    element = 0
+                    while element < held:
+                        index = RNTupleLocalIndex(cluster, element)
+                        sealed = _sealed_page()
+                        # The page's size first, as ROOT's merger asks for it, and then the
+                        # page itself into a buffer of that size.
+                        source.LoadSealedPage(column, index, sealed)
+                        sealed.SetBuffer(np.zeros(sealed.GetBufferSize(), np.uint8))
+                        source.LoadSealedPage(column, index, sealed)
+                        sink.CommitSealedPage(column, sealed)
+                        element += max(int(sealed.GetNElements()), 1)
+                sink.CommitCluster(entries.GetNEntries())
+        sink.CommitDataset()
+
+
+def _is_page_sink(place: Any) -> bool:
+    """Whether a merger's destination is a page sink, which takes pages rather than values."""
+    return callable(getattr(place, "CommitSealedPage", None))
+
+
+def _sealed_page() -> Any:
+    """A sealed page to read one into, as a page source fills it."""
+    from .pages import RSealedPage
+
+    return RSealedPage()
+
+
+def _physical_columns(descriptor: Any) -> list[int]:
+    """The columns a cluster holds a page list for: every column no alias speaks for."""
+    aliased = {column for column, _field in descriptor._ntuple._store.schema.aliases}
+    return [
+        int(column.id)
+        for column in descriptor._ntuple._store.schema.columns
+        if int(column.id) not in aliased
+    ]
