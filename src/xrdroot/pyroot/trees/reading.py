@@ -22,7 +22,7 @@ from ._base import ListOf
 from .addresses import address_of, members_of
 from .bind import bind_object, is_object
 from .branches import TBranch, TLeaf
-from .core import _TreeCore, python_value
+from .core import _cluster_boundaries, _TreeCore, python_value
 from .objects import row_object
 
 __all__ = ["_Reading"]
@@ -118,6 +118,28 @@ def _being_read(tree: Any) -> None:
     from .branches import TRefTable
 
     TRefTable._tree = tree
+
+
+def _cluster_at(clusters: list[int], entry: int) -> int:
+    """Which of a tree's clusters ``entry`` is in, as ``TTree::TClusterIterator`` numbers them."""
+    return int(np.searchsorted(np.asarray(clusters, dtype=np.int64), entry, side="right")) - 1
+
+
+def _basket_at(record: Any, entry: int) -> int | None:
+    """Which of a branch's baskets holds ``entry``, or ``None`` for one it does not hold."""
+    starts = record.basket_entry
+    if len(starts) < 2 or not starts[0] <= entry < starts[-1]:
+        return None
+    return int(np.searchsorted(np.asarray(starts, dtype=np.int64), entry, side="right")) - 1
+
+
+def _in_cluster(record: Any, clusters: list[int], which: int, total: int) -> list[int]:
+    """Every basket of a branch that holds an entry of cluster ``which``."""
+    if not 0 <= which < len(clusters):
+        return []
+    stop = clusters[which + 1] if which + 1 < len(clusters) else total
+    starts = record.basket_entry[:-1]
+    return [index for index, start in enumerate(starts) if clusters[which] <= start < stop]
 
 
 def _columns_bound(name: str, branch: Any, leaf: Any, address: Any) -> dict[str, Any]:
@@ -290,9 +312,41 @@ class _Reading(_TreeCore):
             if not self._active(column):
                 continue
             nbytes += self._put(column, entry)
+        self._settle_baskets([column for column in wanted if self._active(column)], entry)
         if columns is None:
             self._load_friends(entry)
         return nbytes
+
+    def _settle_baskets(self, columns: list[str], entry: int) -> None:
+        """Keep the baskets the read of ``entry`` brought in, and let go of the rest.
+
+        ROOT reads a basket into the branch's ``fBaskets`` and drops it again as the tree's
+        ``SetMaxVirtualSize`` says: nothing but what the read needs at 0 or more - every
+        basket of the entry's cluster when ``SetClusterPrefetch`` is on, and the one holding
+        the entry when it is off - and a negative size keeps that many clusters before the
+        one being read as well. ``TBranch::GetListOfBaskets`` is what says which are held.
+        """
+        if self._store is not None or not columns:
+            return
+        clusters = _cluster_boundaries(self, self.GetEntries())
+        now = _cluster_at(clusters, int(entry))
+        before = max(0, -int(self._max_virtual_size))
+        for column in columns:
+            branch = self._reader_branch(column)
+            if branch is None:
+                continue
+            record = branch.record
+            held = self._baskets_in_memory.setdefault(record.name, {})
+            here = _basket_at(record, int(entry))
+            if here is not None:
+                held[here] = branch.basket(here)
+            if self._cluster_prefetch:
+                for index in _in_cluster(record, clusters, now, self.GetEntries()):
+                    held[index] = branch.basket(index)
+            for index in [number for number in held if number != here]:
+                there = _cluster_at(clusters, record.basket_entry[index])
+                if not now - before <= there <= now:
+                    del held[index]
 
     def _put(self, column: str, entry: int) -> int:
         held = self._reader_buffers.get(column)

@@ -284,6 +284,41 @@ class TBranch(_TObjectLike):
     def GetTotBytes(self) -> int:
         return self._info.tot_bytes
 
+    def GetBasket(self, basketnumber: int = 0) -> Any:
+        """``TBranch::GetBasket``: read one of the branch's baskets, or ``None`` for none there.
+
+        ROOT reads the basket's header first and its bytes when a leaf asks for them; here the
+        basket the read brought is kept - the branch's whole basket, key and all - and what
+        ``TBasket`` is asked afterwards comes from it. A basket past the ones the file holds,
+        and one a program that has not written its tree has, is no basket.
+        """
+        from .basket import TBasket
+
+        number = int(basketnumber)
+        record = self._tree._reader_record(self._info.name)
+        branch = self._tree._reader_branch(self._info.name)
+        if record is None or branch is None or not 0 <= number < len(record.basket_seek):
+            return None
+        basket = branch.basket(number)
+        self._tree._baskets_in_memory.setdefault(record.name, {})[number] = basket
+        return TBasket(basket, self)
+
+    def GetListOfBaskets(self) -> ListOf:
+        """``GetListOfBaskets``: one slot per basket of the branch, held in memory or not.
+
+        ROOT's array has a place for every basket the branch may have, and holds a basket
+        only where a read has one - ``GetMaxVirtualSize`` and ``SetClusterPrefetch`` say
+        which those are - so ``At(i)`` answers the ``TBasket`` that is here or ``None``.
+        """
+        from .basket import TBasket
+
+        held = self._tree._baskets_in_memory.get(self._info.name, {})
+        record = self._tree._reader_record(self._info.name)
+        count = self._info.baskets if record is None else len(record.basket_seek)
+        return ListOf(
+            TBasket(held.get(index), self) if index in held else None for index in range(count)
+        )
+
     def GetZipBytes(self) -> int:
         return self._info.zip_bytes
 

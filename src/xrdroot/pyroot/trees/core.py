@@ -138,6 +138,17 @@ class _TreeCore(_TObjectLike):
         self._make_class = 0
         self._weight = 1.0
         self._estimate = 1_000_000
+        #: ``TTree::SetMaxVirtualSize``: how much of its baskets the tree keeps in memory
+        #: as it reads - none the read of an entry does not need, at 0 or more, and the as
+        #: many clusters before the one being read as a negative size names.
+        self._max_virtual_size = 0
+        #: Which of each branch's baskets the reads so far left in memory, by basket number:
+        #: what ``TBranch::GetListOfBaskets`` says, which ROOT's own tests of a tree's
+        #: baskets and clusters ask.
+        self._baskets_in_memory: dict[str, dict[int, Any]] = {}
+        #: ``TTree::SetClusterPrefetch``: whether a read brings the whole of the entry's
+        #: cluster of baskets in with it, ROOT's own hint to the reader.
+        self._cluster_prefetch = False
         # ``TTree()``, ROOT's default constructor, belongs to no directory; a named one to
         # the current directory, whose ``Write`` writes it.
         self._directory = (hooks.directory() if name else None) if dir is None else dir
@@ -407,6 +418,34 @@ class _TreeCore(_TObjectLike):
     def GetClusterIterator(self, firstentry: int = 0) -> TClusterIterator:
         """``TTree::GetClusterIterator(firstentry)``: iterate basket/cluster entry boundaries."""
         return TClusterIterator(self, int(firstentry))
+
+    def SetMaxVirtualSize(self, maxVirtualSize: int = 0) -> None:
+        """``SetMaxVirtualSize``: how much of a branch's baskets a read keeps in memory.
+
+        ROOT drops each basket once the entry it held is read, keeping the cluster being
+        read when cluster prefetching is on, and a negative size keeps that many clusters
+        before it as well: what ``TBranch::GetListOfBaskets`` then answers.
+        """
+        self._max_virtual_size = int(maxVirtualSize)
+
+    def GetMaxVirtualSize(self) -> int:
+        return int(self._max_virtual_size)
+
+    def _reader_branch(self, name: str) -> Any:
+        """The reader's own branch of this name, or ``None`` for one it does not read.
+
+        A branch of several leaves is read once per leaf - ``branch.leaf`` - and all of
+        them are the one branch's record.
+        """
+        for branch in getattr(self._backing(), "branches", {}).values():
+            if branch.record.name == name:
+                return branch
+        return None
+
+    def _reader_record(self, name: str) -> Any:
+        """The file's record of this branch - where its baskets are and how long each is."""
+        branch = self._reader_branch(name)
+        return None if branch is None else branch.record
 
 
 class TClusterIterator:

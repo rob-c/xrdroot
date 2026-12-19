@@ -837,6 +837,10 @@ class TTree(_Player):
         """``GetZipBytes``: total compressed bytes across all branches of this tree."""
         return sum(int(branch.GetZipBytes()) for branch in self.GetListOfBranches())
 
+    def GetTotBytes(self) -> int:
+        """``GetTotBytes``: what the tree's baskets take unpacked, across all its branches."""
+        return sum(int(branch.GetTotBytes()) for branch in self.GetListOfBranches())
+
     def GetCacheSize(self) -> int:
         """``GetCacheSize``: the size of the cache this tree reads through, 0 for none."""
         return int(self._cache_size)
