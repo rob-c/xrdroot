@@ -533,8 +533,12 @@ class TTree(_Player):
             self._directory = held
 
     def FlushBaskets(self, create_cluster: bool = True) -> int:
-        """``FlushBaskets``: the entries filled since the last end a cluster of their own."""
-        self._writable("FlushBaskets").flush()
+        """``FlushBaskets``: the entries filled since the last end a cluster of their own.
+
+        ROOT's own argument: the baskets part filled go out either way, and only
+        ``create_cluster`` says whether a cluster ends where they do.
+        """
+        self._writable("FlushBaskets").flush(bool(create_cluster))
         return 0
 
     def AutoSave(self, option: str = "") -> int:
@@ -666,7 +670,17 @@ class TTree(_Player):
         return read_stream(self, stream, str(descriptor), apart)
 
     def SetAutoSave(self, autos: int = -300_000_000) -> None:
-        """How often ROOT saves the header while filling; here it is saved by Write."""
+        """``SetAutoSave``: how often ROOT saves the tree's header while it is being filled.
+
+        A positive count is the entries between one save and the next, and the first of them
+        is a flush too - ``TTree::Fill`` settles the tree's clusters there - so a tree told to
+        save every ten entries closes its baskets every ten even when nothing told it when to
+        flush. Zero or less leaves it to the compressed bytes whose passing asks for a save -
+        ROOT's own three hundred million unless told otherwise.
+        """
+        store = self._store_if_writable("SetAutoSave")
+        if store is not None:
+            store.auto_save = int(autos)
 
     def SetAutoFlush(self, autof: int = -30_000_000) -> None:
         """``SetAutoFlush``: how many entries make a cluster, so the tree flushes where one ends.

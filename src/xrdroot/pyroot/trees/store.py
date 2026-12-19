@@ -298,6 +298,11 @@ class Store:
         self.compressions: dict[str, int] = {}
         #: Where each cluster ``FlushBaskets`` closed ends: one past its last entry.
         self.clusters: list[int] = []
+        #: Where ``FlushBaskets(false)`` sent the baskets out without ending a cluster there:
+        #: ROOT's ``TTree::FlushBaskets`` writes the baskets either way and marks a cluster
+        #: only when asked to, so a tree whose program flushes without clusters has its
+        #: baskets close where it flushed and its clusters where the autoflush ends them.
+        self.flushes: list[int] = []
         #: ``TTree::SetAutoFlush``: how many entries make a cluster, so the tree's baskets
         #: close where one ends; 0 or less leaves it to their size. ROOT's own default is
         #: the compressed bytes - thirty million - after which it chooses.
@@ -365,14 +370,20 @@ class Store:
         self.entries = count
         self.clusters = []
 
-    def flush(self) -> None:
-        """``FlushBaskets``: the entries filled since the last cluster end one here."""
+    def flush(self, create_cluster: bool = True) -> None:
+        """``FlushBaskets``: the entries filled since the last end one here.
+
+        ``create_cluster`` is ROOT's own - the argument ``TTree::FlushBaskets(bool)`` takes,
+        which flushes every basket part filled either way and marks the event cluster only
+        when it is true.
+        """
         if self.live is not None:
             self._live_feed()  # so that the tree in the file holds every entry
-        if self.entries > (self.clusters[-1] if self.clusters else 0):
-            self.clusters.append(self.entries)
-            if self.live is not None:
-                self.live.flush()  # TTree::MarkEventCluster: a cluster of its own
+        if self.entries <= (self.clusters[-1] if self.clusters else 0):
+            return  # nothing filled since the last cluster: no empty one
+        (self.clusters if create_cluster else self.flushes).append(self.entries)
+        if self.live is not None:
+            self.live.flush()  # TTree::MarkEventCluster: a cluster of its own
 
     def _autoflushed(self, every: int) -> set[int]:
         """Where the autoflush's every ``every`` entries ended a cluster: none without one.
@@ -532,7 +543,10 @@ class Store:
         """Whether ROOT writes no part of this tree before its ``Write``: one flushing only
         where a cluster ends, one whose ``FlushBaskets`` already ended one, one that drops
         entries as it goes, and one told to flush at nothing at all."""
-        return bool(self.circular or self.only_at_cluster or self.clusters or self.auto_flush == 0)
+        return bool(
+            self.circular or self.only_at_cluster or self.clusters or self.flushes
+            or self.auto_flush == 0
+        )
 
     def _live_now(self) -> bool:
         """Whether the fill has come near enough the first autoflush for ROOT to write it.
@@ -585,7 +599,10 @@ class Store:
     ) -> int | None:
         """How many entries the tree held when ``TTree::Fill`` first flushed it, if it did.
 
-        ``SetAutoFlush(n)`` flushes first at ``n``; ROOT's default flushes first once the
+        ``SetAutoFlush(n)`` flushes first at ``n`` and ``SetAutoSave(n)`` saves first at
+        ``n`` - and either of them flushes every basket when it comes, which is what makes
+        the first flush: a tree told to save every ten entries settles its clusters at ten
+        entries, its ``fAutoFlush`` set to that count. ROOT's default flushes first once the
         baskets on file pass thirty million compressed bytes, which only writing them says -
         so the tree is tried in a file in memory, compressed as this one, until they do. A
         tree whose entries could not come to that many bytes is not tried, and one with a
@@ -593,8 +610,10 @@ class Store:
         """
         if self.only_at_cluster or self.clusters or self.auto_flush == 0:
             return None
-        if self.auto_flush > 0:
-            return self.auto_flush if self.auto_flush <= self.entries else None
+        asked = [every for every in (self.auto_flush, self.auto_save) if every > 0]
+        if asked:
+            first = min(asked)
+            return first if first <= self.entries else None
         if _raw_bytes(columns) * RAW_MARGIN < -self.auto_flush:
             return None
         return self._tried(directory, named, columns)
@@ -642,7 +661,7 @@ class Store:
         if every > 0:
             tree.auto_flush = every
         ended = set(self.clusters) | self._autoflushed(every)
-        stops = sorted(stop for stop in {*ended, self.entries} if stop > 0)
+        stops = sorted(stop for stop in {*ended, *self.flushes, self.entries} if stop > 0)
         for low, stop in zip([0, *stops[:-1]], stops, strict=True):
             if stop <= start:
                 continue  # already in the tree, flush and save done with it
@@ -668,7 +687,7 @@ class Store:
         """
         if stop == first:
             tree.optimise_baskets(every)
-            tree.auto_save = self.auto_save = _autosave(first or 0, tree.zipped())
+            tree.auto_save = self.auto_save = _told(every, self.auto_save, tree.zipped())
         if tree.auto_save and stop % tree.auto_save == 0:
             tree.autosave()
 
@@ -687,6 +706,7 @@ class Store:
             slot.pending, slot.chunks = [], []  # the branches and their titles stay
         self.entries = self.raw = 0
         self.clusters = []
+        self.flushes = []
         # A tree already laid out in the file cannot be rewound: what it wrote stays there,
         # as ROOT's own baskets stay, and the entries filled from here are a tree of their own.
         self.live, self.live_done = None, True
@@ -698,6 +718,19 @@ def _autosave(first: int, zipped: int) -> int:
     default three hundred million - at least one, so the tree is saved there and then when
     a cluster already passes them."""
     return max(first, first * ((AUTO_SAVE // max(zipped, 1)) // first))
+
+
+def _told(every: int, auto_save: int, zipped: int) -> int:
+    """``fAutoSave`` at the first autoflush for a tree the program told when to save.
+
+    ``TTree::SetAutoSave(n)`` with a positive ``n`` is kept as the largest multiple of the
+    entries the tree now flushes at that is no greater than ``n`` - ``fAutoFlush *
+    (fAutoSave / fAutoFlush)`` - so a tree told to save every ten entries and flushing at
+    ten saves at every ten. Left to ROOT's own default, the count is :func:`_autosave`'s.
+    """
+    if auto_save <= 0:
+        return _autosave(every, zipped)
+    return max(1, every * (auto_save // every))
 
 
 def _bare(directory: Any) -> Any:
