@@ -31,6 +31,8 @@ import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import IO, Any, NamedTuple
 
+import numpy as np
+
 from .drawspec import split_names
 from .formula import Formula, FormulaError, compile_formula
 from .formula.select import TreeNames, _Read, _shaped, _underlying
@@ -203,6 +205,7 @@ class Result(NamedTuple):
 
     values: Any
     valid: Any
+    absent: Any = None
 
     @property
     def rows(self) -> bool:
@@ -216,6 +219,8 @@ class Result(NamedTuple):
 
     def at(self, entry: int, instance: int) -> Any:
         """The value of one instance of one entry, or ``None`` where there is none."""
+        if self.absent is not None and self.absent[entry]:
+            return None
         if not self.rows:
             return self.values[entry] if self.valid[entry] else None
         if instance >= self.count(entry):
@@ -268,7 +273,8 @@ class Table:
             compiled.append(self.selection)
         return compiled
 
-    def results(self, columns: Mapping[str, Any], read: Any, total: int) -> list[Any]:
+    def results(self, columns: Mapping[str, Any], read: Any, total: int,
+                missing: Mapping[str, Any]) -> list[Any]:
         everything = self.expressions()
         given: dict[str, Any] = {
             "entries": total,
@@ -280,7 +286,20 @@ class Table:
             found = evaluate_together(everything, columns, **given) if everything else []
         else:
             found = [evaluate_together([f], columns, **given)[0] for f in everything]
-        return self._with_blanks([Result(*pair) for pair in found])
+        made = [Result(*pair) for pair in found]
+        if missing:
+            self._mask(made, everything, missing, read.numbers)
+        return self._with_blanks(made)
+
+    @staticmethod
+    def _mask(made: list[Result], formulas: list[Formula], missing: Mapping[str, Any],
+              numbers: Any) -> None:
+        """A formula has no value where any of its indexed friends is absent."""
+        for i, formula in enumerate(formulas):
+            aliases = {name.partition(".")[0] for name in formula.branches}
+            masks = [missing[key][numbers] for key in aliases.intersection(missing)]
+            if masks:
+                made[i] = made[i]._replace(absent=np.logical_or.reduce(masks))
 
     def _with_blanks(self, made: list[Any]) -> list[Any]:
         """The results in column order, a blank standing in for a column that did not compile."""
@@ -361,7 +380,8 @@ def _batches(
         read = _Read(source, start, min(start + step, stop), None, whole, borrowed=True)
         columns = {n: _shaped(_underlying(_column_of(source, n, whole)), read.column(n))
                    for n in branches}  # fmt: skip
-        yield list(table.rows(table.results(columns, read, total), read.numbers))
+        results = table.results(columns, read, total, getattr(source, "missing_friends", {}))
+        yield list(table.rows(results, read.numbers))
 
 
 def _checked(first_entry: int, entries: int | None, step: int) -> None:

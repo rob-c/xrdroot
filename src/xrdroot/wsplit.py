@@ -176,9 +176,11 @@ def _class_of(element: Element) -> str | None:
     return str(element[8]).rstrip("*").strip()
 
 
-def _streams_no_object(element: Element) -> bool:
-    """Is it a string or a container, which no entry adds to the buffer's map of objects?"""
-    return element[0] in CONTAINERS or _class_of(element) == "TString"
+def _streams_no_object(catalogue: Catalogue, element: Element) -> bool:
+    """Only containers of objects need ROOT to reset the buffer map between entries."""
+    if element[0] in CONTAINERS:
+        return not holds_objects(catalogue, element[8])
+    return _class_of(element) == "TString"
 
 
 def _a_pointer(element: Element) -> bool:
@@ -623,12 +625,13 @@ class SplitDeclared(Spec):
         so what ROOT asks. The first fill's ``InitializeOffsets`` then leaves ``kBranchAny``,
         whatever the class, only on a branch with none under it whose streamer type is past
         ``kObject``: a member without a ``ClassDef``, an array of objects, ``TObject``,
-        ``TNamed`` - but no container, nor a string. Writing an entry of a leaf with either
+        ``TNamed`` or an unsplit vector of objects. Writing an entry of a leaf with either
         puts its object in the buffer's map, which is the end of ``kDoNotUseBufferMap``.
         Measured on the 6.40 oracle over every kind of member and base of owners of both
         sorts, at split levels 1 to 99."""
         own = node.stype in SELF_REFERENCING and self.catalogue.tobject(node.owner)
-        past = node.leafy and node.stype > OBJECT and not _streams_no_object(node.element)
+        past = (node.leafy and node.stype > OBJECT
+                and not _streams_no_object(self.catalogue, node.element))
         kept = ELEMENT_BITS if not node.leafy or not (own or past) else WHOLE_BITS & ~BRANCH_OBJECT
         return kept | (BRANCH_OBJECT if own else 0) | (BRANCH_ANY if past else 0)
 

@@ -7,6 +7,7 @@ delimiter may come as a one-letter string or as a C ``char``'s number.
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 import numpy as np
@@ -14,7 +15,7 @@ import numpy as np
 from ...rdf.csvsource import CsvOptions, from_csv
 from ...rdf.sqlitesource import from_sqlite
 from ...rdf.tabular import Columns
-from ..core.messages import Warning
+from ..core.messages import Info, Warning
 from .readers import RDataSource
 
 __all__ = ["RCsvDS", "RSqliteDS", "RLazyDS", "csv_source", "lazy_source", "sqlite_source"]
@@ -67,9 +68,21 @@ def csv_source(fileName: Any, readHeaders: Any = True, delimiter: Any = ",",
                              fLinesChunkSize=int(linesChunkSize), fColumnTypes=_types(colTypes))
     _by_keyword(options, rest)
     source = from_csv(str(fileName), options)
-    if source.warning:
-        Warning("RCsvDS", "%s", source.warning)
+    source.report = _csv_report
     return source
+
+
+def _csv_report(chunk: int, rows: int, warning: str | None) -> None:
+    """Send diagnostics to the handler in effect when the loop starts."""
+    if warning:
+        Warning("RCsvDS", "%s", warning)
+    if os.environ.get("ROOTDEBUG", "0") == "0":
+        return
+    what = f"chunk of {chunk} lines of CSV file" if chunk > 0 else "entire CSV file"
+    size = chunk if chunk > 0 else rows
+    for start in range(0, rows + size, size):
+        Info("GetEntryRanges", "Attempted to read %s into memory, %d lines read",
+             what, max(0, min(size, rows - start)))
 
 
 def sqlite_source(fileName: Any, query: Any) -> Columns:

@@ -216,7 +216,9 @@ class PairObject(Kind):
 
 
 def _pair_field(obj: Any, member: str) -> Any:
-    """Read a ``std::pair`` or ``std::complex`` member (first/second/_real/_imag)."""
+    """Read a numbered tuple element or a named pair or complex member."""
+    if isinstance(obj, tuple):
+        return obj[int(member[1:])]
     if member == "_real" and hasattr(obj, "real"):
         found = obj.real
         return found() if callable(found) else found
@@ -242,16 +244,37 @@ def _complex_kind(obj: Any, split: int) -> Kind | None:
     return _pair_kind_for(_complex_members(type(obj)), split)
 
 
+def _tuple_kind(spelling: str, split: int) -> Kind | None:
+    """ROOT numbers tuple members from zero, including in unsplit dictionaries."""
+    from ...cppstd.objects import DTYPES as CPP_DTYPES
+    from ...wdeclared import parse_type
+
+    args = parse_type(spelling).args
+    names = [arg.text() for arg in args]
+    if not names or any(name not in CPP_DTYPES or name == "long double" for name in names):
+        return None
+    members = tuple((f"_{i}", np.dtype(CPP_DTYPES[name]).char)
+                    for i, name in enumerate(names))
+    return PairObject(members) if split > 0 else PairWhole(members)
+
+
 def _pair_kind(address: Any, obj: Any, split: int) -> Kind | None:
     """The kind of a ``std::pair`` or ``std::complex`` the address names."""
     from ...cppstd.objects import Pair as APair
-    from .addresses import Member, _pair_members
 
     if (complex_found := _complex_kind(obj, split)) is not None:
         return complex_found
+    spelled = str(getattr(address, "ctype", "") or "").replace("std::", "")
+    if isinstance(obj, tuple) and spelled.startswith("tuple<"):
+        return _tuple_kind(spelled, split)
     if not isinstance(obj, APair):
         return None
-    spelled = str(getattr(address, "ctype", "") or "").replace("std::", "")
+    return _typed_pair(spelled, obj, split)
+
+
+def _typed_pair(spelled: str, obj: Any, split: int) -> Kind | None:
+    from .addresses import Member, _pair_members
+
     members = _pair_members(spelled.replace("*", "").strip())
     if not members:
         found = tuple((name, Member(obj, name).dtype) for name in ("first", "second"))
@@ -1537,9 +1560,24 @@ class ClonedObject:
         return self.nbytes(value)
 
 
+def _branch_object(address: Any) -> Any:
+    """Branching a null pointer to a declared class gives the caller a writable instance."""
+    from ..core.declared import find_class
+
+    obj = _held(address)
+    ctype = getattr(address, "ctype", None)
+    inner = getattr(address, "value", None)
+    if ctype and (obj is None or (isinstance(inner, int) and inner == 0)):
+        cls = find_class(str(ctype).rstrip("* "))
+        if cls is not None:
+            address.value = cls()
+            return address.value
+    return obj
+
+
 def object_slot(name: str, address: Any, split: int, bufsize: int | None) -> ObjectSlot | None:
     """The slot for a branch given an object, or ``None`` when ``address`` holds no object."""
-    obj = _held(address)
+    obj = _branch_object(address)
     kind = _kind(obj, split)
     if kind is None:
         kind = _pair_kind(address, obj, split)  # a std::pair: ROOT's own branch, not a leaf list
@@ -1563,6 +1601,8 @@ def row_object(row: dict[str, Any], classname: str) -> Any:
     """
     from ..core.declared import find_class
 
+    if classname.startswith("tuple<"):
+        return tuple(row[f"_{i}"] for i in range(len(row)))
     if classname in GRAPHS:
         from .rebuild import rebuilt
 

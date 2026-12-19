@@ -410,7 +410,8 @@ class Store:
     @staticmethod
     def _one_type(group: list[Slot]) -> bool:
         """Is every leaf of this list of one type, as ROOT's one-basket layout needs?"""
-        return len(group) > 1 and len({(slot.code, slot.kind) for slot in group}) == 1
+        kinds = {(slot.code, SCALAR if slot.kind == FIXED else slot.kind) for slot in group}
+        return len(group) > 1 and len(kinds) == 1
 
     def columns(self, last: int | None = None) -> dict[str, Any]:
         """Every column to write: all but the counters, which are written from the rows -
@@ -435,7 +436,10 @@ class Store:
             if name not in counted and (name in joined or slot.branch not in joined)
         }
         for name, group in joined.items():  # one branch of leaves, as ROOT makes it
-            found[name] = (group[0].code, tuple(leaf.name for leaf in group))
+            from ...wtree import LeafList
+
+            parts = tuple((leaf.title.partition("[")[0], leaf.title, leaf.size) for leaf in group)
+            found[name] = LeafList(group[0].code, parts)
         return found
 
     def leaf_parts(self) -> dict[str, tuple[str, str]]:

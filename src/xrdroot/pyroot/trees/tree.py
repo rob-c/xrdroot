@@ -121,6 +121,24 @@ def _declared(address: Any, name: str) -> list[Leaf]:
     return [_sized_leaf(name, address, code)]
 
 
+def _single_leaf(address: Any, what: str, leaf: Leaf) -> Any:
+    """A signed or unsigned byte leaf may use the entire character buffer, including NULs."""
+    from ...cppstd.buffers import CharBuffer
+
+    if isinstance(address, CharBuffer) and leaf.code in ("b", "B"):
+        import numpy as np
+
+        address = np.asarray(address)
+    return address_of(address, what, leaf.code == "C")
+
+
+def _named_members(address: Any, leaves: list[Leaf]) -> bool:
+    """A named struct can disambiguate duplicate leaf names through its branch."""
+    return len({leaf.code for leaf in leaves}) == 1 and all(
+        hasattr(address, leaf.name) for leaf in leaves
+    )
+
+
 def _slot(branch: str, leaf: Leaf, address: Any, title: str | None) -> Slot:
     """The slot for one leaf: the branch's own name and title if it is the only leaf."""
     name = branch if title is not None else leaf.name
@@ -330,6 +348,8 @@ class TTree(_Player):
         for leaf, one in zip(leaves, addresses, strict=False):
             self._check_counter(leaf, name)
             slot = _slot(name, leaf, one, title if len(leaves) == 1 else None)
+            if slot.name in store.slots and len(leaves) > 1:
+                slot.name = f"{name}.{leaf.name}"
             slot.split, slot.basket_size = splitlevel, bufsize
             store.add(slot)
             # A tree filled in memory is read back into the same address it was filled from, as
@@ -382,10 +402,10 @@ class TTree(_Player):
 
     def _addressed(self, address: Any, leaves: list[Leaf], what: str) -> list[Any]:
         if len(leaves) == 1:
-            return [address_of(address, what, leaves[0].code == "C")]
-        taken = [slot.name for slot in self._writable("Branch").slots.values()]
+            return [_single_leaf(address, what, leaves[0])]
+        taken = self._writable("Branch").slots
         clash = [leaf.name for leaf in leaves if leaf.name in taken]
-        if clash:
+        if clash and not _named_members(address, leaves):
             raise ValueError(
                 f"{what} has leaves {', '.join(clash)}, which this tree has already; a leaf "
                 f"list is written a leaf to a column, so its leaves' names have to be new"
@@ -538,6 +558,7 @@ class TTree(_Player):
     def Reset(self, option: str = "") -> None:
         """Forget every entry, keeping the branches and their addresses."""
         self._writable("Reset").reset()
+        self._index = None
         self._changed()
 
     def SetEntries(self, n: int = -1) -> int:
@@ -583,7 +604,13 @@ class TTree(_Player):
         """A tree of the same branches, reading this one's, with its first ``nentries`` entries."""
         total = self.GetEntries()
         stop = total if nentries < 0 else min(int(nentries), total)
-        return clone(self, self._copy_to_fill(), 0, stop, None)  # type: ignore[no-any-return]
+        made: TTree = clone(self, self._copy_to_fill(), 0, stop, None)
+        if self._index is not None and stop:
+            from .friends import TTreeIndex
+
+            index = self._index
+            made.SetTreeIndex(TTreeIndex(index.major, index.minor, index.keys[:stop], tree=made))
+        return made
 
     def _copy_to_fill(self) -> TTree:
         """The empty tree a copy is filled into: of this one's class, as ROOT's ``Clone`` is,

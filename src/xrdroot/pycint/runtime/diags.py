@@ -227,6 +227,10 @@ def _heard(level: int, abort: bool, where: Any, message: Any) -> None:
     """ROOT's messages while standard error is read: printed as the default handler prints
     them, by a handler that is not the default - so one made with the ignore level raised
     over it is printed as well (see :func:`xrdroot.pyroot.core.messages.muffled`)."""
+    # A single call may contain embedded newlines. Offer the complete text before
+    # stderr sees it as a sequence of separate messages.
+    if "\n" in str(message) and (_filtered(level, where, message) or _taken(level, where, message)):
+        return
     _messages().DefaultErrorHandler(level, abort, where, message)
 
 

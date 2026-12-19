@@ -43,7 +43,30 @@ class _Record(NamedTuple):
     def typename(self) -> str:
         return f"std::vector<{self.cxx}>" if self.vector else self.cxx
 
+    def entries(self, rows: Any) -> Any:
+        return [self._convert(row) for row in rows]
+
+    def _convert(self, row: Any) -> Any:
+        if self.vector:
+            return [self._one(item) for item in row]
+        return self._one(row)
+
+    def _one(self, row: Any) -> dict[str, Any]:
+        """A stored base has a class name in a tree and a numbered field in an RNTuple."""
+        if self.cxx.startswith("pair<"):
+            return {"_0": row["first"], "_1": row["second"]}
+        result = {}
+        for key, item in self.members:
+            if isinstance(item, _Record):
+                value = row[item.cxx if key.startswith(":") else key]
+                result[key] = item._convert(value)
+            else:
+                result[key] = row[key]
+        return result
+
     def spec(self) -> Any:
+        if self.cxx.startswith(("pair<", "tuple<")):
+            return field_type(self.typename).spec
         fields = [(name, item.spec() if isinstance(item, _Record) else item)
                   for name, item in self.members]
         record = RecordSpec(self.cxx, fields, self.stamp)
@@ -64,22 +87,40 @@ def _stamp(source: Any, name: str) -> tuple[int, int]:
 
 
 def _member_type(source: Any, member: Any, owner: str, seen: frozenset[str]) -> str | _Record:
-    text = member.typename.removeprefix("std::")
     if not member.dims and not member.count:
-        if text in TYPES or text == "string" or text.startswith("vector<"):
+        text = member.typename.removeprefix("std::")
+        if text in TYPES or text == "string":
             return field_type(text).cxx
-        if text not in seen and text in source.streamers():
-            return _layout(source, text, _stamp(source, text), seen)
+        found = _nested_type(source, member.name if text == "BASE" else text, seen)
+        if found is not None:
+            return found
     raise UnsupportedFeatureError(
         f"Cannot import {owner}::{member.name}. Import the required leaves separately."
     )
 
 
+def _nested_type(source: Any, text: str, seen: frozenset[str]) -> str | _Record | None:
+    vector = text.startswith("vector<")
+    target = text[7:-1].strip() if vector else text
+    if target in seen:
+        return None
+    if target in source.streamers():
+        return _layout(source, target, _stamp(source, target), seen, vector)
+    return field_type(text).cxx if vector else None
+
+
 def _layout(source: Any, name: str, stamp: tuple[int, int], seen: frozenset[str],
             vector: bool = False) -> _Record:
     members = source.streamers()[name].values()
-    fields = tuple((m.name, _member_type(source, m, name, seen | {name})) for m in members)
-    return _Record(name, fields, stamp, vector)
+    fields = []
+    base = 0
+    for member in members:
+        key = member.name
+        if member.typename == "BASE":
+            key = f":_{base}"
+            base += 1
+        fields.append((key, _member_type(source, member, name, seen | {name})))
+    return _Record(name, tuple(fields), stamp, vector)
 
 
 def _record(branch: Any) -> _Record:
@@ -139,12 +180,12 @@ class _Plan:
 
     def fields(self) -> dict[str, Any]:
         """Every field the RNTuple is declared with, projections apart."""
-        declared: dict[str, Any] = {name: cxx for name, (_branch, cxx) in self.plain.items()}
+        declared = {name: _spec(cxx) for name, (_, cxx) in self.plain.items()}
         for name, (source, _) in self.plain.items():
             if source in self.records:
                 declared[name] = self.records[source].spec()
         for key, group in self.groups.items():
-            declared[key] = RecordSpec("", [(name, kind) for name, (_, kind) in group.items()])
+            declared[key] = RecordSpec("", [(n, _spec(t)) for n, (_, t) in group.items()])
         for at, members in enumerate(self.collections.values()):
             record = RecordSpec("", [(name, cxx) for name, (_branch, cxx) in members.items()])
             declared[f"_collection{at}"] = CollectionSpec("", record)
@@ -152,7 +193,11 @@ class _Plan:
 
     def batch(self, arrays: dict[str, Any]) -> dict[str, Any]:
         """One batch of the tree's branches as the fields' values."""
-        values = {name: arrays[branch] for name, (branch, _cxx) in self.plain.items()}
+        values = {}
+        for name, (branch, _) in self.plain.items():
+            rows = arrays[branch]
+            record = self.records.get(branch)
+            values[name] = record.entries(rows) if record else rows
         for key, group in self.groups.items():
             values[key] = {name: arrays[branch] for name, (branch, _) in group.items()}
         for at, members in enumerate(self.collections.values()):
@@ -167,6 +212,11 @@ class _Plan:
         return named
 
 
+def _spec(cxx: str) -> Any:
+    """A fixed array needs its repetition count in the physical field description."""
+    return field_type(cxx).spec if cxx.startswith("std::array<") else cxx
+
+
 def _field_name(name: str, convert: bool) -> str:
     if "." in name and not convert:
         raise RException(f"Branch '{name}' contains a dot. Use SetConvertDotsInBranchNames(true).")
@@ -179,13 +229,16 @@ def _field_type(name: str, branch: Any) -> str:
     if leaf is not None:
         if leaf.typename == "str":
             return "std::string"
-        if leaf.length == 1 and leaf.typename in CXX:
-            return str(CXX[leaf.typename])
+        if leaf.typename in CXX:
+            if leaf.length == 1:
+                return str(CXX[leaf.typename])
+            if leaf.typename.startswith(("int", "uint")):
+                return f"std::array<{CXX[leaf.typename]},{leaf.length}>"
         if branch.is_jagged and branch.typename in CXX and leaf.count is None:
             return f"std::vector<{CXX[branch.typename]}>"
     raise UnsupportedFeatureError(
         f"the branch {name!r} is not imported into an RNTuple. Supply a single numeric "
-        "leaf, a string, a numeric vector or a leaf-counted array."
+        "leaf, a string, a numeric vector, a fixed integer array or a leaf-counted array."
     )
 
 

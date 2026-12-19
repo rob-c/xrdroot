@@ -142,14 +142,14 @@ class _Player(_Friends):
             self._tree_player = player
         return player
 
-    def _view(self, text: str = "") -> Any:
+    def _view(self, text: str = "", *, scan: bool = False) -> Any:
         """What is drawn and scanned: every entry, or the ones the entry list names - and of
         those, when ``text`` reads a friend with an index, the ones that friend has. What
         draws and scans is ROOT's ``TTreePlayer``, a plugin."""
         handlers("TVirtualTreePlayer")
         backing = self._backing()
         if self._entry_list is None:
-            return self._matched(backing, text)
+            return self._matched(backing, text, scan)
         from .copying import subset
 
         return subset(backing, self._listed(), self._name or "tree")
@@ -393,7 +393,7 @@ class _Player(_Friends):
         """``TTree::Scan``: print ROOT's table of values; how many entries it selected."""
         settings, conversions = _scan_settings(option)
         with _scan_sink(getattr(self, "_tree_player", None)) as sink:
-            text = self._view().scan(
+            text = self._view(f"{varexp} {selection}", scan=True).scan(
                 str(varexp or ""),
                 str(selection or ""),
                 entries=_count(nentries),

@@ -143,7 +143,7 @@ def _whole(stype: int, values: Any) -> bytes | None:
     if not isinstance(values, np.ndarray) or values.ndim != 1 or len(values) != 1:
         return None
     try:
-        return _packer(stype).pack(values[0])
+        return _packer(stype).pack(values.item())
     except (struct.error, TypeError, OverflowError):
         # Python 3.14 raises OverflowError where 3.13 raised struct.error, and both mean
         # the same thing here: this number does not fit that member, so NumPy converts it.

@@ -605,6 +605,13 @@ class _Counter(_Column):
         self.maximum = max(self.maximum, int(found.max()))
 
 
+class LeafList(NamedTuple):
+    """Homogeneous leaves with their individual titles and fixed element counts."""
+
+    code: str
+    parts: tuple[tuple[str, str, int], ...]
+
+
 class _Record(_Column):
     """A leaf list, ``a/F:b/F:c/F``: one value per leaf each entry, laid out as an array is.
 
@@ -615,9 +622,9 @@ class _Record(_Column):
 
     __slots__ = ("leaves", "given")
 
-    def __init__(self, name: str, typecode: str, leaves: tuple[str, ...], basket_size: int) -> None:
-        super().__init__(name, typecode, len(leaves), basket_size)
-        self.leaves = leaves
+    def __init__(self, name: str, spec: LeafList, basket_size: int) -> None:
+        super().__init__(name, spec.code, sum(part[2] for part in spec.parts), basket_size)
+        self.leaves = spec.parts
         #: The leaf list the branch was declared with, which ROOT keeps as its title as it
         #: was written - ``a/I:b:c``, the type said once - when there is one.
         self.given: str | None = None
@@ -626,7 +633,15 @@ class _Record(_Column):
     def title(self) -> str:
         if self.given is not None:
             return self.given
-        return ":".join(f"{leaf}/{self.letter}" for leaf in self.leaves)
+        return ":".join(f"{title}/{self.letter}" for _, title, _ in self.leaves)
+
+    def parts(self) -> list[tuple[str, str, int, int] | None]:
+        offset = 0
+        found: list[tuple[str, str, int, int] | None] = []
+        for name, title, count in self.leaves:
+            found.append((name, title, count, offset))
+            offset += count * self.itemsize
+        return found
 
 
 def _room(size: int, entries: int) -> int:
@@ -1135,7 +1150,7 @@ def _branch(
     buf.end(empty)
     parts: list[tuple[str, str, int, int] | None] = [None]
     if isinstance(column, _Record):
-        parts = [(leaf, leaf, 1, k * column.itemsize) for k, leaf in enumerate(column.leaves)]
+        parts = column.parts()
     leaves = _objarray(buf, len(parts))
     place = [_leaf(buf, column, count, part) for part in parts]
     buf.end(leaves)
@@ -1200,11 +1215,14 @@ def _declared(
         return _Text(name, basket_size, part=part)
     if isinstance(spec, FixedText):
         return _Text(name, basket_size, spec.width, part)
+    if isinstance(spec, LeafList):
+        return _Record(name, spec, basket_size)
     typecode, length = _typecode(name, spec)
     if isinstance(length, int):
         return _Column(name, typecode, length, basket_size, part)
     if isinstance(length, tuple):
-        return _Record(name, typecode, length, basket_size)
+        parts = tuple((leaf, leaf, 1) for leaf in length)
+        return _Record(name, LeafList(typecode, parts), basket_size)
     _require_name(length, "counter", allow_dots)
     if length not in counters:
         counters[length] = _Counter(length, basket_size, _counter_code(length, types))

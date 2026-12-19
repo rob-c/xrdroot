@@ -156,7 +156,7 @@ def from_store(store: Store, stats: Any = None, written: bool = False) -> list[B
             grouped[slot.branch] = []
             continue
         leaf = LeafInfo(
-            slot.name,
+            slot.name.removeprefix(slot.branch + "."),
             slot.name,
             slot.title,
             slot.typename,

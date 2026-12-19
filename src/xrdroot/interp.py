@@ -2776,6 +2776,11 @@ def _unparsed(name: str, header: bool, branch: BranchRecord, source: Source) -> 
     """
     if not header:
         return _whole(name, source, branch.streamed)  # the whole object
+    # At split level one a collection member still has its own count and
+    # member-wise record, just as it does in a branch of its own.
+    collection = _whole_container(name, source)
+    if collection is not None:
+        return collection
     return Refused(
         f"{name or 'an unnamed type'}, which is a C++ type this reader does not "
         f"decode; a split file has its members as branches of their own"

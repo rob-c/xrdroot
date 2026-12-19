@@ -622,16 +622,18 @@ def element_of(members: tuple[tuple[str, str], ...], spelled: str = "") -> Layou
     """
     from .wclasses import checksum
 
-    first, second = members[0][0], members[1][0]
-    kinds = (_streamer_kind(members[0][1]), _streamer_kind(members[1][1]))
-    if (first, second) == ("first", "second"):
+    names = tuple(member for member, _ in members)
+    kinds = tuple(_streamer_kind(code) for _, code in members)
+    if names[0] == "_0":
+        name = "tuple<" + ",".join(kind[1] for kind in kinds) + ">"
+    elif names == ("first", "second"):
         name = _pair_name(spelled) or f"pair<{kinds[0][1]},{kinds[1][1]}>"
     else:
-        assert (first, second) == ("_real", "_imag"), members
+        assert names == ("_real", "_imag"), members
         name = f"complex<{kinds[0][1]}>"
     rows = tuple(
         Member(member, kind[0], kind[1], "", kind[2], _stl_extras(kind[1]))
-        for member, kind in zip((first, second), kinds, strict=True)
+        for member, kind in zip(names, kinds, strict=True)
     )  # fmt: skip
     made = Layout(name, 1, 0, rows)
     return Layout(name, 1, checksum(name, made.elements()), rows)
@@ -705,6 +707,8 @@ def _streamer_kind(code: str) -> tuple[int, str, int]:
     from .interp import BASIC
     from .wclasses import TYPES
 
+    if code == "?":
+        return TYPES["bool"]
     if is_container_class(code):
         return (STL, code, 24)
     code = {"l": "q", "L": "Q"}.get(code, code)

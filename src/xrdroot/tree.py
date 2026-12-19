@@ -711,6 +711,7 @@ class TTree(Drawable):
         "_friends",
         "_friend_entries",
         "first_friend",
+        "missing_friends",
         "_recorded",
         "records",
         "clustering",
@@ -749,6 +750,7 @@ class TTree(Drawable):
         #: ``GetBranch``, rather than refused for being no one friend's: what reads the tree
         #: for a ROOT program says so.
         self.first_friend = False
+        self.missing_friends: dict[str, Any] = {}
         #: The friends the file recorded, found and opened the first time a
         #: friend is asked for rather than every time a tree is opened.
         self._recorded = list(friends)

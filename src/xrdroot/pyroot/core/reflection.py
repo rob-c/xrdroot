@@ -873,7 +873,7 @@ def _is_constant(name: str, value: Any) -> bool:
 def _undictionaried(name: str) -> bool:
     """Has nothing here a dictionary of the class ``name`` - neither the program nor ROOT -
     which ROOT warns of when a file it opens describes one?"""
-    if _synthetic_pair(name):
+    if _synthetic_pair(name) or name.removeprefix("std::").startswith("tuple<"):
         # A ``pair`` is warned of when nothing in the session answers for it: ``roottest``'s
         # ``pair<reco::Muon::MuonTrackType,edm::Ref<...> >`` is warned of in the twelve families
         # that load no dictionary and silent in the twenty-eight that load one, and a pair of a
@@ -1071,7 +1071,7 @@ def _pair_layout(name: str) -> Layout | None:
 
 
 def _pair_fields(name: str) -> list[tuple[str, str, str, tuple[Any, ...]]] | None:
-    """A ``pair<A,B>``'s two members, ``first`` and ``second``, or ``None`` for any other name.
+    """The numbered members of a tuple or a pair's ``first`` and ``second``.
 
     A pair is no ``ClassDef`` class, but ROOT's dictionary answers its two members all the
     same, and the tests that generate and dump one walk them as any class's: the members a
@@ -1081,6 +1081,9 @@ def _pair_fields(name: str) -> list[tuple[str, str, str, tuple[Any, ...]]] | Non
     """
     from ...wdeclared import parse_type
 
+    if name.removeprefix("std::").startswith("tuple<"):
+        args = parse_type(name).args
+        return [(f"_{i}", item.text(), "", ()) for i, item in enumerate(args)]
     if not _synthetic_pair(name):
         return None
     found = parse_type(name.removeprefix("std::"))

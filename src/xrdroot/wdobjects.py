@@ -867,8 +867,12 @@ class _Writer:
         an empty container, holding no objects, does not even write."""
         if not rows:
             return
-        at = self.buf.start(STL_VERSION)
         found = parse_type(element[8])
+        if holds_objects(self.catalogue, element[8]):
+            # One version for the nested column, then a group per enclosing object.
+            self.container_array(found, [row.get(element[1]) for row in rows])
+            return
+        at = self.buf.start(STL_VERSION)
         for row in rows:
             self.item(found, row.get(element[1]))
         self.buf.end(at)

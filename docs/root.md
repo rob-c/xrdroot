@@ -2094,11 +2094,25 @@ copies a tree into an RNTuple as ROOT's importer lays it out: each branch of
 one number a field, and the arrays a leaf counts gathered into untyped
 collections, projected back to their names as `RVec`s, the count leaf as an
 `RNTupleCardinality`. Use `Create(chain, out)` to import a live `TChain`.
+The importer preserves inherited records and vectors of records. Numeric
+`std::tuple` branches can be written split or unsplit. Their reflected
+members are `_0`, `_1` and so on. The importer also maps the `first` and
+`second` members of a pair to the numbered RNTuple fields.
+Fixed integer arrays retain their element counts. A `/B` leaf preserves every
+byte of a character buffer, including embedded zeros. Homogeneous leaf lists
+can mix scalar and fixed array members. When a named struct repeats a leaf
+name from another branch, use the qualified name, such as `track.id`.
 Leaf lists become anonymous records. Read a member with
 `reader.GetView["int"]("point.x")`. For dots in the branch names themselves,
 use `importer.SetConvertDotsInBranchNames(True)` to replace them with underscores.
 A collection view's `GetCollectionRange(entry)` gives the indices accepted by
 its member views, including after empty entries.
+
+`chain.BuildIndex("event")` uses a tree index when file key ranges overlap
+or arrive out of order. A scan keeps rows with no matching friend entry
+and leaves their friend cells blank. `Merge` rebuilds gaps in stored indices
+by default. Use `noindex` to omit the index, `dropindex` to discard an
+incomplete index or `AsIsIndex` to concatenate only the stored indices.
 
 For ordinary chain traversal,
 inspect each element of `chain.GetListOfFiles()` after `LoadTree` or `Draw`.
@@ -4153,6 +4167,11 @@ run the booked operations on first use in arithmetic expressions.
 `ROOT.RDF.MakeTrivialDataFrame().Range(10)`.
 
 ### From CSV files and SQLite
+
+`ROOT.RDF.FromCSV("events.csv", linesChunkSize=2000)` partitions the
+event loop into chunks of up to 2,000 rows. The input is still read into
+memory in full. Empty integer and Boolean fields trigger a warning when
+the loop starts.
 
 `ROOT.RDF.FromCSV` and `ROOT.RDF.FromSqlite` make a frame of a CSV file's
 columns or of the rows an SQL query gives, typed as ROOT's `RCsvDS` and

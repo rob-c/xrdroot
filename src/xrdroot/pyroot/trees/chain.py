@@ -271,6 +271,7 @@ class TChain(TTree):
             for element in self._elements[before:]:
                 element._entries = nentries
         self._release_source()
+        self._index = None
         self._changed()
         self._bind_pending()
         return len(self._files) - before
@@ -521,6 +522,7 @@ class TChain(TTree):
         self._elements.clear()
         self._visited = self._offset = 0
         self._read_entry = -1
+        self._index = None
         self._changed()
 
     def _destruct(self) -> None:
@@ -593,6 +595,7 @@ class TChain(TTree):
         previous = current_directory()
         file = TFile(str(target), "RECREATE") if isinstance(target, str) else target
         merged = self.CloneTree()
+        self._merge_index(merged, str(option).lower())
         merged.SetDirectory(file)
         merged.SetName(self._name.rpartition("/")[2])
         merged.Write()
@@ -600,6 +603,32 @@ class TChain(TTree):
         if "keep" not in str(option).lower():
             file.Close()
         return 1
+
+    def _merge_index(self, merged: TTree, options: str) -> None:
+        """Use stored keys where available, rebuilding gaps unless the caller opts out."""
+        from .friends import index_of
+
+        if "noindex" in options:
+            merged.SetTreeIndex(None)
+            return
+        source = self._backing()
+        parts = [index_of(source.tree(i)) for i in range(len(self._files))]
+        stored = [part for part in parts if part is not None]
+        if stored:
+            self._join_indices(merged, options, stored, len(stored) == len(parts))
+
+    @staticmethod
+    def _join_indices(merged: TTree, options: str, stored: list[Any], complete: bool) -> None:
+        from .friends import TTreeIndex
+
+        first = stored[0]
+        if not complete and "dropindex" in options:
+            merged.SetTreeIndex(None)
+        elif "asisindex" in options or complete:
+            keys = [key for part in stored for key in part.keys]
+            merged.SetTreeIndex(TTreeIndex(first.major, first.minor, keys, tree=merged))
+        elif merged.GetTreeIndex() is None:
+            merged.BuildIndex(first.major, first.minor)
 
     def SaveAs(self, filename: str = "", option: str = "") -> None:
         """``TChain::SaveAs``: save as a C++ macro recreating the chain, files and friends."""
