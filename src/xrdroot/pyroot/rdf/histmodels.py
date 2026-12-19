@@ -34,6 +34,28 @@ def weighted_by_type(name: str, given: list[Any], types: tuple[str, ...]) -> lis
     return [*given, *[""] * len(types)]
 
 
+#: The bins and the range of each axis of the model ROOT books for C++'s empty braces,
+#: ``Histo2D({}, "x", "y")``: 128 bins from 0 to 64, as ROOT 6.40.04's own does.
+EMPTY = (128, 0.0, 64.0)
+
+#: The methods whose ``{}`` is that model - a histogram of many axes, ROOT's ``Histo1D()``
+#: of no model finding its own bins instead.
+BRACED = {"Histo1D": 1, "Histo2D": 2, "Histo3D": 3}
+
+
+def of_braces(name: str) -> tuple[Any, ...] | None:
+    """``Histo2D({}, "x", "y")``: C++'s empty braces are ROOT's default model, which is a
+    histogram of ``EMPTY``'s bins and range on each axis; ``None`` for a method that has
+    no such model."""
+    count = BRACED.get(name)
+    return None if count is None else ("", "") + EMPTY * count
+
+
+def is_braces(value: Any) -> bool:
+    """Is this argument the empty braces of C++, ``{}``?"""
+    return isinstance(value, (list, tuple, dict)) and not value
+
+
 def of_histogram(hist: Histogram) -> tuple[Any, ...]:
     """The arguments ROOT's model of ``hist`` makes its histogram with: ``TH1DModel(h)`` and
     then ``GetHistogram()``, a ``TProfile1DModel``'s range and option after its bins."""

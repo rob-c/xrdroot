@@ -40,7 +40,7 @@ from .datasources import RCsvDS, RLazyDS, RSqliteDS, csv_source, lazy_source, sq
 from .entrywise import per_entry
 from .experimental import Experimental
 from .helpers import Not, PassAsVec
-from .histmodels import MODELLED, of_histogram, weighted_by_type
+from .histmodels import MODELLED, is_braces, of_braces, of_histogram, weighted_by_type
 from .jitted import retried
 from .readers import UNBOUNDED, RDataSource, RTrivialDS
 from .savegraph import save_graph
@@ -665,6 +665,8 @@ def _given(name: str, arguments: tuple[Any, ...]) -> list[Any]:
     given = [_unwrapped(each) for each in arguments]
     if name in MODELLED and given and isinstance(given[0], Histogram):
         given[0] = of_histogram(given[0])
+    if given and is_braces(given[0]) and of_braces(name) is not None:
+        given[0] = of_braces(name)  # ``Histo2D({}, "x", "y")``: ROOT's model of no bins given
     if name in ONE_COLUMN and given and isinstance(given[0], list) and len(given[0]) == 1:
         given[0] = given[0][0]  # ``Sum<double>({"x"})``: the braces make the string itself
     return given
