@@ -311,13 +311,16 @@ def fill_ntuple_bulk(
 
 
 def _random_array(random: Any) -> bool:
-    """A ROOT random generator's ``RndmArray(n, a)``: ``n`` draws into ``a``, in the stream's
-    own order, which is what ``n`` calls of ``Rndm()`` would have been."""
+    """A ROOT random generator's own ``RndmArray(n, a)``: ``n`` draws into ``a``, in the
+    stream's order, which is what ``n`` calls of ``Rndm()`` would have been - so that one
+    draw of one value and a draw of an array are the same stream. A generator that
+    overrides it draws its own way, and the loop runs as written."""
     from ...pyroot.core.randoms import TRandom
 
-    method = inspect.getattr_static(type(random), "RndmArray", None)
-    return type(random).__mro__[1] is TRandom and type(method) is types.FunctionType \
-        and method.__qualname__ == "TRandom.RndmArray"  # fmt: skip
+    if not isinstance(random, TRandom):
+        return False
+    drawn = TRandom.RndmArray
+    return _canonical(random, "RndmArray", (drawn.__module__, drawn.__qualname__))
 
 
 def _added_in_order(total: float, values: np.ndarray[Any, Any]) -> np.float64:

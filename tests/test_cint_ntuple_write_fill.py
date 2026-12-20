@@ -309,3 +309,26 @@ def test_a_view_that_converts_its_values_is_not_summed_as_one_array(tmp_path) ->
     reader = ROOT.RNTupleReader.Open("nt", f"{tmp_path}/cast.root")
     #: A view of another type hands out a conversion, not the column's own numbers.
     assert sum_view_entries(reader.GetView['float']('x'), reader.GetEntryRange(), 0.0) is None
+
+
+def test_a_generator_that_draws_the_way_the_base_class_draws_is_written_as_arrays(
+    tmp_path,
+) -> None:
+    """The stream a fused loop draws from is the one ``TRandom``'s own ``RndmArray`` draws:
+    a generator that inherits it draws the same numbers, however many classes down it is,
+    and one that draws its own way is the loop as written."""
+    writer, cells = _writer(tmp_path, name="inherited.root")
+
+    class OnceRemoved(ROOT.TRandom):
+        pass
+
+    class TwiceRemoved(OnceRemoved):
+        pass
+
+    class DrawsItsOwnWay(OnceRemoved):
+        def RndmArray(self, count, array):
+            pass
+
+    assert fill_ntuple_bulk(writer, 4, TwiceRemoved(1), 'Rndm', tuple(cells), (0.0,)) is not None
+    assert fill_ntuple_bulk(writer, 4, DrawsItsOwnWay(1), 'Rndm', tuple(cells), (0.0,)) is None
+    writer.reset()
