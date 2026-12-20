@@ -28,6 +28,7 @@ __all__ = [
     "SelectColumns",
     "FindUnknownColumns",
     "TypeName2TypeID",
+    "TypeID2TypeName",
     "GetDatasetGlobalClusterBoundaries",
     "RColumnRegister",
     "RLoopManager",
@@ -381,6 +382,16 @@ def TypeName2TypeID(name: Any) -> Any:
     from pycxx.runtime.typeinfo import typeid_of
 
     return typeid_of(str(name))
+
+
+def TypeID2TypeName(kind: Any) -> Any:
+    """``TypeID2TypeName``: the name C++ spells a ``std::type_info`` with.
+
+    A jitted ``Define`` of ``typeid(jets)`` asks this of a column's type, and the answer is
+    the spelling its dictionary knows it by - ``ROOT::VecOps::RVec<float>`` - which is what
+    a ``Take<std::string>`` of the new column reads back.
+    """
+    return str(kind)
 
 
 def _tree_cluster_ranges(source: Any) -> list[tuple[int, int]]:
