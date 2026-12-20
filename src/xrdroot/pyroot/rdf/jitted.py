@@ -23,7 +23,8 @@ from ...errors import UnsupportedFeatureError
 from ...rdf.asked import asked
 
 __all__ = ["JIT_METHODS", "early", "expanded", "holds_objects", "jitted", "leaf_paths",
-           "refused_assignment", "retried", "sampled", "translatable"]  # fmt: skip
+           "refused_assignment", "refused_undictionaried", "retried", "sampled",
+           "translatable"]  # fmt: skip
 
 #: The frame methods whose string a translation stands in for: where the string is.
 #: ``Vary``'s strings are read where its other arguments are (see :mod:`.vary`).
@@ -269,6 +270,26 @@ def refused_assignment(frame: Any, name: str, given: list[Any]) -> None:
         f"just-in-time-compiled expression reads as a parameter of a 'const' type, so C++ "
         f"cannot compile it. {NOT_COMPILED}"
     )
+
+
+def refused_undictionaried(frame: Any, name: str, given: list[Any]) -> None:
+    """Refuse a string expression over a column whose class no dictionary describes.
+
+    ROOT compiles a string as a function of the columns it names, so their types must be
+    ones the interpreter knows: a column a ``Define`` made of a class the program's own source
+    declared has no dictionary, and ROOT refuses the compilation in
+    ``GetValidatedArgTypes``' sentence rather than trying it.
+    """
+    from .frame import NO_JIT_TYPE, _undictionaried
+
+    at = JIT_METHODS.get(name)
+    if at is None or at >= len(given) or not isinstance(given[at], str):
+        return
+    named = asked(n for n in NAME.findall(given[at]) if frame.HasColumn(n))
+    for column in named:
+        symbol = _undictionaried(frame, column)
+        if symbol is not None:  # ROOT spells the call by the method a macro wrote
+            raise RuntimeError(NO_JIT_TYPE % (column, symbol, name))
 
 
 def retried(name: str, frame: Any, given: list[Any], why: Exception) -> list[Any] | None:

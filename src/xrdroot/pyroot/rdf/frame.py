@@ -43,7 +43,7 @@ from .entrywise import per_entry
 from .experimental import Experimental
 from .helpers import Not, PassAsVec
 from .histmodels import MODELLED, is_braces, of_braces, of_histogram, weighted_by_type
-from .jitted import JIT_METHODS, early, refused_assignment, retried
+from .jitted import JIT_METHODS, early, refused_assignment, refused_undictionaried, retried
 from .readers import UNBOUNDED, RDataSource, RTrivialDS
 from .savegraph import save_graph
 from .snapshot import ESnapshotOutputFormat, RSnapshotOptions
@@ -1043,6 +1043,7 @@ class _Method:
             given = _sized(given, frame)
         if self.name in JIT_METHODS:
             refused_assignment(frame, self.name, given)
+            refused_undictionaried(frame, self.name, given)
             given = early(self.name, _TypedEngine(frame), given)
         if self.name == "Display" and "columnList" not in options and "columns" not in options:
             _display_columns(frame, given)
@@ -1359,6 +1360,7 @@ class RDataFrame:
         )
         if options is None or options.fVector2RVec:
             given["vector_factory"] = rvec_branch
+        _refuse_unwritable(inner, columns)
         bind_result("Snapshot", ())
         try:
             result = _Method("Snapshot", inner.Snapshot)(
@@ -1840,6 +1842,63 @@ def _unopened(name: str) -> Exception:
         return ValueError(f"RDataFrame: The glob expression '{name}' did not match any files.")
     message("Error", "TFile::TFile", NOT_THERE, os.path.abspath(name))
     return RuntimeError(f"RDataFrame: the file {name} does not exist.")
+
+
+#: The suffixes of a C++ source: a class a source declares is one no rootcling dictionary
+#: describes, since a dictionary is made of a header's classes - which is why ROOT has no
+#: ``TClass`` for the struct inside a test body and refuses the three things it cannot do
+#: with such a column.
+SOURCES = (".cxx", ".cc", ".cpp", ".c++", ".C")
+
+#: ROOT's two refusals of a column whose type the interpreter does not know, in
+#: ``RInterface.hxx``'s ``Snapshot`` and ``RDFInterfaceUtils.cxx``'s argument check.
+NO_RUNTIME_TYPE = (
+    'No runtime type information is available for column "%s" with type name "%s". Thus, it '
+    "cannot be written to disk with Snapshot. Make sure to generate and load ROOT "
+    "dictionaries for the type of this column."
+)
+NO_JIT_TYPE = (
+    'The type of custom column "%s" (%s) is not known to the interpreter, but a '
+    "just-in-time-compiled %s call requires this column. Make sure to create and load ROOT "
+    "dictionaries for this column's class."
+)
+
+
+def _undictionaried(inner: Any, name: str) -> str | None:
+    """ROOT's spelling of the class of a ``Define``d column no dictionary describes, if any.
+
+    ROOT compiles every ``Define``, so it knows the column's type as the compiler spells it
+    and asks ``TClass::GetClass`` for a dictionary; a class the program's own source declared
+    has none, which is a column no ``Snapshot`` can write and no jitted expression can take as
+    a parameter. xrdroot's ``Define`` is Python, so the class is the one the function's body
+    makes, and its symbol is that class's place in the translation - a class inside a function
+    body is shown with the ``()`` of the call that made it.
+    """
+    from .entrywise import made_class
+
+    compute = getattr(getattr(inner, "_columns", {}).get(name), "compute", None)
+    if not callable(compute):
+        return None
+    cls = made_class(compute)
+    if cls is None:  # a function that makes no class of its own declares no type of its own
+        return None
+    declared = getattr(cls, "_cxx_decl_", None)
+    if not declared or not str(declared[0]).endswith(SOURCES):
+        return None
+    return str(cls.__qualname__).replace(".<locals>.", "()::").replace(".", "::")
+
+
+def _refuse_unwritable(inner: Any, columns: Any) -> None:
+    """Refuse a ``Snapshot`` of a column whose class no dictionary describes, in ROOT's words.
+
+    ROOT asks the interpreter for each column's type information before it opens the output
+    file - a tree can hold only the classes a dictionary lays out - and it names the column
+    and the type as the compiler spelt it.
+    """
+    for name in columns if isinstance(columns, list) else ():
+        symbol = _undictionaried(inner, name)
+        if symbol is not None:
+            raise RuntimeError(NO_RUNTIME_TYPE % (name, symbol))
 
 
 def _no_dataset(name: str, files: Any, why: Exception) -> Exception:

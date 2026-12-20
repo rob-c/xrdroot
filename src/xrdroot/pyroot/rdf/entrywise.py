@@ -26,7 +26,7 @@ from ...wclasses import TYPES
 from ..stl import _Vector
 from .rvec import _made
 
-__all__ = ["ENTRYWISE", "entrywise", "per_entry"]
+__all__ = ["ENTRYWISE", "entrywise", "made_class", "per_entry"]
 
 #: The frame's methods ROOT calls a function of once per entry: where the function is among
 #: their arguments, and whether it is given the slot first.
@@ -317,6 +317,43 @@ def _made_type(ops: list[Any]) -> str | None:
     if tail in DECLARED:
         return DECLARED[tail]
     return _instantiated(tail, _strings(ops))
+
+
+def made_class(function: Any) -> type | None:
+    """The class a translated lambda's body makes, when the name it calls is one it can see.
+
+    ``[] { return SimpleType{0, 0}; }`` is ``return SimpleType(0, 0)`` here, and the name is
+    either a global of the translation or a cell the function closes over - a struct declared
+    inside a body, as ROOT's own ``TypeUnknownToInterpreter`` test declares one, is that body's
+    local, which is why the lambda written there carries it as a free variable. A body that
+    calls anything else - a width conversion, a template, a function - makes no class of its
+    own, and ``None`` is the answer then. A wrapper the frame put around the function to count
+    it is followed to the body itself, which is the one that says what is made.
+    """
+    while (wrapped := getattr(function, "__wrapped__", None)) is not None:
+        function = wrapped
+    code = getattr(function, "__code__", None)
+    called = None if code is None else _callee(
+        [ins for ins in dis.get_instructions(code) if ins.opname != "CACHE"])
+    if called is None:
+        return None
+    found = getattr(function, "__globals__", {}).get(called)
+    if found is None:
+        found = _closed_over(function, called)
+    return found if isinstance(found, type) else None
+
+
+def _closed_over(function: Any, name: str) -> Any:
+    """The value of the free variable ``name``: what a function nested in another closes over."""
+    cells = getattr(function, "__closure__", None) or ()
+    names = getattr(getattr(function, "__code__", None), "co_freevars", ())
+    for free, cell in zip(names, cells, strict=False):
+        if free == name:
+            try:
+                return cell.cell_contents
+            except ValueError:  # a cell nothing has filled yet holds no class
+                return None
+    return None
 
 
 def _literal_cxx_type(value: Any) -> str | None:

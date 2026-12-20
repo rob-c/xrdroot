@@ -329,3 +329,178 @@ def test_a_cache_keeps_the_type_its_template_argument_names() -> None:
     # no template argument: a column keeps the type it had
     assert frame.Cache(["x"]).GetColumnType("x") == "ULong64_t"
     frame.close()
+
+
+class _ProgramType:
+    """A struct the program's own source declared, which no dictionary describes - ROOT's
+    ``TypeUnknownToInterpreter`` test declares one inside its body, and a macro's own class
+    is the same to the interpreter."""
+
+    _cxx_layout_ = ("_ProgramType", (), (("a", "double", "", ()),))
+    _cxx_decl_ = ("some_program.cxx", 7, "struct")
+
+    def __init__(self, a: float = 0.0) -> None:
+        self.a = a
+
+
+def test_a_column_no_dictionary_describes_is_refused_as_root_refuses_it(tmp_path: Any) -> None:
+    """ROOT jits every ``Define``, so a column of a class its source declared has no
+    ``TClass``: a ``Snapshot`` cannot write it and a string expression cannot take it as a
+    parameter, and ROOT says so in the two ``std::runtime_error`` sentences of
+    ``RInterface.hxx`` and ``RDFInterfaceUtils.cxx`` - the type spelt with the ``()`` of the
+    call a class inside a body was made by."""
+    def outer() -> Any:  # a class inside a body: ROOT writes `outer()::Local`
+        class Local:
+            _cxx_layout_ = ("Local", (), (("a", "double", "", ()),))
+            _cxx_decl_ = ("some_program.cxx", 9, "struct")
+
+            def __init__(self, a: float = 0.0) -> None:
+                self.a = a
+
+        return lambda: Local(1.0)
+
+    frame = ROOT.RDataFrame(1).Define("res", outer()).Define("own", lambda: _ProgramType())
+    symbol = "test_a_column_no_dictionary_describes_is_refused_as_root_refuses_it()::"
+    with pytest.raises(RuntimeError) as refusal:
+        frame.Snapshot("t", str(tmp_path / "written.root"))
+    assert str(refusal.value) == (
+        'No runtime type information is available for column "res" with type name '
+        f'"{symbol}outer()::Local". Thus, it cannot be written to disk with Snapshot. Make '
+        "sure to generate and load ROOT dictionaries for the type of this column."
+    )
+    with pytest.raises(RuntimeError) as defined:
+        frame.Define("res2", "res")
+    assert str(defined.value) == (
+        'The type of custom column "res" '
+        f'({symbol}outer()::Local) is not known to the interpreter, but a '
+        "just-in-time-compiled Define call requires this column. Make sure to create and load "
+        "ROOT dictionaries for this column's class."
+    )
+    with pytest.raises(RuntimeError, match="just-in-time-compiled Filter call"):
+        frame.Filter("res; return true;")
+    # a column of a class a header declares is one a dictionary describes: it is written
+    written = frame.Define("fine", "1.").Snapshot("t", str(tmp_path / "fine.root"), ["fine"])
+    assert written.Count().GetValue() == 1
+    assert not written.__class__.__name__.startswith("_")  # a result a macro triggers itself
+    frame.close()
+
+
+def test_the_class_a_function_makes_is_read_off_its_body() -> None:
+    """What the "no dictionary" refusals ask of a ``Define``'s function: the class its body
+    makes, whichever way the translation could see it - a global, a cell it closes over, or
+    one the frame's own counting wrapper closed over."""
+    import functools
+
+    from xrdroot.pycint.runtime import f32
+    from xrdroot.pyroot.rdf.entrywise import made_class
+
+    def global_made() -> Any:
+        return _ProgramType()
+
+    def outer() -> Any:
+        class Inner:
+            _cxx_layout_ = ("Inner", (), ())
+            _cxx_decl_ = ("some_program.cxx", 3, "struct")
+
+        return lambda: Inner()
+
+    def two_cells() -> Any:
+        first, second = 1, _ProgramType
+
+        def reading() -> Any:
+            return second(first)
+
+        return reading
+
+    assert made_class(global_made) is _ProgramType
+    closed = outer()
+    assert made_class(closed).__name__ == "Inner"
+    # the class is the second of the body's cells, not the first
+    assert made_class(two_cells()) is _ProgramType
+    assert made_class(functools.wraps(global_made)(lambda: global_made())) is _ProgramType
+    # a body that calls no class - a width conversion, a plain function, a constant - makes
+    # no class of its own, and a callable that is no function has no body to read
+    assert made_class(lambda: f32(1.0)) is None
+    assert made_class(lambda: len([])) is None
+    assert made_class(lambda: 1) is None
+    assert made_class(_Callable()) is None
+    assert made_class(_unfilled_cell_function()) is None
+
+
+class _Callable:
+    """A callable that is no bytecode function: a translated ``operator()`` object."""
+
+    def __call__(self) -> Any:
+        return _ProgramType()
+
+
+def _unfilled_cell_function() -> Any:
+    """A function that calls a cell nothing has filled yet: the class is a free variable."""
+    import types
+
+    def outer() -> Any:
+        hidden = _ProgramType  # a local of this function, so the cell below stands for it
+
+        def reading() -> Any:
+            return hidden()
+
+        return reading
+
+    reading = outer()
+    assert reading.__code__.co_freevars == ("hidden",)
+    return types.FunctionType(
+        reading.__code__, reading.__globals__, closure=(types.CellType(),)
+    )  # fmt: skip
+
+
+def test_a_name_asked_of_a_file_this_reader_cannot_list_is_the_readers_own_failure(
+    tmp_path: Any,
+) -> None:
+    """A file that is no ROOT file at all says nothing of what it holds, so ROOT's own failure
+    for the name - which is what the reader met - is the evidence it is reported on."""
+    from xrdroot.pyroot.rdf.frame import _holds, _no_dataset
+
+    not_root = tmp_path / "not_root.root"
+    not_root.write_bytes(b"this is not a ROOT file at all")
+    assert _holds(str(not_root), "t") is None
+    assert str(_no_dataset("t", [str(not_root)], KeyError("t"))) == (
+        f'RDataFrame: cannot find dataset "t" in file "{not_root}".'
+    )
+    assert str(_no_dataset("t", str(not_root), AttributeError("x"))) == (
+        f'RDataFrame: unsupported data format for dataset "t" in file "{not_root}".'
+    )
+    # a file this reader can list: the file itself says whether it holds the name
+    held = tmp_path / "held.root"
+    ROOT.RDataFrame(2).Define("x", "1.").Snapshot("t", str(held), ["x"]).GetValue()
+    assert _holds(str(held), "t") is True
+    assert _holds(str(held), "absent") is False
+    assert str(_no_dataset("absent", str(held), KeyError("absent"))) == (
+        f'RDataFrame: cannot find dataset "absent" in file "{held}".'
+    )
+    assert str(_no_dataset("t", str(held), AttributeError("read"))) == (
+        f'RDataFrame: unsupported data format for dataset "t" in file "{held}".'
+    )
+
+
+def test_only_a_class_the_programs_source_declared_is_one_no_dictionary_describes() -> None:
+    """A class a header declares is one a dictionary was built for, and a column whose function
+    makes no class at all is of no class to refuse: only a source's own class has no ``TClass``."""
+    from xrdroot.pyroot.rdf.frame import _undictionaried
+
+    class FromHeader:
+        _cxx_layout_ = ("FromHeader", (), ())
+        _cxx_decl_ = ("TwoFloats.h", 3, "class")
+
+    class NoPlace:
+        """A class of no declaration at all, as a PyROOT script's own class is."""
+
+        _cxx_layout_ = ("NoPlace", (), ())
+
+    frame = ROOT.RDataFrame(1).Define("h", lambda: FromHeader()).Define("n", lambda: NoPlace())
+    inner = frame._inner
+    assert _undictionaried(inner, "h") is None
+    assert _undictionaried(inner, "n") is None
+    assert _undictionaried(inner, "rdfentry_") is None  # a column that is no Define at all
+    numeric = frame.Define("one", lambda: 1)._inner
+    assert _undictionaried(numeric, "one") is None  # a Define that makes no class
+    frame.close()
