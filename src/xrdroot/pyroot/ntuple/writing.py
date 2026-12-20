@@ -359,29 +359,43 @@ class _Batch:
             if kind.width is not None and _plain_number(kind)
         }  # fmt: skip
         self.columns: dict[str, list[Any]] = {name: [] for name in names}
+        #: The columns a batch fills, by field, each with the number it adds: what a fill
+        #: walks instead of asking three dictionaries for the same three answers a field.
+        self._plan: list[tuple[list[Any], str, FieldType, int | None]] = []
+        self.size = 0
+        self._start()
+
+    def _start(self) -> None:
+        """The columns a batch that was just handed on gathers into, and the plan for them."""
+        self.columns = {name: [] for name in self._names}
+        self._plan = [
+            (self.columns[name], name, self._kinds[name], self._numbers.get(name))
+            for name in self._names
+        ]
         self.size = 0
 
     def add(self, entry: REntry) -> int:
         """One entry's values; the bytes they take, as ``Fill`` reports them."""
         values = entry.values()
         taken = 0
-        for name in self._names:
+        for column, name, kind, width in self._plan:
             held = values[name]
-            width = self._numbers.get(name)
             if width is not None and isinstance(held, RFieldPtr):
-                self.columns[name].append(held.value)
+                #: The pointed-at value itself: a fill reads it once a field, and the
+                #: property that answers it is a call the fill loop does not need.
+                column.append(held._value)
                 taken += width
                 continue
-            value = _snapshot(held, self._kinds[name])
-            self.columns[name].append(value)
-            taken += _bytes(value, self._kinds[name])
+            value = _snapshot(held, kind)
+            column.append(value)
+            taken += _bytes(value, kind)
         self.size += 1
         return taken
 
     def take(self) -> tuple[dict[str, list[Any]], int]:
         """The entries gathered, and how many; the batch is empty again."""
         taken = self.columns, self.size
-        self.columns, self.size = {name: [] for name in self._names}, 0
+        self._start()
         return taken
 
 
@@ -575,14 +589,25 @@ class _Filling:
 
     def Fill(self, entry: REntry | None = None) -> int:
         """``Fill``: the entry's values - the default entry's when none is given - added."""
-        self._check_not_committed("Fill")
-        if self._model._updating:
+        if self._committed:
+            self._check_not_committed("Fill")
+        model = self._model
+        if model._updating:
             raise RException(
                 "invalid attempt to fill an RNTuple whose model is being extended: the "
                 "fields added by CommitUpdate() are not in the entry a fill reads, so the "
                 "update is committed before the next fill"
             )
-        return self._add(self._model.GetDefaultEntry() if entry is None else entry)
+        if entry is None:
+            # The model's own default entry is a fill's commonest, and the one a written
+            # model of a million fills reads: it is the model's by construction, so the
+            # check that refuses another model's entry has nothing to answer, and no field
+            # of it can be unbound - a bind refuses a null pointer.
+            entry = model._entry
+            if entry is not None:
+                return self._add(entry, trusted=True)
+            entry = model.GetDefaultEntry()
+        return self._add(entry)
 
     def _check_not_committed(self, what: str) -> None:
         """ROOT's refusal to add to a dataset it has already committed."""
@@ -600,10 +625,12 @@ class _Filling:
         status._entries, status._unzipped, status._last = self._since, self._unzipped, taken
         status._flush = self._unzipped >= self._sink.cluster_bytes
 
-    def _add(self, entry: REntry) -> int:
+    def _add(self, entry: REntry, trusted: bool = False) -> int:
         """One entry gathered, counted towards its cluster, and the bytes it took; the batch is
-        handed on whole when it grows large, which does not end the cluster."""
-        self._model._check_entry(entry)
+        handed on whole when it grows large, which does not end the cluster. ``trusted``
+        says the entry is the model's own default one, which needs no checking."""
+        if not trusted:
+            self._model._check_entry(entry)
         taken = self._batch.add(entry)
         self._since += 1
         self._filled += 1

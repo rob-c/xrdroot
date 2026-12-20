@@ -818,3 +818,54 @@ def test_a_vector_of_bitsets_is_written_the_bits_each_item_holds() -> None:
         [0, 1, 0],
         [1, 1, 1],
     ]
+
+
+def test_a_fill_of_the_writers_own_entry_is_not_checked_against_the_model() -> None:
+    """The entry a fill reads is the model's own, so the check that refuses another model's
+    entry - and an entry with an unbound field - is not made for it.
+
+    A fill is a written model of a million entries, and that check is three calls and a
+    walk of every value for each of them, to answer what the model's own entry cannot
+    get wrong: an entry a program brings is still checked, and refused as ROOT refuses it.
+    """
+    model, n, _pt, _name = _model()
+    writer = ROOT.RNTupleWriter.Recreate(ROOT.std.move(model), "events", "w.root")
+    held = writer.GetModel()
+    checked: list[object] = []
+    refuses = held._check_entry
+    held._check_entry = lambda entry: checked.append(entry) or refuses(entry)
+    n[0] = 1
+    writer.Fill()
+    assert checked == []
+    own = writer.CreateEntry()
+    own.GetPtr("n").value = 2
+    writer.Fill(own)
+    assert checked == [own]
+    other = ROOT.RNTupleModel.Create()
+    other.MakeField["int"]("n")
+    with pytest.raises(ROOT.RException, match="mismatch between entry and model"):
+        writer.Fill(other.CreateEntry())
+    writer.FlushColumns()
+    del writer
+    assert _read("w.root")["n"] == [1, 2]
+
+
+def test_a_batch_gathers_each_field_into_the_column_its_plan_names() -> None:
+    """A fill appends each field to the column its batch planned for it, so that the plan
+    is the batch's own columns again once those have gone to the file - and never a list
+    the file already holds, which a second batch would otherwise fill as well."""
+    model, n, _pt, _name = _model()
+    writer = ROOT.RNTupleWriter.Recreate(ROOT.std.move(model), "events", "p.root")
+    batch = writer._batch
+    first = {name: held for held, name, _kind, _width in batch._plan}
+    n[0] = 7
+    writer.Fill()
+    assert batch._plan and all(column is first[name] for column, name, _k, _w in batch._plan)
+    assert batch.columns["n"] == [7]
+    writer.FlushColumns()
+    handed = batch.take()
+    assert batch.columns["n"] == [] and handed[0]["n"] == []
+    second = {name: held for held, name, _kind, _width in batch._plan}
+    assert all(second[name] is batch.columns[name] for name in second)
+    assert all(second[name] is not first[name] for name in second)
+    del writer
