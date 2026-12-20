@@ -55,15 +55,48 @@ __all__ = ["RDataFrame", "RInterface", "RResultPtr", "RDisplay", "RDF"]
 _NO_START: Any = object()
 
 
+class _Accumulator:
+    """``T &acc``: the cell a translated aggregator writes its total through.
+
+    ROOT's ``Aggregate`` takes the accumulator by reference, so
+    ``[](int &acc, int x) { acc += x; }`` is the shape of every aggregator its own tests
+    write, and the translation of that parameter reads and writes ``acc.value``. An
+    aggregator that returns its new total instead - ``[](float red, ...) { return red + s; }``
+    - is ROOT's too, so the cell adds as the number it holds does.
+    """
+
+    __slots__ = ("value",)
+
+    def __init__(self, value: Any) -> None:
+        self.value = value
+
+    def __add__(self, other: Any) -> Any:
+        return self.value + other
+
+    __radd__ = __add__
+
+    def __eq__(self, other: object) -> bool:
+        return self.value == other
+
+
 def _accumulated(aggregator: Any) -> Any:
     """An aggregator as the batch-at-a-time loop calls it: ROOT calls one once for each entry,
     with the accumulator as it stands - ``std::plus<int>`` adds one value to one, it does not
-    add a whole column to a number - so a batch is folded entry by entry, in order."""
+    add a whole column to a number - so a batch is folded entry by entry, in order, and the
+    total is the one the aggregator returns where it returns one."""
+
+    by_reference = "value" in getattr(getattr(aggregator, "__code__", None), "co_names", ())
 
     def fold(acc: Any, values: Any) -> Any:
+        if not by_reference:
+            for value in values:
+                acc = aggregator(acc, value)
+            return acc
+        cell = _Accumulator(acc)
         for value in values:
-            acc = aggregator(acc, value)
-        return acc
+            made = aggregator(cell, value)
+            cell.value = cell.value if made is None else made
+        return cell.value
 
     return fold
 

@@ -91,6 +91,32 @@ def test_a_macros_aggregate_folds_entry_by_entry_and_merges_a_vector_of_partials
     assert plain.GetValue() == 15.0
 
 
+def test_a_macros_aggregate_writes_through_the_accumulator_it_is_given() -> None:
+    """``[](float &acc, float x) { acc += x; }``: ROOT's accumulator is a reference, so a
+    macro's translation writes ``acc.value`` and the total is what that cell holds - with no
+    initial value given, ROOT starts the slot at ``U()``, nought.
+
+    ``dataframe_helpers``' own aggregators and ``datasource_ntuple``'s ``Read`` are written
+    this way, and an aggregator that returns its total instead is left as it was.
+    """
+    frame = ROOT.RDataFrame(5).Define("x", "rdfentry_ + 1.")
+
+    def by_reference(acc: Any, x: Any) -> None:
+        acc.value = acc.value + x
+
+    def returned(acc: Any, x: Any) -> Any:
+        return acc + x
+
+    def merger(a: Any, b: Any) -> Any:
+        return a + b
+
+    assert frame.Aggregate(_macros(by_reference), _macros(merger), "x").GetValue() == 15.0
+    assert frame.Aggregate(_macros(returned), _macros(merger), "x").GetValue() == 15.0
+    # the cell adds as the number it holds does, which is how a merger meets one
+    accumulated = frame.Aggregate(_macros(by_reference), _macros(merger), "x", 10.0)
+    assert accumulated.GetValue() == 25.0
+
+
 def test_an_rnode_of_a_node_is_that_node() -> None:
     node = ROOT.RDataFrame(8).Filter("rdfentry_ > 3")
     again = ROOT.RDF.RNode(node)
