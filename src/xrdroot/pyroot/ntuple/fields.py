@@ -710,6 +710,13 @@ class _ArrayItems(list[Any]):
     def value(self) -> _ArrayItems:
         return self
 
+    def at(self, at: Any) -> Any:
+        """``array.at(i)``: an item, refusing an index outside the array as C++ does."""
+        index = int(at)
+        if not 0 <= index < len(self):
+            raise IndexError(f"array::at: __n (which is {index}) >= _Nm (which is {len(self)})")
+        return self[index]
+
     @value.setter
     def value(self, given: Any) -> None:
         items = list(given)
@@ -865,6 +872,12 @@ def unstorable_fields(
     return []
 
 
+#: ROOT's own names for an ``RVec`` of each number - ``ROOT::RVecI`` is
+#: ``ROOT::VecOps::RVec<int>`` - which a macro's ``MakeField<ROOT::RVecI>`` names.
+RVEC_SPELLINGS = {"RVecB": "bool", "RVecC": "char", "RVecD": "double", "RVecF": "float",
+                  "RVecI": "int", "RVecL": "long", "RVecS": "short"}  # fmt: skip
+
+
 def field_type(cxx: Any, seen: frozenset[str] = frozenset()) -> FieldType:
     """The field type a C++ type name declares: ``int`` is ROOT's ``std::int32_t``.
 
@@ -873,6 +886,9 @@ def field_type(cxx: Any, seen: frozenset[str] = frozenset()) -> FieldType:
     rather than descended into for ever.
     """
     text = _spelled(str(cxx))
+    scope, _, head = text.rpartition("::")
+    if head in RVEC_SPELLINGS and scope in ("ROOT", "ROOT::VecOps"):
+        return field_type(f"ROOT::VecOps::RVec<{RVEC_SPELLINGS[head]}>", seen)
     if text.startswith(("variant<", "optional<", "unique_ptr<")):
         return _alternative_type(text, seen)
     if text.startswith("ROOT::RNTupleCardinality<") and text.endswith(">"):

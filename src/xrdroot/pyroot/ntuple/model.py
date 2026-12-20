@@ -309,6 +309,244 @@ class RCheckResult:
         return f"<RCheckResult {self.fFieldName!r} of {self.fTypeName}: {self.fErrMsg}>"
 
 
+class _BulkState:
+    """What one bulk read holds: the array, the range it covers, and which values are in it.
+
+    ROOT's ``RFieldBase::RBulkValues`` keeps an array of values of the field's type, the
+    cluster range they were read from, and a mask saying which of them have been read -
+    a value read once stays, so a second read of a subrange reads only what it lacks. The
+    array is kept while the range asked for fits in it, which is what makes a second read
+    answer the address of the same array, one or more values along.
+    """
+
+    def __init__(self, view: Any, all_set: bool, first_entries: Any = None) -> None:
+        self.view = view
+        #: Where each cluster's entries begin, so that a cluster-local index is an entry.
+        self.first_entries = first_entries
+        #: Whether this field's bulk reads every value of the range, mask or not - ROOT's
+        #: ``kAllSet``, which a number, a size, and an array or vector of mapped values is.
+        self.all_set = all_set
+        #: The array: values of the field's type, or the buffer a program adopted.
+        self.values: Any = None
+        self.capacity = 0
+        self.adopted = False
+        self.first_cluster = 0
+        self.first_index = 0
+        self.size = 0
+        #: Which of the values in the array have been read.
+        self.mask: list[bool] = []
+        self.valid = 0
+
+    def adopt(self, buffer: Any, capacity: int) -> None:
+        """``AdoptBuffer(buf, n)``: the program's memory from now on, of ``n`` values."""
+        self.values, self.capacity = buffer, capacity
+        self.adopted = True
+        self.size, self.valid = 0, 0
+        self.mask = [False] * capacity
+
+    def contains(self, cluster: int, index: int, size: int) -> bool:
+        """Is the range asked for inside the one this array holds?"""
+        return (
+            cluster == self.first_cluster
+            and self.first_index <= index
+            and index + size <= self.first_index + self.size
+        )
+
+    def reset(self, cluster: int, index: int, size: int) -> None:
+        """Start a new range: a new array when this one is too small, and nothing read."""
+        if self.capacity < size:
+            if self.adopted:
+                raise RException("invalid attempt to bulk read beyond the adopted buffer")
+            self.values = [self.blank() for _ in range(size)]
+            self.capacity = size
+            self.mask = [False] * size
+        self.first_cluster, self.first_index, self.size = cluster, index, size
+        self.mask = [False] * max(len(self.mask), size)
+        self.valid = 0
+
+    def _entry_at(self, cluster: int, index: int) -> int:
+        """The entry a cluster-local index is, for a view that reads by entry number."""
+        if self.first_entries is None or not 0 <= cluster < len(self.first_entries):
+            return index
+        return int(self.first_entries[cluster]) + index
+
+    def blank(self) -> Any:
+        """A value of the field's type as a fresh array of them holds it: zero, or empty."""
+        return self.view._kind.holder() if self.view._kind is not None else None
+
+    def read(self, offset: int, size: int, mask: Any) -> int:
+        """Fill what the range lacks, and answer how many values were read."""
+        read = 0
+        for at in range(size):
+            if not self.all_set and mask is not None and not mask[at]:
+                continue
+            if self.mask[offset + at]:
+                continue
+            entry = self._entry_at(self.first_cluster, self.first_index + offset + at)
+            value = self.view.value_at(entry)
+            _bulk_store(self.values, offset + at, value)
+            self.mask[offset + at] = True
+            read += 1
+        if self.all_set:
+            self.valid = self.size
+        else:
+            self.valid += read
+        return read
+
+
+def _bulk_store(buffer: Any, at: int, value: Any) -> None:
+    """One value into the array a bulk read fills - or into the object the program lent it."""
+    try:
+        held = buffer[at]
+    except (IndexError, KeyError):
+        held = None
+    if held is not None and hasattr(held, "assign") and not isinstance(value, (int, float, str)):
+        held.assign(value)
+        return
+    buffer[at] = value
+
+
+class _BulkPointer:
+    """``void *``: the address of one value of a bulk read's array, and the values from it.
+
+    C++ reads the values through the pointer, adds an offset to it, and compares two
+    addresses; so this answers ``p[i]``, a range ``p[n:]`` that is the address ``n`` values
+    along, and equality by the array and the place in it.
+    """
+
+    __slots__ = ("state", "offset")
+
+    def __init__(self, state: _BulkState, offset: int) -> None:
+        self.state, self.offset = state, offset
+
+    def __repr__(self) -> str:
+        return f"<bulk of {self.state.size - self.offset} values at {self.offset}>"
+
+    def Get(self) -> Any:
+        """``*p``: the value the pointer points at."""
+        return self.state.values[self.offset]
+
+    def __getitem__(self, at: Any) -> Any:
+        if isinstance(at, slice):
+            return _BulkPointer(self.state, self.offset + (at.start or 0))
+        return self.state.values[self.offset + int(at)]
+
+    def __setitem__(self, at: Any, value: Any) -> None:
+        _bulk_store(self.state.values, self.offset + int(at), value)
+
+    def at(self, at: Any) -> Any:
+        index = int(at)
+        if not 0 <= index < len(self.state.values) - self.offset:
+            raise IndexError(f"{index} is past the {len(self.state.values) - self.offset} values")
+        return self.state.values[self.offset + index]
+
+    def size(self) -> int:
+        """How many values the array holds from this address on."""
+        return len(self.state.values) - self.offset
+
+    def __add__(self, other: Any) -> Any:
+        """``p + n``: the address ``n`` values along, as C++'s pointer arithmetic."""
+        return _BulkPointer(self.state, self.offset + int(other))
+
+    def __sub__(self, other: Any) -> Any:
+        """``p - n``: the address ``n`` values back; ``p - q``: how many values apart."""
+        if isinstance(other, _BulkPointer):
+            return self.offset - other.offset
+        return _BulkPointer(self.state, self.offset - int(other))
+
+    def __eq__(self, other: Any) -> bool:
+        if isinstance(other, _BulkPointer):
+            return self.state is other.state and self.offset == other.offset
+        return bool(self.Get() == other)
+
+    def __ne__(self, other: Any) -> bool:
+        return not self.__eq__(other)
+
+    __hash__ = None  # a pointer is compared by where it points, as C++'s is
+
+
+class RBulkValues:
+    """``RFieldBase::RBulkValues``: a bulk of one field's values, and the mask of them.
+
+    ``ReadBulk(firstIndex, mask, n)`` reads ``n`` values from the cluster-local index on,
+    the ones ``mask`` asks for where the field's bulk honours it, and answers the address
+    of the array's first value of that range; a value already read is not read again.
+    """
+
+    def __init__(self, other: Any = None) -> None:
+        if isinstance(other, RBulkValues):
+            # ``RBulkValues b(std::move(a))``: the same array, under ROOT's move.
+            self._state = other._state
+            return
+        if other is None:
+            raise RException(
+                "an RBulkValues is made by RNTupleModel::CreateBulk or by a view's CreateBulk"
+            )
+        self._state: _BulkState = other
+
+    def __repr__(self) -> str:
+        return f"<RBulkValues of {self._state.size} values>"
+
+    def ReadBulk(self, first: Any, mask: Any = None, size: Any = 0) -> Any:
+        """``ReadBulk(firstIndex, mask, n)``: the address of the range's first value."""
+        state = self._state
+        cluster, index = _bulk_index(first)
+        count = int(size)
+        if not state.contains(cluster, index, count):
+            state.reset(cluster, index, count)
+        offset = index - state.first_index
+        if state.valid != state.size:
+            if state.values is None:
+                state.reset(cluster, index, count)
+            if state.valid != state.size:
+                state.read(offset, count, mask)
+        return _BulkPointer(state, offset)
+
+    def AdoptBuffer(self, buffer: Any, capacity: Any) -> None:
+        """``AdoptBuffer(buf, n)``: read into the program's own memory from now on."""
+        self._state.adopt(buffer, int(capacity))
+
+
+def _bulk_index(first: Any) -> tuple[int, int]:
+    """The cluster and the index in it a bulk read starts at."""
+    from .views import RNTupleLocalIndex
+
+    if isinstance(first, RNTupleLocalIndex):
+        return int(first.GetClusterId()), int(first.GetIndexInCluster())
+    return 0, int(first)
+
+
+def _bulk_all_set(kind: Any) -> bool:
+    """Does this field's bulk read the whole range whatever the mask asks for?
+
+    ROOT's ``kAllSet``: a field a ``ReadV`` of one column answers - a number, a size, and
+    an array or a vector whose items are laid out in memory as the file keeps them. A
+    collection of anything else, and a record that is not mapped, honour the mask.
+    """
+    if kind is None:
+        return False
+    if kind.dtype is not None and not kind.vector and not kind.nullable:
+        return True
+    if kind.vector:
+        return kind.dtype is not None
+    if kind.array and kind.item is not None:
+        return _bulk_mappable(kind.item)
+    return False
+
+
+def _bulk_mappable(kind: Any) -> bool:
+    """Is a value of this type the memory the file keeps - a bulk read's ``kAllSet`` items?"""
+    if kind.nullable or kind.choices or kind.bits:
+        return False
+    if kind.dtype is not None and not kind.vector:
+        return True
+    if kind.array and kind.item is not None:
+        return _bulk_mappable(kind.item)
+    if kind.members is not None:
+        return all(_bulk_mappable(one) for _, one in kind.members)
+    return False
+
+
 class RFieldBase:
     """``ROOT::RFieldBase``: a field made from its C++ type's name, as ``Create`` makes one.
 
@@ -332,6 +570,8 @@ class RFieldBase:
     kTraitSoACollection = 0x80
     #: Both of the traits a type with no constructor and no destructor has.
     kTraitTrivialType = kTraitTriviallyConstructible | kTraitTriviallyDestructible
+    #: ``RFieldBase::RBulkValues``: the array a bulk read of this field hands out.
+    RBulkValues = RBulkValues
 
     class ColumnRepresentation_t(list[int]):
         """Column codes, including a translated braced list of one element."""
@@ -1480,6 +1720,8 @@ class RNTupleModel:
         #: the model is unfrozen for the fields it grows, and no entry can be made from it.
         self._updating = False
         self._description = ""
+        #: The reader that holds this model, whose pages a bulk read reads from.
+        self._bulk_source: Any = None
 
     @staticmethod
     def Create() -> RNTupleModel:
@@ -1707,18 +1949,24 @@ class RNTupleModel:
     def CreateBulk(self, name: Any) -> Any:
         """``CreateBulk(name)``: a top-level field's values read a range at a time.
 
-        A model holds fields, not the pages they are written to, so what a macro asks
-        for is the bulk of a field a reader is reading: ``reader->GetView<T>(name)
-        .CreateBulk()`` reads the range from the file.
+        The values come from the pages of the file the model's reader opened, so a bulk is
+        a model's to make only while a reader holds it: a writer's model, which no page
+        source made, has nothing to read a range from.
         """
         self._check_live()
-        if str(name) not in self._fields:
+        key = str(name)
+        if key not in self._fields and key not in self._projected:
             raise _RKeyError(f"invalid field name: {name}")
-        raise UnsupportedFeatureError(
-            f"the bulk values of {name!r} are read from a file rather than from a model: "
-            f"call CreateBulk() on the field's view, reader->GetView<T>(name).CreateBulk(), "
-            f"which reads the range a page at a time"
-        )
+        source = self._bulk_source
+        if source is None:
+            raise UnsupportedFeatureError(
+                f"the bulk values of {key!r} are read from a file, and this model has no "
+                f"reader: make the bulk from the model of an RNTupleReader, or call "
+                f"CreateBulk() on the field's view, reader->GetView<T>(name).CreateBulk()"
+            )
+        kind = self.GetField(key).kind()
+        return RBulkValues(_BulkState(source._bulk_view(key, kind), _bulk_all_set(kind),
+                                      source._bulk_first_entries()))  # fmt: skip
 
     def _check_live(self) -> None:
         """ROOT's refusal to make an entry from, or read bulk values out of, a model let go."""

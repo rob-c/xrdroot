@@ -1222,6 +1222,7 @@ class RNTupleReader(Guarded):
             _check_model_castable(model, ntuple)
         self._model = _model_of(ntuple) if model is None else model._handed_over()
         self._model.Freeze()
+        self._model._bulk_source = self
         self._columns: dict[str, Any] = {}
         self._metrics = ReaderMetrics(ntuple._store)
         #: What this reader's entry tokens pin, which outlives the reader itself.
@@ -1355,6 +1356,16 @@ class RNTupleReader(Guarded):
                 return [item for row in rows for item in row]
             return rows.flat
         return self._ntuple[name].array(tagged=True)
+
+    def _bulk_view(self, name: str, kind: Any) -> RNTupleView:
+        """The view a bulk read of ``name`` walks: values of the field's own type."""
+        return RNTupleView(self, name, None if kind is None else kind.cxx)
+
+    def _bulk_first_entries(self) -> list[int]:
+        """Where each cluster's entries begin, which is what a bulk's local index counts from."""
+        from .metrics import _clusters
+
+        return [int(cluster.first_entry) for cluster in _clusters(self._ntuple._store)]
 
     def EnableMetrics(self) -> None:
         """``EnableMetrics()``: the reader counts what it reads from now on."""
@@ -1839,6 +1850,10 @@ class RNTupleView:
 
     def __repr__(self) -> str:
         return f"<RNTupleView of {self._name!r}>"
+
+    def value_at(self, entry: Any) -> Any:
+        """``entry``'s value, for a bulk read: what this view hands out at that number."""
+        return self(entry)
 
     def __class_getitem__(cls, kind: Any) -> Any:
         """``RNTupleView<T>(view)``: a view of the same values - the view itself."""
