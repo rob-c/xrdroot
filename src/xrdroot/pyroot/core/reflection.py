@@ -675,8 +675,13 @@ def _note_layout(
     name: str, checksum: int, version: int, elements: tuple[Element, ...], origin: str
 ) -> None:
     """Note one layout a file describes, unless it is one met already or the class has it."""
-    DESCRIBED.setdefault(name, _describable(name, elements))
-    FROZEN_OFFSETS.setdefault((name, checksum), _accumulated([element_of(e) for e in elements]))
+    #: What the layout says about the class is worked out when it is first met and only then:
+    #: a file of a few branches describes the same two dozen classes at every open, and a
+    #: program that opens a thousand files would otherwise measure every one of them again.
+    if name not in DESCRIBED:
+        DESCRIBED[name] = _describable(name, elements)
+    if (name, checksum) not in FROZEN_OFFSETS:
+        FROZEN_OFFSETS[(name, checksum)] = _accumulated([element_of(e) for e in elements])
     met = _met(name, (checksum, version, elements), origin)
     if met or _in_memory(name, checksum, version):
         return
