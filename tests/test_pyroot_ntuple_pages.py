@@ -265,3 +265,136 @@ def test_a_page_is_byte_swapped_a_word_at_a_time_as_root_swaps_one() -> None:
 def test_a_width_no_column_stores_in_is_refused_rather_than_swapped_as_if_it_were_eight() -> None:
     with pytest.raises(RException):
         pages.RByteSwap[3]
+
+
+#: ``RColumnElementBase::Generate``'s table: every encoding, the C++ type ``Generate<void>``
+#: holds it in and the bytes it takes there, whether the page is the memory itself, and the
+#: width a page of it keeps - ROOT's own answers, from ``RColumnElement.cxx`` and
+#: ``RColumnElement.hxx``.
+_GENERATED = {
+    "Index64": ("std::uint64_t", 8, 64, True),
+    "Index32": ("std::uint64_t", 8, 32, False),
+    "Switch": ("ROOT::Internal::RColumnSwitch", 12, 96, False),
+    "Byte": ("std::byte", 1, 8, True),
+    "Char": ("char", 1, 8, True),
+    "Bit": ("bool", 1, 1, False),
+    "Real64": ("double", 8, 64, True),
+    "Real32": ("float", 4, 32, True),
+    "Real16": ("float", 4, 16, False),
+    "Int64": ("std::int64_t", 8, 64, True),
+    "UInt64": ("std::uint64_t", 8, 64, True),
+    "Int32": ("std::int32_t", 4, 32, True),
+    "UInt32": ("std::uint32_t", 4, 32, True),
+    "Int16": ("std::int16_t", 2, 16, True),
+    "UInt16": ("std::uint16_t", 2, 16, True),
+    "Int8": ("std::int8_t", 1, 8, True),
+    "UInt8": ("std::uint8_t", 1, 8, True),
+    "SplitIndex64": ("std::uint64_t", 8, 64, False),
+    "SplitIndex32": ("std::uint64_t", 8, 32, False),
+    "SplitReal64": ("double", 8, 64, False),
+    "SplitReal32": ("float", 4, 32, False),
+    "SplitInt64": ("std::int64_t", 8, 64, False),
+    "SplitUInt64": ("std::uint64_t", 8, 64, False),
+    "SplitInt32": ("std::int32_t", 4, 32, False),
+    "SplitUInt32": ("std::uint32_t", 4, 32, False),
+    "SplitInt16": ("std::int16_t", 2, 16, False),
+    "SplitUInt16": ("std::uint16_t", 2, 16, False),
+    "Real32Trunc": ("float", 4, 32, False),
+    "Real32Quant": ("float", 4, 32, False),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("name", sorted(_GENERATED))
+def test_every_encoding_is_generated_as_the_cpp_type_root_gives_it(name: str) -> None:
+    """``Generate(columnType)`` is ROOT's table of one pair per encoding: the in-memory C++
+    type and the column type, which is what ``GetIdentifier`` answers."""
+    from xrdroot.pyroot.ntuple.model import ENTupleColumnType
+
+    cpp, size, bits, mappable = _GENERATED[name]
+    element = pages.RColumnElementBase.Generate(getattr(ENTupleColumnType, f"k{name}"))
+    assert element.GetSize() == size
+    assert element.GetBitsOnStorage() == bits
+    assert element.IsMappable() is mappable
+    assert element.GetIdentifier() == pages.RColumnElementBase.RIdentifier(
+        cpp, getattr(ENTupleColumnType, f"k{name}")
+    )
+    assert element.GetIdentifier().fInMemoryType == cpp
+
+
+def test_an_encoding_root_has_no_element_for_is_refused_rather_than_guessed() -> None:
+    with pytest.raises(RException, match="no column element"):
+        pages.RColumnElementBase.Generate(999)
+
+
+def test_the_widths_a_low_precision_column_may_keep_are_roots_own() -> None:
+    from xrdroot.pyroot.ntuple.model import ENTupleColumnType
+
+    assert pages.RColumnElementBase.GetValidBitRange(ENTupleColumnType.kReal32Trunc) == (10, 31)
+    assert pages.RColumnElementBase.GetValidBitRange(ENTupleColumnType.kReal32Quant) == (1, 32)
+    assert pages.RColumnElementBase.GetValidBitRange(ENTupleColumnType.kBit) == (1, 1)
+    assert pages.RColumnElementBase.GetValidBitRange(ENTupleColumnType.kSwitch) == (96, 96)
+    with pytest.raises(RException, match="no column element"):
+        pages.RColumnElementBase.GetValidBitRange(999)
+
+
+#: The bytes ROOT 6.40.04's own elements make of a page of three values, dumped through
+#: ``RColumnElementBase::Generate<T>::Pack`` on the oracle (``/tmp/f4/or/pk.cxx``): a float
+#: in two bytes, a split and zigzagged integer, a split collection offset, an offset held in
+#: four bytes, and three bits.
+_ORACLE_PAGES = [
+    ("Real16", "<f4", [1.5, -2.25, 0.0], "003e80c00000"),
+    ("SplitInt32", "<i4", [1, -2, 3], "020306000000000000000000"),
+    ("SplitIndex32", "<u8", [1, 2, 3], "010101000000000000000000"),
+    ("Index32", "<u8", [1, 2, 300], "01000000020000002c010000"),
+    ("Bit", "u1", [1, 0, 1], "05"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("name,dtype,values,expected", _ORACLE_PAGES)
+def test_a_page_of_an_encoding_is_the_bytes_root_makes_of_it(
+    name: str, dtype: str, values: list[float], expected: str
+) -> None:
+    """``Generate(columnType)``'s element packs a page as ROOT's does, byte for byte, and
+    unpacks it back into the memory of the C++ type the pair holds."""
+    import numpy as np
+
+    from xrdroot.pyroot.ntuple.model import ENTupleColumnType
+
+    element = pages.RColumnElementBase.Generate(getattr(ENTupleColumnType, f"k{name}"))
+    held = np.array(values, dtype)
+    sealed = bytearray(element.GetPackedSize(len(values)))
+    element.Pack(sealed, np.ascontiguousarray(held).tobytes(), len(values))
+    assert bytes(sealed) == bytes.fromhex(expected)
+    back = bytearray(element.GetSize() * len(values))
+    element.Unpack(back, sealed, len(values))
+    assert np.array_equal(np.frombuffer(bytes(back), held.dtype), held)
+
+
+def test_a_low_precision_column_takes_the_widths_its_range_allows_and_no_other() -> None:
+    from xrdroot.pyroot.ntuple.model import ENTupleColumnType
+
+    truncated = pages.RColumnElementBase.Generate(ENTupleColumnType.kReal32Trunc)
+    truncated.SetBitsOnStorage(20)
+    assert truncated.GetBitsOnStorage() == 20
+    with pytest.raises(AssertionError):
+        truncated.SetBitsOnStorage(40)
+    quantised = pages.RColumnElementBase.Generate(ENTupleColumnType.kReal32Quant)
+    quantised.SetBitsOnStorage(12)
+    quantised.SetValueRange(-1.0, 1.0)
+    assert quantised.GetValueRange() == (-1.0, 1.0)
+    with pytest.raises(AssertionError):
+        quantised.SetBitsOnStorage(40)
+
+
+def test_a_mappable_pairs_pack_copies_the_bytes_root_copies() -> None:
+    """ROOT's own base ``Pack`` is ``memcpy(dst, src, count)``, so a page of a pair whose
+    layouts agree is never packed - a sink writes the memory itself, which is what makes
+    the pairing worth having - and a program that calls it gets one byte an element."""
+    from xrdroot.pyroot.ntuple.model import ENTupleColumnType
+
+    element = pages.RColumnElementBase.Generate(ENTupleColumnType.kReal32)
+    assert element.IsMappable() is True
+    memory = bytearray(b"\x00\x00\x00?\x00\x00\xc0\xbf")
+    sealed = bytearray(8)
+    element.Pack(sealed, memory, 2)
+    assert bytes(sealed) == b"\x00\x00" + bytes(6)

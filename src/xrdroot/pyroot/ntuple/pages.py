@@ -180,11 +180,261 @@ class RColumnElementBase:
             "internal error: the base column element is no column of its own"
         )
 
+    @staticmethod
+    def Generate(column_type: Any) -> RColumnElementBase:
+        """``Generate(columnType)``: the element a column of this encoding is stored as.
+
+        ROOT's ``Generate<void>`` is a table of one pair per encoding - the C++ type a
+        program holds such a column in, and the column type itself - and this is that
+        table: ``kReal16`` is a ``float`` kept in two bytes, ``kSplitInt32`` an
+        ``std::int32_t`` stored split and zigzagged, and ``kIndex32`` a collection's
+        offset held as a 64-bit number on disk as four bytes. An encoding with no pair is
+        refused rather than guessed at, as ROOT's own ``R__ASSERT`` stops there.
+        """
+        return _generated(int(column_type))
+
+    @staticmethod
+    def GetValidBitRange(column_type: Any) -> Any:
+        """``GetValidBitRange(columnType)``: the fewest and most bits a page of it keeps.
+
+        Every encoding of a fixed width answers that width twice; the two low-precision
+        floats - the ones that keep some of the bits of a ``float`` - are the ones with a
+        range, which is what their ``SetBitsOnStorage`` allows.
+        """
+        found = _ELEMENTS.get(int(column_type))
+        if found is None:
+            raise RException(
+                f"no column element for column type {int(column_type)}: ROOT has one for "
+                f"each of the encodings of its 1.0 specification, up to kReal32Quant"
+            )
+        return found[4]
+
     def __repr__(self) -> str:
         return (
             f"<RColumnElementBase {self.fSize} bytes, "
             f"{self.fBitsOnStorage} bits on storage>"
         )
+
+
+#: ``RColumnElementBase::Generate``'s table, by the encoding's number: the name ROOT gives
+#: the encoding, the C++ type the column is held in in memory, the bytes one element takes
+#: there, the bits a page keeps of it, the range of widths a low-precision column may keep,
+#: and whether the page a sink writes is the memory itself. ROOT's table, from
+#: ``RColumnElement.cxx`` and its ``RColumnElement.hxx``, on a little-endian machine -
+#: which every pair whose layouts agree is mappable on.
+_ELEMENTS: dict[int, tuple[str, str, int, int, Any, bool]] = {}
+
+#: The table itself, by the enumeration's names: the pairs ``Generate<void>`` returns, and
+#: the pairs every other C++ type is stored as, read by the name ROOT gives each.
+_PAIRS: dict[str, tuple[str, int, int, bool]] = {
+    "Index64": ("std::uint64_t", 8, 64, True),
+    "Index32": ("std::uint64_t", 8, 32, False),
+    "Switch": ("ROOT::Internal::RColumnSwitch", 12, 96, False),
+    "Byte": ("std::byte", 1, 8, True),
+    "Char": ("char", 1, 8, True),
+    "Bit": ("bool", 1, 1, False),
+    "Real64": ("double", 8, 64, True),
+    "Real32": ("float", 4, 32, True),
+    "Real16": ("float", 4, 16, False),
+    "Int64": ("std::int64_t", 8, 64, True),
+    "UInt64": ("std::uint64_t", 8, 64, True),
+    "Int32": ("std::int32_t", 4, 32, True),
+    "UInt32": ("std::uint32_t", 4, 32, True),
+    "Int16": ("std::int16_t", 2, 16, True),
+    "UInt16": ("std::uint16_t", 2, 16, True),
+    "Int8": ("std::int8_t", 1, 8, True),
+    "UInt8": ("std::uint8_t", 1, 8, True),
+    "SplitIndex64": ("std::uint64_t", 8, 64, False),
+    "SplitIndex32": ("std::uint64_t", 8, 32, False),
+    "SplitReal64": ("double", 8, 64, False),
+    "SplitReal32": ("float", 4, 32, False),
+    "SplitInt64": ("std::int64_t", 8, 64, False),
+    "SplitUInt64": ("std::uint64_t", 8, 64, False),
+    "SplitInt32": ("std::int32_t", 4, 32, False),
+    "SplitUInt32": ("std::uint32_t", 4, 32, False),
+    "SplitInt16": ("std::int16_t", 2, 16, False),
+    "SplitUInt16": ("std::uint16_t", 2, 16, False),
+    "Real32Trunc": ("float", 4, 32, False),
+    "Real32Quant": ("float", 4, 32, False),
+}  # fmt: skip
+
+#: How many of its bits a page of a low-precision column may keep, as ROOT's
+#: ``GetValidBitRange`` answers; every other encoding is one width, so its range is that.
+_WIDTHS = {"Real32Trunc": (10, 31), "Real32Quant": (1, 32)}
+
+
+def _element_table() -> dict[int, tuple[str, str, int, int, Any, bool]]:
+    """The pairs, by the number of the encoding their name is."""
+    from .model import ENTupleColumnType
+
+    return {
+        int(getattr(ENTupleColumnType, f"k{name}")): (
+            name, cpp, size, bits, _WIDTHS.get(name, (bits, bits)), mappable,
+        )
+        for name, (cpp, size, bits, mappable) in _PAIRS.items()
+    }  # fmt: skip
+
+
+def _generated(column_type: int) -> RColumnElementBase:
+    """The element of one encoding, as :meth:`RColumnElementBase.Generate` makes it."""
+    if not _ELEMENTS:
+        _ELEMENTS.update(_element_table())
+    found = _ELEMENTS.get(column_type)
+    if found is None:
+        raise RException(
+            f"no column element for column type {column_type}: ROOT has one for each of "
+            f"the encodings of its 1.0 specification, up to kReal32Quant"
+        )
+    name, cpp, size, bits, _, mappable = found
+    return _GeneratedElement(column_type, name, cpp, size, bits, mappable)
+
+
+class _GeneratedElement(RColumnElementBase):
+    """One encoding's element, held in the C++ type ``Generate<void>`` gives it.
+
+    The layouts differ for every encoding that is not its memory: a ``kReal16`` float
+    loses the bits it does not keep, a split column's bytes are rearranged plane by
+    plane, a collection's offset is a 64-bit number stored in four bytes, and a bit is a
+    bit. What packs and unpacks them is the format's own columns layer - the same code a
+    reader of a file runs - so a page sealed here and unsealed there holds the values it
+    was given.
+    """
+
+    def __init__(self, column_type: int, name: str, cpp: str, size: int, bits: int,
+                 mappable: bool) -> None:  # fmt: skip
+        super().__init__(size, bits)
+        self._column_type = int(column_type)
+        self._name = name
+        self._cpp = cpp
+        self._mappable = mappable
+
+    def IsMappable(self) -> bool:
+        """Whether the page a sink writes is the memory a program holds, which every pair
+        whose layouts agree is on a little-endian machine."""
+        return self._mappable
+
+    def GetIdentifier(self) -> Any:
+        return RColumnElementBase.RIdentifier(self._cpp, self._column_type)
+
+    def SetBitsOnStorage(self, bits_on_storage: Any) -> None:
+        """``SetBitsOnStorage(bits)``: the width a low-precision column keeps.
+
+        ROOT's two truncated and quantised elements take any width their range allows and
+        stop on one it does not, which is what ``GetValidBitRange`` says; every other pair
+        is one width and refuses another, as the base class does.
+        """
+        fewest, most = _ELEMENTS[self._column_type][4]
+        if fewest == most:
+            return super().SetBitsOnStorage(bits_on_storage)
+        assert int(bits_on_storage) in range(fewest, most + 1), (
+            f"a column of {self._name} keeps {fewest} to {most} bits, not "
+            f"{int(bits_on_storage)}"
+        )
+        self.fBitsOnStorage = int(bits_on_storage)
+
+    def SetValueRange(self, low: Any, high: Any) -> None:
+        """``SetValueRange(low, high)``: the range a quantised column spreads its bits over,
+        which is the only encoding that has any use for one."""
+        from .model import ENTupleColumnType
+
+        if self._column_type != ENTupleColumnType.kReal32Quant:
+            raise RException(
+                "internal error: cannot change value range of this column type"
+            )
+        self.fValueRange = (float(low), float(high))
+
+    def Pack(self, destination: Any, source: Any, count: Any) -> None:
+        """``Pack(dst, src, count)``: the page's bytes, from the memory's."""
+        if self._mappable:
+            return super().Pack(destination, source, count)
+        held = _memory_values(source, int(count), self)
+        _copied(destination, _packed(self, held), self.GetPackedSize(count))
+
+    def Unpack(self, destination: Any, source: Any, count: Any) -> None:
+        """``Unpack(dst, src, count)``: the memory's bytes, from the page's."""
+        if self._mappable:
+            return super().Unpack(destination, source, count)
+        raw = _bytes_of(source, self.GetPackedSize(count))
+        _copied(destination, _unpacked(self, raw, int(count)), self.GetSize() * int(count))
+
+    def __repr__(self) -> str:
+        return (
+            f"<RColumnElement {self._cpp} as column {self._name}, "
+            f"{self.fBitsOnStorage} bits on storage>"
+        )
+
+
+def _byte_at(source: Any, at: int) -> int:
+    """One byte of a buffer, whichever kind of buffer a program hands over."""
+    value = source[at]
+    if isinstance(value, (bytes, bytearray)):
+        return value[0] if len(value) else 0
+    if isinstance(value, str):
+        return ord(value)
+    return int(value)
+
+
+def _bytes_of(source: Any, count: int) -> bytes:
+    """``count`` bytes of a buffer, as bytes."""
+    return bytes(_byte_at(source, at) for at in range(int(count)))
+
+
+def _memory_values(source: Any, count: int, element: _GeneratedElement) -> Any:
+    """``count`` elements of a page's memory, read as the C++ type they are held in."""
+    import numpy as np
+
+    raw = _bytes_of(source, element.GetSize() * count)
+    return np.frombuffer(raw, dtype=_MEMORY_TYPES[element._cpp], count=count)
+
+
+#: The NumPy type each in-memory C++ type of the generated pairs is read as: the memory of
+#: a ``bool`` column is one byte an element holding zero or one, as C++ writes it.
+_MEMORY_TYPES: dict[str, str] = {
+    "std::uint64_t": "<u8", "std::uint32_t": "<u4", "std::uint16_t": "<u2",
+    "std::uint8_t": "u1", "std::int64_t": "<i8", "std::int32_t": "<i4",
+    "std::int16_t": "<i2", "std::int8_t": "i1", "float": "<f4",
+    "double": "<f8", "char": "u1", "std::byte": "u1", "bool": "u1",
+}  # fmt: skip
+
+
+def _kind_of(element: _GeneratedElement) -> Any:
+    """The format's own description of an encoding, by the name ROOT gives it."""
+    from ...rntuple import columns
+
+    for kind in columns.ENCODINGS.values():
+        if kind.name == element._name:
+            return kind
+    raise RException(f"no column element for column type {element._column_type}")
+
+
+class _Held:
+    """A page's description as the format's columns layer reads one: which encoding, how
+    many of its bits a page keeps, and the range a quantised column spreads them over."""
+
+    __slots__ = ("type", "bits", "low", "high", "id")
+
+    def __init__(self, kind: Any, bits: int, held: Any) -> None:
+        self.type, self.bits, self.id = kind.code, bits, 0
+        self.low, self.high = held or (0.0, 0.0)
+
+
+def _packed(element: _GeneratedElement, values: Any) -> bytes:
+    """The page the encoding stores, from the values a program holds."""
+    from ...rntuple import columns
+
+    low, high = element.fValueRange or (0.0, 0.0)
+    return columns.encode(_kind_of(element), values, element.fBitsOnStorage, low, high)
+
+
+def _unpacked(element: _GeneratedElement, raw: bytes, count: int) -> bytes:
+    """The memory a page's bytes hold, as the C++ type the element is given in."""
+    import numpy as np
+
+    from ...rntuple import columns
+
+    held = _Held(_kind_of(element), element.fBitsOnStorage, element.fValueRange)
+    values = np.asarray(columns.decode(held, raw, count))
+    return bytes(np.ascontiguousarray(values, _MEMORY_TYPES[element._cpp]).tobytes())
 
 
 def _copied(destination: Any, source: Any, count: Any) -> None:
