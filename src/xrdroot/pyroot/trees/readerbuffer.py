@@ -97,10 +97,15 @@ class ReaderBuffer:
         value = self.tree._value_at(self.leaf.column, entry)
         if self.counted:
             self._hold(np.asarray(value).reshape(-1))
-        elif self.address is None:
-            self.data[:] = np.asarray(value).reshape(-1)
-        else:
+        elif self.address is not None:
             self.address.put(value.item() if isinstance(value, np.generic) else value)
+        elif self.size == 1 and not isinstance(value, np.ndarray):
+            # A leaf of one number, held in the block: the value is that number already, and the
+            # array and its reshaping to put it in a block of one cost more than the store - a
+            # read loop of a plain leaf is millions of these (:meth:`peek` keeps the type).
+            self.data[0] = value
+        else:
+            self.data[:] = np.asarray(value).reshape(-1)
         self.entry = entry
 
     def _hold(self, values: Any) -> None:
