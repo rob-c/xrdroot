@@ -10,7 +10,7 @@ import pytest
 import xrdroot.cppyy as cppyy
 import xrdroot.pyroot as ROOT
 from xrdroot.cppstd.cells import Cell
-from xrdroot.pycint.library import build, loading, manifest, selection
+from xrdroot.pycint.library import build, checks, loading, manifest, selection
 from xrdroot.pyroot import numbadeclare
 from xrdroot.pyroot.core import interpmeta, reflection, troot
 
@@ -392,3 +392,73 @@ def test_scoped_enum_autoload_genvector_default_tag_and_cppyy_global_pythonizati
         assert "GlobalTestNS::ScopedCls" in seen
     finally:
         cppyy.py.remove_pythonization(_glob)
+
+
+def test_genreflex_verbose_stl_patterns_private_nested_and_typedef_list(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    hdr = tmp_path / "w10_gen.h"
+    hdr.write_text(
+        "#include <map>\n"
+        "template<class T, int I> class W10Box {};\n"
+        "typedef W10Box<double,2> W10Box2;\n"
+        "typedef W10Box<double,3> W10Box3;\n"
+        "class W10Keep {};\n"
+        "class W10Outer { protected: struct Secret {}; public: struct Open {}; };\n"
+        "std::map<int, bool> w10_m1;\n"
+        "std::map<float, float> w10_m2;\n",
+        encoding="utf-8",
+    )
+    sel = tmp_path / "w10_sel.xml"
+    sel.write_text(
+        "<rootdict>\n"
+        '  <class name="W10Keep" />\n'
+        '  <class name="W10Outer::Secret" />\n'
+        '  <class pattern="W10Box*" />\n'
+        '  <class pattern="W10Keep*" />\n'
+        '  <class pattern="std::map<int,*>" />\n'
+        '  <exclusion><class name="W10Box<double,3>" /></exclusion>\n'
+        "</rootdict>\n",
+        encoding="utf-8",
+    )
+    built = build.build_dictionary(
+        "w10_gen", [hdr], selection=sel, out=tmp_path, verbose=True
+    )
+    io = capsys.readouterr()
+    lib = manifest.read(built)
+    assert lib is not None
+    loading.load_library(lib)
+    build._report_selected(None, [hdr], build.Declared([], [], {}, [], {}, {}), set())
+    assert (
+        "through typedef/alias W10Box2) -> W10Box<double, 2> for ROOT: W10Box<double,2>" in io.out,
+        "W10Box3" not in io.out,
+        "Selected class -> W10Keep for ROOT: W10Keep" in io.out,
+        "private or protected class" in io.err,
+        ROOT.TClass.GetDict("std::map<int, bool>") is not None,
+        ROOT.gROOT.GetListOfTypes().FindObject("W10Box2") is not None,
+        ROOT.TClass.GetClass("TH1F").GetNdata() >= 0,
+        build._header_typedefs([hdr], {"NoMatch": "RawTarget"})["NoMatch"],
+        checks._brace_body("unclosed", 0),
+        checks.private_nested([tmp_path / "missing.h"], ["A::B"]),
+    ) == (True, True, True, True, True, True, True, "RawTarget", "unclosed", [])
+
+
+def test_rootmap_duplicate_warnings_and_rootmap_class_parsing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "r1.rootmap").write_text(
+        "[ liba.so ]\nclass DupCls\nclass \n# note\nheader a.h\nclass SameCls\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "r2.rootmap").write_text(
+        "[ libb.so ]\nclass DupCls\n[ liba.so ]\nclass SameCls\n",
+        encoding="utf-8",
+    )
+    loading.warn_duplicate_rootmaps()
+    err = capsys.readouterr().err
+    assert (
+        loading._rootmap_classes(tmp_path / "missing.rootmap"),
+        "While processing ./r2.rootmap, class DupCls was found to be associated to libb.so" in err,
+        "SameCls" not in err,
+    ) == ([], True, True)

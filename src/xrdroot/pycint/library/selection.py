@@ -26,6 +26,7 @@ __all__ = [
     "selected",
     "linkdef_rules",
     "xml_rules",
+    "xml_pattern_rules",
     "xml_attributes",
 ]
 
@@ -234,6 +235,18 @@ def _xml_rootmap_meta(text: str) -> dict[str, dict[str, str]]:
         "__no_rootmap__": {"rules": "\n".join(no_rm)},
         "__patterns__": {"rules": "\n".join(patterns)},
     }
+
+
+def xml_pattern_rules(text: str) -> list[str]:
+    """The ``pattern="..."`` selectors in a genreflex XML file outside ``<exclusion>``."""
+    patterns: list[str] = []
+    for element in ELEMENT.finditer(IGNORED.sub("", text)):
+        if element["tag"] not in ("class", "struct"):
+            continue
+        pat = _attrs_dict(element["attributes"]).get("pattern")
+        if pat:
+            patterns.append(pat)
+    return patterns
 
 
 def xml_rules(text: str) -> list[str]:

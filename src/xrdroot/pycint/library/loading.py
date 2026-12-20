@@ -65,6 +65,7 @@ __all__ = [
     "autoload",
     "autoload_enum",
     "autoload_header",
+    "warn_duplicate_rootmaps",
     "forget_all",
     "ROOT_LIBRARIES",
 ]
@@ -321,6 +322,10 @@ def _aliased(loaded: Loaded) -> None:
     typedef of anything else - ``double``, another library's class - is left unbound, as it
     was.
     """
+    if loaded.library.aliases:
+        from ...pyroot.core.interpmeta import note_typedefs
+
+        note_typedefs(loaded.library.aliases)
     for alias, target in loaded.library.aliases.items():
         named = loaded.module.get(target.rpartition("::")[2])
         if named is None:
@@ -792,6 +797,43 @@ def _rootmap_headers(path: Path) -> dict[str, str]:
     except OSError:
         return {}
     return kept[1]
+
+
+def _rootmap_classes(path: Path) -> list[tuple[str, str]]:
+    """``(class_name, library)`` pairs listed in a ``.rootmap`` file."""
+    found: list[tuple[str, str]] = []
+    library = ""
+    try:
+        lines = path.read_text(errors="replace").splitlines()
+    except OSError:
+        return found
+    for line in map(str.strip, lines):
+        if line.startswith("["):
+            library = "".join(line[1:].partition("]")[0].split()[:1])
+        elif library and line.startswith("class "):
+            found.append((line[6:].strip(), library))
+    return found
+
+
+def warn_duplicate_rootmaps() -> None:
+    """Warn as ``TInterpreter::ReadRootmapFile`` does when two rootmaps map a class differently."""
+    from ...pyroot.core.messages import message
+
+    seen: dict[str, str] = {}
+    for place in search_directories():
+        for file in sorted(place.glob(f"*{ROOTMAP_SUFFIX}")):
+            label = f"./{file.name}" if place == Path(".") else str(file)
+            for cls, lib in _rootmap_classes(file):
+                prev = seen.get(cls)
+                if prev is None:
+                    seen[cls] = lib
+                elif prev != lib:
+                    message(
+                        "Warning",
+                        "TInterpreter::ReadRootmapFile",
+                        f"While processing {label}, class {cls} was found to be associated to "
+                        f"{lib} although it is already associated to {prev}",
+                    )
 
 
 def autoload_header(header: str) -> bool:

@@ -2381,6 +2381,10 @@ class TClass(TNamed):
         """``GetNmethods``: number of methods declared directly on this class."""
         return len(self.GetListOfMethods())
 
+    def GetNdata(self) -> int:
+        """``GetNdata``: number of data members declared directly on this class."""
+        return len(self.GetListOfDataMembers())
+
     def GetListOfAllPublicMethods(self, load: bool = True) -> Any:
         """Every public method, this class's and its bases'."""
         made = self.GetListOfMethods(load)

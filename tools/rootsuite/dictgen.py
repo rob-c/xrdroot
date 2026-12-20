@@ -81,6 +81,15 @@ def _build(name: str, found: dict[str, list[str]], headers: list[str],
     return [*words, *headers]
 
 
+#: Boolean genreflex flags mapped to ``xrdroot build dictionary`` flags.
+_GENREFLEX_FLAGS = (
+    ("--fail_on_warnings", "--fail-on-warnings"),
+    ("--selSyntaxOnly", "--selection-syntax-only"),
+    ("--verbose", "--verbose"),
+    ("-v", "--verbose"),
+)
+
+
 def _genreflex(words: Sequence[str]) -> list[str]:
     found = _parsed(words, _GENREFLEX)
     headers = found["files"]
@@ -89,8 +98,8 @@ def _genreflex(words: Sequence[str]) -> list[str]:
     name = _stem(library or output) or f"{_stem(headers[0]) if headers else 'dict'}_rflx"
     selection = found.get("selection", [])
     extra = ["--selection", selection[0]] if selection else []
-    extra += ["--fail-on-warnings"] if "--fail_on_warnings" in words else []
-    extra += ["--selection-syntax-only"] if "--selSyntaxOnly" in words else []
+    word_set = set(words)
+    extra += list(dict.fromkeys(dst for src, dst in _GENREFLEX_FLAGS if src in word_set))
     return _build(name, found, headers, extra)
 
 

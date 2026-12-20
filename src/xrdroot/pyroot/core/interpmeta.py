@@ -547,6 +547,13 @@ _EXTRA_TYPEDEFS: dict[str, str] = {
     "KeySym_t": "unsigned long",
     "TBuffer::CacheList_t": "vector<TVirtualArray*>",
 }
+#: Typedefs declared by loaded dictionaries and libraries.
+REGISTERED_TYPEDEFS: dict[str, str] = {}
+
+
+def note_typedefs(aliases: dict[str, str]) -> None:
+    """Register typedef aliases from a loaded dictionary for ``gROOT->GetListOfTypes()``."""
+    REGISTERED_TYPEDEFS.update(aliases)
 
 #: Matches ``[std::]vector<T>::(value_type|reference)``.
 _VEC_TYPEDEF = re.compile(r"^(?:std::)?vector<(.+)>::(value_type|reference)$")
@@ -572,7 +579,9 @@ def _resolve_typedef(name: str) -> Any:
     if name in by_name:
         code, size = by_name[name]
         return TDataType(name, code, size)
-    target = ROOT_TYPEDEFS.get(name) or _EXTRA_TYPEDEFS.get(name)
+    target = (
+        ROOT_TYPEDEFS.get(name) or _EXTRA_TYPEDEFS.get(name) or REGISTERED_TYPEDEFS.get(name)
+    )
     if target is not None:
         code, size = by_name.get(target, (0, 0))
         return TDataType(name, code, size, type_name=target)

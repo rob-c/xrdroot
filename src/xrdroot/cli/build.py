@@ -74,6 +74,8 @@ def add_parser(subparsers: Any) -> None:
     dictionary.add_argument("--selection-syntax-only", action="store_true",
                             help="read the selection and stop, as genreflex --selSyntaxOnly "
                             "does: no dictionary is written")  # fmt: skip
+    dictionary.add_argument("--verbose", action="store_true",
+                            help="print selected classes, as genreflex --verbose does")
     _common(steps.add_parser("library", help="a library from sources"), "SOURCE")
     _common(steps.add_parser("executable", help="a program from sources"), "SOURCE")
     aclic = steps.add_parser("aclic", help="ACLiC's library of a macro: macro.C+")
@@ -108,7 +110,8 @@ def _dictionary(args: argparse.Namespace) -> Path | None:
     return build_dictionary(args.name, args.files, linkdef=args.linkdef,
                             selection=args.selection, includes=args.includes, out=args.out,
                             rootmap=args.rootmap, rootmap_file=args.rootmap_file,
-                            libraries=args.libraries, strict=strict)  # fmt: skip
+                            libraries=args.libraries, strict=strict,
+                            verbose=args.verbose)  # fmt: skip
 
 
 def _library(args: argparse.Namespace) -> Path:
