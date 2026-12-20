@@ -169,3 +169,21 @@ def test_a_tree_option_on_an_rntuple_output_says_it_has_no_effect(tmp_path, caps
         "the output RNTuple. Alternatively, change fOutputFormat to snapshot to TTree instead.\n"
     )
 
+
+
+def test_a_file_that_cannot_be_created_is_a_sys_error_and_a_runtime_error(capsys) -> None:
+    """ROOT opens the output ``TFile`` before it runs the loop, so a path with no directory in
+    it is the ``SysError`` ``TFile::TFile`` prints and the ``std::runtime_error`` the snapshot
+    helper throws - which is what ``dataframe_snapshot.cxx``'s
+    ``ForbiddenOutputFilename`` expects, rather than the ``FileNotFoundError`` of the write.
+    """
+    frame = ROOT.RDataFrame(2).Define("x", lambda: 1)
+    with pytest.raises(RuntimeError) as refused:
+        frame.Snapshot("t", "/definitely/not/a/valid/path/f.root", ["x"])
+    assert str(refused.value) == (
+        "Snapshot: could not create output file /definitely/not/a/valid/path/f.root"
+    )
+    assert capsys.readouterr().err == (
+        "SysError in <TFile::TFile>: file /definitely/not/a/valid/path/f.root can not be "
+        "opened No such file or directory\n"
+    )

@@ -17,7 +17,7 @@ import inspect
 import os
 import re
 from collections.abc import Callable, Iterable, Iterator
-from typing import Any
+from typing import Any, NoReturn
 from weakref import WeakSet
 
 import numpy as np
@@ -731,8 +731,25 @@ UNTRIGGERED_SNAPSHOT = (
     "method on it."
 )
 
+#: ROOT's ``UntypedSnapshotTTreeHelper`` opens the output file before the loop runs and
+#: stops with this sentence when the ``TFile`` it made is a zombie: a path that is not there,
+#: or one the process may not write. ``TFile::TFile`` has already said why, which is the
+#: ``SysError`` a macro matches on.
+NOT_WRITTEN = "Snapshot: could not create output file %s"
+
 #: Fundamental and 1-D container Python types that Numba signature inference supports.
 _NUMBA_COMPATIBLE = (bool, int, float, np.generic, np.ndarray)
+
+
+def _unwritable(filename: str, why: OSError) -> NoReturn:
+    """The two things ROOT says of an output file it cannot create: the ``SysError`` the
+    ``TFile`` constructor prints, in its own words, and the ``std::runtime_error`` the
+    snapshot helper throws once the file it opened is a zombie."""
+    from ..core.files import _spoken
+
+    message("SysError", "TFile::TFile", "file %s can not be opened %s", _spoken(filename),
+            os.strerror(why.errno or 0))  # fmt: skip
+    raise RuntimeError(NOT_WRITTEN % filename) from why
 
 
 def _probe_column_type(defined: dict[str, Any], col: str) -> None:
@@ -1154,8 +1171,12 @@ class RDataFrame:
         if options is None or options.fVector2RVec:
             given["vector_factory"] = rvec_branch
         bind_result("Snapshot", ())
-        result = _Method("Snapshot", inner.Snapshot)(str(treename), str(filename), columns,
-                                                     **given)  # fmt: skip
+        try:
+            result = _Method("Snapshot", inner.Snapshot)(
+                str(treename), str(filename), columns, **given
+            )
+        except OSError as why:  # a file the write could not make, as ROOT's TFile says it
+            _unwritable(str(filename), why)
         if given.get("lazy") and isinstance(result, RResultPtr):
             result._lazy = (str(treename), str(filename), str(given.get("mode", "RECREATE")))
         return result
