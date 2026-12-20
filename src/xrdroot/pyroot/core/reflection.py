@@ -217,6 +217,10 @@ INTERPRETED: set[str] = set()
 
 #: The class templates the interpreter has seen, with their parameters and written bases.
 CLASS_TEMPLATES: dict[str, tuple[list[str], list[str]]] = {}
+#: Template argument counts and defaults declared by ROOT::Meta::Selection.
+SELECTIONS: dict[str, tuple[int, list[str | None]]] = {}
+#: The original C++ names known for each class once its dictionary has been requested.
+_ALTERNATIVES: dict[str, list[str]] = {}
 #: Multiple libraries may supply the same dictionary.
 PROVIDERS: dict[str, set[str]] = {}
 
@@ -448,6 +452,8 @@ def forget_dictionaries() -> None:
     LOADED_CLASSES.clear()
     INTERPRETED.clear()
     CLASS_TEMPLATES.clear()
+    SELECTIONS.clear()
+    _ALTERNATIVES.clear()
     PROVIDERS.clear()
     NATIVE_CLASSES.clear()
     PCM_CLASSES.clear()
@@ -729,6 +735,9 @@ def _differs(on_file: Element, mine: Element) -> bool:
     """Is one member, as the file records it and as the class in memory declares it, one ROOT
     would report?"""
     theirs, ours = _spelled(on_file[8]), _spelled(mine[8])
+    # Old writers can give Bool_t a four-byte memory size. Both kBool streams use one byte.
+    if theirs == ours == "bool" and on_file[3] == mine[3] == 18:
+        return False
     if theirs in NUMBERS and ours in NUMBERS:
         return on_file[4] != mine[4]
     return theirs != ours
@@ -1344,6 +1353,40 @@ class TDataType(TNamed):
         return None if found is None else TDataType(found[0], number, found[1])
 
 
+def selected_names(text: str) -> tuple[str, str]:
+    """The public dictionary name and the fully expanded C++ spelling, respectively."""
+    from ...cppstd.typenames import parse
+
+    head = text.partition("<")[0]
+    if head not in SELECTIONS or "<" not in text:
+        return text, text
+    count, defaults = SELECTIONS[head]
+    args = [str(arg) for arg in parse(text).arguments if str(arg)]
+    params = CLASS_TEMPLATES.get(head, ([], []))[0]
+    for default in defaults[len(args):]:
+        if not default:
+            break
+        args.append(_substituted(default, dict(zip(params, args, strict=False))))
+    return f"{head}<{','.join(args[:count])}>", f"{head}<{','.join(args)}>"
+
+
+def dictionary_name(text: str, load: bool = True) -> str:
+    """Record a template's alternative spelling when reflection requests its dictionary."""
+    short, full = selected_names(text)
+    if load and full != short:
+        names = _ALTERNATIVES.setdefault(short, [])
+        alternative = full.replace(",", ", ")
+        if alternative not in names:
+            names.append(alternative)
+    return short
+
+
+def demangled_name(text: str) -> str:
+    """Only a loaded dictionary applies selection rules to the demangled C++ name."""
+    short, full = selected_names(_known_as(text))
+    return short if short in _ALTERNATIVES else full
+
+
 class TClassTable(TObject):
     """``TClassTable``: the classes that have a dictionary, as ROOT's table of them.
 
@@ -1364,6 +1407,11 @@ class TClassTable(TObject):
         known = _with_dictionary()
         text = normal if normal in known or "<" in normal else _last(normal)
         return TClass.GetClass(text, False, silent) if text in known else None
+
+    @staticmethod
+    def GetClassAlternativeNames(name: Any) -> list[str]:
+        """The C++ spellings associated with this dictionary by its selection rules."""
+        return _ALTERNATIVES.get(_known_as(str(name)), []).copy()
 
     @staticmethod
     def GetDictAny(name: Any) -> TClass | None:
@@ -3692,7 +3740,7 @@ def _load_container(text: str) -> None:
 def _lookup_registered(text: str, load: bool, spelled: Any) -> TClass | None:
     """Autoload ``text`` when asked, returning ``None`` for enumerations."""
     _autoload_shared_lib(text, load, spelled)
-    return None if _is_registered_enum(text) else _registered_class(text)
+    return None if _is_registered_enum(text) else _registered_class(dictionary_name(text, load))
 
 
 def _autoload_qualified(text: str) -> None:

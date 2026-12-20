@@ -469,12 +469,14 @@ def _parsed(unit: Any) -> list[dict[str, Any]]:
     translated it.
     """
     from .library.translate import enums_of
+    from .metaselection import selections
 
     enums = [note.as_stored() for note in enums_of(unit)]
+    rules = selections(unit.decls)
     templates = _templates(unit.decls)
     if templates:
         _precision_members(unit.decls, {note["template"] for note in templates})
-    return enums + templates
+    return enums + templates + rules
 
 
 def _precision_members(decls: list[Any], templates: set[str]) -> None:
@@ -522,11 +524,14 @@ def _noted(notes: Any) -> None:
     The title of an enumeration a line or a macro declares is empty, where a dictionary's is
     the name of the namespace that declares it.
     """
-    from ..pyroot.core.reflection import CLASS_TEMPLATES
+    from ..pyroot.core.reflection import CLASS_TEMPLATES, SELECTIONS
     from ..pyroot.core.troot import note_enum
     from .library.translate import EnumNote
 
     for stored in notes or ():
+        if "keep" in stored:
+            SELECTIONS[stored["name"]] = stored["keep"], stored["defaults"]
+            continue
         if "template" in stored:
             CLASS_TEMPLATES[stored["template"]] = stored["parameters"], stored["bases"]
             continue
@@ -607,6 +612,7 @@ ROOT = Dialect(
     number_filled=NUMBER_FILLED,
     containers=frozenset({"RVec", *TYPED_VECTORS}),
     typed_containers=TYPED_VECTORS,
+    logical_objects=frozenset({"TCut"}),
     vector="RVec",
     vector_aliases=VECTOR_ALIASES,
     vector_bool="ROOT::RVecB",

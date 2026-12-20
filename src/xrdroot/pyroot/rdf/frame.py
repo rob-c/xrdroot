@@ -174,6 +174,19 @@ def _source_branch(graph: Any, column: Any) -> Any:
     return None
 
 
+def _check_take(result: Any) -> None:
+    """A column reader copies the rows of a split clones array into its result vector."""
+    from ..core.messages import Warning
+
+    for argument in getattr(getattr(result, "_action", None), "inputs", ()):
+        branch = _source_branch(result._graph, argument)
+        element = getattr(getattr(branch, "record", None), "element", None)
+        if element and element[5] == 31:
+            Warning("RTreeColumnReader::Get",
+                    "Branch %s hangs from a non-split branch. A copy is being performed "
+                    "in order to properly read the content.", branch.name)
+
+
 def _check_histogram_types(result: Any, kinds: tuple[str, ...]) -> None:
     """A typed tree reader checks its scalar arguments when the event loop starts."""
     from ..stl import element_type
@@ -267,6 +280,8 @@ class RResultPtr:
         if not self._given:
             result = self._booked()
             _check_histogram_types(result, self._kinds)
+            if self._taken:
+                _check_take(result)
             self._given.append(self._shown(result.GetValue()))
             bind(type(self._given[0]))
         return self._given[0]

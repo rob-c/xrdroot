@@ -26,8 +26,46 @@ __all__ = ["JIT_METHODS", "jitted", "retried", "sampled", "translatable"]
 #: ``Vary``'s strings are read where its other arguments are (see :mod:`.vary`).
 JIT_METHODS = {"Filter": 0, "Define": 1, "Redefine": 1}
 
-#: A name a C++ expression uses: a word not after a ``.``, ``->`` or ``::``.
-NAME = re.compile(r"(?<![\w.>])(?<!::)([A-Za-z_]\w*)")
+
+def _references(frame: Any, text: str) -> list[tuple[int, int, str]]:
+    """Resolve the longest column prefix, leaving member calls and literals intact."""
+    from ...pycxx.tokens import PATTERN
+
+    skip = ("space", "newline", "comment")
+    tokens = [m for m in PATTERN.finditer(text) if m.lastgroup not in skip]
+    found = []
+    for at, token in enumerate(tokens):
+        if token.lastgroup != "id" or (at and tokens[at - 1][0] in (".", "->", "::")):
+            continue
+        name, end = _path(frame, tokens, at)
+        if name:
+            found.append((token.start(), tokens[end].end(), name))
+    return found
+
+
+def _path(frame: Any, tokens: list[re.Match[str]], at: int) -> tuple[str, int]:
+    name = tokens[at][0]
+    while at + 2 < len(tokens) and tokens[at + 1][0] == ".":
+        name += "." + tokens[at + 2][0]
+        at += 2
+    while name and not frame.HasColumn(name):
+        name = name.rpartition(".")[0]
+        at -= 2
+    return name, at
+
+
+def _parameters(frame: Any, text: str) -> tuple[list[str], str, str]:
+    """A dotted leaf needs a legal C++ parameter distinct from every user's identifier."""
+    refs = _references(frame, text)
+    used = asked(name for _, _, name in refs)
+    prefix = "rdf_col_"
+    while prefix in text:
+        prefix += "_"
+    names = {name: f"{prefix}{i}" if "." in name else name for i, name in enumerate(used)}
+    for start, stop, name in reversed(refs):
+        text = text[:start] + names[name] + text[stop:]
+    parameters = ", ".join(f"{_argument_type(frame, n)} {names[n]}" for n in used)
+    return used, parameters, text
 
 
 def translatable(why: Exception) -> bool:
@@ -59,9 +97,8 @@ def jitted(frame: Any, text: str) -> tuple[Any, list[str]]:
 
     run_source = plugins.require("interpreter.run_source")
 
-    used = asked(n for n in NAME.findall(text) if frame.HasColumn(n))
-    parameters = ", ".join(f"{_argument_type(frame, name)} {name}" for name in used)
-    source = f"auto rdf_jitted({parameters}) {{\n{_body(text)}\n}}\n"
+    used, parameters, expression = _parameters(frame, text)
+    source = f"auto rdf_jitted({parameters}) {{\n{_body(expression)}\n}}\n"
     try:
         made = run_source(source, "<RDataFrame>", call=False, kept=False)
     except Exception as why:

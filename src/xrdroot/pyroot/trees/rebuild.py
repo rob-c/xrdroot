@@ -152,6 +152,10 @@ def _member(classname: str, members: Any) -> Any:
     """
     from ..core.declared import made_from
 
+    if classname == "TLorentzVector":
+        return _lorentz(members, None)
+    if classname == "TVector3":
+        return _spatial(members, None)
     cls = _described(classname)
     if cls is None or not isinstance(members, dict):
         return None

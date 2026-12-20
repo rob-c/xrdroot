@@ -467,6 +467,7 @@ def _slot(tree: Any, leaf: Any, backing: Any) -> Any:
         title=_branch_title(leaf, branch),
     )
     slot.source = leaf.column
+    slot.typed_member = True
     return slot
 
 
@@ -534,10 +535,14 @@ def _slots(tree: Any, leaves: list[Any], backing: Any) -> tuple[list[Any], set[s
     slots: list[Any] = []
     grouped: set[str] = set()
     inside: set[str] = set()
+    named: set[str] = set()
     for leaf in leaves:
         if leaf.column in inside:
             continue
         slot, top, consumed = _one_slot(tree, leaf, backing, elements, source, by_column)
+        if slot.name in named and isinstance(slot, Copied):
+            slot.name = leaf.column
+        named.add(slot.name)
         slots.append(slot)
         inside |= consumed
         if top is not None:

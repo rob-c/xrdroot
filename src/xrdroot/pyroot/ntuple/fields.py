@@ -562,7 +562,9 @@ def _plain_or_record(text: str, cxx: str, seen: frozenset[str]) -> FieldType:
     except UnsupportedFeatureError:
         if not _is_class(text):
             raise
-        return _record(text, seen)
+        from ..core.reflection import dictionary_name
+
+        return _record(dictionary_name(text), seen)
     return FieldType("std::string" if found is None else CXX[found.name], found, False)
 
 

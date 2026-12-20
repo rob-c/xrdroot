@@ -571,9 +571,16 @@ class RNTupleReader(Guarded):
             rule.Apply(value, held)
 
     @typed
-    def GetView(self, kind: Any, name: Any) -> RNTupleView:
-        """``GetView<T>(name)``: one field's values by number, ``view(i)``."""
-        return RNTupleView(self, str(name), kind)
+    def GetView(
+        self, kind: Any, name: Any, target: Any = None, type_name: Any = None
+    ) -> RNTupleView:
+        """A bound view loads the same target object on each call."""
+        if type_name is not None:
+            actual = self.GetModel().GetDefaultEntry().GetTypeName(name)
+            if field_type(type_name).cxx != actual:
+                raise RException(f"Field {name} has type {actual}, incompatible with {type_name}.")
+            kind = type_name
+        return RNTupleView(self, str(name), kind, target)
 
     def GetCollectionView(self, name: Any) -> Any:
         """``GetCollectionView(name)``: a vector field's sizes, and views of its items."""
@@ -736,8 +743,11 @@ def _held_as(reader: Any, name: str, kind: Any) -> Any:
 class RNTupleView:
     """``RNTupleView<T>``: a field's values by entry number, or a vector's items by theirs."""
 
-    def __init__(self, reader: RNTupleReader, name: str, kind: Any = None) -> None:
+    def __init__(
+        self, reader: RNTupleReader, name: str, kind: Any = None, target: Any = None
+    ) -> None:
         self._reader, self._name = reader, name
+        self._target = target
         self._kind = _held_as(reader, name, kind)
         #: The NumPy scalar type of a number this view hands out as it is, or ``None``.
         self._plain = _plain_type(self._kind)
@@ -748,6 +758,10 @@ class RNTupleView:
 
     def __call__(self, index: Any) -> Any:
         found = self._reader.column(self._name)[int(index)]
+        if self._target is not None:
+            _load(self._target, found, self._kind)
+            self._reader._evolve(self._name, self._kind, found, self._target)
+            return self._target
         if type(found) is self._plain:  # a number the file keeps as the view's type
             return found.item()
         if self._kind is not None:

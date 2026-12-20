@@ -606,25 +606,34 @@ class _Counter(_Column):
 
 
 class LeafList(NamedTuple):
-    """Homogeneous leaves with their individual titles and fixed element counts."""
+    """A fixed-width record, with individual type codes when the leaves differ."""
 
     code: str
     parts: tuple[tuple[str, str, int], ...]
+    codes: tuple[str, ...] = ()
 
 
 class _Record(_Column):
-    """A leaf list, ``a/F:b/F:c/F``: one value per leaf each entry, laid out as an array is.
+    """A leaf list packs each field at its own width, without padding between fields.
 
     A reader sees a branch of several leaves, each at its offset in the entry,
     which is how ROOT writes ``Branch(name, &struct, "a/F:b/F")`` - and how
     TMVA's multiclass outputs are written.
     """
 
-    __slots__ = ("leaves", "given")
+    __slots__ = ("leaves", "given", "fields", "mixed")
 
     def __init__(self, name: str, spec: LeafList, basket_size: int) -> None:
         super().__init__(name, spec.code, sum(part[2] for part in spec.parts), basket_size)
         self.leaves = spec.parts
+        codes = spec.codes or (spec.code,) * len(self.leaves)
+        self.fields = [
+            _Column(field, code, count, basket_size, (field, title))
+            for (field, title, count), code in zip(self.leaves, codes, strict=True)
+        ]
+        self.mixed = len(set(codes)) > 1
+        self.size = sum(field.size for field in self.fields)
+        self.form = ">" + "".join(field.form[1:] for field in self.fields)
         #: The leaf list the branch was declared with, which ROOT keeps as its title as it
         #: was written - ``a/I:b:c``, the type said once - when there is one.
         self.given: str | None = None
@@ -633,15 +642,20 @@ class _Record(_Column):
     def title(self) -> str:
         if self.given is not None:
             return self.given
-        return ":".join(f"{title}/{self.letter}" for _, title, _ in self.leaves)
+        return ":".join(field.title for field in self.fields)
 
-    def parts(self) -> list[tuple[str, str, int, int] | None]:
+    def pack_many(self, values: Any) -> Packed:
+        """Keep the integer bits when a neighbouring leaf is floating point."""
+        if not self.mixed:
+            return super().pack_many(values)
+        rows = np.empty((len(values), self.size), dtype=np.uint8)
         offset = 0
-        found: list[tuple[str, str, int, int] | None] = []
-        for name, title, count in self.leaves:
-            found.append((name, title, count, offset))
-            offset += count * self.itemsize
-        return found
+        for field in self.fields:
+            raw = _pack_many(field, values[field.name])
+            end = offset + field.size
+            rows[:, offset:end] = np.frombuffer(raw, "u1").reshape(len(rows), field.size)
+            offset = end
+        return rows.tobytes(), None
 
 
 def _room(size: int, entries: int) -> int:
@@ -1076,7 +1090,7 @@ def _attributes(buf: WBuffer) -> None:
 
 
 def _leaf(
-    buf: WBuffer, column: _Column, count: int, part: tuple[str, str, int, int] | None = None
+    buf: WBuffer, column: _Column, count: int, offset: int = 0
 ) -> int:
     """One ``TLeaf``; where it landed comes back, for the tree to point at.
 
@@ -1084,8 +1098,7 @@ def _leaf(
     branch before this one, for a column whose length it gives - or zero, the
     null pointer, for a column whose size is its own.
     """
-    name, title, length, offset = part or (
-        column.leaf_name, column.leaf_title, column.leaf_len, 0)  # fmt: skip
+    name, title, length = column.leaf_name, column.leaf_title, column.leaf_len
     at = buf.tag(column.classname)
     outer = buf.start(SUBLEAF_VERSION)
     inner = buf.start(LEAF_VERSION)
@@ -1148,11 +1161,13 @@ def _branch(
     buf.i64(column.zip_bytes)
     empty = _objarray(buf, 0)  # fBranches: a column has nothing under it
     buf.end(empty)
-    parts: list[tuple[str, str, int, int] | None] = [None]
-    if isinstance(column, _Record):
-        parts = column.parts()
+    parts = column.fields if isinstance(column, _Record) else [column]
     leaves = _objarray(buf, len(parts))
-    place = [_leaf(buf, column, count, part) for part in parts]
+    place = []
+    offset = 0
+    for part in parts:
+        place.append(_leaf(buf, part, count, offset))
+        offset += part.size
     buf.end(leaves)
     slots = 0 if isinstance(buf, Measuring) and not buf.held else written + 1
     baskets = _objarray(buf, slots)  # fBaskets: all on file, none in here
@@ -1446,7 +1461,8 @@ class WritableTree:
     @property
     def classes(self) -> tuple[str, ...]:
         """The classes this tree will be made of, for the file to describe."""
-        leaves = [c.classname for c in self._branches if c.classname in LEAF_CLASSES]
+        parts = (p for c in self._branches for p in (c.fields if isinstance(c, _Record) else [c]))
+        leaves = [c.classname for c in parts if c.classname in LEAF_CLASSES]
         return tuple(dict.fromkeys((self.classname, "TTree", "TBranch", *leaves, *self.objects)))
 
     @property

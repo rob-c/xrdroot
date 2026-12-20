@@ -380,12 +380,17 @@ class TChain(TTree):
         """GetEntries can count ahead without changing the elements returned to the user."""
         if index < self._visited:
             return
+        from ..core.files import _note_layouts
+
         source = self._backing()
         counts = source.counts
         failures = getattr(source, "failures", {})
         elements = self.GetListOfFiles()
         for at in range(self._visited, index + 1):
             elements[at].loaded(counts[at], failures.get(at, 0))
+            # Column reads such as Draw can bypass the TFile facade entirely.
+            if at not in failures:
+                _note_layouts(source._links[at].file)
         self._visited = index + 1
 
     def Draw(  # type: ignore[override]  # TTree::Draw has a different signature from TObject.

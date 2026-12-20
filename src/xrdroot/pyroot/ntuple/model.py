@@ -239,6 +239,23 @@ class RFieldBase:
         return RResult(RField(name, spelling, description))
 
 
+class _TypeName:
+    """Static RField<T>::TypeName keeps the compiler's spelling across dictionary loads."""
+
+    def __init__(self, kind: Any) -> None:
+        self.kind = kind
+
+    def __getitem__(self, kind: Any) -> _TypeName:
+        return _TypeName(kind)
+
+    def __call__(self) -> str:
+        from ..core.reflection import selected_names
+        from ..stl import _spelled
+
+        short, full = selected_names(_spelled(str(self.kind)))
+        return full if full != short else field_type(self.kind).cxx
+
+
 class _FieldClass(type):
     """The class of ``RField<T>``: a field is an ``RField<T>`` when it holds a ``T``.
 
@@ -246,6 +263,10 @@ class _FieldClass(type):
     a walk finds are made from the types the parent's holds, so whether a field is
     one - ``dynamic_cast<RField<double> *>(&field)`` - is a question of its type.
     """
+
+    @property
+    def TypeName(cls) -> _TypeName:
+        return _TypeName(cls.__dict__.get("kind_name", "double"))
 
     def __instancecheck__(cls, obj: Any) -> bool:
         named = cls.__dict__.get("kind_name") if cls.__dict__.get("_typed") else None

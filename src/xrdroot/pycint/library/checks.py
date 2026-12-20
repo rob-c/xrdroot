@@ -152,6 +152,19 @@ def before(
     return parsed
 
 
+def deleters(members: dict[str, list[tuple[str, str]]], selected: Sequence[str]) -> None:
+    """Reject selected classes whose smart pointers need a custom deleter."""
+    errors = [
+        "Error in <CloseStreamerInfoROOTFile>: I/O is supported only for unique_ptrs with "
+        f"a default deleter. {owner}::{name}  appears to have a custom one, {kind}."
+        for owner, fields in members.items() if not selected or owner in selected
+        for name, kind in fields
+    ]
+    if errors:
+        said(errors)
+        raise GeneratorError(1)
+
+
 def _text(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="replace")
 

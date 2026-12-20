@@ -276,3 +276,11 @@ dictionary for `struct TwoInts { int a, b; };` and its vector types. The tree
 `{{1,2},{3,4}}`, `vvv` holds `{{{1,2},{3,4}},{{5,6},{7,8}}}` and `vvti`
 holds a vector containing one vector of two `TwoInts` records, `{1,2}` and
 `{3,4}`. The tests compare the uncompressed basket payloads byte for byte.
+
+## Split four-vectors
+
+CERN ROOT 6.40.04 wrote `lorentz-clones-6.40.root` with a tree `t` and
+a split `TClonesArray("TLorentzVector")` branch `ca`. The single entry
+holds two vectors with components `(1,2,3,42.42)` and `(4,5,6,84.84)`.
+The tests compare all five uncompressed baskets, including the embedded
+`TVector3` records.

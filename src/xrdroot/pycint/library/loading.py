@@ -282,6 +282,7 @@ def _declare(loaded: Loaded) -> None:
     for name, members in loaded.library.namespaces.items():
         DECLARED[name] = _namespace(DECLARED.get(name), name, members, module)
     _nested_classes(loaded)
+    DIALECT.noted(loaded.library.templates)
     _aliased(loaded)
     _dictionaried(loaded)
     _attributed(loaded)

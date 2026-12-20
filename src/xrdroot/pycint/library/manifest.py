@@ -97,6 +97,8 @@ class Library:
     libraries: list[str] = field(default_factory=list)
     #: What each of its functions takes: the translation's own note of them.
     functions: dict[str, list[list[Any]]] = field(default_factory=dict)
+    #: Template metadata needed before the library's Python classes can be used.
+    templates: list[dict[str, Any]] = field(default_factory=list)
     #: Where it was read from - not stored.
     path: Path | None = None
 

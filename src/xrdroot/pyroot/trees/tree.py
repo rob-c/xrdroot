@@ -129,14 +129,15 @@ def _single_leaf(address: Any, what: str, leaf: Leaf) -> Any:
         import numpy as np
 
         address = np.asarray(address)
+    if hasattr(type(address), "_cxx_layout_") and hasattr(address, leaf.name):
+        return members_of(address, [leaf.name], [leaf.size], what)[0]
     return address_of(address, what, leaf.code == "C")
 
 
 def _named_members(address: Any, leaves: list[Leaf]) -> bool:
     """A named struct can disambiguate duplicate leaf names through its branch."""
-    return len({leaf.code for leaf in leaves}) == 1 and all(
-        hasattr(address, leaf.name) for leaf in leaves
-    )
+    typed = hasattr(type(address), "_cxx_layout_") or len({leaf.code for leaf in leaves}) == 1
+    return typed and all(hasattr(address, leaf.name) for leaf in leaves)
 
 
 def _slot(branch: str, leaf: Leaf, address: Any, title: str | None) -> Slot:
@@ -350,6 +351,9 @@ class TTree(_Player):
             slot = _slot(name, leaf, one, title if len(leaves) == 1 else None)
             if slot.name in store.slots and len(leaves) > 1:
                 slot.name = f"{name}.{leaf.name}"
+            slot.typed_member = (
+                hasattr(type(address), "_cxx_layout_") and hasattr(address, leaf.name)
+            )
             slot.split, slot.basket_size = splitlevel, bufsize
             store.add(slot)
             # A tree filled in memory is read back into the same address it was filled from, as

@@ -21,6 +21,7 @@ import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from ...pycxx import cache
 from ...pycxx.errors import CxxError
@@ -70,6 +71,11 @@ def explained(why: CxxError) -> BuildError:
     return BuildError("Compilation failed!")
 
 
+def _templates(notes: Any) -> list[dict[str, Any]]:
+    """Enumerations have a separate place in the manifest, shared with rootmap."""
+    return [note for note in notes if "template" in note or "keep" in note]
+
+
 def _unit(
     name: str, files: Sequence[Path], includes: Sequence[Path], *,
     prefix: str = "", suffix: str = "",
@@ -90,6 +96,7 @@ def _unit(
         translator=translator_version(), names=found.top, namespaces=found.namespaces,
         classes=found.classes, enums=[note.as_stored() for note in found.enums],
         rules=rename_rules(source), aliases=found.aliases, functions=made.functions,
+        templates=_templates(made.notes),
     ), found  # fmt: skip
 
 
@@ -254,7 +261,9 @@ def build_dictionary(
     place, named = out or Path.cwd(), _library_name(name)
     inputs, existing = _added(place, named, files)
     library, found = _unit(named, inputs, includes)
-    warnings = _unused(requested(linkdef, selection), found)
+    selected = requested(linkdef, selection)
+    checks.deleters(found.deleters, selected)
+    warnings = _unused(selected, found)
     _warned(warnings + checks.io_targets(parsed, found.members), strict.fail_on_warnings)
     library.libraries = _joined(existing, libraries)
     return _finish_dictionary(
@@ -371,6 +380,7 @@ def build_aclic(
         names=found.top, namespaces=found.namespaces, classes=found.classes, rootmap=False,
         enums=[note.as_stored() for note in found.enums], rules=rename_rules(text),
         aliases=found.aliases, functions=made.functions, selected=own_selected,
+        templates=_templates(made.notes),
     )  # fmt: skip
     write(library, out)
     return library

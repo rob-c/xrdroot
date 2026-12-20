@@ -193,6 +193,12 @@ class _Internal:
     TreeUtils = _TreeUtilsNamespace()
 
     @staticmethod
+    def GetDemangledTypeName(info: Any) -> str:
+        from .reflection import demangled_name
+
+        return demangled_name(str(info))
+
+    @staticmethod
     def GetRenormalizedTypeName(info: Any) -> str:
         """Use the RNTuple schema spelling for the type described by C++ type information."""
         from ..ntuple.fields import field_type

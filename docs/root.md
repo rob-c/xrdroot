@@ -2099,12 +2099,19 @@ The importer preserves inherited records and vectors of records. Numeric
 members are `_0`, `_1` and so on. The importer also maps the `first` and
 `second` members of a pair to the numbered RNTuple fields.
 Fixed integer arrays retain their element counts. A `/B` leaf preserves every
-byte of a character buffer, including embedded zeros. Homogeneous leaf lists
-can mix scalar and fixed array members. When a named struct repeats a leaf
+byte of a character buffer, including embedded zeros. Fixed-width numeric
+leaf lists can mix scalar and array members. A translated struct with matching
+member names keeps each leaf's type and byte offset through `TChain.Merge`,
+including 64-bit integers alongside floating-point values. When a named struct repeats a leaf
 name from another branch, use the qualified name, such as `track.id`.
-Leaf lists become anonymous records. Read a member with
+A C++ expression passed to `RDataFrame.Filter` or `Define` can use the
+qualified name directly. Leaf lists become anonymous records. Read a member with
 `reader.GetView["int"]("point.x")`. For dots in the branch names themselves,
 use `importer.SetConvertDotsInBranchNames(True)` to replace them with underscores.
+
+To reuse a record instance, bind `view = reader.GetView("hit", target)`.
+Each `view(i)` fills and returns the same object. An optional third argument
+names the expected field type and is checked when the view is created.
 A collection view's `GetCollectionRange(entry)` gives the indices accepted by
 its member views, including after empty entries.
 
@@ -5471,6 +5478,14 @@ constructor and writable fields. A `TClassRef(name)` resolves the current
 class on each `GetClass()`, including after an emulated layout is replaced
 by a loaded dictionary. Public method calls through the reference follow
 the same lookup. `TClassTable.Init()` and `Next()` enumerate a snapshot.
+
+Dictionaries retain `ROOT::Meta::Selection::KeepFirstTemplateArguments<N>`.
+For a selected template, `RField[T].TypeName()` gives the expanded C++ spelling
+and the field's `GetTypeName()` gives the shortened name. After lookup,
+`TClassTable.GetClassAlternativeNames(short_name)` lists the registered
+spellings. Dictionary generation diagnoses selected members that use a
+custom `unique_ptr` deleter.
+
 `TClass` exposes common shared and unique pointer methods, including
 `get`, `swap` and assignment. A `TMethodCall` built from a `TMethod` checks
 the receiver and the minimum argument count before invoking the binding.
@@ -6109,8 +6124,10 @@ A script's `TClonesArray` of one of ROOT's classes - a `TNamed`, a
 is given a split level of 1 or more, which is its default: its objects'
 `TObject` part as `fUniqueID` and `fBits`, each base's members and then the
 class's own, a `TString` member as a row of strings. A class whose members
-are objects - a histogram's axes - is refused at a split level above 0 and
-written whole at 0. Reading such a branch back into a `TClonesArray`, or a
+include unsupported objects such as histogram axes needs split level 0.
+Split `TLorentzVector` arrays store `fP` as a whole `TVector3` and `fE`
+as a separate column. A tree formula can query a stored vector's `Mag()`,
+`Mag2()`, `Pt()`, `Perp()`, `Theta()` or `Phi()`. Reading such a branch back into a `TClonesArray`, or a
 null pointer to one, makes the objects again.
 
 A branch ROOT was told to write to a file of its own — `TBranch::SetFile`,

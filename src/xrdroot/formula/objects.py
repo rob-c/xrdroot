@@ -105,6 +105,10 @@ def _whole(branch: Any) -> bool:
     dimensions, ``r.p[2]``, which the names offered from it leave off, as the tree's own
     resolution of ``r.p`` to the branch does.
     """
+    if branch.typename == "object":
+        # A by-value object member may itself contain the coordinates a formula uses.
+        element = getattr(getattr(branch, "record", None), "element", None)
+        return bool(element and element[5:7] == (0, 61))
     return bool(branch.typename in ("dict", "list")) and not branch.record.branches
 
 
@@ -255,16 +259,15 @@ def _derive(
     histogram would then answer for a mean it never computed.
     """
     values = {name for name, held in found.items() if _objects(held) is None}
-    for method, (needs, op) in DERIVED.items():
-        if not all(need in values for need in needs):
-            continue
+    for method, needs, op in _derived_methods(values, crossed):
         written = ".".join((*path, method))
         members = tuple(".".join((*path, need)) for need in needs)
         names = [written, f"{branch}.{written}"]
         if crossed:
             names.append(method)
+        columns = _coordinates(branch, members) if op != "mean" else members
         for name in names:
-            learned.derived.setdefault(name, (members, op))
+            learned.derived.setdefault(name, (columns, op))
             learned.dims.setdefault(name, 0)
             learned.kinds.setdefault(name, "d")
 
@@ -329,7 +332,38 @@ def _offer(
 #: ``fTsumwx / fTsumw`` - ROOT's ``TH1::GetMean`` for an axis of equal bins.
 DERIVED: dict[str, tuple[tuple[str, ...], str]] = {
     "GetMean": (("fTsumwx", "fTsumw"), "mean"),
+    "Theta": (("fX", "fY", "fZ"), "theta"),
+    "Phi": (("fX", "fY"), "phi"),
+    "Mag": (("fX", "fY", "fZ"), "mag"),
+    "Mag2": (("fX", "fY", "fZ"), "mag2"),
+    "Pt": (("fX", "fY"), "perp"),
+    "Perp": (("fX", "fY"), "perp"),
 }
+
+
+def _derived_methods(values: set[str], crossed: bool) -> list[tuple[str, tuple[str, ...], str]]:
+    """A collection can supply a histogram mean, but has no single direction."""
+    return [
+        (method, needs, op) for method, (needs, op) in DERIVED.items()
+        if (not crossed or op == "mean") and values.issuperset(needs)
+    ]
+
+
+def _coordinates(branch: str, members: tuple[str, ...]) -> tuple[str, ...]:
+    """Two vectors can both offer fX, so resolve the coordinates within their own branch."""
+    return tuple(f"{branch}.{member}" for member in members)
+
+
+def _theta(x: Array, y: Array, z: Array) -> Array:
+    return np.where((x == 0) & (y == 0) & (z == 0), 0.0, np.arctan2(np.hypot(x, y), z))
+
+
+def _phi(x: Array, y: Array) -> Array:
+    return np.where((x == 0) & (y == 0), 0.0, np.arctan2(y, x))
+
+
+def _mag2(x: Array, y: Array, z: Array) -> Array:
+    return x * x + y * y + z * z
 
 
 def _mean(sum_wx: Array, sum_w: Array) -> Array:
@@ -340,7 +374,10 @@ def _mean(sum_wx: Array, sum_w: Array) -> Array:
 
 
 #: How each :data:`DERIVED` method combines the members it reads.
-DERIVED_OPS: dict[str, Callable[..., Array]] = {"mean": _mean}
+DERIVED_OPS: dict[str, Callable[..., Array]] = {
+    "mean": _mean, "theta": _theta, "phi": _phi, "mag2": _mag2,
+    "mag": lambda x, y, z: np.sqrt(_mag2(x, y, z)), "perp": np.hypot,
+}
 
 
 class _Learned:

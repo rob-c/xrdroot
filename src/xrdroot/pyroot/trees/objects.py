@@ -724,6 +724,9 @@ def _objects(member: Any, rows: list[Any]) -> bytes:
     the ``ProcessID`` record its ``fPID`` names first. A row a clone copied is the source
     file's own bytes, which come back as that file described them, index included.
     """
+    if member.typename == "TVector3":
+        vector = Vector3()
+        return b"".join(_spatial_record(vector, row) for row in rows)
     if member.typename != "TRef":
         clones = member.owner
         raise UnsupportedFeatureError(
@@ -735,6 +738,15 @@ def _objects(member: Any, rows: list[Any]) -> bytes:
         return b"".join(_described_record(ref) for ref in rows)
     _named_processes(rows)
     return b"".join(tref_record(ref) for ref in rows)
+
+
+def _spatial_record(vector: Vector3, value: Any) -> bytes:
+    """A clone can supply the source record directly in place of a TVector3."""
+    if not isinstance(value, dict):
+        return vector.entry(value)
+    buf = WBuffer()
+    stream(buf, vector.classname, value.__getitem__)
+    return bytes(buf.data)
 
 
 def _described_record(ref: dict[str, Any]) -> bytes:
@@ -892,12 +904,19 @@ def _member(obj: Any, name: str) -> Any:
         return int(obj.GetUniqueID())
     if name == "fBits":
         return int(obj._bitword()) & ~HEAP_BITS
-    getter = getattr(obj, GETTERS.get(name, ""), None)
+    from ..core.vectors import TLorentzVector, TVector3
+
+    getters = VECTOR_GETTERS if isinstance(obj, (TLorentzVector, TVector3)) else GETTERS
+    getter = getattr(obj, getters.get(name, ""), None)
     return getter() if callable(getter) else _members_of(obj)(name)
 
 
 #: The members ROOT's own classes hand back through a method rather than keep as attributes.
 GETTERS = {"fName": "GetName", "fTitle": "GetTitle", "fString": "GetName"}
+#: A user class can have both a field fX and an unrelated method X.
+VECTOR_GETTERS = {
+    "fP": "Vect", "fE": "E", "fX": "X", "fY": "Y", "fZ": "Z",
+}
 
 
 def _members_of(obj: Any) -> Any:
@@ -947,6 +966,11 @@ def _element(classname: str) -> str | Layout:
     """
     from ..core.declared import find_class
 
+    if classname in ("TLorentzVector", "TVector3"):
+        from ..core.messages import Warning
+
+        Warning("TTree::Bronch", "Using split mode on a class: %s with a custom Streamer",
+                classname)
     own = None if classname in INFOS else find_class(classname)
     return classname if own is None else declared(own)
 
@@ -1300,9 +1324,7 @@ class ObjectSlot:
         for an entry that is a value per column, and each object's row of them."""
         if isinstance(value, bytes):
             return len(value)
-        if isinstance(value, (tuple, list)) and any(
-            isinstance(part, (tuple, list)) for part in value
-        ):
+        if isinstance(value, (tuple, list)):
             return sum(self.nbytes(part) for part in value)
         return 8 * int(np.size(value))
 

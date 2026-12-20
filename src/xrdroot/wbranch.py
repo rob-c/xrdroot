@@ -1121,9 +1121,8 @@ def _description(classname: str) -> tuple[int, int, tuple[Any, ...]]:
 def _plain(owner: str, fid: int, element: Any) -> CloneMember:
     """One member of a class a description gives, as a branch of a split array holds it."""
     kind, name, title, stype = element[:4]
-    # Only a reference is a whole object this writer streams itself; a member whose class
-    # ROOT would split further - a histogram's axis - is one this writer has no record for.
-    held = stype == OBJECT and kind in WHOLE_OBJECT and element[8] == REFERENCE
+    # References and spatial vectors each keep a complete record inside the split array.
+    held = stype == OBJECT and kind in WHOLE_OBJECT and element[8] in (REFERENCE, "TVector3")
     bare, _offset = _array_of(stype)
     if not held and (
         kind not in ("TStreamerBasicType", "TStreamerString")

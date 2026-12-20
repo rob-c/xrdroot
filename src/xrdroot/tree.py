@@ -821,6 +821,9 @@ class TTree(Drawable):
             label = self._label(f"{record.name}.{leaf.name}" if many else record.name, top)
             column = build(record, leaf, source)
             self.branches[label] = Branch(label, record, leaf, column, source)
+            # A standalone column already named for a leaf takes precedence in the schema.
+            if not many and not top and not record.classname and leaf.name not in self._top_names:
+                self.qualified[f"{record.name}.{leaf.name}"] = label
             if isinstance(column, Refused):
                 self.unreadable[label] = column.reason
             labels.append(label)
