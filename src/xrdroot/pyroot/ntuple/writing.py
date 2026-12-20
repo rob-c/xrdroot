@@ -403,7 +403,7 @@ class _Sink:
             raise RException(
                 f"cannot create an {writer} from a model with registered subfields"
             )
-        directory, self.file = _directory(place, options)
+        directory, self.file, self.owner = _directory(place, options)
         #: What the writer was told about itself: the metric set, and the settings a
         #: fill context's counters and a parallel writer's refusals are worked out from.
         self.options = options
@@ -481,15 +481,22 @@ class _Sink:
         if self.file is not None:
             self.file.close()
             self.file = None
+        elif self.owner is not None and not self.owner.closed:
+            # ``RNTupleFileWriter::Commit`` ends with ``TFile::Write``: the RNTuple is in a
+            # file someone else opened and will close, and that file is written as far as it
+            # goes there and then - which is what a program reading the file back in the same
+            # run sees, before the ``TFile`` it wrote into is closed.
+            self.owner.checkpoint()
 
 
-def _directory(place: Any, options: RNTupleWriteOptions) -> tuple[Any, Any]:
-    """Where the RNTuple goes, and the file to close after it if the writer made one."""
+def _directory(place: Any, options: RNTupleWriteOptions) -> tuple[Any, Any, Any]:
+    """Where the RNTuple goes, the file to close after it if the writer made one, and the
+    file it is part of when someone else opened that one."""
     if isinstance(place, str) or hasattr(place, "__fspath__"):
         from ...writer import create
 
         made = create(str(place), **options.file_options())
-        return made, made
+        return made, made, None
     writable = getattr(place, "_writable", None)
     found = writable() if callable(writable) else place
     if found is None or not hasattr(found, "rntuple"):
@@ -497,7 +504,7 @@ def _directory(place: Any, options: RNTupleWriteOptions) -> tuple[Any, Any]:
             f"{place!r} is not writable. The file is not open for writing. "
             "Open it with RECREATE, CREATE or UPDATE."
         )
-    return found, None
+    return found, None, found._file
 
 
 #: The writers not yet let go, which the end of the program finishes as ROOT's would be.

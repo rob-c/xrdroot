@@ -771,3 +771,23 @@ def test_a_class_whose_layout_is_unknown_carries_no_checksum(monkeypatch) -> Non
 
     monkeypatch.setattr(TClass, "GetClass", staticmethod(unreadable))
     assert fields._stamp("Anything") is None
+
+
+def test_an_rntuple_in_an_open_tfile_is_on_disk_when_its_writer_is_let_go() -> None:
+    """``ntuple_parallel_writer``'s ``Basics`` reads its file back while the ``TFile`` it
+    wrote into is still open: ROOT's ``RNTupleFileWriter::Commit`` ends with
+    ``TFile::Write``, so what the RNTuple put in the file is a file on disk already."""
+    f = ROOT.TFile("held.root", "RECREATE")
+    model = ROOT.RNTupleModel.Create()
+    x = model.MakeField["double"]("x")
+    writer = ROOT.RNTupleWriter.Append(model, "events", f)
+    x.value = 1.5
+    writer.Fill()
+    writer.reset()
+    reader = ROOT.RNTupleReader.Open("events", "held.root")
+    assert reader.GetNEntries() == 1
+    held = reader.GetModel().GetDefaultEntry().GetPtr["double"]("x")
+    reader.LoadEntry(0)
+    assert held.value == 1.5
+    f.Close()
+    assert _read("held.root") == {"x": [1.5]}
