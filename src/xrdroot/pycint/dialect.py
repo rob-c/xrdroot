@@ -513,6 +513,26 @@ def _data(obj: str, args: list[str]) -> str:
     return obj
 
 
+def _library_constant(name: str) -> int | None:
+    """The number ROOT gives a constant a macro never sees declared: an enumerator of an
+    enumeration ROOT's headers define and a macro includes by angle bracket, which a
+    translation does not read - ``ROOT::ENTupleColumnType::kUnknown``, the number ROOT's
+    ``RColumnElement<bool>`` specialisation is keyed by.
+
+    The runtime names those enumerations, so their items' numbers are the ones C++ would
+    give and the translation's keys agree with the objects it runs against.
+    """
+    parts = name.split("::")
+    if len(parts) < 2:
+        return None
+    try:
+        owner = getattr(HOST, parts[-2])
+        value = getattr(owner, parts[-1])
+    except AttributeError:
+        return None
+    return value if isinstance(value, int) else None
+
+
 #: ROOT's dialect of C++.
 ROOT = Dialect(
     name="root",
@@ -533,6 +553,7 @@ ROOT = Dialect(
     runtime_names=frozenset(RUNTIME_NAMES),
     host_object=HOST,
     constants={"kTRUE": "True", "kFALSE": "False", "kNPOS": "npos"},
+    library_constant=_library_constant,
     functions={"R__ASSERT": "cassert"},
     # SOFIE's code calls it on a vector of the namespace's own structures.
     associated={"OrganizeMemory": "TMVA::Experimental::SOFIE::OrganizeMemory"},
