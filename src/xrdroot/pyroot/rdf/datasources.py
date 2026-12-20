@@ -17,7 +17,7 @@ import numpy as np
 
 from ...cppstd.containers import string
 from ...rdf.csvsource import CsvOptions, from_csv
-from ...rdf.sources import NTUPLES, Joined, column_type
+from ...rdf.sources import NTUPLES, Joined, column_type, field_of, is_size, size_type
 from ...rdf.sqlitesource import DECLARED as SQLITE_TYPES
 from ...rdf.sqlitesource import from_sqlite
 from ...rdf.tabular import REMOTE, Columns
@@ -320,7 +320,17 @@ class RNTupleDS(Joined):
         return {name: self._type_of(name) for name in [*self.names(), *self.sizes()]}
 
     def _type_of(self, name: str) -> str:
-        """A column's type as ROOT's ``RNTupleDS`` names it, from the field it reads."""
+        """A column's type as ROOT's ``RNTupleDS`` names it, from the field it reads.
+
+        A size column is not a field of the RNTuple, so its type is ROOT's count of the
+        collection it belongs to - ``std::uint64_t``, or the ``RVec`` of them a collection
+        of collections is counted with - and never the field's own.
+        """
+        if is_size(name):
+            counted = size_type(self._table()[field_of(name)].node)
+            if counted is None:
+                raise RuntimeError(f'RNTupleDS: There is no column with name "{name}"')
+            return counted
         return column_type(self._table()[name].node)
 
     def _fields(self) -> list[str]:
