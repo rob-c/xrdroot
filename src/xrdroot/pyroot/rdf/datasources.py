@@ -316,14 +316,15 @@ class RNTupleDS(Joined):
         return NTUPLES
 
     def GetColumnNames(self) -> Any:
-        return std.vector("string")(list(self.names()))
+        """Every column of the RNTuple, the size columns of its collections among them."""
+        return std.vector("string")([*self.names(), *self.sizes()])
 
     def GetTopLevelFieldNames(self) -> Any:
         """The fields the RNTuple has at its top: no member of a record and no size column."""
         return std.vector("string")(list(self._fields()))
 
     def HasColumn(self, name: Any) -> bool:
-        return str(name) in self.names()
+        return str(name) in self.names() or str(name) in self.sizes()
 
     def GetTypeName(self, name: Any) -> Any:
         wanted = str(name)
@@ -339,7 +340,7 @@ class RNTupleDS(Joined):
         self._size = len(self)
 
     def _types(self) -> dict[str, str]:
-        return {name: self._type_of(name) for name in self.names()}
+        return {name: self._type_of(name) for name in [*self.names(), *self.sizes()]}
 
     def _type_of(self, name: str) -> str:
         """A column's type as ROOT's ``RNTupleDS`` names it, from the field it reads."""
