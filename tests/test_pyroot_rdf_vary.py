@@ -171,6 +171,15 @@ def test_vary_refuses_in_roots_words_what_root_refuses():
     assert str(told.value) == "A column name was passed to the same Vary invocation multiple times."
 
 
+def test_columns_of_a_different_type_cannot_be_varied_together():
+    """ROOT varies columns of one type at a time: its function is given one value for each
+    of them, so a ``float`` and an ``int`` cannot share one answer."""
+    frame = ROOT.RDataFrame(10).Define("x", "1.f").Define("y", "42")
+    with pytest.raises(RuntimeError) as told:
+        frame.Vary(["x", "y"], "ROOT::RVec<ROOT::RVecF>{{0.f}, {0.f}}", 1, "broken")
+    assert str(told.value) == "Cannot simultaneously vary multiple columns of different types."
+
+
 def test_a_string_that_makes_no_collection_is_refused_in_roots_words():
     not_rvec = "Jitted Vary expressions must return an RVec object. The following expression "
     with pytest.raises(RuntimeError) as told:

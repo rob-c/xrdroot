@@ -18,6 +18,7 @@ are put on it here:
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -68,6 +69,49 @@ NOT_OF_VARIED = (
 )
 #: ROOT's ``std::runtime_error`` for a key a result map has no result under.
 NO_KEY = 'RResultMap: no result with key "{}".'
+#: ROOT's ``std::runtime_error`` for columns whose types cannot share one varied value.
+MIXED_TYPES = "Cannot simultaneously vary multiple columns of different types."
+
+#: The type a column's C++ spelling holds at its bottom, as the type the numbers are. ROOT
+#: compares the types themselves; this table is coarser on purpose - an alias of a width is
+#: the same answer - so that a pair ROOT would refuse and this does not is a refusal not made,
+#: never one made of columns ROOT varies.
+FUNDAMENTAL = {
+    "Float_t": "float", "Double_t": "double", "Int_t": "int", "UInt_t": "unsigned int",
+    "Long64_t": "long long", "ULong64_t": "unsigned long long", "Short_t": "short",
+    "UShort_t": "unsigned short", "Char_t": "char", "UChar_t": "unsigned char",
+    "Bool_t": "bool", "signed char": "char", "std::int8_t": "char",
+    "std::uint8_t": "unsigned char", "uint8_t": "unsigned char",
+    "std::int16_t": "short", "uint16_t": "unsigned short",
+    "std::int32_t": "int", "uint32_t": "unsigned int",
+    "std::int64_t": "long long", "uint64_t": "unsigned long long",
+    "std::size_t": "unsigned long", "size_t": "unsigned long",
+}  # fmt: skip
+
+#: A container's name and what it holds, as ``GetColumnType`` spells one.
+HOLDS = re.compile(r"^(?:[A-Za-z_]\w*::)*(?:vector|RVec|deque|list)\s*<(.*)>$")
+
+
+def _bottom(type_name: str) -> str:
+    """The type at the bottom of a column's C++ type: ``float`` of
+    ``ROOT::VecOps::RVec<Float_t>``, which is the type one varied value is."""
+    text = type_name.strip()
+    while True:
+        found = HOLDS.match(text)
+        if found is None:
+            break
+        text = found.group(1).strip()
+    return FUNDAMENTAL.get(text, text)
+
+
+def _one_type(inner: Any, names: list[str]) -> None:
+    """Refuse, as ROOT does, varying columns of more than one type at once: one answer of the
+    function is one value for each column, so the columns must be the same type."""
+    if len(names) < 2:
+        return
+    bottoms = {_bottom(str(inner.GetColumnType(name))) for name in names}
+    if len(bottoms) > 1:
+        raise RuntimeError(MIXED_TYPES)
 
 
 def _taken(given: list[Any], keywords: dict[str, Any], *names: str) -> Any:
@@ -197,6 +241,7 @@ def _of_text(inner: Any, read: dict[str, Any]) -> Any:
     kind = _returned(inner, text)
     if not kind.startswith("ROOT::VecOps::RVec"):
         raise RuntimeError(NOT_RVEC.format(kind, read["expression"]))
+    _one_type(inner, read["names"])
     try:
         return _booked(inner, read, text, None)
     except Exception as why:
@@ -224,7 +269,8 @@ def vary(inner: Any, arguments: tuple[Any, ...], keywords: dict[str, Any]) -> An
     read = _read(arguments, keywords)
     _checked(inner, read["names"])
     if isinstance(read["expression"], str):
-        return _of_text(inner, read)
+        return _of_text(inner, read)  # which refuses what makes no RVec before it asks this
+    _one_type(inner, read["names"])
     return _of_function(inner, read)
 
 
