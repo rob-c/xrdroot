@@ -16,9 +16,10 @@ A rootmap is written only when one is asked for (``--rootmap``, ``-rmf``);
 otherwise ``--no-rootmap``. genreflex's ``--fail_on_warnings`` is
 ``--fail-on-warnings``; rootcling run with no LinkDef and no C++ module asked
 for (``-cxxmodule``) is ``--selection-required``, as it then refuses a
-dictionary nothing selects for. The output's directory is ``--out``. Options
-that change nothing a translated dictionary holds (``-v``, ``--verbose``,
-``--interpreteronly``, ``-D``...) are dropped.
+dictionary nothing selects for. ``-v`` / ``--verbose`` is forwarded as
+``--verbose``. The output's directory is ``--out``. Options that change
+nothing a translated dictionary holds (``--interpreteronly``, ``-D``...)
+are dropped.
 """
 
 from __future__ import annotations
