@@ -1093,12 +1093,22 @@ class RNTupleMerger:
 
 
     def _merge_sealed(self, sources: list[Any]) -> None:
-        """Copy every source's clusters into the destination sink, page by page, sealed."""
+        """Copy every source's clusters into the destination sink, page by page, sealed.
+
+        A page whose column range lies at the compression the destination writes is copied
+        as it lies - ROOT's fastest merging level - and one at another compression is
+        unzipped and zipped again at the destination's, which is ROOT's second: the
+        encoding is the same either way, so nothing of the elements is re-packed. The
+        destination's compression is the one its write options asked for, as ROOT's merger
+        takes the sink's own.
+        """
+        from .pages import RColumnElementBase
         from .views import RNTupleLocalIndex
 
         if not sources:
             raise RException("RNTupleMerger::Merge requires at least one source")
         sink = self._destination
+        sealer, keeps = _resealer(sink)
         sources[0].Attach()
         model = sources[0].GetSharedDescriptorGuard().CreateModel()
         sink.Init(model)
@@ -1109,19 +1119,54 @@ class RNTupleMerger:
                 entries = descriptor.GetClusterDescriptor(cluster)
                 for column in _physical_columns(descriptor):
                     held = entries.GetColumnRange(column).GetNElements()
-                    element = 0
-                    while element < held:
-                        index = RNTupleLocalIndex(cluster, element)
+                    element = RColumnElementBase.Generate(
+                        descriptor.GetColumnDescriptor(column).GetType())
+                    stored_as = entries.GetColumnRange(column).GetCompressionSettings()
+                    reseal = sealer is not None and _resealing(stored_as, keeps)
+                    at = 0
+                    while at < held:
+                        index = RNTupleLocalIndex(cluster, at)
                         sealed = _sealed_page()
                         # The page's size first, as ROOT's merger asks for it, and then the
                         # page itself into a buffer of that size.
                         source.LoadSealedPage(column, index, sealed)
                         sealed.SetBuffer(np.zeros(sealed.GetBufferSize(), np.uint8))
                         source.LoadSealedPage(column, index, sealed)
+                        if reseal:
+                            sealed = _resealed(source, sealer, element, sealed)
                         sink.CommitSealedPage(column, sealed)
-                        element += max(int(sealed.GetNElements()), 1)
+                        at += max(int(sealed.GetNElements()), 1)
                 sink.CommitCluster(entries.GetNEntries())
         sink.CommitDataset()
+
+
+def _resealer(sink: Any) -> tuple[Any, int | None]:
+    """A sink that seals pages at the destination's write options, and the compression it
+    keeps: a destination whose options say nothing is left to copy pages as they lie."""
+    from .pages import RPageSink
+
+    options = sink.GetWriteOptions() if hasattr(sink, "GetWriteOptions") else None
+    if options is None:
+        return None, None
+    return RPageSink("", options), int(options.GetCompression())
+
+
+def _resealing(stored_as: Any, keeps: int | None) -> bool:
+    """Whether a page's column range lies at another compression than the destination's.
+
+    A suppressed range has no compression at all, and a destination with no options keeps
+    whatever it is given, so neither is a page to recompress.
+    """
+    return stored_as is not None and keeps is not None and int(stored_as) != keeps
+
+
+def _resealed(source: Any, sealer: Any, element: Any, sealed: Any) -> Any:
+    """One page unsealed into the memory of its element and sealed at the destination's
+    compression: ROOT's second merging level, where only the zip is remade."""
+    from .pages import RPageSource
+
+    page = RPageSource("").UnsealPage(sealed, element).Unwrap()
+    return sealer.SealPage(page, element)
 
 
 class _ExportFilterType:

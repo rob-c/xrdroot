@@ -923,3 +923,51 @@ def test_a_cluster_suppresses_every_representation_of_a_field_but_the_live_one()
     assert suppressed.GetCompressionSettings() is None
     assert (suppressed.GetFirstElementIndex(), suppressed.GetNElements()) == (1, 1)
     assert [reader.GetView["float"]("px")(i) for i in range(3)] == [1.0, 2.0, 3.0]
+
+
+def _merged_page_algorithm(path: str, column: int = 0) -> tuple[int, bytes]:
+    """One column's advertised compression, and the algorithm the page's bytes spell.
+
+    ROOT's block header begins with the two letters of whatever compressed the block -
+    ``ZL`` for zlib, ``ZS`` for zstd - so the page itself says whether a merge rezipped it.
+    """
+    from xrdroot.pyroot.ntuple.views import RNTupleLocalIndex
+
+    source = ROOT.Internal.RPageSource.Create("t", path)
+    source.Attach()
+    descriptor = source.GetSharedDescriptorGuard()
+    advertised = descriptor.GetClusterDescriptor(0).GetColumnRange(column).GetCompressionSettings()
+    import numpy as np
+
+    sealed = ROOT.Internal.RSealedPage()
+    source.LoadSealedPage(column, RNTupleLocalIndex(0, 0), sealed)
+    sealed.SetBuffer(np.zeros(sealed.GetBufferSize(), np.uint8))
+    source.LoadSealedPage(column, RNTupleLocalIndex(0, 0), sealed)
+    page = bytes(bytes(sealed.GetBuffer())[: int(sealed.GetDataSize())])
+    return int(advertised), page[:2]
+
+
+def test_a_merge_into_another_compression_rezips_every_page(tmp_path):
+    """ROOT's merger has two levels above copying a page as it lies: a page whose encoding
+    matches but whose compression does not is unzipped and zipped again at the
+    destination's - which is what makes a merge into an uncompressed file an uncompressed
+    file, page and footer alike."""
+    compressor = ROOT.RNTupleWriteOptions()
+    compressor.SetCompression(505)
+    model = ROOT.RNTupleModel.Create()
+    field = model.MakeField["int"]("x")
+    writer = ROOT.RNTupleWriter.Recreate(model, "t", "rezip_in.root", compressor)
+    for at in range(1000):
+        field.value = at // 1000  # one repeated value compresses, as a page of random ones would not
+        writer.Fill()
+    writer.CommitDataset()
+
+    plain = ROOT.RNTupleWriteOptions()
+    plain.SetCompression(101)
+    sink = ROOT.RPageSinkFile("t", "rezip_out.root", plain)
+    source = ROOT.Internal.RPageSource.Create("t", "rezip_in.root")
+    from xrdroot.pyroot.ntuple.importer import RNTupleMerger
+
+    RNTupleMerger(sink).Merge([source])
+    assert _merged_page_algorithm("rezip_in.root") == (505, b"ZS")
+    assert _merged_page_algorithm("rezip_out.root") == (101, b"ZL")

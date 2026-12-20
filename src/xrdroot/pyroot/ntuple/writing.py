@@ -921,6 +921,12 @@ class RPageSinkFile:
             raise RException("This RNTuple page sink is already initialised.")
         self._writer = RNTupleWriter.Recreate(model, self._name, self._path, self._options)
 
+    def GetWriteOptions(self) -> Any:
+        """``GetWriteOptions()``: the options the sink writes with, or ROOT's own when it was
+        given none - which is what a merger asks a destination to know whether a page it
+        copies lies at the compression this file keeps."""
+        return self._options if self._options is not None else RNTupleWriteOptions()
+
     def CommitSealedPage(self, columnId: Any, sealedPage: Any) -> None:
         """``CommitSealedPage(columnId, sealed)``: a page's bytes, as they lie on disk."""
         self._ntuple_of("commit a sealed page").commit_sealed(
@@ -1023,6 +1029,8 @@ def _sealed_bytes(sealedPage: Any) -> bytes:
             "a sealed page given to a page sink holds no bytes: the page source that read "
             "it was asked for its size only, so there is nothing to write"
         )
+    if isinstance(buffer, (bytes, bytearray, memoryview)):
+        return bytes(buffer)[: sealedPage.GetBufferSize()]  # a page a sink sealed itself
     return np.asarray(buffer).astype(np.uint8).tobytes()[: sealedPage.GetBufferSize()]
 
 
