@@ -22,7 +22,7 @@ from ... import plugins
 from ...errors import UnsupportedFeatureError
 from ...rdf.asked import asked
 
-__all__ = ["JIT_METHODS", "early", "expanded", "holds_objects", "jitted",
+__all__ = ["JIT_METHODS", "early", "expanded", "holds_objects", "jitted", "leaf_paths",
            "refused_assignment", "retried", "sampled", "translatable"]  # fmt: skip
 
 #: The frame methods whose string a translation stands in for: where the string is.
@@ -172,6 +172,10 @@ def early(name: str, frame: Any, given: list[Any]) -> list[Any]:
     at = JIT_METHODS.get(name)
     if at is None or at >= len(given) or not isinstance(given[at], str):
         return given
+    spelt = leaf_paths(frame, given[at])
+    if spelt != given[at]:
+        # ``branch.leaf`` is the column of that leaf: ROOT's own rewrite, before it compiles
+        given = [*given[:at], spelt, *given[at + 1 :]]
     if not holds_objects(frame, given[at]):
         return given
     try:
@@ -179,6 +183,32 @@ def early(name: str, frame: Any, given: list[Any]) -> list[Any]:
     except UnsupportedFeatureError:
         return given
     return _applied(name, given, at, function, used)
+
+
+def leaf_paths(frame: Any, text: str) -> str:
+    """``text`` with ``branch.leaf`` spelt as the column that leaf is read by.
+
+    ROOT finds a leaf by ``TBranch::FindLeaf``, which takes the branch's name and the leaf's
+    own, and RDataFrame hands a compiled expression the *column* of that leaf: the values
+    of ``Branch("s", &s, "a/I")`` are the column ``s``, so ``Define("res", "s.a")`` is
+    ``Define("res", "s")`` there - measured on the 6.40.04 oracle. A branch of several
+    leaves already names each of its columns ``branch.leaf``, so only a path whose leaf is
+    alone on its branch is rewritten; any other is left for the translator to refuse.
+    """
+    from .frame import _source_branch
+
+    def spelt(match: re.Match[str]) -> str:
+        head, *rest = match.group(0).split(".")
+        if len(rest) != 1 or not frame.HasColumn(head):
+            return match.group(0)
+        node = getattr(frame, "_columns", {}).get(head)
+        branch = _source_branch(frame._graph, node)
+        leaves = getattr(getattr(branch, "record", None), "leaves", ())
+        if len(leaves) != 1 or str(leaves[0].name) != rest[0]:
+            return match.group(0)
+        return head
+
+    return MEMBER_PATH.sub(spelt, text)
 
 
 def expanded(frame: Any, text: str) -> tuple[str, dict[str, str]]:

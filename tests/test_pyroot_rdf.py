@@ -9,11 +9,14 @@ its dict at once with an ``RVec`` per entry of a collection - and that
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 import pytest
 
 import xrdroot
 import xrdroot.pyroot as ROOT
+from xrdroot.pyroot.rdf import jitted
 from xrdroot.pyroot.rdf.entrywise import entrywise
 from xrdroot.pyroot.rdf.frame import RResultPtr
 from xrdroot.pyroot.trees import hooks
@@ -433,3 +436,44 @@ def test_a_member_path_of_an_objects_alias_is_spelt_as_the_branchs_own_column():
     assert frame.HasColumn("topbranch.fCoordinates.fX")
     aliased = frame.Alias("alias", "topbranch")
     assert aliased.Filter("alias.fCoordinates.fX.size() == 2").Count().GetValue() == 3
+
+
+def _one_leaf_branch(leaflist: str) -> Any:
+    """A frame over a tree whose branch ``s`` holds the column of the leaf list ``leaflist``."""
+    tree = ROOT.TTree("t", "t")
+    values = np.zeros(1, np.float32)
+    tree.Branch("s", values, leaflist)
+    for value in (3.0, 40.0):
+        values[0] = value
+        tree.Fill()
+    return ROOT.RDataFrame(tree)
+
+
+def test_a_leafs_dotted_name_is_the_column_of_the_branch_it_hangs_from() -> None:
+    """``Define("res", "s.a")`` reads the column ``s``, as ROOT 6.40.04's own jit does: the
+    branch ``s`` has one leaf, ``a``, and RDF hands a compiled expression that leaf's column,
+    which is the branch's own name whenever the leaf is alone on it."""
+    frame = _one_leaf_branch("a/F")
+    assert frame.GetColumnNames() == ["s"]
+    assert frame.Define("res", "s.a").Max("res").GetValue() == 40.0
+    assert frame.Filter("s.a > 5").Count().GetValue() == 1
+
+
+def test_a_dotted_name_of_a_leaf_that_is_not_alone_on_its_branch_is_left_to_the_column() -> None:
+    """A branch of two leaves names its columns ``s.a`` itself, so a path over them is a column
+    already and nothing is rewritten; a member the one leaf does not carry is no leaf of it."""
+    tree = ROOT.TTree("t", "t")
+    a, b = np.zeros(1, np.float32), np.zeros(1, np.float32)
+    tree.Branch("s", a, "a/F")
+    tree.Branch("two", b, "c/F")
+    tree.Fill()
+    frame = ROOT.RDataFrame(tree)
+    assert frame.GetColumnNames() == ["s", "two"]
+    engine = frame._inner
+    assert jitted.leaf_paths(engine, "s.a + 1") == "s + 1"
+    assert jitted.leaf_paths(engine, "two.c + 1") == "two + 1"
+    assert jitted.leaf_paths(engine, "two.d + 1") == "two.d + 1"  # no leaf of that name
+    assert jitted.leaf_paths(engine, "s.a.b + 1") == "s.a.b + 1"  # a path, not a leaf
+    assert jitted.leaf_paths(engine, "x * 2") == "x * 2"  # no column named at all
+    made = frame.Define("y", lambda: 1)
+    assert jitted.leaf_paths(made._inner, "y.a") == "y.a"  # no branch behind the column
