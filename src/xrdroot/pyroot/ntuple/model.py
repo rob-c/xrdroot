@@ -266,6 +266,71 @@ def _column_encodings(kind: Any) -> RFieldBase.RColumnRepresentations:
     return RFieldBase.RColumnRepresentations(*found)
 
 
+def _traits_of(kind: Any) -> int:
+    """ROOT's ``fTraits`` for a field of this type, worked out from the type alone.
+
+    The answer is built the way each of ROOT's field classes builds its own: a simple
+    field starts mappable and adds the trivial type; an array keeps its item's traits less
+    mappability; a variant narrows its tag's traits by every alternative's; a record - a
+    pair, a tuple, a class's, an untyped one - narrows the trivial type by its members'
+    and an untyped record adds extensibility; a collection of anything is none of these.
+    """
+    if kind.choices:
+        # ROOT's variant makes its own tag, so it is never trivially made; freeing one is
+        # trivial, and each alternative narrows that by what it allows.
+        tag = RFieldBase.kTraitTriviallyDestructible & ~RFieldBase.kTraitTriviallyConstructible
+        return _narrowed(tag, kind.choices)
+    if kind.nullable:
+        return _nullable_traits(kind)
+    if kind.array and kind.item is not None:
+        return _traits_of(kind.item) & ~RFieldBase.kTraitMappable
+    if kind.bits:
+        return RFieldBase.kTraitTriviallyDestructible
+    if kind.vector or kind.collection:
+        # ROOT's ``RVectorField`` and the collection fields under it add no trait of their
+        # own, not even the item's: a vector of floats is no trivial type however a float is.
+        return 0
+    if kind.members is not None:
+        return _record_traits(kind)
+    if kind.cxx.startswith("std::atomic<"):
+        inner = kind.cxx[len("std::atomic<") : -1]
+        return _traits_of(field_type(inner)) & RFieldBase.kTraitTrivialType
+    if kind.dtype is not None:
+        return RFieldBase.kTraitTrivialType | RFieldBase.kTraitMappable
+    return 0
+
+
+def _narrowed(start: int, items: Any) -> int:
+    """These traits narrowed by every one of the given types' - ``fTraits &= item``."""
+    for item in items:
+        start &= _traits_of(item)
+    return start
+
+
+def _nullable_traits(kind: Any) -> int:
+    """A ``std::optional`` keeps its item's destructibility; a ``unique_ptr`` keeps none."""
+    if kind.item is None or not kind.cxx.startswith("std::optional<"):
+        return 0
+    return _traits_of(kind.item) & RFieldBase.kTraitTriviallyDestructible
+
+
+def _record_traits(kind: Any) -> int:
+    """A record's traits: its members' where it is a pair, tuple or untyped record.
+
+    A class the dictionary describes is ROOT's ``RClassField``, whose traits are its bases'
+    and then its members' on top of what the class's own constructor and destructor say.
+    What a dictionary here records of a class is the layout and not those, so a class's
+    record answers the trait the dictionary does give - the checksum a file matches a
+    class's layout by - and claims nothing of how the class is made.
+    """
+    if kind.cxx and not kind.product:
+        # A class's own record, not the pair or tuple that is also a record of members: the
+        # field of a class the dictionary describes carries that class's layout checksum.
+        return RFieldBase.kTraitTypeChecksum
+    traits = _narrowed(RFieldBase.kTraitTrivialType, [one for _name, one in kind.members or ()])
+    return traits if kind.cxx else traits | RFieldBase.kTraitExtensible
+
+
 def _check_field_name(name: str) -> None:
     """Validate a top-level or child field name according to ROOT's RNTuple naming rules."""
     if not name:
@@ -824,6 +889,18 @@ class RFieldBase:
         """``GetNRepetitions()``: how many values of this field one entry holds."""
         return int(self.kind().array_size) or 1
 
+    def GetTraits(self) -> int:
+        """``GetTraits()``: what is known of the field's type without reading a value.
+
+        ROOT keeps the traits on the field, one bit each: a number is trivially made,
+        trivially freed and mapped, so a write of it is the value's own bytes; a
+        ``std::string`` is none of those, so it is appended a member at a time; a record
+        holds what its members allow and no more, and an untyped one is extensible. The
+        rules are ROOT 6.40's own, field class by field class (``RField.cxx``,
+        ``RFieldMeta.cxx``, ``RFieldSequenceContainer.cxx``).
+        """
+        return _traits_of(self.kind())
+
     @property
     def fPrincipalColumn(self) -> Any:
         """``fPrincipalColumn``: the column a reader reads, as a macro dereferences it."""
@@ -1175,20 +1252,6 @@ class RField(RFieldBase, metaclass=_FieldClass):
 
     def kind(self) -> FieldType:
         return self._type
-
-    def GetTraits(self) -> int:
-        """``GetTraits()``: what is known of the field's type without reading a value.
-
-        A record of a class the dictionary describes carries the class's checksum, as
-        ROOT's ``RClassField`` does - a class declared without a checksum in its
-        ``ClassDef`` has the trait all the same, its layout being one the file names.
-        """
-        kind = self._type
-        if kind.record and _dictionary_knows(kind.cxx):
-            return kTraitTypeChecksum
-        if kind.dtype is not None and not kind.vector and not kind.nullable:
-            return kTraitTrivialType | kTraitMappable
-        return 0
 
     def _child_fields(self) -> list[RField]:
         """The fields right under this one: a record's members, a vector's items, ``_0``,

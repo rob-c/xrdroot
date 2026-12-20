@@ -501,3 +501,62 @@ def test_a_half_precision_field_is_stored_in_the_half_encoding() -> None:
     field.SetHalfPrecision()
     assert field.GetColumnRepresentatives() == [[ROOT.ENTupleColumnType.kReal16]]
     assert field.kind().spec is not None and "half" in repr(field.kind().spec)
+
+
+@pytest.mark.parametrize(
+    ("cxx", "traits"),
+    [
+        # ROOT's own table of traits, `RField.cxx`/`RFieldMeta.cxx`/
+        # `RFieldSequenceContainer.cxx` in 6.40: a number is trivially made and freed and
+        # mapped; a string is none of those; a collection is none of them however its items
+        # are; a pair and a tuple narrow the trivial type by their members'; a variant
+        # starts at its own tag, being freed trivially but never made trivially.
+        ("float", RFieldBase.kTraitTrivialType | RFieldBase.kTraitMappable),
+        ("bool", RFieldBase.kTraitTrivialType | RFieldBase.kTraitMappable),
+        ("std::int32_t", RFieldBase.kTraitTrivialType | RFieldBase.kTraitMappable),
+        ("std::string", 0),
+        ("std::vector<float>", 0),
+        ("std::vector<bool>", 0),
+        ("ROOT::RVec<float>", 0),
+        ("std::set<float>", 0),
+        ("std::map<std::int32_t,float>", 0),
+        ("std::pair<float,std::string>", 0),
+        ("std::pair<float,std::int32_t>", RFieldBase.kTraitTrivialType),
+        ("std::tuple<float,std::string>", 0),
+        ("std::tuple<float,std::int32_t>", RFieldBase.kTraitTrivialType),
+        (
+            "std::tuple<float,std::variant<std::int32_t,float>>",
+            RFieldBase.kTraitTriviallyDestructible,
+        ),
+        ("std::variant<float,std::string>", 0),
+        ("std::variant<float,std::int32_t>", RFieldBase.kTraitTriviallyDestructible),
+        ("std::array<float,3>", RFieldBase.kTraitTrivialType),
+        ("std::array<std::string,3>", 0),
+        ("std::atomic<std::int32_t>", RFieldBase.kTraitTrivialType),
+        ("std::optional<float>", RFieldBase.kTraitTriviallyDestructible),
+        ("std::bitset<3>", RFieldBase.kTraitTriviallyDestructible),
+        ("std::unique_ptr<std::int32_t>", 0),
+    ],
+)
+def test_a_field_reports_the_traits_roots_field_class_of_its_type_has(cxx, traits) -> None:
+    """``GetTraits()``: what a writer may do with a value of the type without looking at it."""
+    assert ROOT.RField("f", field_type(cxx)).GetTraits() == traits
+
+
+def test_a_record_of_an_untyped_model_is_extensible_and_narrows_its_members() -> None:
+    """An untyped record is ROOT's ``kRecordField``: trivially made and freed as far as its
+    members allow, and extensible - a model updater may add a member to it."""
+    items = [ROOT.RField("a", field_type("float")), ROOT.RField("b", field_type("std::string"))]
+    record = ROOT.RRecordField("r", items)
+    assert record.GetTraits() == RFieldBase.kTraitExtensible
+    numbers = ROOT.RRecordField("n", [ROOT.RField("a", field_type("float"))])
+    assert numbers.GetTraits() == RFieldBase.kTraitTrivialType | RFieldBase.kTraitExtensible
+
+
+def test_a_class_field_carries_the_checksum_of_the_layout_its_dictionary_describes() -> None:
+    """A class's record is ROOT's ``RClassField``: the file matches a value of it by the
+    checksum of the layout the dictionary describes, which is the trait a reader asks for."""
+    described = RFieldBase.Create("s", "CustomStruct").Unwrap()
+    assert described.GetTraits() == RFieldBase.kTraitTypeChecksum
+    assert ROOT.RRecordField("r", [ROOT.RField("a", field_type("float"))]).GetTraits() == (
+        RFieldBase.kTraitTrivialType | RFieldBase.kTraitExtensible)  # fmt: skip
