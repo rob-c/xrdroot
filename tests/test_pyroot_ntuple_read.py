@@ -310,3 +310,47 @@ def test_the_index_of_a_schemas_fields_is_built_once_for_all_of_them() -> None:
     #: Once for the index and once for the loop over it - constant in the number of fields,
     #: where indexing them inside each field's own walk would be that number squared.
     assert _CountingFields.walked == 2
+
+
+def test_a_view_of_a_number_reads_its_column_with_one_call_a_value() -> None:
+    """``view(i)`` of a plain number is ``column.item(i)`` - one call into the column -
+    and the column is asked for once, not once an entry.
+
+    A bulk read of a large RNTuple is ten million of these, so a NumPy scalar made and
+    a method called on it, and a reader asked for the column again at every value, are
+    what keeps a test of ROOT's from fitting its cap.
+    """
+    _write()
+    reader = ROOT.RNTupleReader.Open("events", "r.root")
+    view = reader.GetView["int"]("n")
+    assert view(0) == 1
+    column = reader._columns["n"]
+
+    class _Counted(type(column)):
+        items, gets = 0, 0
+
+        def item(self, *args):
+            _Counted.items += 1
+            return super().item(*args)
+
+        def __getitem__(self, index):
+            _Counted.gets += 1
+            return super().__getitem__(index)
+
+    asked = []
+    asked_once = reader.column
+    reader.column = lambda name: asked.append(name) or asked_once(name)
+    reader._columns["n"] = counted = column.view(_Counted)
+    second = reader.GetView["int"]("n")
+    assert [second(i) for i in range(len(counted))] == [1, 2]
+    assert (_Counted.items, _Counted.gets) == (2, 0), "one call into the column a value"
+    assert asked == ["n"], "the column is asked for once, then kept"
+    #: A value a view cannot hand out as the column keeps it - here a ``double`` of a
+    #: ``float`` field, which ROOT converts - takes the whole of the read, and a number
+    #: outside the column is ROOT's ``RException``.
+    cast = reader.GetView["double"]("x")
+    assert cast(0) == 0.25
+    with pytest.raises(RuntimeError, match="index 2 is out of bounds for field 'n'"):
+        view(2)
+    with pytest.raises(RuntimeError, match="index -1 is out of bounds for field 'n'"):
+        view(-1)

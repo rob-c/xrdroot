@@ -12,7 +12,7 @@ whole column at a time, the first time a field is asked for.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, NoReturn
 
 import numpy as np
 
@@ -1767,6 +1767,9 @@ TYPE_LETTERS = {
 #: ``ROOT::Experimental::RNTupleView<void>``, spelled the ways a program may name it.
 VOID_TYPES = frozenset({"void", "None", "NoneType", ""})
 
+#: The column a view reads has not been asked for yet; what it answers stands in its place.
+_UNREAD = object()
+
 
 class RFieldValue:
     """``ROOT::RFieldBase::RValue``: the value a void view has read, and its type."""
@@ -1858,6 +1861,10 @@ class RNTupleView:
         self._value: Any = None
         #: The NumPy scalar type of a number this view hands out as it is, or ``None``.
         self._plain = _plain_type(self._kind)
+        #: The column's own ``item``, once a read of this view is one call into it;
+        #: ``None`` where a read needs the whole of :meth:`__call__`'s work, and
+        #: ``_UNREAD`` until the column has been asked for once.
+        self._number: Any = _UNREAD
 
     def __repr__(self) -> str:
         return f"<RNTupleView of {self._name!r}>"
@@ -1871,6 +1878,12 @@ class RNTupleView:
         return _same_view
 
     def __call__(self, index: Any) -> Any:
+        number = self._number
+        if number is _UNREAD:
+            number = self._number = self._number_reader()
+        if number is not None and type(index) is int and self._bound is None \
+                and self._owned is None and not self._reader._metrics.metrics._enabled:  # fmt: skip
+            return self._number_at(number, index)
         entry = self._global(index)
         self._reader._metrics.reach(self._name, entry)
         found = self._converted(self._raw(entry))
@@ -1884,13 +1897,58 @@ class RNTupleView:
             self._value = found
         return None if self._void else found
 
+    def _number_reader(self) -> Any:
+        """The column's own ``item``, when a read of this view is one call into it.
+
+        A view of a plain number used to hand out ``column[entry].item()``: a NumPy
+        scalar made and a method called on it, where ``column.item(entry)`` is one
+        call. A bulk read walks ten million entries through a view, so that call is
+        the difference between a test fitting its cap and one that does not. Only a
+        column that keeps exactly the type this view hands out is read that way: a
+        value ROOT converts - a ``double`` view of a ``float`` field - keeps the whole
+        of :meth:`__call__`, and so does a read the metrics count or one into memory
+        the program lent, which ``__call__`` checks before it comes here.
+        """
+        try:
+            column = self._reader.column(self._name)
+        except (RException, KeyError):
+            return None
+        dtype = getattr(column, "dtype", None)
+        item = getattr(column, "item", None)
+        if dtype is None or item is None:
+            return None
+        if self._void:
+            return item
+        if dtype.type is not self._plain:
+            return None
+        kind = self._kind
+        if kind is not None and self._disk is not None and kind.cxx != self._disk.cxx:
+            return None
+        return item
+
+    def _number_at(self, item: Any, index: int) -> Any:
+        """``index``'s value, read from the column by the column's own ``item``."""
+        if index < 0:
+            self._out_of_bounds(index)
+        try:
+            found = item(index)
+        except IndexError:
+            self._out_of_bounds(index)
+        self._value = found
+        return None if self._void else found
+
+    def _out_of_bounds(self, entry: int) -> NoReturn:
+        """The refusal :meth:`_raw` makes, which a column read by ``item`` makes here."""
+        column = self._reader.column(self._name)
+        raise RException(
+            f"index {entry} is out of bounds for field '{self._name}', which has "
+            f"{len(column)} entries"
+        )
+
     def _raw(self, entry: int) -> Any:
         column = self._reader.column(self._name)
         if not 0 <= entry < len(column):
-            raise RException(
-                f"index {entry} is out of bounds for field '{self._name}', which has "
-                f"{len(column)} entries"
-            )
+            self._out_of_bounds(entry)
         return column[entry]
 
     def _converted(self, found: Any) -> Any:
