@@ -1096,3 +1096,17 @@ def test_a_merge_with_no_sources_is_refused_before_the_destination_is_touched() 
     sink = RPageSinkFile("t", "nothing.root", ROOT.RNTupleWriteOptions())
     with pytest.raises(RException, match="at least one source"):
         RNTupleMerger(sink).Merge([])
+
+
+def test_a_merges_mode_is_named_as_root_s_own_header_names_it():
+    """``ROOT::Experimental::Internal::ENTupleMergingMode``: the three ways a merge
+    reconciles two models, and the names ``ToString`` gives them."""
+    from xrdroot.pyroot.ntuple.importer import ENTupleMergingMode as mode
+    from xrdroot.pyroot.ntuple.importer import RNTupleMergeOptions
+    assert (mode.kFilter, mode.kStrict, mode.kUnion) == (0, 1, 2)
+    assert [mode.ToString(each) for each in (mode.kFilter, mode.kStrict, mode.kUnion)] == [
+        "Filter",
+        "Strict",
+        "Union",
+    ]
+    assert RNTupleMergeOptions().fMergingMode == mode.kFilter

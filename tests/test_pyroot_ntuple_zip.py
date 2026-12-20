@@ -141,3 +141,24 @@ def test_an_array_a_macro_moves_by_a_number_is_memory_from_there_on() -> None:
     # Two buffers added are still two buffers of numbers, as NumPy adds them.
     assert list(held + held) == [0, 0, 0, 0]
 
+
+
+def test_a_blocks_header_spells_the_algorithm_a_page_was_stored_with() -> None:
+    """``R__getCompressionAlgorithm``: ``RZip.h``'s reading of a block's first two bytes.
+
+    A merged file's pages lie at whatever compression each source wrote them with, and
+    the test that checks a merge reads each page's algorithm back out of its header.
+    """
+    into = ROOT.Internal.MakeUninitArray["unsigned char"](1024)
+    for setting, algorithm in ((101, 1), (505, 5), (404, 4), (202, 2)):
+        made = ZIP.Zip("abcd" * 100, 400, setting, into)
+        assert made < 400  # compressed, so the bytes carry a block header
+        assert rntuplezip.R__getCompressionAlgorithm(into, made) == algorithm
+
+
+def test_a_page_shorter_than_a_header_and_a_block_of_no_algorithm_are_neither() -> None:
+    """ROOT answers zero: a page that was stored raw has no tag to read."""
+    assert rntuplezip.kZipHeaderSize == 9
+    assert rntuplezip.R__getCompressionAlgorithm(b"ZL", 2) == 0
+    assert rntuplezip.R__getCompressionAlgorithm(b"XX\x00\x01\x00\x00\x01\x00\x00", 9) == 0
+    assert rntuplezip.R__getCompressionAlgorithm("", 0) == 0

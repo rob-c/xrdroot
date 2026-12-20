@@ -1039,6 +1039,25 @@ class RNTupleInspector:
             self._dot_node(below, False, lines)
 
 
+class ENTupleMergingMode:
+    """``ROOT::Experimental::Internal::ENTupleMergingMode``: how two models are reconciled.
+
+    ``kFilter`` keeps the first source's model and drops every column the sources after it
+    carry in addition, ``kStrict`` refuses a source whose schema is not exactly the
+    first's, and ``kUnion`` widens the output to every column of every source, giving the
+    entries of a source that has none of them that type's default value.
+    """
+
+    kFilter = 0
+    kStrict = 1
+    kUnion = 2
+
+    @staticmethod
+    def ToString(mode: Any) -> str:
+        """``ToString(mode)``: the mode's name, as ROOT's own header spells it."""
+        return ("Filter", "Strict", "Union")[int(mode)]
+
+
 class RNTupleMergeOptions:
     """``ROOT::Internal::RNTupleMergeOptions``: configuration for :class:`RNTupleMerger`."""
 
@@ -1046,7 +1065,8 @@ class RNTupleMergeOptions:
         #: The compression the merged file keeps, or nothing at all - ROOT's own default -
         #: in which case the destination sink's is what the pages are written at.
         self.fCompressionSettings: int | None = None
-        self.fMergingMode: int = 0
+        #: How a source whose model is not the first's is treated.
+        self.fMergingMode: int = ENTupleMergingMode.kFilter
         self.fExtraVerbose: bool = False
 
 
