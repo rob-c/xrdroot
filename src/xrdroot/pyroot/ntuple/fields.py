@@ -878,6 +878,14 @@ RVEC_SPELLINGS = {"RVecB": "bool", "RVecC": "char", "RVecD": "double", "RVecF": 
                   "RVecI": "int", "RVecL": "long", "RVecS": "short"}  # fmt: skip
 
 
+def _rvec_spelling(text: str) -> str | None:
+    """The type an ``RVec`` of a number is named by, or ``None`` for any other name."""
+    scope, _, head = text.rpartition("::")
+    if head not in RVEC_SPELLINGS or scope not in ("ROOT", "ROOT::VecOps"):
+        return None
+    return f"ROOT::VecOps::RVec<{RVEC_SPELLINGS[head]}>"
+
+
 def field_type(cxx: Any, seen: frozenset[str] = frozenset()) -> FieldType:
     """The field type a C++ type name declares: ``int`` is ROOT's ``std::int32_t``.
 
@@ -886,9 +894,9 @@ def field_type(cxx: Any, seen: frozenset[str] = frozenset()) -> FieldType:
     rather than descended into for ever.
     """
     text = _spelled(str(cxx))
-    scope, _, head = text.rpartition("::")
-    if head in RVEC_SPELLINGS and scope in ("ROOT", "ROOT::VecOps"):
-        return field_type(f"ROOT::VecOps::RVec<{RVEC_SPELLINGS[head]}>", seen)
+    spelled = _rvec_spelling(text)
+    if spelled is not None:
+        return field_type(spelled, seen)
     if text.startswith(("variant<", "optional<", "unique_ptr<")):
         return _alternative_type(text, seen)
     if text.startswith("ROOT::RNTupleCardinality<") and text.endswith(">"):

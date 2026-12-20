@@ -570,22 +570,35 @@ class _PagePools:
     def _get_cluster(self, cluster: int) -> None:
         """``RClusterPool::GetCluster``: the cluster being read, and the one after it."""
         provide = set(self._following(cluster, 2 * self._bunch))
-        keep = set(self._pinned)
-        for pinned in self._pinned:
-            keep.update(self._following(pinned, 2 * self._bunch)[1:])
+        keep = self._kept()
         self._resident = [held for held in self._resident if held in provide or held in keep]
+        self._arrive(provide | keep)
+        self._request(provide)
+        if cluster in self._in_flight:
+            self._in_flight.remove(cluster)
+            self._adopt(cluster)
+
+    def _kept(self) -> set[int]:
+        """The clusters the pool holds whatever it is reading: the pinned ones and their next."""
+        kept = set(self._pinned)
+        for pinned in self._pinned:
+            kept.update(self._following(pinned, 2 * self._bunch)[1:])
+        return kept
+
+    def _arrive(self, wanted: set[int]) -> None:
+        """The clusters that arrived and are still wanted are taken into the pool."""
         for other in list(self._in_flight):
-            if other in provide or other in keep:
+            if other in wanted:
                 self._in_flight.remove(other)
                 self._adopt(other)
+
+    def _request(self, provide: set[int]) -> None:
+        """The wanted clusters the pool lacks are read - ROOT's work queue, one key per cluster."""
         for other in sorted(provide):
             if other in self._resident or other in self._in_flight:
                 continue
             self._in_flight.append(other)
             self._values["nClusterLoaded"] += 1
-        if cluster in self._in_flight:
-            self._in_flight.remove(cluster)
-            self._adopt(cluster)
 
     def _following(self, cluster: int, count: int) -> list[int]:
         """``cluster`` and the ones after it, ``count`` at most."""

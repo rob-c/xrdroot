@@ -537,6 +537,11 @@ def _bulk_mappable(kind: Any) -> bool:
         return False
     if kind.dtype is not None and not kind.vector:
         return True
+    return _bulk_mappable_items(kind)
+
+
+def _bulk_mappable_items(kind: Any) -> bool:
+    """Is a field of ``kind``, which is no number, made of values the file keeps as memory?"""
     if kind.array and kind.item is not None:
         return _bulk_mappable(kind.item)
     if kind.members is not None:
