@@ -75,6 +75,7 @@ __all__ = [
     "RPageSink",
     "RPageSource",
     "RPageSourceFile",
+    "RByteSwap",
     "RPageStorage",
     "RSealedPage",
 ]
@@ -496,9 +497,53 @@ class RPageStorage:
             self.fColumn = column
 
 
+#: ``RByteSwap<N>::value_type``: the ``N``-byte unsigned integer a page of that width is read
+#: as before it is swapped, spelled as ``<cstdint>`` spells it.
+BYTE_SWAP_TYPES: dict[int, str] = {
+    1: "uint8_t", 2: "uint16_t", 4: "uint32_t", 8: "uint64_t",
+}  # fmt: skip
+
+
+class RByteSwap:
+    """``ROOT::Internal::RByteSwap<N>``: the word a page's elements are byte-swapped in.
+
+    ``RColumnElement.hxx`` reverses a page element by element when the machine's endianness is
+    not the file's, and every width a column stores in has one of these: ``RByteSwap<N>``
+    answers a class whose ``value_type`` is the ``N``-byte unsigned integer the page is read
+    as and whose ``bswap`` reverses one of them. A width no column has is refused here rather
+    than silently swapped as if it were eight bytes.
+    """
+
+    def __class_getitem__(cls, width: Any) -> Any:
+        """``RByteSwap<N>``: the class for the width ``N``, made the first time it is asked for."""
+        return _byte_swap_of(int(width))
+
+
+def _byte_swap_of(width: int) -> Any:
+    """One width's ``RByteSwap<N>``."""
+    from ..stl import std
+
+    if width not in BYTE_SWAP_TYPES:
+        raise RException(
+            f"a column element is 1, 2, 4 or 8 bytes wide, so there is no RByteSwap<{width}>: "
+            f"ROOT's Byteswap.hxx has one for each of those and no other"
+        )
+
+    def bswap(value: Any) -> Any:
+        """``bswap(v)``: the bytes of ``v`` in the other order, as C++'s ``RByteSwap<N>`` does."""
+        return int.from_bytes(int(value).to_bytes(width, "little"), "big")
+
+    return type(
+        f"RByteSwap<{width}>",
+        (),
+        {"value_type": getattr(std, BYTE_SWAP_TYPES[width]), "bswap": staticmethod(bswap)},
+    )
+
+
 #: ``ROOT::Internal``'s page-level names: what a program reading pages reaches for.
 INTERNAL: dict[str, Any] = {
     "DescriptorId_t": DescriptorId_t,
+    "RByteSwap": RByteSwap,
     "RPageStorage": RPageStorage,
     "RCluster": RCluster,
     "RClusterDescriptorBuilder": RClusterDescriptorBuilder,

@@ -246,3 +246,22 @@ def test_a_page_source_holds_one_pool_and_one_allocator_of_its_own() -> None:
     assert source.fPagePool is source.fPagePool
     assert source.fPageAllocator is source.fPageAllocator
     assert isinstance(source.fPageAllocator, pages.RPageAllocatorHeap)
+
+
+def test_a_page_is_byte_swapped_a_word_at_a_time_as_root_swaps_one() -> None:
+    """``RByteSwap<N>::bswap`` reverses the ``N`` bytes of one element, and ``value_type`` is
+    the ``N``-byte unsigned integer the page is read as - the pair ``RColumnElement.hxx``
+    calls when the file's endianness is not the machine's."""
+    import xrdroot.pyroot as ROOT
+
+    swapped = ROOT.Internal.RByteSwap
+    assert swapped[4].bswap(0x12345678) == 0x78563412
+    assert swapped[2].bswap(0x1234) == 0x3412
+    assert swapped[8].bswap(0x0102030405060708) == 0x0807060504030201
+    assert swapped[1].bswap(7) == 7  # a byte is its own reversal
+    assert swapped[4].value_type(1) == 1
+
+
+def test_a_width_no_column_stores_in_is_refused_rather_than_swapped_as_if_it_were_eight() -> None:
+    with pytest.raises(RException):
+        pages.RByteSwap[3]
