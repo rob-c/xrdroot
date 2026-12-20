@@ -1041,6 +1041,8 @@ class TInterpreter:
         As PyROOT makes ``ROOT.f`` of a function declared, the functions and
         classes the translation defines become names of ``xrdroot.pyroot``.
         """
+        from ...pycint import execute as _execute
+
         running = _translator("run_source")
         if running is None:
             _processor("gInterpreter.Declare")(str(code))
@@ -1050,6 +1052,11 @@ class TInterpreter:
         from .stringmembers import keep_strings
 
         record_declared_sources(str(code))
+        # cling keeps a ``#define`` a declaration carried for every translation after it, as
+        # ``gROOT.ProcessLine`` already does: a macro that declares its own macros - ROOT's
+        # own dataframe tests do, through ``gInterpreter.Declare("#define RDF_DO_FILTER 1")``
+        # - then reads them in the code it processes next.
+        _execute.define(str(code))
         before = dict(DECLARED)
         from .reflection import note_declarations
 
