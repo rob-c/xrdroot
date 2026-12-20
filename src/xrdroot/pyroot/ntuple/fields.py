@@ -87,6 +87,10 @@ class FieldType:
         #: the type's own default stands. It is the type's, so that a subfield met again on
         #: a later walk of the model, and the same field of a clone, still answers it.
         self.column_reps: list[list[int]] = []
+        #: Which of those representatives the field is written from now on - ROOT's
+        #: ``fPrincipalColumn``'s representation, which a writer may change between
+        #: clusters. Zero, the type's own first representation, until it is told otherwise.
+        self.primary_rep = 0
 
     @property
     def collection(self) -> bool:

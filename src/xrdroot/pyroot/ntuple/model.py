@@ -887,6 +887,33 @@ class RField(RFieldBase, metaclass=_FieldClass):
         """``GetColumnRepresentatives``: the configured column encoding representatives."""
         return [list(group) for group in self._type.column_reps]
 
+    def SetPrimaryColumnRepresentation(self, index: Any) -> None:
+        """Which representative the field is written from now on.
+
+        ROOT's ``RFieldRepresentationModifier::SetPrimaryColumnRepresentation(field, i)``
+        points the field's *principal column* at representation ``i``; the writer then
+        writes that representation live and the others suppressed, which is how one file
+        holds a value stored two ways with a different one live in each cluster. A
+        representation the field was never told to have is ROOT's own assertion failure
+        here, in ROOT's words for what a program did wrong.
+        """
+        wanted = int(index)
+        if not self._type.column_reps:
+            raise _RValueError(
+                f"field '{self.GetFieldName()}' has no column representatives to choose "
+                "from: tell it SetColumnRepresentatives first"
+            )
+        if not 0 <= wanted < len(self._type.column_reps):
+            raise _RValueError(
+                f"invalid representation index {wanted} for field '{self.GetFieldName()}', "
+                f"which has {len(self._type.column_reps)}"
+            )
+        self._type.primary_rep = wanted
+
+    def GetPrimaryColumnRepresentation(self) -> int:
+        """``GetPrimaryColumnRepresentation()``: which representative is written live."""
+        return self._type.primary_rep
+
     @property
     def _column_reps(self) -> list[list[int]]:
         """The representatives the field's type is stored in, which every walk shares."""
@@ -2565,3 +2592,22 @@ class RRecordField(RFieldBase):
     def _recorded(self) -> list[Any]:
         """The members whose type a layout can be worked out for."""
         return [item for item in self._items if item.GetTypeName()]
+
+
+class RFieldRepresentationModifier:
+    """``ROOT::Internal::RFieldRepresentationModifier``: what tells a field how it is written.
+
+    A field may be stored in more than one representation - a float as a 32-bit one and as a
+    16-bit one - and a writer keeps one of them live per cluster. ROOT hands that choice to
+    the field itself, through the field's principal column, which is what this sets.
+    """
+
+    @staticmethod
+    def SetPrimaryColumnRepresentation(field: Any, index: Any) -> None:
+        """``SetPrimaryColumnRepresentation(field, i)``: write representation ``i`` live."""
+        if not isinstance(field, RFieldBase):
+            raise _RValueError(
+                "SetPrimaryColumnRepresentation takes a field of an RNTuple, not "
+                f"a {type(field).__name__}"
+            )
+        field.SetPrimaryColumnRepresentation(index)

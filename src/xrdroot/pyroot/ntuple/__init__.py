@@ -39,6 +39,7 @@ from .model import (
     RException,
     RField,
     RFieldBase,
+    RFieldRepresentationModifier,
     RFieldToken,
     RFieldZero,
     RMapField,
@@ -61,15 +62,6 @@ from .processor import (
     RNTupleProcessorOptionalPtr,
     RNTupleProcessorProvenance,
 )
-from .serialize import (
-    EDescriptorDeserializeMode,
-    EExtraTypeInfoIds,
-    RByteSwap,
-    RClusterGroup,
-    RClusterSummary,
-    REnvelopeLink,
-    RNTupleSerializer,
-)
 from .reading import (
     ENTupleInfo,
     GetProjectedFieldsOfModel,
@@ -78,6 +70,15 @@ from .reading import (
     RNTupleView,
     RPageSourceFile,
     RProjectedFields,
+)
+from .serialize import (
+    EDescriptorDeserializeMode,
+    EExtraTypeInfoIds,
+    RByteSwap,
+    RClusterGroup,
+    RClusterSummary,
+    REnvelopeLink,
+    RNTupleSerializer,
 )
 from .views import (
     RNTupleCollectionView,
@@ -217,6 +218,7 @@ INTERNAL: dict[str, Any] = {
     "CloneDescriptorSchema": CloneDescriptorSchema,
     "RProjectedFields": RProjectedFields,
     "RNTupleSerializer": RNTupleSerializer,
+    "RFieldRepresentationModifier": RFieldRepresentationModifier,
 }
 
 #: ``ROOT::Experimental::Internal``'s: what a join and a descriptor builder are kept under.
