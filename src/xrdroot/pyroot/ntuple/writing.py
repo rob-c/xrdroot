@@ -134,6 +134,17 @@ class RNTupleWriteOptions:
     def GetEnableSamePageMerging(self) -> bool:
         return self._merge_pages
 
+    def _copied(self) -> RNTupleWriteOptions:
+        """A copy of these options, as C++ copies them when a writer or a sink is made.
+
+        ROOT's page sink holds its options by value, so a program that changes the options
+        it made a sink with - as ``ntuple_merger``'s ``ChangeCompression`` does, four sinks
+        from one object - leaves the sink writing what it was made with.
+        """
+        copy = RNTupleWriteOptions()
+        copy.__dict__.update(self.__dict__)
+        return copy
+
     def file_options(self) -> dict[str, Any]:
         """What :func:`xrdroot.create` makes the file with: nothing compressed for a setting of
         0, else the setting's algorithm at its level - ROOT's default, 505, is zstd at level 5,
@@ -913,7 +924,8 @@ class RPageSinkFile:
     """Initialise a file from a model, including a schema with no rows."""
 
     def __init__(self, name: str, path: str, options: Any = None) -> None:
-        self._name, self._path, self._options = name, path, options
+        self._name, self._path = name, path
+        self._options = None if options is None else _options_copied(options)
         self._writer: RNTupleWriter | None = None
 
     def Init(self, model: RNTupleModel) -> None:
@@ -1019,6 +1031,12 @@ class RPagePersistentSink:
         if self._sink is None:
             raise RException(f"Initialise this page sink before you {what}.")
         return self._sink.ntuple
+
+
+def _options_copied(options: Any) -> Any:
+    """A sink's own copy of the options it was made with, as ROOT's sinks hold one."""
+    copy = getattr(options, "_copied", None)
+    return copy() if copy is not None else options
 
 
 def _sealed_bytes(sealedPage: Any) -> bytes:

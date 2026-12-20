@@ -1004,3 +1004,18 @@ def test_a_pair_of_numbers_that_is_no_local_index_is_left_as_it_was_given() -> N
     assert isinstance(made, RNTupleLocalIndex)
     assert (made.GetClusterId(), made.GetIndexInCluster()) == (2, 5)
     assert _local_index([0, 0, 0]) == [0, 0, 0]
+
+
+def test_a_sink_keeps_the_options_it_was_made_with_though_the_program_changes_them(tmp_path):
+    """ROOT's page sink holds its write options by value, so ``ntuple_merger``'s
+    ``ChangeCompression`` - four sinks out of one options object, each given a different
+    compression - leaves each sink writing what it was made with."""
+    from xrdroot.pyroot.ntuple import RPageSinkFile
+
+    options = ROOT.RNTupleWriteOptions()
+    options.SetCompression(404)
+    sink = RPageSinkFile("t", "kept.root", options)
+    options.SetCompression(0)
+    assert sink.GetWriteOptions().GetCompression() == 404
+    plain = RPageSinkFile("t", "plain.root")
+    assert plain.GetWriteOptions().GetCompression() == 505  # ROOT's own default

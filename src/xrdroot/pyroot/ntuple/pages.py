@@ -518,8 +518,12 @@ class RPageSink:
     """
 
     def __init__(self, ntuple_name: Any = "", options: Any = None) -> None:
+        from .writing import _options_copied
+
         self.fNTupleName = str(ntuple_name)
-        self.fOptions = options
+        #: The sink's own copy of its options, as ROOT's sinks hold theirs by value: a
+        #: program that changes the options afterwards leaves this sink as it was made.
+        self.fOptions = None if options is None else _options_copied(options)
 
     def GetWriteOptions(self) -> Any:
         """``GetWriteOptions()``: the options the sink was made with, which say how pages

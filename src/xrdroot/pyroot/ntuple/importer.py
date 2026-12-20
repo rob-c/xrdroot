@@ -24,7 +24,7 @@ from ...rntuple.writer import CXX, CollectionSpec, RecordSpec
 from ...wclasses import TYPES
 from . import model
 from .fields import field_type
-from .model import ENTupleColumnType, RException, RField
+from .model import ENTupleColumnType, RException, RField, RResult
 from .reading import kInvalidDescriptorId
 from .writing import RNTupleWriteOptions
 
@@ -1043,7 +1043,9 @@ class RNTupleMergeOptions:
     """``ROOT::Internal::RNTupleMergeOptions``: configuration for :class:`RNTupleMerger`."""
 
     def __init__(self) -> None:
-        self.fCompressionSettings: int = 101
+        #: The compression the merged file keeps, or nothing at all - ROOT's own default -
+        #: in which case the destination sink's is what the pages are written at.
+        self.fCompressionSettings: int | None = None
         self.fMergingMode: int = 0
         self.fExtraVerbose: bool = False
 
@@ -1057,21 +1059,22 @@ class RNTupleMerger:
     def Merge(
         self,
         sources: Any,
+        options: RNTupleMergeOptions | None = None,
         destination: Any = None,
         ntuple_name: str = "",
-        options: RNTupleMergeOptions | None = None,
-    ) -> None:
+    ) -> Any:
         """Merge RNTuples into ``destination``, from page sources or from ``(name, path)``.
 
         A merger made over a page sink is given page sources, and copies their pages
         sealed: each cluster's pages of each column, in the order the file keeps them, as
         they lie on disk. A page whose checksum is not the checksum of its bytes stops the
-        merge where it is read, as ROOT's page source stops it.
+        merge where it is read, as ROOT's page source stops it. What comes back is ROOT's
+        ``RResult<void>``, which is false where the merge was refused before it began - a
+        compression the destination does not write being the one such refusal here.
         """
-        del options
         given = list(sources)
         if destination is None and _is_page_sink(self._destination):
-            return self._merge_sealed(given)
+            return self._merge_sealed(given, options)
         from .reading import RNTupleReader
 
         target = str(destination or self._destination)
@@ -1092,7 +1095,7 @@ class RNTupleMerger:
                     ntuple.extend(batch)
 
 
-    def _merge_sealed(self, sources: list[Any]) -> None:
+    def _merge_sealed(self, sources: list[Any], options: Any = None) -> Any:
         """Copy every source's clusters into the destination sink, page by page, sealed.
 
         A page whose column range lies at the compression the destination writes is copied
@@ -1109,6 +1112,9 @@ class RNTupleMerger:
             raise RException("RNTupleMerger::Merge requires at least one source")
         sink = self._destination
         sealer, keeps = _resealer(sink)
+        refused = _compression_mismatch(options, keeps)
+        if refused is not None:
+            return RResult(error=refused)
         sources[0].Attach()
         model = sources[0].GetSharedDescriptorGuard().CreateModel()
         sink.Init(model)
@@ -1138,6 +1144,7 @@ class RNTupleMerger:
                         at += max(int(sealed.GetNElements()), 1)
                 sink.CommitCluster(entries.GetNEntries())
         sink.CommitDataset()
+        return RResult(None)
 
 
 def _resealer(sink: Any) -> tuple[Any, int | None]:
@@ -1149,6 +1156,22 @@ def _resealer(sink: Any) -> tuple[Any, int | None]:
     if options is None:
         return None, None
     return RPageSink("", options), int(options.GetCompression())
+
+
+def _compression_mismatch(options: Any, keeps: int | None) -> str | None:
+    """Why a merge asked for a compression its destination does not write, or ``None``.
+
+    ROOT refuses one: the pages a merger copies are written at the destination's setting,
+    so a merge told to make another would have to lie about the file's footer - which is
+    the "different compression than the sink" its ``Merge`` reports rather than does.
+    """
+    given = getattr(options, "fCompressionSettings", None)
+    if given is None or keeps is None or int(given) == int(keeps):
+        return None
+    return (
+        f"The compression given to RNTupleMergeOptions is different from that of the "
+        f"sink! (opts: {int(given)}, sink: {int(keeps)}) This is currently unsupported."
+    )
 
 
 def _resealing(stored_as: Any, keeps: int | None) -> bool:
