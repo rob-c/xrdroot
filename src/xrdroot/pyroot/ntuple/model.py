@@ -523,13 +523,15 @@ def _bulk_all_set(kind: Any) -> bool:
     an array or a vector whose items are laid out in memory as the file keeps them. A
     collection of anything else, and a record that is not mapped, honour the mask.
     """
-    if kind is None:
+    if kind is None or kind.nullable or kind.choices or kind.bits:
         return False
-    if kind.dtype is not None and not kind.vector and not kind.nullable:
+    if kind.dtype is not None and not kind.vector:
         return True
     if kind.vector:
         return kind.dtype is not None
-    if kind.array and kind.item is not None:
+    if kind.item is not None:
+        # A collection of values the file keeps as memory is read whole; one of anything
+        # else - a string, a record that is not mapped, another collection - honours the mask.
         return _bulk_mappable(kind.item)
     return False
 
