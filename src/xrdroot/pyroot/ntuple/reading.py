@@ -1904,15 +1904,13 @@ class RNTupleView:
         scalar made and a method called on it, where ``column.item(entry)`` is one
         call. A bulk read walks ten million entries through a view, so that call is
         the difference between a test fitting its cap and one that does not. Only a
-        column that keeps exactly the type this view hands out is read that way: a
-        value ROOT converts - a ``double`` view of a ``float`` field - keeps the whole
-        of :meth:`__call__`, and so does a read the metrics count or one into memory
-        the program lent, which ``__call__`` checks before it comes here.
+        column that keeps exactly the type this view hands out is read that way, which
+        is the one case a read hands the value out unchanged (see :meth:`_converted`);
+        a value ROOT converts - a ``double`` view of a ``float`` field - keeps the
+        whole of :meth:`__call__`, and so does a read the metrics count or one into
+        memory the program lent, which ``__call__`` checks before it comes here.
         """
-        try:
-            column = self._reader.column(self._name)
-        except (RException, KeyError):
-            return None
+        column = self._reader.column(self._name)
         dtype = getattr(column, "dtype", None)
         item = getattr(column, "item", None)
         if dtype is None or item is None:
@@ -1920,9 +1918,6 @@ class RNTupleView:
         if self._void:
             return item
         if dtype.type is not self._plain:
-            return None
-        kind = self._kind
-        if kind is not None and self._disk is not None and kind.cxx != self._disk.cxx:
             return None
         return item
 

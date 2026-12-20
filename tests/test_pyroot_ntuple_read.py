@@ -354,3 +354,21 @@ def test_a_view_of_a_number_reads_its_column_with_one_call_a_value() -> None:
         view(2)
     with pytest.raises(RuntimeError, match="index -1 is out of bounds for field 'n'"):
         view(-1)
+
+
+def test_a_view_read_while_the_counters_are_on_counts_the_pages_it_unseals() -> None:
+    """The one call a plain number's read takes is for a reader whose counters are off.
+
+    With them on, every value a view hands out unseals the pages of the cluster it is in,
+    as ROOT's page source does, and the counter says so - so a view of a number that was
+    read before the counters were turned on is read the whole way afterwards.
+    """
+    _write()
+    reader = ROOT.RNTupleReader.Open("events", "r.root")
+    view = reader.GetView["int"]("n")
+    assert view(0) == 1
+    reader.EnableMetrics()
+    unsealed = reader.GetMetrics().GetCounter("RNTupleReader.RPageSourceFile.nPageUnsealed")
+    before = unsealed.GetValueAsInt()
+    assert view(1) == 2
+    assert unsealed.GetValueAsInt() > before
