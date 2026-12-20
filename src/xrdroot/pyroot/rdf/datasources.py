@@ -15,14 +15,18 @@ from typing import Any, ClassVar
 
 import numpy as np
 
+from ...cppstd.containers import string
 from ...rdf.csvsource import CsvOptions, from_csv
+from ...rdf.sources import NTUPLES, Joined
 from ...rdf.sqlitesource import DECLARED as SQLITE_TYPES
 from ...rdf.sqlitesource import from_sqlite
 from ...rdf.tabular import REMOTE, Columns
 from ..core.messages import Info, Warning
+from ..stl import std
 from .readers import RDataSource
 
-__all__ = ["RCsvDS", "RSqliteDS", "RLazyDS", "csv_source", "lazy_source", "sqlite_source"]
+__all__ = ["RCsvDS", "RSqliteDS", "RLazyDS", "RNTupleDS",
+           "csv_source", "lazy_source", "sqlite_source"]  # fmt: skip
 
 
 def _char(value: Any) -> str:
@@ -248,3 +252,104 @@ class RLazyDS(RDataSource):
             data.types.update(self._declared)
             self._data = data
         return self._data
+
+
+#: What ROOT's ``RNTupleDS`` calls the columns of a collection of numbers: an ``RVec`` of
+#: them. A collection that is not a vector - a ``std::set``, a ``std::map`` - keeps the type
+#: name the file records it with.
+VECTORS = ("std::vector<", "ROOT::VecOps::RVec<", "std::array<")
+
+#: ``ROOT::RNTupleCardinality<T>``: a count of a collection, which is a ``T`` to a frame.
+CARDINALITY = "ROOT::RNTupleCardinality<"
+
+
+def _elements(node: Any) -> str:
+    """The C++ type of a collection's column as ROOT's ``RNTupleDS`` spells it: an ``RVec``
+    of the item - or of the item's own ``RVec``, for a collection of collections."""
+    from pyrootfile.rntuple.fields import Cardinality, Collection, Leaf
+
+    if isinstance(node, Cardinality):
+        inner = node.field.type
+        return inner[len(CARDINALITY) : -1] if inner.startswith(CARDINALITY) else inner
+    if isinstance(node, Collection) and node.field.type.startswith(VECTORS):
+        inner = node.item.field.type if isinstance(node.item, Leaf) else _elements(node.item)
+        return f"ROOT::VecOps::RVec<{inner}>"
+    return str(node.field.type)
+
+
+def _files_of(files: Any) -> list[str]:
+    """The files an ``RNTupleDS`` is made of: one name, a ``std::vector`` of them, or a list."""
+    if isinstance(files, (str, os.PathLike)):
+        return [str(files)]
+    return [str(each) for each in files]
+
+
+class RNTupleDS(Joined):
+    """``ROOT::RDF::RNTupleDS``: an RNTuple (or a chain of them) as columns, with sizes.
+
+    ROOT's own data source over an RNTuple - one file or a chain of them, and a tree in a
+    subdirectory by its path - which lists every top-level field, every record member under
+    it as ``record.member``, and the ``R_rdf_sizeof_<field>`` column of every collection,
+    which ``#<field>`` asks for and which no column list names.
+
+    ``Joined`` already is what a chain of RNTuples is - a name and the files it is in, read
+    end to end - so this is that, with the names ROOT's data source answers to.
+    """
+
+    def __init__(self, name: Any = "", files: Any = None) -> None:
+        self._name = str(name)
+        super().__init__(self._name, _files_of(files))
+        self._slots = 1
+
+    def SetNSlots(self, slots: Any) -> None:
+        """``SetNSlots(n)``: how many worker slots the loop reads the RNTuple with, which
+        changes nothing here - a batch of a column is read whole, whatever the slots."""
+        self._slots = max(1, int(slots))
+
+    @property
+    def fNSlots(self) -> int:
+        return self._slots
+
+    # -- what ROOT's frame and a macro ask a data source -----------------------------
+
+    def GetLabel(self) -> str:
+        return NTUPLES
+
+    def GetColumnNames(self) -> Any:
+        return std.vector("string")(list(self.names()))
+
+    def GetTopLevelFieldNames(self) -> Any:
+        """The fields the RNTuple has at its top: no member of a record and no size column."""
+        return std.vector("string")(list(self._fields()))
+
+    def HasColumn(self, name: Any) -> bool:
+        return str(name) in self.names()
+
+    def GetTypeName(self, name: Any) -> Any:
+        wanted = str(name)
+        if not self.HasColumn(wanted):
+            raise RuntimeError(f'RNTupleDS: There is no column with name "{wanted}"')
+        return string(self._type_of(wanted))
+
+    def GetNFiles(self) -> int:
+        return len(self.targets)
+
+    def Initialize(self) -> None:
+        """``Initialize()``: before every event loop, the cursor is at the first entry."""
+        self._size = len(self)
+
+    def _types(self) -> dict[str, str]:
+        return {name: self._type_of(name) for name in self.names()}
+
+    def _type_of(self, name: str) -> str:
+        """A column's type as ROOT's ``RNTupleDS`` names it, from the field it reads."""
+        node = self._table()[name].node
+        return _elements(node)
+
+    def _fields(self) -> list[str]:
+        table = self._table()
+        return [str(name) for name in table.keys()]
+
+    def _table(self) -> Any:
+        """The RNTuple the first file holds, whose schema every column is named from."""
+        return self.parts()[0].table

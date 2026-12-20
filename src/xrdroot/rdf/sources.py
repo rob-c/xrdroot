@@ -6,6 +6,9 @@ import importlib as _importlib
 import sys as _sys
 
 from pyrdf.engine.sources import (
+    NTUPLES as NTUPLES,
+)
+from pyrdf.engine.sources import (
     Empty as Empty,
 )
 from pyrdf.engine.sources import (
@@ -32,6 +35,7 @@ from pyrdf.engine.sources import (
 
 from . import RDataFrame as _wired  # noqa: F401 - wires pyrdf.engine hooks
 
-__all__ = ["Empty", "Joined", "SampleInfo", "Source", "Table", "holds_ntuple", "open_named", "wrap"]
+__all__ = ["Empty", "Joined", "NTUPLES", "SampleInfo", "Source", "Table", "holds_ntuple",
+           "open_named", "wrap"]  # fmt: skip
 
 _sys.modules[__name__] = _importlib.import_module("pyrdf.engine.sources")
