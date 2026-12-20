@@ -264,3 +264,49 @@ def test_a_cluster_that_this_rntuple_does_not_have_is_an_index_error() -> None:
     count = descriptor.GetNClusters()
     with pytest.raises(IndexError, match=f"there is no cluster {count}"):
         descriptor.GetClusterDescriptor(count)
+
+
+# -- the index a schema is walked by ---------------------------------------------
+
+
+def test_the_index_of_a_schemas_fields_is_built_once_for_all_of_them() -> None:
+    """``_principals`` answers every field's first column, and asks the schema for its id
+    index once: building it again per field costs the square of a hundred thousand fields,
+    which is the model ``ntuple_limits`` writes."""
+    from xrdroot.pyroot.ntuple.reading import _principals
+
+    class _Field:
+        def __init__(self, ident: int) -> None:
+            self.id, self.name, self.top = ident, f"f{ident}", True
+            self.parent, self.children, self.flags = -1, [], 0
+
+    class _CountingFields(list):
+        """A schema's fields, counting how many times they are indexed by id."""
+        walked = 0
+
+        def __iter__(self):  # type: ignore[no-untyped-def]
+            type(self).walked += 1
+            return super().__iter__()
+
+    class _Column:
+        flags = first = 0
+
+        def __init__(self, field: int) -> None:
+            self.field = field
+
+    class _Schema:
+        fields = _CountingFields(_Field(index) for index in range(50))
+        columns = [_Column(index) for index in range(50)]
+
+    class _Store:
+        schema = _Schema()
+
+    class _Ntuple:
+        _store = _Store()
+
+    principals = _principals(_Ntuple())
+    assert sorted(principals) == sorted(f"f{index}" for index in range(50))
+    assert principals["f7"].GetFirstElementIndex() == 0
+    #: Once for the index and once for the loop over it - constant in the number of fields,
+    #: where indexing them inside each field's own walk would be that number squared.
+    assert _CountingFields.walked == 2

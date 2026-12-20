@@ -935,17 +935,17 @@ def _add_projections(ntuple: Any, model: RNTupleModel) -> None:
     the projected field's qualified name.
     """
     schema = ntuple._store.schema
-    by_id = {int(field.id): field for field in schema.fields}
+    by_id = _fields_by_id(schema)
     for field in schema.fields:
         if not getattr(field, "top", True) or not _is_projection(field):
             continue
         kind = field_type(field.type)
         sources: dict[str, str] = {}
-        for under in [field, *_under(schema, field)]:
+        for under in [field, *_under(schema, field, by_id)]:
             source = by_id.get(int(getattr(under, "source", -1)))
             if source is not None:
-                sources[_qualified(schema, under)] = _qualified(schema, source)
-        if _qualified(schema, field) not in sources:
+                sources[_qualified(schema, under, by_id)] = _qualified(schema, source, by_id)
+        if _qualified(schema, field, by_id) not in sources:
             continue
         model.AddProjectedField(RField(field.name, kind), _by_name(sources))
 
@@ -962,25 +962,35 @@ def _is_projection(field: Any) -> bool:
     ) >= 0
 
 
-def _under(schema: Any, field: Any) -> list[Any]:
+def _fields_by_id(schema: Any) -> dict[int, Any]:
+    """Every field of a schema by its id, for the walks that follow a child or a parent.
+
+    One index serves every walk over one schema: a model may hold a hundred thousand
+    fields (``ntuple_limits`` writes exactly that), and an index built per field walked
+    costs the square of them.
+    """
+    return {int(field.id): field for field in schema.fields}
+
+
+def _under(schema: Any, field: Any, by_id: dict[int, Any] | None = None) -> list[Any]:
     """Every field under this one, depth first, as the file's schema links its children."""
     found: list[Any] = []
-    by_id = {int(under.id): under for under in schema.fields}
+    index = _fields_by_id(schema) if by_id is None else by_id
     for child in getattr(field, "children", ()):
-        under = by_id.get(int(child))
+        under = index.get(int(child))
         if under is not None:
-            found += [under, *_under(schema, under)]
+            found += [under, *_under(schema, under, index)]
     return found
 
 
-def _qualified(schema: Any, field: Any) -> str:
+def _qualified(schema: Any, field: Any, by_id: dict[int, Any] | None = None) -> str:
     """A field's qualified name: its parents' names, dotted, from the top field down."""
-    by_id = {int(under.id): under for under in schema.fields}
+    index = _fields_by_id(schema) if by_id is None else by_id
     names: list[str] = []
     here: Any = field
     while here is not None and not getattr(here, "top", True):
         names.append(str(here.name))
-        here = by_id.get(int(getattr(here, "parent", -1)))
+        here = index.get(int(getattr(here, "parent", -1)))
     if here is not None:
         names.append(str(here.name))
     return ".".join(reversed(names))
@@ -1022,9 +1032,10 @@ def _principals(ntuple: Any) -> dict[str, Any]:
         deferred = bool(int(getattr(column, "flags", 0)) & 0x01)
         first = int(getattr(column, "first", 0)) if deferred else 0
         firsts.setdefault(int(column.field), _FileColumn(first))
+    by_id = _fields_by_id(schema)
     found: dict[str, Any] = {}
     for field in schema.fields:
-        found[_qualified(schema, field)] = _first_below(schema, field, firsts)
+        found[_qualified(schema, field, by_id)] = _first_below(schema, field, firsts)
     return found
 
 
