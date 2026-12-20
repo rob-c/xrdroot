@@ -202,6 +202,8 @@ class Directory(Interpreter):
 
     def relative_path(self, text: str) -> str:
         """A path below ROOT's source tree, as tests record their files."""
+        if text.startswith("<build>/"):
+            return text[len("<build>/"):]
         path = self.path(text)
         try:
             return path.resolve().relative_to(Path(self.registry.root).resolve()).as_posix()

@@ -731,3 +731,41 @@ def test_reflex_rootmap_patterns_and_stl_allocators() -> None:
         reflection.GENERATED.discard("vector<int>")
     with pytest.raises(TypeError, match="takes 1 template argument"):
         _ = ROOT.std.vector["int", "int"]
+
+
+def test_makeproject_order_top_level_count_and_rflx_cxx_stub(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    from xrdroot.pyroot.core import files as core_files
+    from xrdroot.pyroot.core import reflection
+
+    base = ("TStreamerBase", "BaseW13", "", 0, 0, 0, 0, (0, 0, 0, 0, 0), "BASE", (0,))
+    described = [("BaseW13", (0x11, 1, ())), ("DerivedW13", (0x22, 1, (base,)))]
+    reflection.FILE_INFOS.pop("BaseW13", None)
+    reflection.FILE_INFOS.pop("DerivedW13", None)
+    try:
+        reflection.note_file_infos(described, preserve_order=True)
+        printed = capfd.readouterr().err
+        assert printed.index("class BaseW13") < printed.index("class DerivedW13")
+    finally:
+        reflection.FILE_INFOS.pop("BaseW13", None)
+        reflection.FILE_INFOS.pop("DerivedW13", None)
+
+    decl = core_files._Declared((), ())
+    chosen = {
+        "Outer": decl,
+        "Outer::Inner": decl,
+        "Tmpl<int>": decl,
+        "Tmpl<int>::Nested": decl,
+    }
+    hdr = tmp_path / "w13_rflx.h"
+    hdr.write_text("class W13Stub {};\n", encoding="utf-8")
+    sel = tmp_path / "w13_rflx.xml"
+    sel.write_text('<lcgdict><class name="W13Stub" /></lcgdict>\n', encoding="utf-8")
+    build.build_dictionary("W13Stub_rflx", [hdr], selection=sel, out=tmp_path, rootmap=False)
+    assert (
+        core_files._top_level_count(chosen),
+        core_files._known("Rec::TrackParticle::Entry"),
+        core_files._known("TH1F"),
+        (tmp_path / "W13Stub_rflx.cxx").read_text(encoding="utf-8"),
+    ) == (3, False, True, "// generated reflex dictionary stub\n")

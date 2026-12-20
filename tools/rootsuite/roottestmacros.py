@@ -21,7 +21,14 @@ from pathlib import Path
 from . import builds
 from .cmake import DEFINITIONS, HANDLERS, Directory, parse_arguments
 from .model import Dictionary, Target, Test, kind_of, make_id
-from .rootmacros import generate_dictionary, library, register_command, sources, working_dir
+from .rootmacros import (
+    build_targets,
+    generate_dictionary,
+    library,
+    register_command,
+    sources,
+    working_dir,
+)
 
 __all__ = ["targetname", "prefix", "add_test"]
 
@@ -234,9 +241,21 @@ def _command_test(self: Directory, parsed: dict[str, list[str]], test_id: str,
                   ctest: str) -> None:
     """A ``COMMAND`` test: registered as ROOT_ADD_TEST would, then roottest's checks added.
 
-    ``OPTS`` follow the command, as they follow a macro.
+    ``OPTS`` follow the command, as they follow a macro. A ``cmake --build --target T``
+    command becomes a setup build step for T, matching ``add_test`` in ``rootmacros``.
     """
-    parsed = {**parsed, "COMMAND": [*parsed["COMMAND"], *parsed.get("OPTS", [])]}
+    command = [*parsed["COMMAND"], *parsed.get("OPTS", [])]
+    targets = build_targets(command)
+    if targets is not None:
+        self.registry.add(Test(
+            id=test_id, ctest=ctest, kind=kind_of(ctest, self.relative),
+            directory=self.relative, runner="setup", setup_of="build",
+            args=tuple(targets), command=tuple(command), check_out=False, check_err=False,
+            fixtures_setup=tuple(parsed.get("FIXTURES_SETUP", [])),
+            fixtures_required=tuple(parsed.get("FIXTURES_REQUIRED", [])),
+        ))
+        return
+    parsed = {**parsed, "COMMAND": command}
     register_command(self, parsed, test_id, ctest)
     test = self.registry.tests.pop()
     checks = bool(parsed.get("OUTREF")) or "STOREOUT" in parsed

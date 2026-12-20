@@ -506,12 +506,10 @@ def _rootmap_already_covered(place: Path, library: Library) -> bool:
     return all(cls in covered for cls in classes)
 
 
-def _emit_reflex_artifacts(
+def _write_dictrflx_artifacts(
     library: Library, place: Path, rootmap: bool, rootmap_file: Path | None
 ) -> None:
-    """Write genreflex's ``<stem>.cxx`` streamer stub and default ``<stem>.rootmap``."""
-    if not library.name.endswith("_dictrflx"):
-        return
+    """Write ``<stem>.cxx`` streamer stubs and default ``<stem>.rootmap`` for ``*_dictrflx``."""
     stem = library.name.removeprefix("lib").removesuffix("_dictrflx")
     classes = library.selected or library.classes
     streamers = [
@@ -528,6 +526,19 @@ def _emit_reflex_artifacts(
         and not _rootmap_already_covered(place, library)
     ):
         write_reflex_rootmap(library, rmap_path)
+
+
+def _emit_reflex_artifacts(
+    library: Library, place: Path, rootmap: bool, rootmap_file: Path | None
+) -> None:
+    """Write genreflex's ``<stem>.cxx`` streamer stub and default ``<stem>.rootmap``."""
+    if library.name.endswith("_dictrflx"):
+        _write_dictrflx_artifacts(library, place, rootmap, rootmap_file)
+    elif library.name.endswith("_rflx"):
+        stem = library.name.removeprefix("lib")
+        (place / f"{stem}.cxx").write_text(
+            "// generated reflex dictionary stub\n", encoding="utf-8"
+        )
 
 
 def _append_unique_rules(library: Library, rules: list[dict[str, Any]]) -> None:

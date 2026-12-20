@@ -466,7 +466,9 @@ def forget_dictionaries() -> None:
     _FOUND_CLASSES.clear()
 
 
-def note_file_infos(infos: list[tuple[str, Layout]], source: Any = None) -> None:
+def note_file_infos(
+    infos: list[tuple[str, Layout]], source: Any = None, *, preserve_order: bool = False
+) -> None:
     """Note the layouts a file describes its classes with, as opening it makes ROOT do.
 
     A layout already met, by its checksum, is not noted again, nor is one the class in memory
@@ -481,7 +483,7 @@ def note_file_infos(infos: list[tuple[str, Layout]], source: Any = None) -> None
     :mod:`xrdroot.streamers` read them from.
     """
     origin = _origin(source)
-    for name in _as_root_lists_them(infos):
+    for name in _warning_names(infos, preserve_order):
         if name not in FILE_INFOS and _undictionaried(name):
             message("Warning", "TClass::Init", "no dictionary for class %s is available", name)
     for name, (checksum, version, elements) in infos:
@@ -545,6 +547,13 @@ def _recorded_at(name: str, own: Layout) -> bool:
         int(checksum) == int(own[0]) and int(version) == int(own[1])
         for checksum, version, _elements in FILE_INFOS.get(name, [])
     )
+
+
+def _warning_names(infos: list[tuple[str, Layout]], preserve_order: bool) -> list[str]:
+    """Class names in warning order: on-file order for real ROOT files, else derived-first."""
+    if preserve_order:
+        return list(dict.fromkeys(name for name, _layout in infos))
+    return _as_root_lists_them(infos)
 
 
 def _as_root_lists_them(infos: list[tuple[str, Layout]]) -> list[str]:

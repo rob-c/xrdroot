@@ -778,7 +778,8 @@ def _note_layouts(reading: Any) -> None:
     from .reflection import note_file_infos
 
     try:
-        note_file_infos(read_infos(reading._source))
+        version = int(getattr(reading, "version", 0) or 0) % 1_000_000
+        note_file_infos(read_infos(reading._source), preserve_order=0 < version < 64000)
     except (FormatError, ROOTError):
         return
 
@@ -2006,9 +2007,18 @@ def write_project(file: TDirectoryFile, dirname: str, classes: str, option: str)
     (place / f"{base}Project.h").write_text(_project(base, list(chosen)), encoding="utf-8")
     (place / f"{base}LinkDef.h").write_text(_linkdef(list(chosen)), encoding="utf-8")
     (place / f"G__{base}.cxx").write_text(_generated(base), encoding="utf-8")
-    print(f"MakeProject has generated {len(chosen)} classes in {dirname}")
+    print(f"MakeProject has generated {_top_level_count(chosen)} classes in {dirname}")
     if "+" in option:
         _build_project(place, dirname, base, "++" in option)
+
+
+def _top_level_count(chosen: dict[str, _Declared]) -> int:
+    """Count project classes receiving standalone headers (excluding non-template nested ones)."""
+    return sum(
+        1
+        for name in chosen
+        if not ("::" in name and "<" not in (outer := name.rsplit("::", 1)[0]) and outer in chosen)
+    )
 
 
 def _build_project(place: Path, dirname: str, base: str, link: bool) -> None:
@@ -2128,7 +2138,7 @@ def _known(name: str) -> bool:
     bare = name.removeprefix("std::").split("<", 1)[0]
     if not bare or bare in STANDARD or bare in INFOS or bare.startswith(("ROOT::", "ROOT.")):
         return True
-    return _implemented(bare.split("::")[-1])
+    return "::" not in bare and _implemented(bare)
 
 
 def _implemented(short: str) -> bool:
