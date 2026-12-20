@@ -366,7 +366,6 @@ class RDatasetSpec:
         """xrdroot's frame of the samples' trees, chained, through the range of entries."""
         from ... import rdf as _rdf
         from ...rdf.distributed import source_of
-
         from .entryrange import EntryRange
 
         whole, begin, stop = self.shown(**options)

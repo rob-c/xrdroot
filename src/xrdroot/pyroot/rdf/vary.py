@@ -235,7 +235,9 @@ def unvaried(inner: Any, name: Any, where: str = "Redefine") -> None:
 
 def _plain(value: Any) -> Any:
     """What a macro's function answered for an entry, as the frame reads it: an ``RVec`` of
-    numbers an array, one of ``RVec`` - a vector for each column - a list of them."""
+    numbers an array, one of ``RVec`` - a vector for each column - a list of them, and one of
+    a class of the program's - ``RVec<Jet>`` - the objects themselves, since a column of
+    objects is read one object per entry and an array of one is not that object."""
     if isinstance(value, _Vector):
         return np.asarray(value.data())
     if not isinstance(value, _Container):
@@ -244,7 +246,17 @@ def _plain(value: Any) -> Any:
             f"which is all ROOT compiles; it returned {type(value).__name__}"
         )
     rows: Any = value  # a vector of vectors: one for each column
-    return [np.asarray(each.data() if isinstance(each, _Vector) else each) for each in rows]
+    return [_answer_of_one_tag(each) for each in rows]
+
+
+def _answer_of_one_tag(each: Any) -> Any:
+    """One tag's answer as the column of that tag: a vector's numbers as an array, a
+    container of its own as an array of them, and an object as the object."""
+    if isinstance(each, _Vector):
+        return np.asarray(each.data())
+    if isinstance(each, _Container):
+        return np.asarray(each)
+    return each
 
 
 def _each_entry(function: Callable[..., Any], counted: bool) -> Callable[..., Any]:

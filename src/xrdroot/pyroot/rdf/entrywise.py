@@ -454,6 +454,7 @@ def _made_entrywise(name: str, given: list[Any], at: int, slot: bool) -> list[An
     reads no column - but a ``Define`` of one reading no column goes as it is: the frame
     calls it once an entry itself, each in turn with those defined beside it, as ROOT calls
     a lambda capturing a counter, say."""
+    _carry_declared(given[at])
     columns = list(given[at + 1]) if len(given) > at + 1 else []
     counted = not columns and _arity(given[at]) == int(slot)
     if counted and name in ("Define", "Redefine"):
@@ -469,6 +470,19 @@ def _made_entrywise(name: str, given: list[Any], at: int, slot: bool) -> list[An
     elif not columns and len(given) > at + 1:
         given[at + 1] = None  # ``{}``: to ROOT no list at all, so the frame's default columns
     return given
+
+
+def _carry_declared(function: Any) -> None:
+    """The C++ type the translation says this function answers with, for the frame to keep.
+
+    ROOT writes a column of the type its own compilation deduced from the function's returns,
+    and xrdroot's frame types a column by what it computes - a Python ``int`` of no width and
+    no signedness - unless the translation's answer is carried: ``ULong64_t`` for a lambda of
+    a ``ULong64_t e`` that returns ``e + 100``, where the value alone says ``Long64_t``.
+    """
+    declared = getattr(function, "__cxx_returns__", None)
+    if declared is not None and not hasattr(function, "_rdf_return_type"):
+        function._rdf_return_type = str(declared)
 
 
 def _counted_function(function: Any) -> Any:

@@ -61,15 +61,22 @@ ROOT_VERSION = (6 << 16) | (40 << 8) | 4
 
 #: The macros defined before a macro's first line, past the language's and the platform's:
 #: Cling's and ROOT's own.
+#: ``__APPLE__``, ``__arm64__`` and ``R__MACOSX`` are the platform this kit is measured on and
+#: configured as - the oracle's ``root-config --features`` come from a macOS ARM64 build, and
+#: a macro's ``#if !(defined(R__MACOSX) && defined(__arm64__))`` is a guard ROOT itself
+#: compiles out there, as ``dataframe_vary``'s throwing-from-jitted-code test is. ``R__LINUX``
+#: and ``R__UNIX`` are not defined on that platform, and a file written for both must see the
+#: ones it would be compiled with.
 #: ``R__HAS_MATHMORE``, ``R__HAS_VDT`` and ``R__HAS_CURL`` are RConfigure.h's for a ROOT built
 #: with MathMore, VDT and curl, as the ROOT releases (and the one tutorials are compared
 #: against) are: its macros take those branches, and the remote-reading data sources take
 #: the curl-shaped one rather than davix's.
 PREDEFINED = f"""
 #define __CLING__ 1
-#define R__UNIX 1
+#define __APPLE__ 1
+#define __arm64__ 1
+#define R__MACOSX 1
 #define R__BYTESWAP 1
-#define R__LINUX 1
 #define R__USE_IMT 1
 #define R__HAS_TMVACPU 1
 #define R__HAS_MATHMORE 1
@@ -418,7 +425,7 @@ DATA_MEMBERS = {
 DATA_MEMBERS.update(
     {(scope + "RDatasetSpec::REntryRange", member): "long long"
      for scope in ("", "ROOT::RDF::Experimental::")
-     for member in ("fBegin", "fEnd")}  # fmt: skip
+     for member in ("fBegin", "fEnd")}
 )
 
 #: ROOT's methods that answer a ``const char *`` in every class that has one.
