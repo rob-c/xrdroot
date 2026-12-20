@@ -390,6 +390,18 @@ RETURNED = {
 for _tensor in ("RTensor", "Experimental::RTensor", "TMVA::Experimental::RTensor"):
     RETURNED[_tensor, "GetData"] = "T*"
 
+#: What a random generator's draws are: a ``Double_t`` for the continuous distributions and an
+#: ``UInt_t`` for the counting ones, as ROOT declares them. A loop that weighs a draw -
+#: ``1 + rnd.Rndm() * 1000.`` - is then a typed multiply-add, one C library call on a number
+#: already a double, rather than the same question asked of the operands at every turn.
+TRANDOM_DRAWS = frozenset({"TRandom", "TRandom1", "TRandom2", "TRandom3", "TRandomCol",
+                           "TRandomGen"})  # fmt: skip
+for _generator in TRANDOM_DRAWS:
+    for _draw in ("Rndm", "Gaus", "GausBM", "Landau", "BreitWigner", "Exp", "Uniform"):
+        RETURNED[_generator, _draw] = "double"
+    for _count in ("Integer", "Poisson", "PoissonD", "Binomial"):
+        RETURNED[_generator, _count] = "unsigned int"
+
 #: The tables of the graph SOFIE's code is handed, so that one's ``GetData() + n`` is a place in
 #: it, by every name a program may use for its class.
 DATA_MEMBERS = {
