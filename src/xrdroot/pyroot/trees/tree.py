@@ -17,6 +17,7 @@ address can be, and :mod:`.leaflist` for the leaf lists ``Branch`` takes.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any, NoReturn
 
 from ...objects import DEFAULT_CACHE
@@ -505,6 +506,33 @@ class TTree(_Player):
         if store.entries >= store.stop:
             store.look()
         # :meth:`_changed` without the call of it: a fill of millions asks this at every entry.
+        self._snapshot = None
+        self._layout_cache = None
+        if self._batch.stop:
+            self._batch.reset()
+        return nbytes
+
+    def _fill_bulk(self, columns: Mapping[str, Any]) -> int | None:
+        """Fill the entries a translated loop works out all at once; the bytes they took.
+
+        The loop has already done, in one array per branch, what its own turns would have
+        done one at a time, so this is the rest of :meth:`Fill` without the read of an
+        address: the store keeps the columns and asks the file what a fill asks at the
+        entries it would have been asked at. ``None``, before anything is kept, when the
+        tree cannot be filled this way - a branch of an object, whose values a table of
+        references fills at every entry, is one; :meth:`~.store.Store.fill_bulk` names the
+        rest.
+        """
+        store = self._store
+        if store is None:
+            store = self._writable("Fill")
+        if self._laidout_of is not self._directory:
+            self._laid_out(store)
+        if self._ref_branch is not None:  # a referenced object's branch, every entry
+            return None
+        nbytes = store.fill_bulk(columns)
+        if nbytes is None:
+            return None
         self._snapshot = None
         self._layout_cache = None
         if self._batch.stop:

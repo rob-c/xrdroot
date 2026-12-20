@@ -16,8 +16,28 @@ from typing import Any
 
 from ..pycxx.base import Out, P
 from ..pycxx.ctype import CType
-from ..pycxx.nodes import Block, Call, Expr, For, Member, Name, RangeFor, VarDecl, While
-from .fill_loops import NtupleWrite, VectorDraw, ntuple_write_fill, vector_fill
+from ..pycxx.nodes import (
+    Binary,
+    Block,
+    Call,
+    Expr,
+    For,
+    Member,
+    Name,
+    RangeFor,
+    Unary,
+    VarDecl,
+    While,
+)
+from .fill_loops import (
+    NtupleWrite,
+    TreeRule,
+    TreeWrite,
+    VectorDraw,
+    ntuple_write_fill,
+    tree_write_counted,
+    vector_fill,
+)
 from .tree_loops import (
     ArrayFill,
     NtupleFill,
@@ -106,13 +126,18 @@ def changing(emitter: Any, owner: CType, target: str, name: str, args: list[str]
 
 def counted_loop(emitter: Any, node: For, decl: VarDecl, turns: str) -> bool:
     """A counted loop filling histograms from a random draw, written all at once if it is one -
-    or writing one ntuple from a draw, which is one array written at once."""
+    or writing one ntuple from a draw, which is one array written at once, or writing one
+    tree a turn at a time from arithmetic on the turn, which is one array per branch."""
     draw = vector_fill(node.body, decl.name, emitter.typeof)
     if draw is None:
         write = ntuple_write_fill(node.body)
-        if write is None:
+        if write is not None:
+            _ntuple_write(emitter, node, decl, turns, write)
+            return True
+        counted = tree_write_counted(node.body, decl.name, emitter.typeof)
+        if counted is None:
             return False
-        _ntuple_write(emitter, node, decl, turns, write)
+        _tree_write(emitter, node, decl, turns, counted)
         return True
     _all_at_once(emitter, node, draw, turns)
     return True
@@ -268,6 +293,74 @@ def _ntuple_write(emitter: Any, node: For, decl: VarDecl, turns: str,
             emitter.out.line(f"{_assigned(emitter)(cell)} = {result}[0][{index}]", node.where)
         for index, total in enumerate(write.sums):
             emitter.out.line(f"{_assigned(emitter)(total)} = {result}[1][{index}]", node.where)
+
+
+def _tree_write(emitter: Any, node: For, decl: VarDecl, turns: str,
+                write: TreeWrite) -> None:  # fmt: skip
+    """A loop writing one tree a turn at a time as the fill of every turn at once (see
+    :func:`.fill_loops.tree_write_counted`): every branch's values over the turns with one
+    call, and the tree filled from them without a turn of Python for each.
+
+    The loop as written follows behind the test, and runs when the tree or one of its
+    branches is not one a fill of arrays can write - the loop is the definition, the array
+    the shortcut. What the counter holds once the loop is done is what the loop as written
+    would have left there: the last turn it took.
+    """
+    count, result = emitter.fresh("count"), emitter.fresh("bulk")
+    emitter.out.line(f"{count} = len({turns})", node.where)
+    plans = "".join(f"{_plan(emitter, rule, decl.name)}, " for rule in write.rules)
+    arguments = f"{emitter.value(write.tree)}, {count}, {turns}, ({plans})"
+    emitter.out.line(f"{result} = fill_tree_counted({arguments})", node.where)
+    emitter.out.line(f"if {result} is None:", node.where)
+    with emitter.out.indented():
+        #: pycxx's own writing of the loop, which is what the loop falls back to.
+        emitter._turns(node, decl, turns)
+    emitter.out.line("else:", node.where)
+    with emitter.out.indented():
+        for index, rule in enumerate(write.rules):
+            emitter.out.line(f"{_assigned(emitter)(rule.cell)} = {result}[{index}]", node.where)
+        emitter.out.line(f"if {count}: {_counter_name(emitter, decl)} = {turns}[{count} - 1]",
+                         node.where)
+
+
+def _counter_name(emitter: Any, decl: VarDecl) -> str:
+    """The name a counted loop's counter is written with: its cell, when it has one."""
+    symbol = emitter.lookup(decl.name)
+    return decl.name if symbol is None else emitter.use(symbol)[0]
+
+
+def _plan(emitter: Any, rule: TreeRule, counter: str) -> str:
+    """One branch of a fused fill: what the loop does to it every turn, as the five things
+    :class:`xrdroot.pycint.runtime.treefill.TreeWritePlan` is made of."""
+    reset = rule.reset
+    condition = "None" if reset is None else f"lambda {counter}: {_mask(emitter, reset, counter)}"
+    put = "None" if rule.reset_to is None else emitter.value(rule.reset_to)
+    step = "None" if rule.step is None else repr(rule.step)
+    by = "None" if rule.step_by is None else emitter.value(rule.step_by)
+    return f"({_holding(emitter)(rule.cell)}, {condition}, {put}, {step}, {by})"
+
+
+#: The C++ connectives, as the runtime's elementwise ones: ``a && b`` is NumPy's ``and``.
+MASK_CALLS = {"&&": "masked_and", "||": "masked_or"}
+
+
+def _mask(emitter: Any, expr: Expr, counter: str) -> str:
+    """A loop's condition on the turn, written as the mask of the turns it holds at.
+
+    Every operation is written in brackets, since the precedence C gives it is not the one
+    the expression it is written inside has - and every name in it is the counter, which is
+    the one array the mask is asked of.
+    """
+    if isinstance(expr, Unary):
+        operand = _mask(emitter, expr.operand, counter)
+        return f"masked_not({operand})" if expr.op == "!" else f"({expr.op}{operand})"
+    if isinstance(expr, Binary):
+        left, right = _mask(emitter, expr.left, counter), _mask(emitter, expr.right, counter)
+        called = MASK_CALLS.get(expr.op)
+        return f"{called}({left}, {right})" if called else f"({left} {expr.op} {right})"
+    if isinstance(expr, Name) and expr.last == counter and len(expr.parts) == 1:
+        return counter
+    return emitter.value(expr)
 
 
 def _range_sum(emitter: Any, node: RangeFor, summed: RangeSum) -> None:

@@ -40,6 +40,10 @@ def __getattr__(name: str) -> Any:
         from . import ntuplefill
 
         return getattr(ntuplefill, name)
+    if name in ("fill_tree_counted", "masked_and", "masked_not", "masked_or"):
+        from . import treefill
+
+        return getattr(treefill, name)
     if name == "fill_reader_array_histograms":
         from .arrayfill import fill_reader_array_histograms
 
@@ -56,6 +60,10 @@ __all__ = [
     "fill_reader_array_histograms",  # noqa: F405 - defined by __getattr__ above, not imported
     "fill_ntuple_bulk",  # noqa: F405 - defined by __getattr__ above, not imported here
     "sum_view_entries",  # noqa: F405 - defined by __getattr__ above, not imported here
+    "fill_tree_counted",  # noqa: F405 - defined by __getattr__ above, not imported here
+    "masked_and",  # noqa: F405 - defined by __getattr__ above, not imported here
+    "masked_not",  # noqa: F405 - defined by __getattr__ above, not imported here
+    "masked_or",  # noqa: F405 - defined by __getattr__ above, not imported here
     "RootProxy",
     *dict.fromkeys([*_LIBRARY, *_adapters]),
 ]

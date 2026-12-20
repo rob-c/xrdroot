@@ -71,6 +71,18 @@ INTEGERS = "bBhHiIqQ"
 _NEVER = 1 << 62
 
 
+def _values_of(values: Any, start: int, count: int) -> list[Any]:
+    """``count`` of a column's values from ``start``, as the plain numbers a fill keeps.
+
+    A column a fused fill worked out is one NumPy array, whose slice as plain Python numbers
+    is one call (``tolist``) rather than a turn of the loop per value; anything else is a
+    sequence already.
+    """
+    if isinstance(values, np.ndarray):
+        return values[start : start + count].tolist()
+    return list(values[start : start + count])
+
+
 def _read_off_holder(address: Address) -> bool:
     """Whether an address's value is its holder's ``.value``, read without a call of its own.
 
@@ -483,6 +495,72 @@ class Store:
         self.entries += 1
         self.raw += self._plain_bytes
         return self._plain_bytes
+
+    def fill_bulk(self, columns: Mapping[str, Any]) -> int | None:
+        """Fill one entry per value of every column, over lists the whole fill long.
+
+        A translated loop that writes the same tree a turn at a time, every turn's values
+        worked out by arithmetic on the turn rather than read off an address - a file's
+        counters, which is what a micro benchmark writes - is handed over here as one array
+        per branch: each leaf's values go into the list the entries are kept in without a
+        call a value, and what a fill asks an entry (whether a look at the file is due) is
+        asked at the entries that answer would be reached at, so the baskets ROOT's fill
+        would have sent are the baskets this sends.
+
+        The bytes the entries took come back, as :meth:`fill` answers. ``None``, before
+        anything is kept, for a tree whose leaves are not every one a single number, whose
+        values are read off addresses rather than out of holders, or a column that is not a
+        name of one of its branches or not as long as the others.
+        """
+        plain = self._plain if self._plain is not None else self._plain_slots()
+        if plain is None or not self._held or not columns:
+            return None
+        given = self._bulk_columns(columns)
+        if given is None:
+            return None
+        count = len(next(iter(columns.values())))
+        if count < 1 or any(len(values) != count for values in columns.values()):
+            return None
+        kept = [(slot, values) for slot, values in given]
+        repeat = [(slot, holder.value) for slot, (_, holder) in zip(self.slots.values(), plain)
+                  if slot not in {kept_slot for kept_slot, _ in kept}]  # fmt: skip
+        done = 0
+        while done < count:
+            step = self._bulk_step(count - done)
+            for slot, values in kept:
+                slot.pending.extend(_values_of(values, done, step))
+            for slot, value in repeat:
+                slot.pending.extend([value] * step)
+            self.entries += step
+            self.raw += step * self._plain_bytes
+            done += step
+            if self.entries >= self.stop:
+                self.look()
+        return count * self._plain_bytes
+
+    def _bulk_columns(self, columns: Mapping[str, Any]) -> list[tuple[Slot, Any]] | None:
+        """The slots a bulk fill's columns are, in the order given, or ``None`` when one is
+        not a single number of this tree."""
+        found: list[tuple[Slot, Any]] = []
+        for name, values in columns.items():
+            slot = self.slots.get(name)
+            if slot is None or slot.kind != SCALAR or not hasattr(values, "__len__"):
+                return None
+            found.append((slot, values))
+        return found
+
+    def _bulk_step(self, left: int) -> int:
+        """How many entries of a bulk fill may be kept before the next look at the file.
+
+        A fill of one entry at a time looks when :attr:`stop` is reached and not before, so
+        the entries kept in one go are the ones up to it - never past it, since what
+        :meth:`look` does is part of the entry it is reached at. A fill that is due a look
+        at the entry it is on takes that one entry and looks, as the fill of one entry at a
+        time does, until what :meth:`look` works out has moved past it.
+        """
+        if self.stop > self.entries:
+            return min(left, self.stop - self.entries)
+        return 1
 
     def _plain_slots(self) -> list[tuple[Any, Any]] | None:
         """Each slot's ``append`` and what hands it a value, if each slot is one number.
