@@ -2188,7 +2188,7 @@ class RNTupleModel:
             return found
         if wanted in self._projected:
             return self._projected[wanted].field
-        under = self._nested(wanted)
+        under: RField | None = self._nested(wanted)
         if under is None:
             raise _RKeyError(f"invalid field: {name}")
         return under
