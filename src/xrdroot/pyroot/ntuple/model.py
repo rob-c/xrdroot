@@ -2607,6 +2607,19 @@ class _DerivedField(RFieldBase):
         is a column of doubles, a pair is the record of its two."""
         return field_type(self.GetTypeName())
 
+    def _kind_of_collection(self) -> Any:
+        """A collection's type, which a name cannot spell when its item has none.
+
+        ``RVectorField::CreateUntyped`` takes an item a program made itself - a record of
+        fields alone - whose type name is empty, so the collection's name has nothing between
+        its brackets and reading it back would refuse. ROOT never reads its own name back:
+        the type is the item *field*, which is what this composes.
+        """
+        spelled = self.GetTypeName()
+        if all(one.GetTypeName() for one in self._item_fields()):
+            return field_type(spelled)
+        return FieldType(spelled, None, False, item=self._item.kind())
+
     def GetValueSize(self) -> int:
         """``GetValueSize()``: ``sizeof`` of the type its items make."""
         return int(self.kind().value_size)
@@ -2659,6 +2672,9 @@ class RVectorField(_SingleSubfield):
 
     _head = "std::vector"
 
+    def kind(self) -> Any:
+        return self._kind_of_collection()
+
     @staticmethod
     def CreateUntyped(fieldName: Any, itemField: Any) -> RVectorField:
         """``CreateUntyped(name, item)``: a vector field of an item a program made itself -
@@ -2671,6 +2687,9 @@ class RRVecField(_SingleSubfield):
     """``ROOT::RRVecField``: ``ROOT::RVec`` field with ``_0`` item subfield."""
 
     _head = "ROOT::VecOps::RVec"
+
+    def kind(self) -> Any:
+        return self._kind_of_collection()
 
 
 class ROptionalField(_SingleSubfield):

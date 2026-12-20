@@ -568,3 +568,18 @@ def test_a_class_field_carries_the_checksum_of_the_layout_its_dictionary_describ
     assert described.GetTraits() == RFieldBase.kTraitTypeChecksum
     assert ROOT.RRecordField("r", [ROOT.RField("a", field_type("float"))]).GetTraits() == (
         RFieldBase.kTraitTrivialType | RFieldBase.kTraitExtensible)  # fmt: skip
+
+
+def test_a_vector_of_a_record_a_program_made_has_the_type_the_record_gives_it() -> None:
+    """``RVectorField::CreateUntyped``: a record of fields alone has no type name, so the
+    vector's own name has nothing between its brackets and its type is composed from the
+    item field instead of read back from that name."""
+    record = ROOT.RRecordField("_0", [ROOT.RField("a", field_type("float"))])
+    field = ROOT.RVectorField.CreateUntyped("v", record)
+    assert field.GetTypeName() == "std::vector<>"
+    kind = field.kind()
+    assert kind.cxx == "std::vector<>"
+    assert [name for name, _ in kind.item.members] == ["a"]
+    # The same field built from a name the item can spell is still read back from the name.
+    assert ROOT.RVectorField("w", ROOT.RField("_0", field_type("float"))).kind().cxx == (
+        "std::vector<float>")  # fmt: skip
