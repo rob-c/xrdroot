@@ -283,6 +283,13 @@ class TTree(_Player):
     kSplitCollectionOfPointers = 100
     #: ``TTree::kMaxEntries``: sentinel maximum entry count used by ROOT APIs.
     kMaxEntries = MAX_ENTRIES
+    #: ``TTree::kMaxTreeSize``: the largest file one tree may be, a gigabyte.
+    kMaxTreeSize = 1000000000
+    #: ``TTree::fgMaxTreeSize``: the file size ``TTree::ChangeFile`` would begin a second file
+    #: at. This kit never changes file - a ``Snapshot`` makes the one file ROOT's RDataFrame
+    #: makes whatever the setting - but a macro reads the pair and sets it back, which
+    #: ``RDataFrame``'s own ``SetMaxTreeSizeMT`` does around a snapshot of 20 000 entries.
+    _max_tree_size: int = 1000000000
     #: The directory :meth:`_laid_out` last told the fill about, so that a fill of millions
     #: asks the directory once: another directory is looked at again.
     _laidout_of: Any = None
@@ -293,6 +300,24 @@ class TTree(_Player):
     _cache_size: int = 0
     #: Whether ``SetCacheSize(0)`` turned the cache off, so that nothing makes one again.
     _cache_off: bool = False
+
+    @staticmethod
+    def GetMaxTreeSize() -> int:
+        """``TTree::GetMaxTreeSize``: how large one file of a tree may be."""
+        return TTree._max_tree_size
+
+    @staticmethod
+    def SetMaxTreeSize(maxsize: int = 1000000000) -> None:
+        """``TTree::SetMaxTreeSize``: the size past which ROOT would begin another file."""
+        size = int(maxsize)
+        if size > TTree.kMaxTreeSize:
+            from ..core.messages import message
+
+            message("Warning", "TTree::SetMaxTreeSize",
+                    "Tree size has to be <= %d. It has been reset to that value",
+                    TTree.kMaxTreeSize)  # fmt: skip
+            size = TTree.kMaxTreeSize
+        TTree._max_tree_size = size
 
     def IsFolder(self) -> bool:
         """``IsFolder``: a tree is opened in a browser, to its branches."""
