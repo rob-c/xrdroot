@@ -217,3 +217,78 @@ def test_a_macros_vector_merger_is_given_the_partials_two_at_a_time() -> None:
 
     assert _vector_merger(merger)(1.5, 2.0) == 3.5
     assert _vector_merger(merger)(1, 2) == 3
+
+
+def test_a_vector_merger_holds_the_class_its_partials_are() -> None:
+    """``std::vector<U>`` is made of the class ``U`` is, not of a Python class object: a
+    translation's own record is the class it declared, and a ROOT class of this kit's is
+    named by the C++ name the object carries - which is what a container of one is typed by.
+    """
+    from xrdroot.pyroot.rdf.entrywise import _element_of, _vector_merger
+
+    class Translated:
+        _cxx_layout_ = ("Translated", (), ())
+
+    assert _element_of(Translated()) is Translated
+    assert _element_of(ROOT.TGraph()) == "TGraph"
+
+    def merger(accumulators: Any) -> None:
+        accumulators[0].SetPoint(0, 0.0, float(accumulators[1].GetN()))
+
+    second = ROOT.TGraph()
+    second.SetPoint(0, 1.0, 2.0)
+    merged = _vector_merger(merger)(ROOT.TGraph(), second)
+    assert merged.GetN() == 1
+
+
+def test_an_aggregators_start_is_the_default_of_the_type_it_declares() -> None:
+    """``Aggregate(f, …, column)`` starts every slot's accumulator at ``U()``, the default
+    value of ``f``'s first parameter type - which a translated lambda keeps as
+    ``__cpp_parameters__``. ``dataframe_simple.AggregateGraph``'s ``[](TGraph &g, double x)``
+    therefore begins at a ``TGraph``, and an aggregator of numbers at nought.
+    """
+    from xrdroot.pyroot.rdf.frame import _accumulator_start
+
+    def aggregator(*parameters: Any) -> Any:
+        return None
+
+    assert _accumulator_start(aggregator) == 0
+    aggregator.__cpp_parameters__ = ()
+    assert _accumulator_start(aggregator) == 0
+
+    for declared, start in (
+        (("int",), 0),
+        (("double",), 0.0),
+        (("bool",), False),
+        (("std::string",), ""),
+        (("std::vector<float>", "int"), []),
+        # a name this kit has no class for is no default value: the nought, as before
+        (("NonesuchClass&",), 0),
+        (("ROOT::Math::PtEtaPhiMVector",), 0),
+    ):
+        aggregator.__cpp_parameters__ = declared
+        start_of = _accumulator_start(aggregator)
+        assert start_of == start, (declared, start_of)
+
+    aggregator.__cpp_parameters__ = ("const TGraph &", "double")
+    assert isinstance(_accumulator_start(aggregator), ROOT.TGraph)
+
+
+def test_an_aggregator_that_fills_a_graph_begins_at_a_graph() -> None:
+    """The whole of ``dataframe_simple.AggregateGraph``'s Seq run: ``[](TGraph &g, double x)
+    { g.SetPoint(g.GetN(), x, x * x); }`` is void, so the graph it writes through is the
+    accumulator of the entry after it and the answer of the aggregation.
+    """
+    frame = ROOT.RDataFrame(4).Define("x", "rdfentry_ + 1.")
+
+    def fill(graph: Any, x: Any) -> None:
+        graph.SetPoint(graph.GetN(), x, x * x)
+
+    fill.__cpp_parameters__ = ("TGraph&", "double")
+
+    def merger(accumulators: Any) -> None:
+        accumulators[0].SetPoint(0, 0.0, float(accumulators[1].GetN()))
+
+    graph = frame.Aggregate(_macros(fill), _macros(merger), "x").GetValue()
+    assert graph.GetN() == 4
+    assert graph.GetPointY(3) == 16.0

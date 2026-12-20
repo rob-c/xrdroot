@@ -382,11 +382,23 @@ def _folding(function: Callable[[Any, Any], Any]) -> Callable[[Any, Any], Any]:
     return batch
 
 
+def _element_of(accumulator: Any) -> Any:
+    """What a ``std::vector`` of these accumulators holds: a class the translation declared as
+    that class, and a ROOT class of this kit's by the C++ name the object carries, which is
+    what a container of one is made of.
+    """
+    kind = type(accumulator)
+    if hasattr(kind, "_cxx_layout_"):
+        return kind
+    named = getattr(accumulator, "ClassName", None)
+    return str(named()) if named is not None else kind
+
+
 def _vector_merger(function: Callable[[Any], Any]) -> Callable[[Any, Any], Any]:
     def merge(first: Any, second: Any) -> Any:
         from ..stl import std
 
-        kind = "double" if isinstance(first, float) else type(first)
+        kind = "double" if isinstance(first, float) else _element_of(first)
         accumulators = std.vector[kind]([first, second])
         function(accumulators)
         return accumulators[0]

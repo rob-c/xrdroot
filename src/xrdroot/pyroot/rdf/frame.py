@@ -85,14 +85,20 @@ def _accumulated(aggregator: Any) -> Any:
     """An aggregator as the batch-at-a-time loop calls it: ROOT calls one once for each entry,
     with the accumulator as it stands - ``std::plus<int>`` adds one value to one, it does not
     add a whole column to a number - so a batch is folded entry by entry, in order, and the
-    total is the one the aggregator returns where it returns one."""
+    total is the one the aggregator returns where it returns one.
+
+    An aggregator that returns nothing is ROOT's ``void(U &, T)``: it has written its total
+    through the accumulator it was given, which for a class - a ``TGraph`` a macro fills - is
+    the object itself, so the accumulator is the one it was.
+    """
 
     by_reference = "value" in getattr(getattr(aggregator, "__code__", None), "co_names", ())
 
     def fold(acc: Any, values: Any) -> Any:
         if not by_reference:
             for value in values:
-                acc = aggregator(acc, value)
+                made = aggregator(acc, value)
+                acc = acc if made is None else made
             return acc
         cell = _Accumulator(acc)
         for value in values:
@@ -241,6 +247,45 @@ def _default_of(kind: str) -> Any:
     if kind == "bool":
         return False
     return 0.0 if kind in ("double", "float") else 0
+
+
+#: A C++ type name written as a class is: ``TGraph``, ``ROOT::Math::PtEtaPhiMVector``. A
+#: lower-case bare name is a fundamental type or one of the standard library's templates, and
+#: a name with template arguments is more than a default value can be made of here.
+CLASS_NAME = re.compile(r"(?:[A-Za-z_]\w*::)*[A-Z]\w*")
+
+
+def _class_default(kind: str) -> Any:
+    """``T()`` of a class's name: the object ROOT's default constructor makes of it.
+
+    A name that is no class of the namespace's - a number, a template instance, one this kit
+    has no class for - is ``None``: there is no default value to make of it here.
+    """
+    bare = re.sub(r"\b(?:const|volatile)\b", "", kind).replace("&", "").replace("*", "")
+    bare = bare.strip()
+    if not CLASS_NAME.fullmatch(bare):
+        return None
+    from ... import pyroot
+
+    found = getattr(pyroot, bare, None)
+    return None if found is None else found()
+
+
+def _accumulator_start(aggregator: Any) -> Any:
+    """ROOT's ``U()`` for an aggregator: the default value of the type its accumulator is
+    declared with, as ``__cpp_parameters__`` keeps the parameters' C++ types.
+
+    ``Aggregate(U f(U, T), ...)`` begins every slot at ``U()``, so an aggregator that fills a
+    ``TGraph`` begins at ``TGraph()``; one of numbers begins at the nought they add up. An
+    aggregator that is no translation of a macro's - ``std::plus<int>`` written in Python -
+    carries no types, and the nought is the accumulator of every arithmetical one.
+    """
+    declared = getattr(aggregator, "__cpp_parameters__", ())
+    if not declared:
+        return 0
+    kind = str(declared[0])
+    made = _class_default(kind)
+    return _default_of(kind) if made is None else made
 
 
 def _row_of(value: Any, kind: str) -> Any:
@@ -1061,10 +1106,18 @@ class _Named(_Method):
         return super().__call__(*sized, **options)
 
 
+#: The arguments a method is given as they are, by position: ``Aggregate``'s fourth is the
+#: accumulator a macro's own aggregator begins at - a ``TGraph`` it fills - which the engine
+#: hands to that function, so it must stay the object the macro wrote and not this kit's
+#: engine object behind it.
+KEPT = {"Aggregate": (3,)}
+
+
 def _given(name: str, arguments: tuple[Any, ...]) -> list[Any]:
     """A method's arguments as xrdroot takes them - a histogram that is its model as the
     model ROOT makes of one, which is its name, title and bins (see :mod:`.histmodels`)."""
-    given = [_unwrapped(each) for each in arguments]
+    kept = KEPT.get(name, ())
+    given = [each if at in kept else _unwrapped(each) for at, each in enumerate(arguments)]
     if name in MODELLED and given and isinstance(given[0], Histogram):
         given[0] = of_histogram(given[0])
     if given and is_braces(given[0]) and of_braces(name) is not None:
@@ -1318,13 +1371,12 @@ class RDataFrame:
     ) -> Any:
         """``Aggregate(aggregator, merger, column, init)``: given no initial value, ROOT starts
         every slot's accumulator at ``U()`` - the default value of the aggregator's own
-        accumulator type - which for the arithmetical aggregators its tests use is zero, the
-        type they add up. An accumulator of a class - a ``TGraph`` a macro fills - is left to
-        the caller to start, since a translated function carries no type to make one of."""
+        accumulator type, which is the type its first parameter is declared with. A
+        translated macro's function keeps that type (see :func:`_accumulator_start`), so an
+        aggregator that fills a ``TGraph`` begins at a ``TGraph`` and one of numbers at zero;
+        a function written here instead, which carries no types, begins at zero as before."""
         if initValue is _NO_START:
-            return _Method("Aggregate", self._inner.Aggregate)(
-                _accumulated(aggregator), merger, columnName, 0, **keywords
-            )
+            initValue = _accumulator_start(aggregator)
         return _Method("Aggregate", self._inner.Aggregate)(
             _accumulated(aggregator), merger, columnName, initValue, **keywords
         )
