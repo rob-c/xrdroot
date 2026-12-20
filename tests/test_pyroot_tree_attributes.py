@@ -208,6 +208,34 @@ def test_a_leaf_list_names_the_leaf_and_writes_its_own_brackets() -> None:
     read.Close()
 
 
+def test_a_std_array_branch_is_a_fixed_leaf_as_root_writes_it() -> None:
+    """`Branch("arr", &arr)` over a `std::array<int,6>` is a plain branch whose one leaf is
+    `arr[6]` of `Int_t`, measured on the 6.40 oracle - `BRANCH arr class= isA=TBranch`,
+    `LEAF arr full=arr.arr type=Int_t len=6 title=arr[6]` - and `RDataFrame` reads the column
+    back as `ROOT::VecOps::RVec<Int_t>`.  A `std::vector` of the same six numbers stays the
+    counted collection it is, since only a fixed array says how long one entry is.
+    """
+    handle = ROOT.TFile("fixedarray.root", "RECREATE")
+    tree = ROOT.TTree("fixedarray", "fixedarray")
+    held = ROOT.std.array["int", 6]([11, 22, 33, 44, 55, 66])
+    tree.Branch("arr", held)
+    tree.Fill()
+    handle.Write()
+    handle.Close()
+    read = ROOT.TFile("fixedarray.root")
+    back = read.Get("fixedarray")
+    written = back._layout()
+    assert [(b.name, leaf.title, leaf.size) for b in written for leaf in b.leaves] == [
+        ("arr", "arr[6]", 6)
+    ]
+    back.GetEntry(0)
+    assert list(back.arr) == [11, 22, 33, 44, 55, 66]
+    read.Close()
+    frame = ROOT.RDataFrame("fixedarray", "fixedarray.root")
+    assert frame.GetColumnType("arr") == "ROOT::VecOps::RVec<Int_t>"
+    assert list(frame.Take["ROOT::RVecI"]("arr").GetValue()[0]) == [11, 22, 33, 44, 55, 66]
+    frame.close()
+
 def test_a_leaf_list_of_several_leaves_is_one_branch_of_them() -> None:
     """ROOT writes `Branch("pairb", &s, "first/I:second/I")` as **one** `TBranch` whose single
     basket holds a row per entry, each leaf at its own `fOffset` - the oracle answers

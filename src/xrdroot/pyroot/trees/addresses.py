@@ -490,7 +490,15 @@ def address_of(given: Any, what: str = "the branch", c_string: bool = False) -> 
     if made is not None:
         return made
     if _is_vector(given):
-        return Vector(given)
+        # A ``std::array`` keeps no count of its own, so ROOT writes one as a fixed-size
+        # leaf rather than as a counted collection: the oracle's ``Branch("arr", &arr)``
+        # over a ``std::array<int,6>`` is a plain ``TBranch`` whose one leaf is ``arr[6]``
+        # of ``Int_t``, ``fLen`` 6 - where a ``std::vector`` of the same six numbers is a
+        # count and then the values. So its address is the memory it holds, which says how
+        # long one entry is, and not a collection's. Anything whose elements are not one
+        # block of numbers - a ``std::array<std::string,3>`` - keeps the collection.
+        fixed = storage_of(given, what) if getattr(given, "_is_std_array", False) else None
+        return Vector(given) if fixed is None else fixed
     if _is_map(given):
         return Map(given)
     if _is_set(given):
