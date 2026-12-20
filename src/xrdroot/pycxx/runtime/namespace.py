@@ -18,6 +18,9 @@ from pycxx.runtime.namespace import (
     DECLARED as DECLARED,
 )
 from pycxx.runtime.namespace import (
+    REFUSED as REFUSED,
+)
+from pycxx.runtime.namespace import (
     HostNamespace as HostNamespace,
 )
 from pycxx.runtime.namespace import (
@@ -39,6 +42,9 @@ from pycxx.runtime.namespace import (
     open_namespace as open_namespace,
 )
 from pycxx.runtime.namespace import (
+    refused_by as refused_by,
+)
+from pycxx.runtime.namespace import (
     use_namespace as use_namespace,
 )
 
@@ -46,8 +52,10 @@ __all__ = [
     "CXX",
     "DECLARED",
     "HostNamespace",
+    "REFUSED",
     "contextmanager",
     "open_namespace",
+    "refused_by",
     "use_namespace",
 ]
 
