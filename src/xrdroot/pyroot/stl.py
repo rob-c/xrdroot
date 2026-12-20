@@ -6,6 +6,7 @@ import re as re
 import sys as _sys
 from collections.abc import Iterable as Iterable
 from collections.abc import Iterator as Iterator
+from types import MethodType
 from typing import Any as Any
 
 import numpy
@@ -271,7 +272,6 @@ _ifstream.rdbuf = _ifstream_rdbuf  # type: ignore[attr-defined]
 std.array = _StdArrayTemplate()
 std.move = _move  # type: ignore[method-assign]
 
-_ORIG_TEMPLATE_GENERAL = _Template._general
 #: STL containers that accept trailing allocator/comparator/hash template parameters.
 _ALLOC_CONTAINERS = frozenset(
     "vector list deque forward_list set multiset map multimap "
@@ -290,17 +290,20 @@ def _is_policy_arg(arg: Any) -> bool:
 def _template_general(self: Any, arguments: Any) -> Any:
     """Accept optional trailing STL allocator/comparator/hash template arguments."""
     if (
-        self._name in _ALLOC_CONTAINERS
-        and type(arguments) is tuple
+        type(arguments) is tuple
         and len(arguments) > self._arity
         and all(_is_policy_arg(extra) for extra in arguments[self._arity :])
     ):
         trimmed = arguments[: self._arity]
         return self[trimmed[0] if self._arity == 1 else trimmed]
-    return _ORIG_TEMPLATE_GENERAL(self, arguments)
+    return _Template._general(self, arguments)
 
 
-_Template._general = _template_general  # type: ignore[method-assign]
+# RVec and other templates share _Template. Only the standard containers accept
+# these policy arguments, so leave the common lookup method intact.
+for _container_name in _ALLOC_CONTAINERS:
+    _container = TEMPLATES[_container_name]
+    vars(_container)["_general"] = MethodType(_template_general, _container)
 
 # Compatibility imports share the implementation's globals, including rebinding.
 # A second alias dictionary would bypass user callbacks in numeric lookup tables.
