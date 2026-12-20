@@ -9,6 +9,7 @@ default entry: whoever fills with it makes entries of their own.
 
 from __future__ import annotations
 
+import copy
 import itertools
 from collections.abc import Iterable, Iterator, Mapping
 from typing import Any, ClassVar
@@ -551,6 +552,20 @@ def _bulk_mappable_items(kind: Any) -> bool:
     return False
 
 
+class _Selection(list[Any]):
+    """``RColumnRepresentations::Selection_t``: a field's representations, one list each.
+
+    A braced list of one representation - ``Selection_t{rep}`` - reaches this as a call with
+    that representative, not with a list of it, so a representative given alone is the one
+    item rather than an empty list of columns.
+    """
+
+    def __init__(self, representations: Any = ()) -> None:
+        if isinstance(representations, RFieldBase.ColumnRepresentation_t):
+            representations = [representations]
+        super().__init__(RFieldBase.ColumnRepresentation_t(one) for one in representations)
+
+
 class RFieldBase:
     """``ROOT::RFieldBase``: a field made from its C++ type's name, as ``Create`` makes one.
 
@@ -578,11 +593,52 @@ class RFieldBase:
     RBulkValues = RBulkValues
 
     class ColumnRepresentation_t(list[int]):
-        """Column codes, including a translated braced list of one element."""
+        """Column codes, including a translated braced list of one element.
+
+        ROOT's is a ``std::set<ENTupleColumnType>``: the columns one representation of a
+        field is made of, in the order the field's own list gives them, which is what a
+        macro compares against ``GetSerializationDefault()``.
+        """
 
         def __init__(self, *codes: Any) -> None:
             values = codes[0] if len(codes) == 1 and isinstance(codes[0], Iterable) else codes
             super().__init__(values)
+
+    class RColumnRepresentations:
+        """``RFieldBase::RColumnRepresentations``: how a field's type may be stored.
+
+        A field has one or more representations to write in - a float as a 32-bit column
+        and as a 16-bit one, an integer split or whole - and possibly others it can only
+        read: a 64-bit integer field reads a column of 32-bit integers, which no writer
+        here produces. The first of the writing ones is the default, and the reading list
+        is the writing list with the extra representations appended, as ROOT builds it.
+
+        A field with no representation of its own - every field whose type the format keeps
+        one way - holds a single empty representation on both lists, which is ROOT's own
+        default and what its ``GetSerializationDefault()`` answers for a record.
+        """
+
+        #: ``Selection_t``: the representations a field may take, one list of columns each.
+        Selection_t = _Selection
+
+        def __init__(self, serialization: Any = None, deserialization: Any = ()) -> None:
+            if serialization is None:
+                self._writing, self._reading = _Selection([[]]), _Selection([[]])
+                return
+            self._writing = _Selection(serialization)
+            self._reading = _Selection(list(serialization) + list(deserialization))
+
+        def GetSerializationDefault(self) -> Any:
+            """``GetSerializationDefault()``: the representation a writer uses unless told."""
+            return self._writing[0]
+
+        def GetSerializationTypes(self) -> Any:
+            """``GetSerializationTypes()``: every representation a writer may use."""
+            return self._writing
+
+        def GetDeserializationTypes(self) -> Any:
+            """``GetDeserializationTypes()``: those, and the ones only a reader takes."""
+            return self._reading
 
     #: ``fPrincipalColumn``: the file column a reader reads this field's values from - what
     #: ``GetFirstElementIndex`` is asked of, and nothing for a field a model made itself or
@@ -595,6 +651,25 @@ class RFieldBase:
 
     #: ``fOnDiskId``: the field number the file gives this field, zero until told.
     _on_disk = -1
+
+    #: ``fDescription``: the free text a program may set on a field, empty until it does.
+    _description = ""
+
+    def GetDescription(self) -> str:
+        """``GetDescription()``: the free text the field was given, empty by default."""
+        return self._description
+
+    GetFieldDescription = GetDescription
+
+    def SetDescription(self, description: Any) -> None:
+        """``SetDescription(text)``: the free text a file keeps beside the field's name."""
+        self._description = str(description)
+
+    def GetTypeAlias(self) -> str:
+        """``GetTypeAlias()``: the type as the program wrote it where normalising changed
+        what it names - ``SG::sgkey_t`` for ``std::uint32_t`` - and nothing where it did
+        not, which is every field a program made out of fields rather than out of a name."""
+        return ""
 
     def SetOnDiskId(self, field_id: Any) -> None:
         """``SetOnDiskId(id)``: the number the field has in the file, which a page source reads
@@ -2313,6 +2388,19 @@ class _SingleSubfield(_DerivedField):
     def GetFieldName(self) -> str:
         return self._name
 
+    def Clone(self, name: Any) -> _SingleSubfield:
+        """``Clone(newName)``: the same field over a copy of its item, under another name.
+
+        A writer extends its own copy of a model, so a vector's item record has to be a
+        record of its own: what a program goes on holding must not grow with the file. The
+        item keeps the name it has - ``_0`` - and its own clones are its own to make.
+        """
+        _check_field_name(str(name))
+        made = copy.copy(self)
+        made._name = str(name)
+        made._item = self._item.Clone(self._item.GetFieldName())
+        return made
+
 
 class RAtomicField(_SingleSubfield):
     """``ROOT::RAtomicField``: atomic wrapper field with ``_0`` inner subfield."""
@@ -2462,6 +2550,18 @@ class _MultiSubfield(_DerivedField):
     def _item_fields(self) -> list[Any]:  # type: ignore[override]
         return self._items
 
+    def Clone(self, name: Any) -> _MultiSubfield:
+        """``Clone(newName)``: the same field over copies of its items, under another name.
+
+        Each item is cloned by its own ``Clone`` and keeps the indexed name it has -
+        ``_0``, ``_1`` - which is what makes the clone's type the one this field's is.
+        """
+        _check_field_name(str(name))
+        made = copy.copy(self)
+        made._name = str(name)
+        made._items = [item.Clone(item.GetFieldName()) for item in self._items]
+        return made
+
 
 class RVariantField(_MultiSubfield):
     """``ROOT::RVariantField``: ``std::variant`` field with indexed ``_i`` alternatives."""
@@ -2558,6 +2658,30 @@ class RRecordField(RFieldBase):
         return list(self._items)
 
     GetConstSubfields = GetSubFields
+
+    def GetMutableSubfields(self) -> list[Any]:
+        """``GetMutableSubfields()``: the members, which a model updater adds to."""
+        return list(self._items)
+
+    def kind(self) -> FieldType:
+        """The type of a record of these members: what their own types make of it.
+
+        An untyped record has no class name for a file to keep, so its type is the one its
+        members spell, read off them each time they are asked for - a record a writer
+        extends mid-file has one member more than it had before the update.
+        """
+        return FieldType(
+            "", None, False, members=[(item.GetFieldName(), item.kind()) for item in self._items]
+        )
+
+    def Clone(self, name: Any) -> RRecordField:
+        """``Clone(newName)``: the same record under another name, members and all.
+
+        A clone's members are clones of this record's, so that a writer extending a schema
+        extends its own copy of the model and not the one the program still holds.
+        """
+        _check_field_name(str(name))
+        return RRecordField(name, [item.Clone(item.GetFieldName()) for item in self._items])
 
     def GetOffsets(self) -> list[int]:
         """``GetOffsets()``: where each member starts in the record, in bytes.
