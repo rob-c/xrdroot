@@ -102,7 +102,8 @@ def _filled_slots(tree: Any) -> dict[int, Any] | None:
     plain = store._plain if store._plain is not None else store._plain_slots()
     if plain is None or not store._held:
         return None
-    return {id(holder): slot for slot, (_, holder) in zip(store.slots.values(), plain)}
+    holders = zip(store.slots.values(), plain, strict=False)
+    return {id(holder): slot for slot, (_, holder) in holders}
 
 
 def _named(slots: dict[int, Any], plan: tuple[TreeWritePlan, ...]) -> list[Any] | None:

@@ -522,8 +522,10 @@ class Store:
         if count < 1 or any(len(values) != count for values in columns.values()):
             return None
         kept = [(slot, values) for slot, values in given]
-        repeat = [(slot, holder.value) for slot, (_, holder) in zip(self.slots.values(), plain)
-                  if slot not in {kept_slot for kept_slot, _ in kept}]  # fmt: skip
+        told = {id(slot) for slot, _ in kept}
+        repeat = [(slot, holder.value)
+                  for slot, (_, holder) in zip(self.slots.values(), plain, strict=False)
+                  if id(slot) not in told]
         done = 0
         while done < count:
             step = self._bulk_step(count - done)
