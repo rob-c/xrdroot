@@ -1140,11 +1140,13 @@ class RDataFrame:
         """``Snapshot``: as xrdroot's, with ROOT's ``RSnapshotOptions`` as the fourth argument
         and its column list as a list, a tuple, a vector or a regular expression."""
         from .snapshot import (
+            ESnapshotOutputFormat,
             IsInternalColumn,
             flat_braces,
             keywords_of,
             rvec_branch,
             storage_options,
+            warn_of_default_format,
             warn_of_unused,
         )
 
@@ -1168,6 +1170,11 @@ class RDataFrame:
         if options is not None:
             storage_options(options, given)
             warn_of_unused(options, bool(given.get("rntuple")))
+        warn_of_default_format(
+            inner,
+            int(options.fOutputFormat) if options is not None
+            else ESnapshotOutputFormat.kDefault,
+        )
         if options is None or options.fVector2RVec:
             given["vector_factory"] = rvec_branch
         bind_result("Snapshot", ())

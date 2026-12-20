@@ -11,7 +11,8 @@ from __future__ import annotations
 from typing import Any
 
 __all__ = ["IsInternalColumn", "RSnapshotOptions", "ESnapshotOutputFormat", "flat_braces",
-           "keywords_of", "warn_of_unused"]  # fmt: skip
+           "keywords_of", "reads_an_ntuple", "warn_of_default_format",
+           "warn_of_unused"]  # fmt: skip
 
 #: ``ROOT::RCompressionSetting::EAlgorithm``'s algorithms, by number, as xrdroot names them.
 ALGORITHMS = {1: "zlib", 2: "lzma", 4: "lz4", 5: "zstd"}
@@ -136,6 +137,43 @@ def warn_of_unused(options: Any, rntuple: bool) -> None:
         if getattr(options, name) != getattr(default, name):
             message("Warning", "Snapshot", TREE_OPTION if rntuple else RNTUPLE_OPTION, name)
             return
+
+
+#: ROOT's ``RDataFrame::Snapshot`` warning when the frame reads RNTuples and the output format
+#: is the default one, which is a ``TTree``: the data it reads are not the data it writes.
+DEFAULT_FORMAT = (
+    "The default Snapshot output data format is TTree, but the input data format is RNTuple. "
+    "If you want to Snapshot to RNTuple or suppress this warning, set the appropriate "
+    "fOutputFormat option in RSnapshotOptions. Note that this current default behaviour might "
+    "change in the future."
+)
+
+
+def _source_table(inner: Any) -> Any:
+    """The tree or RNTuple a frame's source reads: the source's own, or its first file's."""
+    source = getattr(getattr(inner, "_graph", None), "source", None)
+    table = getattr(source, "table", None)
+    if table is not None:
+        return table
+    parts = getattr(source, "parts", None)
+    held = parts() if callable(parts) else ()
+    return getattr(held[0], "table", None) if held else None
+
+
+def reads_an_ntuple(inner: Any) -> bool:
+    """Does the frame read an RNTuple? ROOT's ``Snapshot`` asks its source, not the file."""
+    from pyrootfile.rntuple import RNTuple
+
+    return isinstance(_source_table(inner), RNTuple)
+
+
+def warn_of_default_format(inner: Any, output_format: int) -> None:
+    """ROOT's warning: data read from RNTuples, written to a ``TTree`` because nobody said
+    otherwise - which it makes once, when the ``Snapshot`` is booked."""
+    from ..core.messages import message
+
+    if int(output_format) == ESnapshotOutputFormat.kDefault and reads_an_ntuple(inner):
+        message("Warning", "Snapshot", DEFAULT_FORMAT)
 
 
 def keywords_of(options: Any) -> dict[str, Any]:

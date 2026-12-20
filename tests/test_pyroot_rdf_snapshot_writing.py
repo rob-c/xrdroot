@@ -187,3 +187,31 @@ def test_a_file_that_cannot_be_created_is_a_sys_error_and_a_runtime_error(capsys
         "SysError in <TFile::TFile>: file /definitely/not/a/valid/path/f.root can not be "
         "opened No such file or directory\n"
     )
+
+
+def _ntuple(tmp_path) -> str:
+    """A file holding an RNTuple ``ntuple`` of one float field, which a frame can read."""
+    name = str(tmp_path / "ntuple.root")
+    model = ROOT.RNTupleModel.Create()
+    model.MakeField["float"]("pt")
+    model.Freeze()
+    with ROOT.RNTupleWriter.Recreate(model, "ntuple", name) as writer:
+        writer.Fill()
+    return name
+
+
+def test_an_ntuple_read_into_the_default_ttree_output_says_so(tmp_path, capsys) -> None:
+    """ROOT's ``Snapshot`` warns when the data it reads are RNTuples and the output format is
+    the default one, which is a ``TTree``: the reader of ``dataframe_snapshot_ntuple.cxx``'s
+    ``DefaultFormatWarning`` asks for exactly this sentence."""
+    frame = ROOT.RDataFrame("ntuple", _ntuple(tmp_path))
+    frame.Snapshot("t", str(tmp_path / "written.root"), ["pt"])
+    assert capsys.readouterr().err == f"Warning in <Snapshot>: {snapshot.DEFAULT_FORMAT}\n"
+
+
+def test_an_ntuple_read_into_an_rntuple_output_says_nothing(tmp_path, capsys) -> None:
+    options = ROOT.RDF.RSnapshotOptions()
+    options.fOutputFormat = ROOT.RDF.ESnapshotOutputFormat.kRNTuple
+    frame = ROOT.RDataFrame("ntuple", _ntuple(tmp_path))
+    frame.Snapshot("t", str(tmp_path / "written.root"), ["pt"], options)
+    assert snapshot.DEFAULT_FORMAT not in capsys.readouterr().err
