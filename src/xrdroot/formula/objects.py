@@ -541,9 +541,9 @@ class Whole:
         if name in self.derived:
             members, op = self.derived[name]
             return DERIVED_OPS[op](*(self.read(member, entries) for member in members))
-        if name in self.methods:
-            return _column(name, [self.methods[name].ask(entry) for entry in entries])
         _branch, path = self.paths[name]
+        if name in self.methods:
+            return _column(name, [self.methods[name].ask(_take(entry, path)) for entry in entries])
         values = [_take(entry, path) for entry in entries]
         if name in self.bits:
             return _bits_column(name, values, self.bits[name])
@@ -734,6 +734,7 @@ def _answered(
             for offer in (f"{branch}.{name}", name):
                 if offer in taken or offer in both or offer in derived or offer in methods:
                     continue
+                both[offer] = (branch, ())
                 dims[offer] = 0  # one value an entry: a method does not cross a collection
                 methods[offer] = answered
     return methods

@@ -124,12 +124,13 @@ def test_the_layer_that_declares_a_class_is_what_says_how_to_ask_it():
     assert "3 members" not in repr(found) and "members of" in repr(found)
 
 
-def test_a_method_that_is_not_a_name_a_file_could_describe_is_none_of_its_members():
-    """``learned`` offers a whole branch's members from the values read for it and its methods
-    from the declaration: the two lists do not overlap, and a method is not a path."""
+def test_a_method_is_a_name_of_the_whole_branch_that_only_its_class_can_answer():
+    """A method is a name the branch offers - a formula and a selection resolve it against the
+    whole as they resolve a member - and the way it is read is the declaration's, which is what
+    ``methods`` says; a whole object nothing declared answers no such name at all."""
     found = learned({"genEvent": [RECORD]}, (), {"genEvent": "DAS::GenEvent"})
-    assert "genEvent.Weight" in list(found)
-    assert "genEvent.Weight" not in found.paths
+    assert "genEvent.Weight" in list(found) and "genEvent.Weight" in found.methods
+    assert found.paths["genEvent.Weight"] == ("genEvent", ())
     assert found.owner(["genEvent", "Weight"]) is not None
     plain = Whole()
     assert "genEvent.Weight" not in plain and list(plain) == []
