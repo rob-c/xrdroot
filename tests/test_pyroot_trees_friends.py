@@ -633,3 +633,38 @@ def test_a_description_s_vectors_say_their_size_and_their_ends() -> None:
     vector.push_back(ROOT.TreeUtils.RFriendInfo().fFriendNames)
     assert (vector.size(), vector.empty(), vector.at(0) is vector[0]) == (1, False, True)
     assert (vector.front(), vector.back()) == (vector[0], vector[0])
+
+
+def _written_whole_objects_beside_a_number(tmp_path):
+    """A file whose tree holds a whole object per entry beside a number, as gh20033's does."""
+    path = tmp_path / "whole-beside-a-number.root"
+    with xrdroot.create(str(path)) as out:
+        out.tree("t", {"p": _described_packed(), "x": int}).extend(
+            {"p": [b"one", b"two", b"three"], "x": np.arange(3, dtype="i4")}
+        )
+    return str(path)
+
+
+def test_a_scan_of_a_chain_reads_the_columns_beside_a_whole_object(tmp_path):
+    """A view of a chain's entries holds the numbers and text a tree of values has.
+
+    ROOT's ``Scan`` reads the tree it is given; this one makes a view of the entries first,
+    and the object column beside ``x`` is a class's bytes and not a column a tree of values
+    can hold. So the view carries ``x`` alone and the scan is read from it - where writing
+    the view at all used to fail on the column nothing could express, which is what every
+    case of gh20033's ``Scan("step4tree.value")`` - a tree that also holds ``genEvent`` -
+    hit.
+    """
+    whole = _written_whole_objects_beside_a_number(tmp_path)
+    weights = TTree("W", "")
+    w = np.zeros(3)
+    weights.Branch("w", w, "w/D")
+    for i in range(3):
+        w[0] = i
+        weights.Fill()
+    with xrdroot.open_root(whole):
+        chain = TChain("t")
+        chain.Add(whole)
+        chain.AddFriend(weights)
+        assert chain.Scan("x", "", "", 3) == 3
+        assert chain.Scan("w") == 3

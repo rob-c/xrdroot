@@ -437,6 +437,11 @@ class ChainedBranch:
         """Whether each entry holds its own number of elements, as the first file has it."""
         return bool(self._branch(self.chain._first()).is_jagged)
 
+    @property
+    def whole(self) -> bool:
+        """Whether it holds one whole object per entry, as the first file's branch does."""
+        return bool(self._branch(self.chain._first()).whole)
+
     def array(
         self, entry_start: int = 0, entry_stop: int | None = None, *, entries: Any = None
     ) -> Any:

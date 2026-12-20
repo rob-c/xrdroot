@@ -380,6 +380,11 @@ class Branch:
         return isinstance(self.column, Rows)
 
     @property
+    def whole(self) -> bool:
+        """Does it hold one whole object per entry, an unsplit class the file streams?"""
+        return bool(self.record.whole)
+
+    @property
     def num_baskets(self) -> int:
         return max(len(self.record.basket_seek), len(self.record.baskets))
 

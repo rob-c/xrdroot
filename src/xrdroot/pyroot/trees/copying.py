@@ -756,10 +756,20 @@ def copy_entries(dest: Any, src: Any, nentries: int = -1, option: str = "") -> i
 
 
 def _subset_columns(backing: Any) -> dict[str, str]:
-    """Map source branch labels to valid writable column names, stripping ``[N]`` suffixes."""
+    """Map source branch labels to valid writable column names, stripping ``[N]`` suffixes.
+
+    A branch of one whole object per entry is left out: its entries are a class's bytes and not
+    the numbers and text a tree of values holds columns of, and its members are no columns
+    beside it when the file keeps the object whole. The view carries the columns beside it, so
+    an expression that names one of those is read; one that asks for the object itself is
+    refused by the formula, as it is for a tree with no view over it at all.
+    """
     mapped: dict[str, str] = {}
     used: set[str] = set()
     for label in backing.readable():
+        branch = backing[label]
+        if getattr(branch, "whole", False):
+            continue
         clean = label.partition("[")[0]
         if clean and clean not in used and not any(bad in clean for bad in "./;[] "):
             mapped[label] = clean
