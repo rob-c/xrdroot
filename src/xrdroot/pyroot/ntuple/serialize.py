@@ -1382,7 +1382,7 @@ class _Left:
         held = _Number()
         found = DeserializeString(self._memory.read(self.at, self.left()), self.left(), held)
         if not found:
-            raise _refusal(str(found.error))
+            raise _refusal(found.GetError().GetReport())
         self.advance(int(found.Unwrap()))
         return str(held.value)
 
@@ -1400,7 +1400,7 @@ def _frame_bounds(memory: _Memory, left: _Left) -> tuple[int, int, int]:
     found = DeserializeFrameHeader(memory.read(left.at, left.left()), left.left(),
                                    _Number(), _Number())  # fmt: skip
     if not found:
-        raise _refusal(str(found.error))
+        raise _refusal(found.GetError().GetReport())
     taken = int(found.Unwrap())
     marker = int(struct.unpack("<q", memory.read(left.at, _RECORD_PREAMBLE))[0])
     size = -marker if marker < 0 else marker
@@ -1587,8 +1587,6 @@ def DeserializeFooter(buffer: Any, bufsize: Any, builder: Any) -> Any:
     found = _read_feature_flags(memory, left)
     if not found:
         return found
-    if left.left() < 8:
-        return RResult(error="footer too short")
     if left.u64() != builder.GetDescriptor().GetOnDiskHeaderXxHash3():
         return RResult(error="XxHash-3 mismatch between header and footer")
     return _footer_rest(memory, left, builder, RNTupleAttrSetDescriptorBuilder)
