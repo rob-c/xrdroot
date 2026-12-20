@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 import xrdroot.pyroot as ROOT
+from xrdroot import create
 from xrdroot.tree import Jagged
 
 VariationsFor = ROOT.RDF.Experimental.VariationsFor
@@ -171,6 +172,58 @@ def test_vary_refuses_in_roots_words_what_root_refuses():
     assert str(told.value) == "A column name was passed to the same Vary invocation multiple times."
 
 
+def _ntuple_frame(path, row):
+    """A frame over an RNTuple of one float column called ``x``: a data source declares its
+    columns' types, which is the only place they are known without a translation to say them.
+    """
+    with create(str(path)) as out:
+        ntuple = out.rntuple("ntuple", {"x": "float"})
+        ntuple.fill(**row)
+    return ROOT.RDF.FromRNTuple("ntuple", str(path))
+
+
+def test_a_functions_values_must_be_of_the_columns_type(tmp_path):
+    """ROOT compiles one answer of a ``Vary`` function into the column's own type, and its
+    translation says what the function answers with; a ``float`` column cannot be varied by
+    an ``RVecI``."""
+    def varied_int():
+        return ROOT.RVecI([-1, 2])
+
+    varied_int.__cxx_returns__ = "ROOT::RVecI"  # what a translation writes beside it
+    frame = _ntuple_frame(tmp_path / "one.root", {"x": 1.0})
+    with pytest.raises(RuntimeError) as told:
+        frame.Vary("x", varied_int, [], 2)
+    assert str(told.value) == (
+        'Varied values for column "x" have a different type (int) than the nominal value (float).'
+    )
+
+    def varied_text():
+        return ROOT.RVec["string"](["a"])
+
+    varied_text.__cxx_returns__ = "ROOT::RVec<std::string>"
+    with pytest.raises(RuntimeError) as told:
+        frame.Vary("x", varied_text, [], 2)
+    assert str(told.value) == (
+        'Varied values for column "x" have a different type (std::string) than the nominal '
+        "value (float)."
+    )
+    frame.close()
+
+
+def test_a_function_of_the_columns_type_is_varied(tmp_path):
+    def varied_float():
+        return ROOT.RVecF([-1.0, 2.0])
+
+    varied_float.__cxx_returns__ = "ROOT::RVec<Float_t>"
+    frame = _ntuple_frame(tmp_path / "two.root", {"x": 1.0})
+    varied = frame.Vary("x", varied_float, [], 2)
+    sums = VariationsFor(varied.Sum("x"))
+    assert sums["x:0"] == pytest.approx(-1.0)
+    assert sums["x:1"] == pytest.approx(2.0)
+    varied.close()
+    frame.close()
+
+
 def test_columns_of_a_different_type_cannot_be_varied_together():
     """ROOT varies columns of one type at a time: its function is given one value for each
     of them, so a ``float`` and an ``int`` cannot share one answer."""
@@ -178,6 +231,21 @@ def test_columns_of_a_different_type_cannot_be_varied_together():
     with pytest.raises(RuntimeError) as told:
         frame.Vary(["x", "y"], "ROOT::RVec<ROOT::RVecF>{{0.f}, {0.f}}", 1, "broken")
     assert str(told.value) == "Cannot simultaneously vary multiple columns of different types."
+
+
+def test_columns_of_collections_of_a_different_type_cannot_be_varied_together(tmp_path):
+    """ROOT's ``IncompatibleColumnTypes``: a ``float`` collection and an ``int`` one are two
+    types, whatever a collection of each is worth."""
+    path = tmp_path / "collections.root"
+    with create(str(path)) as out:
+        ntuple = out.rntuple("ntuple", {"v": "ROOT::VecOps::RVec<float>",
+                                       "w": "ROOT::VecOps::RVec<int>"})  # fmt: skip
+        ntuple.fill(v=[1.0], w=[1])
+    frame = ROOT.RDF.FromRNTuple("ntuple", str(path))
+    with pytest.raises(RuntimeError) as told:
+        frame.Vary(["v", "w"], "ROOT::RVec<ROOT::RVecF>{{1.f}, {1.f}}", 1, "broken")
+    assert str(told.value) == "Cannot simultaneously vary multiple columns of different types."
+    frame.close()
 
 
 def test_a_string_that_makes_no_collection_is_refused_in_roots_words():

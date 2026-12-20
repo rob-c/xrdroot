@@ -71,6 +71,10 @@ NOT_OF_VARIED = (
 NO_KEY = 'RResultMap: no result with key "{}".'
 #: ROOT's ``std::runtime_error`` for columns whose types cannot share one varied value.
 MIXED_TYPES = "Cannot simultaneously vary multiple columns of different types."
+#: ROOT's ``std::runtime_error`` for a function whose values are not of the column's type.
+VARIED_TYPE = (
+    'Varied values for column "{}" have a different type ({}) than the nominal value ({}).'
+)
 
 #: The type a column's C++ spelling holds at its bottom, as the type the numbers are. ROOT
 #: compares the types themselves; this table is coarser on purpose - an alias of a width is
@@ -88,20 +92,72 @@ FUNDAMENTAL = {
     "std::size_t": "unsigned long", "size_t": "unsigned long",
 }  # fmt: skip
 
-#: A container's name and what it holds, as ``GetColumnType`` spells one.
+#: A collection's name and what it holds, as a C++ type spells one.
 HOLDS = re.compile(r"^(?:[A-Za-z_]\w*::)*(?:vector|RVec|deque|list)\s*<(.*)>$")
+
+#: ROOT's ``RVec`` typedefs, which hold their numbers and spell no template argument.
+RVEC_ALIASES = {"RVecB": "bool", "RVecC": "char", "RVecD": "double", "RVecF": "float",
+                "RVecI": "int", "RVecL": "long", "RVecLL": "long long",
+                "RVecU": "unsigned int", "RVecUL": "unsigned long",
+                "RVecULL": "unsigned long long"}  # fmt: skip
+
+
+def _peeled(kind: str) -> str | None:
+    """What one collection of a C++ type holds - ``int`` of ``ROOT::RVecI`` - or ``None`` for
+    a type that is a value and not a run of them."""
+    text = kind.strip()
+    found = HOLDS.match(text)
+    if found is not None:
+        return found.group(1).strip()
+    return RVEC_ALIASES.get(text.rsplit("::", 1)[-1])
 
 
 def _bottom(type_name: str) -> str:
     """The type at the bottom of a column's C++ type: ``float`` of
     ``ROOT::VecOps::RVec<Float_t>``, which is the type one varied value is."""
     text = type_name.strip()
-    while True:
-        found = HOLDS.match(text)
-        if found is None:
-            break
-        text = found.group(1).strip()
-    return FUNDAMENTAL.get(text, text)
+    while (held := _peeled(text)) is not None:
+        text = held
+    return FUNDAMENTAL.get(text, FUNDAMENTAL.get(text.rsplit("::", 1)[-1], text))
+
+
+def _unwrapped(kind: str, levels: int) -> str:
+    """What a function's declared return type holds once ``levels`` collections are taken
+    off: the type of the one value it answers with for each of them - one for the column and,
+    with several columns varied at once, one for the column the value is for."""
+    text = kind.strip()
+    for _ in range(levels):
+        text = _peeled(text) or text
+    return _bottom(text)
+
+
+def _declared(inner: Any, name: str) -> str | None:
+    """The C++ type of a column something *declared* - a source's own, or a translation's of
+    what a function it wrote answers with - and ``None`` where only a value says what the
+    column is. A ``Vary`` check compares declared types, as ROOT compares compiled ones."""
+    ask = getattr(inner, "DeclaredColumnType", None)
+    return None if ask is None else ask(name) or None
+
+
+def _varied_type(inner: Any, read: dict[str, Any]) -> None:
+    """Refuse, as ROOT does before the event loop, a function whose values are not of the
+    column's type: ROOT compiles one answer of the function per tag into the column's own
+    type, so an ``RVecI`` cannot vary a ``float`` column.
+
+    The translation says what a function answers with beside it (``__cxx_returns__``), which
+    is ROOT's compilation's answer; a function that says nothing - a Python one, which this
+    kit calls as it is - is given no type and is not asked.
+    """
+    declared = getattr(read["expression"], "__cxx_returns__", None)
+    if not declared:
+        return
+    names = read["names"]
+    varied = _unwrapped(str(declared), 1 if len(names) == 1 else 2)
+    for name in names:
+        declared = _declared(inner, name)
+        if declared is None or _bottom(declared) == varied:
+            continue  # a column nothing declared a type for is one to leave alone
+        raise RuntimeError(VARIED_TYPE.format(name, varied, _bottom(declared)))
 
 
 def _one_type(inner: Any, names: list[str]) -> None:
@@ -201,6 +257,7 @@ def _each_entry(function: Callable[..., Any], counted: bool) -> Callable[..., An
 def _of_function(inner: Any, read: dict[str, Any]) -> Any:
     """A function's variations: a macro's called an entry at a time, counted by the entry
     number when it reads no column; any other given whole batches, as the frame's are."""
+    _varied_type(inner, read)
     function, columns = read["expression"], read["columns"]
     if is_macros(function):
         function = _each_entry(function, counted=not columns)
