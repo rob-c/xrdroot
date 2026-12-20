@@ -76,7 +76,9 @@ def _mismatch(leaves: list[Any], address: Any, name: str) -> str | None:
 
 def _bound(address: Any, leaves: list[Any], what: str) -> list[Any]:
     """The address each leaf reads into: the one given, or each member of it, in order."""
-    if len(leaves) == 1:
+    if len(leaves) == 1 and not (
+        hasattr(type(address), "_cxx_layout_") and hasattr(address, leaves[0].name)
+    ):
         return [address_of(address, what, leaves[0].classname == "TLeafC")]
     sizes = [each.size for each in leaves]
     return members_of(address, [each.name for each in leaves], sizes, what)

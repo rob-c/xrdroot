@@ -361,6 +361,7 @@ def _counted_function(function: Any) -> Any:
         # A translated lambda returning a captured graph by value makes a copy.
         return value.Clone() if getattr(type(value), "__rdf_object__", False) else value
 
+    counted._rdf_compiled = True  # type: ignore[attr-defined]
     return counted
 
 

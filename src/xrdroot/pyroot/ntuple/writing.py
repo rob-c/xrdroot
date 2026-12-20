@@ -165,6 +165,10 @@ def _snapshot(held: Any, kind: FieldType | None = None) -> Any:
 
 
 def _aggregate(held: Any, kind: FieldType | None) -> Any:
+    if kind is not None and kind.streamed:
+        from .streaming import encode
+
+        return encode(held)
     if isinstance(held, Mapping) or (kind is not None and kind.members is not None):
         return _record(held, kind)
     if kind is not None and kind.array_size:
@@ -247,6 +251,8 @@ def _bytes(value: Any, kind: FieldType) -> int:
     """What one value adds to its field's columns, unzipped - ROOT's measure of a fill, and
     of when a cluster is full: a number its width, a string or a vector its index and its
     items, a record its members, a set's or a map's index and its items."""
+    if kind.streamed:
+        return 8 + len(value)
     if kind.choices or kind.nullable:
         return _selected_bytes(value, kind)
     width = kind.width
@@ -362,6 +368,9 @@ class _Sink:
             self.ntuple.project(projected, kind, source)
         self.lock = threading.Lock()
         self.names = list(specs)
+        from .streaming import descriptions
+
+        self.infos = descriptions((key, field.kind()) for key, field in model.fields().items())
         self._closed = False
 
     @property
@@ -381,6 +390,10 @@ class _Sink:
                 self.ntuple.commit_cluster()
 
     def close(self) -> None:
+        if self.infos:
+            from .streaming import metadata
+
+            self.ntuple.extra_type_info.append((0, 0, "", metadata(self.infos)))
         self._closed = True
         if self.file is not None:
             self.file.close()
@@ -462,7 +475,13 @@ class _Filling:
         """One entry gathered, counted towards its cluster, and the bytes it took; the batch is
         handed on whole when it grows large, which does not end the cluster."""
         self._model._check_entry(entry)
-        taken = self._batch.add(entry)
+        from .streaming import CURRENT
+
+        before = CURRENT.set(self._sink.infos)
+        try:
+            taken = self._batch.add(entry)
+        finally:
+            CURRENT.reset(before)
         self._since += 1
         self._unzipped += taken
         if self._batch.size >= BATCH:

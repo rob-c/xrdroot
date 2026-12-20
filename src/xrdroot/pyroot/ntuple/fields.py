@@ -23,6 +23,7 @@ from ...rntuple.writer import (
     CollectionSpec,
     LowPrecisionSpec,
     RecordSpec,
+    StreamerSpec,
     VariantSpec,
 )
 from ..stl import _spelled, _split_arguments, element_type, std, string
@@ -77,6 +78,8 @@ class FieldType:
         #: For a record of a class the dictionary knows, its version and checksum, which
         #: ROOT writes on the class's field; ``None`` for a ``std::pair`` and the rest.
         self.stamp: tuple[int, int] | None = None
+        #: An opaque ROOT record takes the place of the individual member columns.
+        self.streamed = False
 
     @property
     def collection(self) -> bool:
@@ -211,6 +214,11 @@ def _record_value(kind: FieldType, data: Any) -> Any:
     """A record as an object of its class, its members under their names - or, where no
     dictionary here declares the class, the members' values alone, as a ``dict``. A base
     class's members are the object's own, as C++ lays a derived object out."""
+    if isinstance(data, bytes):
+        from ..core.declared import made_from
+        from .streaming import unpack
+
+        return made_from(kind.cxx, unpack(kind.cxx, data))
     assert kind.members is not None
     if kind.product:
         return _product_value(kind, data)
@@ -371,7 +379,7 @@ def _record_width(members: tuple[tuple[str, FieldType], ...]) -> int | None:
 def _field_width(kind: FieldType) -> int | None:
     """Fixed byte width of ``kind``, or ``None`` for variable-length fields."""
     if kind.members is not None:
-        return _record_width(kind.members)
+        return None if kind.streamed else _record_width(kind.members)
     if kind.array_size and kind.item is not None:
         inner = kind.item.width
         return None if inner is None else inner * kind.array_size
@@ -390,6 +398,8 @@ def _item_spec(kind: FieldType) -> Any:
 
 def _field_spec(kind: FieldType) -> Any:
     """Convert a :class:`FieldType` into the declaration ``WritableFile.rntuple`` takes."""
+    if kind.streamed:
+        return StreamerSpec(kind.cxx, kind.stamp)
     if kind.choices:
         return VariantSpec(*(option.spec for option in kind.choices))
     if kind.precision is not None:
@@ -644,8 +654,20 @@ def _record(cxx: str, seen: frozenset[str]) -> FieldType:
             f"itself by value, which an RNTuple record cannot be laid out from, because "
             f"each member would have to be written as the record that holds it."
         )
+    from .streaming import requested
+
+    if requested(cxx):
+        return streamed_type(cxx)
     made = FieldType(cxx, None, False, _members(cxx, seen))
     made.stamp = _stamp(cxx)
+    return made
+
+
+def streamed_type(cxx: str) -> FieldType:
+    """Streamed objects have a dictionary and no native subfields."""
+    made = FieldType(cxx, None, False, ())
+    made.stamp = _stamp(cxx)
+    made.streamed = True
     return made
 
 

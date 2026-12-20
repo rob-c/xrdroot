@@ -7,6 +7,7 @@ import sys as _sys
 
 from pyrootfile.errors import use_error_types as _use_error_types
 from pyrootfile.streamers import (
+    FULL,
     LAST_SOURCE,
     Described,
     Member,
@@ -24,6 +25,7 @@ from .errors import FormatError, UnsupportedFeatureError
 _use_error_types(FormatError, UnsupportedFeatureError)
 
 __all__ = [
+    "FULL",
     "LAST_SOURCE",
     "Described",
     "Member",

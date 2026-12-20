@@ -337,6 +337,28 @@ class Store:
         named = {slot.counter for slot in self.slots.values() if slot.counter is not None}
         return {name: self.slots[name].code for name in named}
 
+    def leaf_columns(self) -> dict[str, str]:
+        """A compound branch shares one record while each member has its own column."""
+        return {
+            leaf.name: f"{branch}.{leaf.title.partition('[')[0]}"
+            for branch, leaves in self.joined().items() for leaf in leaves
+        }
+
+    def current(self) -> Store | None:
+        """A one-entry snapshot of live C++ branch buffers for Show before the first read."""
+        from copy import copy
+
+        if not any(type(slot) is Slot and slot.typed_member for slot in self.slots.values()):
+            return None
+        row = Store()
+        row.titles = self.titles.copy()
+        for slot in self.slots.values():
+            fresh = copy(slot)
+            fresh.pending, fresh.chunks = [], []
+            row.add(fresh)
+        row.fill()
+        return row
+
     def fill(self) -> int:
         """Read every slot's address once, as one entry; the bytes it took come back."""
         counts: dict[str, int] = {}

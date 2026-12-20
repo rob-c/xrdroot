@@ -67,6 +67,12 @@ class LinkDefRule:
     no_input_operator: bool = False
     version: int | None = None
     off: bool = False
+    ntuple_streamer: str = ""
+
+
+def _streamer_mode(opts: str | None) -> str:
+    mode = re.search(r"rntupleStreamerMode\((true|false)\)", opts or "")
+    return mode[1] if mode else ""
 
 
 def _parse_link_body(
@@ -88,6 +94,7 @@ def _parse_link_body(
     clean = raw.rstrip(OPTIONS).strip()
     return LinkDefRule(
         kind=kind,
+        ntuple_streamer=_streamer_mode(opts),
         name=clean,
         streamer_v3="+" in tail,
         no_streamer="-" in tail,
@@ -325,6 +332,7 @@ def _rule_meta(rule: LinkDefRule) -> dict[str, str]:
     """Convert a parsed :class:`LinkDefRule`'s flags into a property dictionary."""
     flags = (
         ("streamer_v3", "true" if rule.streamer_v3 else ""),
+        ("rntupleStreamerMode", rule.ntuple_streamer),
         ("noStreamer", "true" if rule.no_streamer else ""),
         ("noInputOperator", "true" if rule.no_input_operator else ""),
         ("ClassVersion", "" if rule.version is None else str(rule.version)),

@@ -465,6 +465,7 @@ def _slot(tree: Any, leaf: Any, backing: Any) -> Any:
         size=leaf.size,
         counter=leaf.counter,
         title=_branch_title(leaf, branch),
+        own=(leaf.name, leaf.title) if leaf.name != name and leaf.column == leaf.branch else None,
     )
     slot.source = leaf.column
     slot.typed_member = True

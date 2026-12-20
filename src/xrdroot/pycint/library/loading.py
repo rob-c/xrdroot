@@ -419,7 +419,7 @@ def _dictionaried(loaded: Loaded) -> None:
         if _selected_class(loaded, value)
     ]
     selected = loaded.library.selected
-    wanted = {each.split("::")[-1].split("<")[0].strip() for each in selected}
+    wanted = {each.partition("<")[0].split("::")[-1].strip() for each in selected}
     classes = [*selected, *(name for name in declared if not wanted or name in wanted)]
     if not classes:
         return

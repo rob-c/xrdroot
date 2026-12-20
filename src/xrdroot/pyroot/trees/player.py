@@ -28,8 +28,11 @@ from ...limits import DBL_MAX
 from ...stdio import executed, unflushed, unflushed_call
 from ..binding import handlers
 from ._base import hooks
+from .batch import Batch
+from .core import as_root_reads
 from .friends import _Friends
 from .printing import element_lines, show_lines, tree_lines
+from .store import memory_tree
 
 __all__ = ["_Player", "MAX_ENTRIES", "TTreePlayer"]
 
@@ -435,6 +438,8 @@ class _Player(_Friends):
         """``TTree::Show``: every leaf's values in one entry - the last read, unless told."""
         from ..core.messages import Error
 
+        if entry == self._read_entry == -1 and self._show_current():
+            return
         at = max(self._read_entry, 0) if entry == -1 else int(entry)
         if not 0 <= at < self.GetEntries():
             Error("TTree::Show()", "Cannot read entry %lld (entry does not exist)", at)
@@ -442,11 +447,22 @@ class _Player(_Friends):
         if entry != -1:
             self.GetEntry(at)
         self._read_entry = at
-        self._show_entry(at)
+        self._show_entry(at, self._batch)
 
-    def _show_entry(self, at: int) -> None:
+    def _show_current(self) -> bool:
+        row = self._store.current() if self._store is not None else None
+        if row is None:
+            return False
+        tree = as_root_reads(memory_tree("tree", lambda out: row.write(out, "tree", "")))
+        live = Batch(lambda: tree)
+        live.columns = row.leaf_columns()
+        self._show_entry(-1, live)
+        return True
+
+    def _show_entry(self, at: int, batch: Batch) -> None:
+        index = max(0, at)
         leaves = [
-            (leaf, self._shown(top.name, branch.name, at, self._batch.value(leaf.column, at)))
+            (leaf, self._shown(top.name, branch.name, index, batch.value(leaf.column, index)))
             for top in self._layout()
             for branch in top.walk()
             if branch.btype not in NODES  # a base or an object split: ROOT gives it no leaf

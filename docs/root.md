@@ -2145,6 +2145,15 @@ key there is protected against overwriting. `SetFieldModifier(callback)`
 visits individual plain fields before writing, so a callback can call
 `field.SetHalfPrecision()` for selected floating-point fields.
 
+Use `model.AddField(ROOT.RStreamerField("hit", "Hit"))` to store a declared
+class as a single object record per entry. A dictionary can select this
+representation for all occurrences of a class, including nested members,
+with `#pragma link C++ options = rntupleStreamerMode(true) class Hit+;`.
+The RNTuple footer carries the streamer layouts, including dynamic classes
+reached through owning pointers. On read, load the current class dictionary
+before opening the file. The reader uses the stored member order and applies
+the dictionary’s schema evolution rules.
+
 An RNTuple model accepts `std::pair` and `std::tuple` fields, including
 nested products and vectors of pairs. Assign Python tuples in field order
 through the default entry. For example, a field made with
@@ -3784,6 +3793,12 @@ A frame made from a name opens its files and closes them with `close()` or a
 `with` block; one handed a tree leaves it open. The first tree file stays open
 after discovery so reading its columns reuses that connection. If construction
 fails, the frame closes the files it opened.
+
+`df.Cache(["x", "weight"])` books a lazy in-memory copy. The first action
+on the cache runs the source once, and subsequent actions reuse its values.
+To keep original entry numbers across a filter, alias `rdfentry_` before
+filtering and include that alias in the cache. The cache’s own `rdfentry_`
+counts from zero.
 
 ### Expressions
 

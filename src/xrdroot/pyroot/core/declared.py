@@ -196,6 +196,20 @@ def _unwrap_unique_ptrs(spelled: str) -> str:
     return name_for_io(spelled)
 
 
+def _checksum_type(spelled: str) -> str:
+    """ROOT hashes the declared smart pointer, including its default deleter."""
+    if "unique_ptr" not in spelled or spelled.count("<") != spelled.count(">"):
+        return ""
+    return _with_deleters(parse_type(spelled)).text()
+
+
+def _with_deleters(kind: Spelled) -> Spelled:
+    args = tuple(_with_deleters(arg) for arg in kind.args)
+    if kind.name == "unique_ptr" and len(args) == 1:
+        args += (Spelled("default_delete", args, 0),)
+    return kind._replace(args=args)
+
+
 @functools.lru_cache(maxsize=CATALOGUES_KEPT)
 def _declaration_of(cls: Any, name: str | None) -> Declaration:
     """The declaration of ``cls``, kept: the fields of a class are read off its translation
@@ -206,7 +220,7 @@ def _declaration_of(cls: Any, name: str | None) -> Declaration:
     versioned = "Class_Version" in cls.__dict__
     version = int(cls.Class_Version()) if versioned else 1
     made = tuple(
-        Field(str(n), _unwrap_unique_ptrs(str(s)), comment_of(c), tuple(d))
+        Field(str(n), _unwrap_unique_ptrs(str(s)), comment_of(c), tuple(d), _checksum_type(str(s)))
         for n, s, c, d in fields
     )
     return Declaration(name or str(own), version, foreign(cls), _spelled_bases(cls, bases), made,

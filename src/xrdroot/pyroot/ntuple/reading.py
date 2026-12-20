@@ -33,6 +33,7 @@ from .model import (
     _fill,
     _location,
     _put_members,
+    field_of,
 )
 from .printing import info_text, json_text
 from .views import kInvalidDescriptorId
@@ -358,10 +359,28 @@ def _readable(ntuple: Any) -> dict[str, FieldType]:
     found = {}
     for name, cxx in ntuple.cxx_types().items():
         try:
-            found[name] = field_type(cxx)
+            kind = field_type(cxx)
+            if hasattr(ntuple, "_store") and ntuple._store.schema.extra_type_info:
+                _on_disk(kind, ntuple._store.schema, ntuple[name].node.field)
+            found[name] = kind
         except UnsupportedFeatureError:
             continue  # a nested collection or a variant: read through views of its parts
     return found
+
+
+def _on_disk(kind: FieldType, schema: Any, field: Any) -> None:
+    """An explicit RStreamerField overrides the default for this particular field."""
+    from ...rntuple.schema import STREAMER
+    from .model import _children
+
+    if field.role == STREAMER:
+        kind.streamed = True
+        kind.members = ()
+        return
+    children = {schema.fields[i].name: schema.fields[i] for i in field.children}
+    for name, child in _children(kind):
+        if name in children:
+            _on_disk(child, schema, children[name])
 
 
 def _model_of(ntuple: Any, *, bare: bool = False) -> RNTupleModel:
@@ -376,7 +395,7 @@ def _model_of(ntuple: Any, *, bare: bool = False) -> RNTupleModel:
     for name, kind in _readable(ntuple).items():
         if _undeclared(kind) or (kind.item is not None and _undeclared(kind.item)):
             continue
-        field = RField(name, kind)
+        field = field_of(name, kind)
         field._column_reps = _representations(ntuple, name)
         model.AddField(field)
     return model
@@ -403,6 +422,12 @@ def _undeclared(kind: FieldType) -> bool:
 
 def _load_record(held: Any, value: Any, kind: FieldType) -> None:
     """Populate a record holder, skipping fields absent from an older file (schema evolution)."""
+    if isinstance(value, bytes):
+        from ..core.declared import _fill
+        from .streaming import unpack
+
+        _fill(held, type(held), unpack(kind.cxx, value))
+        return
     members = {
         name: member.value(value[key])
         for name, member in (kind.members or ())

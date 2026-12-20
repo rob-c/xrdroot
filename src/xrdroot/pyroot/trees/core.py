@@ -194,10 +194,7 @@ class _TreeCore(_TObjectLike):
             self._snapshot = as_root_reads(memory_tree(
                 name, lambda out: store.write(out, name, title, empty=empty), self._compression()
             ))  # fmt: skip
-            self._batch.columns = {
-                leaf.name: f"{branch}.{leaf.title.partition('[')[0]}"
-                for branch, leaves in store.joined().items() for leaf in leaves
-            }
+            self._batch.columns = store.leaf_columns()
             self._snapshot_entries = store.entries
             self._befriend(self._snapshot)
         return self._snapshot

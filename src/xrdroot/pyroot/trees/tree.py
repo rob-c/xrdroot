@@ -25,10 +25,11 @@ from .addresses import Collection, Map, Vector, address_of, members_of
 from .branches import TBranch, TBranchRef
 from .cache import TTreeCache
 from .copying import clone
+from .layout import from_store
 from .leaflist import Leaf, parse
 from .objects import object_slot
 from .player import MAX_ENTRIES, _Player
-from .store import AUTO_FLUSH, AUTO_SAVE, INTEGERS, Slot
+from .store import AUTO_FLUSH, AUTO_SAVE, INTEGERS, SCALAR, Slot, Store
 
 __all__ = ["TTree"]
 
@@ -380,6 +381,13 @@ class TTree(_Player):
     def _added(self, name: str) -> TBranch:
         """The branch just added, now that the tree knows of it."""
         self._changed()
+        # A scalar has no child branches. Building the entire tree for every new
+        # column makes wide schemas quadratic. TBranch queries live basket sizes later.
+        slot = self._writable("Branch").slots.get(name)
+        if slot is not None and slot.kind == SCALAR and slot.own is not None:
+            single = Store()
+            single.add(slot)
+            return TBranch(self, from_store(single)[0])
         branch = self.GetBranch(name)
         assert branch is not None
         return branch

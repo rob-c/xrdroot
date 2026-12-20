@@ -27,6 +27,7 @@ __all__ = [
     "RException",
     "ENTupleColumnType",
     "RField",
+    "RStreamerField",
     "RFieldBase",
     "RFieldZero",
     "RAtomicField",
@@ -236,7 +237,7 @@ class RFieldBase:
         excess = spelling.count(">") - spelling.count("<")
         if excess > 0 and spelling.endswith(">" * excess):
             spelling = spelling[:-excess]
-        return RResult(RField(name, spelling, description))
+        return RResult(field_of(name, spelling, description))
 
 
 class _TypeName:
@@ -346,7 +347,7 @@ class RField(RFieldBase, metaclass=_FieldClass):
 
     def Clone(self, name: Any) -> RField:
         """``Clone(newName)``: a field of the same type under another name."""
-        made = RField(self)
+        made = RStreamerField(self, self._type) if self._type.streamed else RField(self)
         made._name = str(name)
         return made
 
@@ -380,7 +381,7 @@ class RField(RFieldBase, metaclass=_FieldClass):
             here = self.GetQualifiedFieldName()
             self._walked = []
             for name, kind in _children(self._type):
-                child = RField(name, kind, parent=here)
+                child = field_of(name, kind, parent=here)
                 self._walked += [child, *child._subfields()]
         return self._walked
 
@@ -431,12 +432,27 @@ def _column_count(kind: FieldType) -> int:
     if kind.choices:
         return 1 + sum(_column_count(choice) for choice in kind.choices)
     if kind.members is not None:
-        return sum(_column_count(member) for _, member in kind.members)
+        return 2 if kind.streamed else sum(_column_count(member) for _, member in kind.members)
     if kind.item is not None:
         return (0 if kind.array_size else 1) + _column_count(kind.item)
     if kind.vector or kind.dtype is None:
         return 2
     return 1
+
+
+class RStreamerField(RField):
+    """A class written as a ROOT object record with a shared streamer dictionary."""
+
+    def __init__(self, name: Any, kind: Any, description: Any = "", parent: str = "") -> None:
+        from .fields import streamed_type
+
+        held = kind if isinstance(kind, FieldType) else streamed_type(str(kind))
+        super().__init__(name, held, description, parent)
+
+
+def field_of(name: Any, kind: Any, description: Any = "", parent: str = "") -> RField:
+    made = RField(name, kind, description, parent)
+    return RStreamerField(made, made.kind()) if made.kind().streamed else made
 
 
 def _children(kind: FieldType) -> list[tuple[str, FieldType]]:
@@ -809,7 +825,7 @@ class RNTupleModel:
     @typed
     def MakeField(self, kind: Any, name: Any, description: Any = "") -> Any:
         """``MakeField<T>(name)``: a new field, and the holder of its value in the default entry."""
-        field = RField(name, kind, description)
+        field = field_of(name, kind, description)
         self.AddField(field)
         return None if self._entry is None else self._entry.GetPtr(field.GetFieldName())
 

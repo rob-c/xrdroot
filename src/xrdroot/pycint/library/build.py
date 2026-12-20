@@ -230,7 +230,7 @@ def _select_alias_targets(library: Library, text: str) -> None:
 _STL_INST = re.compile(
     r"\b(?:std::)?(?P<kind>map|multimap|vector|list|deque|set|multiset|"
     r"unordered_map|unordered_multimap|unordered_set|unordered_multiset|"
-    r"pair|tuple|bitset)\s*<(?P<args>[^;{}]+?)>"
+    r"pair|tuple|bitset)\s*<"
 )
 #: Matches simple C++ ``typedef <target> <alias>;`` lines in headers.
 _TYPEDEF_LINE = re.compile(
@@ -253,27 +253,54 @@ def _stl_matches_any(kind: str, args: str, patterns: list[str]) -> bool:
     return any(fnmatch.fnmatchcase(c, pat) for c in candidates for pat in patterns)
 
 
+def _template_arguments(text: str, start: int) -> str:
+    """Find the closing angle of the outer type, including nested specialisations."""
+    depth = 1
+    for i in range(start, len(text)):
+        char = text[i]
+        if char in ";{}":
+            break
+        depth += (char == "<") - (char == ">")
+        if not depth:
+            return text[start:i]
+    return ""
+
+
 def _stl_in_file(path: Path, patterns: list[str]) -> list[str]:
     text = path.read_text(encoding="utf-8", errors="replace")
-    return [
-        _normalised_stl(hit.group("kind"), hit.group("args"))
-        for hit in _STL_INST.finditer(text)
-        if _stl_matches_any(hit.group("kind"), hit.group("args"), patterns)
-    ]
+    found = []
+    for hit in _STL_INST.finditer(text):
+        args = _template_arguments(text, hit.end())
+        if args and _stl_matches_any(hit["kind"], args, patterns):
+            found.append(_normalised_stl(hit["kind"], args))
+    return found
 
 
-def _stl_pattern_matches(files: Sequence[Path], selection: Path | None) -> list[str]:
-    """STL instantiations in ``files`` matching genreflex ``<class pattern="..."/>`` rules."""
+def _pattern_selection(
+    files: Sequence[Path], selection: Path | None, declared: Declared, excluded: set[str]
+) -> list[str]:
+    """Match genreflex patterns against classes and STL instantiations in the headers."""
     if selection is None:
         return []
-    patterns = [
-        p.replace(" ", "")
-        for p in xml_pattern_rules(selection.read_text(encoding="utf-8", errors="replace"))
-    ]
+    text = selection.read_text(encoding="utf-8", errors="replace")
+    patterns = [p.replace(" ", "") for p in xml_pattern_rules(text)]
     if not patterns:
         return []
-    found = [norm for path in files for norm in _stl_in_file(path, patterns)]
-    return list(dict.fromkeys(found))
+    containers = _selected_stl(files, patterns, excluded)
+    if not containers:
+        # Header-only patterns use an empty selection to register the header at load time.
+        return []
+    # A manifest with concrete container names must include the other selections as well.
+    aliases = _header_typedefs(files, declared.aliases)
+    entries = _selected_candidates(text, declared, aliases, excluded)
+    return [name for name, _ in entries] + containers
+
+
+def _selected_stl(files: Sequence[Path], patterns: list[str], excluded: set[str]) -> list[str]:
+    """Apply explicit exclusions after expanding container patterns in the headers."""
+    omitted = {_compact_template(name.removeprefix("std::")) for name in excluded}
+    containers = (name for path in files for name in _stl_in_file(path, patterns))
+    return [name for name in containers if name not in omitted]
 
 
 def _header_typedefs(files: Sequence[Path], aliases: dict[str, str]) -> dict[str, str]:
@@ -521,8 +548,8 @@ def _finish_dictionary(
     library: Library,
     place: Path,
     *,
-    files: Sequence[Path] = (),
-    found: Declared | None = None,
+    files: Sequence[Path],
+    found: Declared,
     linkdef: Path | None,
     selection: Path | None,
     rootmap: bool,
@@ -534,10 +561,11 @@ def _finish_dictionary(
     attrs, excluded = selection_metadata(linkdef, selection)
     library.kind, library.rootmap = "dictionary", rootmap
     base_sel = [item for item in selected(linkdef, selection) if item not in excluded]
-    library.selected = list(dict.fromkeys([*base_sel, *_stl_pattern_matches(files, selection)]))
+    matches = _pattern_selection(files, selection, found, excluded)
+    library.selected = list(dict.fromkeys([*base_sel, *matches]))
     library.attributes = attrs
     _attach_rules(library, linkdef, selection)
-    if verbose and found is not None:
+    if verbose:
         _report_selected(selection, files, found, excluded)
     if debug:
         _report_excluded_autoparse(selection, files)

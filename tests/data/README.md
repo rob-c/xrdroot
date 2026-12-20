@@ -284,3 +284,9 @@ a split `TClonesArray("TLorentzVector")` branch `ca`. The single entry
 holds two vectors with components `(1,2,3,42.42)` and `(4,5,6,84.84)`.
 The tests compare all five uncompressed baskets, including the embedded
 `TVector3` records.
+
+`streamed-event-6.40.root` was produced by ROOT 6.40.04 using
+`roottest/root/ntuple/streamerfield/write_event.cxx` and the dictionary
+generated from `Event_v2.hxx` and `Event_v2_LinkDef.h`. The version 3
+reader checks the dynamic class of the owned object, a changed member
+order, a new default and a read rule on the base class.
