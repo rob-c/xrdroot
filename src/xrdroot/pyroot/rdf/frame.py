@@ -1219,7 +1219,13 @@ class RDataFrame:
         missing = _not_there(given[1]) if named else None
         if missing is not None and not isinstance(given[1], list):
             raise _unopened(missing)
-        self._inner = _with_entry_list(_rdf.RDataFrame(*given, **options), arguments)
+        try:
+            inner = _rdf.RDataFrame(*given, **options)
+        except (KeyError, AttributeError) as why:  # the file holds no tree of that name
+            if not named:
+                raise
+            raise _no_dataset(given[0], given[1], why) from None
+        self._inner = _with_entry_list(inner, arguments)
         if missing is not None:  # a chain's member is found missing when the loop reads it
             self._inner._graph.source.missing_file = missing
 
@@ -1834,6 +1840,36 @@ def _unopened(name: str) -> Exception:
         return ValueError(f"RDataFrame: The glob expression '{name}' did not match any files.")
     message("Error", "TFile::TFile", NOT_THERE, os.path.abspath(name))
     return RuntimeError(f"RDataFrame: the file {name} does not exist.")
+
+
+def _no_dataset(name: str, files: Any, why: Exception) -> Exception:
+    """ROOT's refusal of a frame of a name its first file holds no tree of.
+
+    ``CreateLMFromFile`` looks for a ``TTree`` and then an ``RNTuple`` of the name, and
+    refuses everything else in the ``std::invalid_argument`` its loop manager makes: a name
+    the file holds *as something else* - a ``TNamed``, say - is an unsupported data format,
+    and one it does not hold at all is a dataset it cannot find. The file is asked, rather
+    than the reader's own failure, because what raised there is the reading of the object and
+    not the question of whether there is one.
+    """
+    first = files[0] if isinstance(files, list) else files
+    held = _holds(first, str(name))
+    if held is None:  # a file this reader cannot list: the failure itself is the evidence
+        held = not isinstance(why, KeyError)
+    what = "unsupported data format for" if held else "cannot find"
+    return ValueError(f'RDataFrame: {what} dataset "{name}" in file "{first}".')
+
+
+def _holds(path: Any, name: str) -> bool | None:
+    """Whether a file holds an object of a name at all, whatever its class, or ``None`` for a
+    file this process cannot list - the name says nothing then and the caller falls back."""
+    from ...file import open_root
+
+    try:
+        with open_root(str(path)) as root:
+            return name in root
+    except Exception:  # a file that will not open is no evidence either way
+        return None
 
 
 def _column_named(inner: Any, name: str) -> str:

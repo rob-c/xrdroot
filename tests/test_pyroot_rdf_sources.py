@@ -367,3 +367,22 @@ def test_an_rntuple_is_a_data_source_a_frame_and_a_chain_are_made_of(tmp_path: A
     expect((source.GetLabel(), "RNTupleDS"), (list(source.GetColumnNames()), ["pt"]),
            (source.GetNFiles(), 1),
            (ROOT.RDataFrame(source).Sum["float"]("pt").GetValue(), 4.0))  # fmt: skip
+
+
+def test_a_name_a_file_holds_as_something_else_is_not_a_dataset(tmp_path: Any) -> None:
+    """ROOT's ``CreateLMFromFile`` looks for a ``TTree`` and then an ``RNTuple`` of the name in
+    the frame's first file, and refuses the rest in the ``std::invalid_argument`` its loop
+    manager makes: a name the file holds as something else - a ``TNamed`` here - is an
+    unsupported data format, and one it does not hold at all is a dataset it cannot find."""
+    path = tmp_path / "datasets.root"
+    ROOT.RDataFrame(10).Define("x", "rdfentry_").Snapshot("events", str(path), ["x"])
+    written = ROOT.TFile(str(path), "update")
+    ROOT.TNamed("tnamed", "tnamed").Write()
+    written.Close()
+    with pytest.raises(ValueError, match=re.escape(
+            'RDataFrame: cannot find dataset "nonExisting" in file')):  # fmt: skip
+        ROOT.RDataFrame("nonExisting", str(path))
+    with pytest.raises(ValueError, match=re.escape(
+            'RDataFrame: unsupported data format for dataset "tnamed" in file')):  # fmt: skip
+        ROOT.RDataFrame("tnamed", str(path))
+    assert ROOT.RDataFrame("events", str(path)).Count().GetValue() == 10
