@@ -27,6 +27,7 @@ from ..core.declared import made_from
 from ..core.files import items_dressed
 from ..core.genvector import four_vector
 from ._base import _TObjectLike
+from .addresses import Value
 from .core import python_value
 from .layout import element_class
 from .readerbuffer import ReaderBuffer, buffer_for
@@ -714,6 +715,39 @@ def _branch_of(leaf: Any) -> str:
     return str(leaf.branch).rstrip(".")
 
 
+def _settled_read(
+    reader: Any, bounded: Any, column: str, plain: tuple[type, Any], holder: Any, block: Any
+) -> Any:
+    """One entry's number, read the way the whole read would have read it.
+
+    The reader's tree is asked again at every entry, since a chain or a friend changes it;
+    anything other than the tree this was settled on, an entry before the first, or a value
+    of another kind than the last entry's answers ``None``, and the whole read runs.
+    """
+    kind, made = plain
+
+    def read() -> Any:
+        tree = reader._reader._tree
+        if tree is not bounded:
+            return None
+        entry = tree._read_entry
+        if entry < 0:
+            return None
+        raw = tree._value_at(column, entry)
+        if type(raw) is not kind:
+            return None
+        if holder is not None:
+            value = made(raw)
+            holder.value = value
+        else:
+            block[0] = raw
+            value = made(block[0])
+        reader._read_status = reader.kReadSuccess
+        return value
+
+    return read
+
+
 def _raw_type(raw: Any) -> type:
     """The kind of a raw value a read hands over as it is, as a bare ``type`` to compare.
 
@@ -840,6 +874,8 @@ class _Read:
         #: :meth:`_object_value` asks about a value's class have one answer for the read, and
         #: a loop over a reader asks them ten million times.
         self._plain: tuple[type, Any] | None = None
+        #: The settled read of a plain number, until an entry shows it is not one.
+        self._read: Any = None
         reader._reads.append(self)
         reader._walk = None  # a walk gathers the friends of the values there are
         self._attach()
@@ -1203,8 +1239,44 @@ class TTreeReaderValue(_Read):
         return value
 
     def __deref__(self) -> Any:
-        """C++'s ``*value``: the number itself, or the object."""
-        return self._object_value()
+        """C++'s ``*value``: the number itself, or the object.
+
+        A loop over a reader asks for one number an entry, and the whole of
+        :meth:`_object_value` - which branch, which storage, what makes a Python value of
+        the entry - is the same answer at every entry of a tree of plain leaves. Once an
+        entry has shown that it is (:meth:`_settled`), the read is the entry's own number
+        put where the loop reads it, and nothing else.
+        """
+        read = self._read
+        if read is not None:
+            value = read()
+            return self._object_value() if value is None else value
+        value = self._object_value()
+        self._read = self._settled()
+        return value
+
+    def _settled(self) -> Any:
+        """The read of a plain number once the kind it hands out is settled - or ``None``.
+
+        What is settled is everything :meth:`_object_value` works out again at every entry:
+        the storage is one number, what makes a Python value of the entry is the kind the
+        last one was, and the number goes in the place a macro reads the address of it - the
+        holder a tree being filled keeps, or the block the entry was loaded in. A counted
+        leaf, a block of several values, text, another tree than the one settled on, an
+        entry before the first, or a value of another kind answers ``None``, and the whole
+        read runs, as the loop as written runs it at every entry.
+        """
+        buffer = self._buffer()
+        plain = self._plain
+        if plain is None or buffer is None or buffer.counted or buffer.size != 1:
+            return None
+        address = buffer.address
+        holder = address.holder if type(address) is Value and not address.text else None
+        block = buffer.data if address is None else None
+        if holder is None and block is None:
+            return None
+        return _settled_read(self, self._reader._tree, self._leaf.column, plain,
+                             holder, block)  # fmt: skip
 
     def __getattr__(self, name: str) -> Any:
         """``r->ToString()``: C++'s ``operator->`` of a value reader is the object the branch
