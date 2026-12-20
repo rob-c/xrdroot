@@ -650,3 +650,27 @@ def test_a_member_already_in_a_record_is_refused_by_its_name() -> None:
     model.AddField(ROOT.RRecordField("r", [ROOT.RField("pt", field_type("float"))]))
     with pytest.raises(ROOT.RException, match="duplicate field name: pt"):
         model._extend_record("r", ROOT.RField("pt", field_type("double")))
+
+
+def test_a_field_of_a_class_answers_the_checksum_its_dictionary_gives_the_class() -> None:
+    """``RFieldBase::GetTypeChecksum()``: the checksum a file matches a class's layout by.
+
+    A field of a number or of a container has no class behind it and answers zero; a class
+    the dictionary describes - made as a record or kept as a streamer - answers its class's
+    checksum, and claims the trait that says so."""
+
+    def checksum(cxx: str) -> int:
+        return int(ROOT.TClass.GetClass(cxx).GetCheckSum())
+
+    numbers = RFieldBase.Create("f0", "std::vector<int>").Unwrap()
+    assert numbers.GetTraits() & RFieldBase.kTraitTypeChecksum == 0
+    assert numbers.GetTypeChecksum() == 0
+    described = RFieldBase.Create("f1", "CustomStruct").Unwrap()
+    assert described.GetTraits() & RFieldBase.kTraitTypeChecksum
+    assert described.GetTypeChecksum() == checksum("CustomStruct")
+    streamed = ROOT.RStreamerField("f2", "TRotation")
+    assert streamed.GetTraits() & RFieldBase.kTraitTypeChecksum
+    assert streamed.GetTypeChecksum() == checksum("TRotation")
+    base = RFieldBase.Create("f3", "TObject").Unwrap()
+    assert base.GetTraits() & RFieldBase.kTraitTypeChecksum
+    assert base.GetTypeChecksum() == checksum("TObject")

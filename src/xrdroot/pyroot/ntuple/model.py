@@ -919,6 +919,22 @@ class RFieldBase:
         """``GetNRepetitions()``: how many values of this field one entry holds."""
         return int(self.kind().array_size) or 1
 
+    def GetTypeChecksum(self) -> int:
+        """``GetTypeChecksum()``: the checksum of the class the field's type is, and zero
+        where the field is no class.
+
+        A file tells two layouts of one class apart by the checksum the dictionary gives
+        it, which is the trait ``kTraitTypeChecksum`` claims; a field of a number, of a
+        string or of a container has no class behind it and answers nothing at all.
+        """
+        kind: Any = self.kind()
+        if not _traits_of(kind) & self.kTraitTypeChecksum:
+            return 0
+        from ..core.reflection import TClass
+
+        found = TClass.GetClass(kind.cxx)
+        return 0 if found is None else int(found.GetCheckSum())
+
     def GetTraits(self) -> int:
         """``GetTraits()``: what is known of the field's type without reading a value.
 
