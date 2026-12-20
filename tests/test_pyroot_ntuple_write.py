@@ -971,3 +971,36 @@ def test_a_merge_into_another_compression_rezips_every_page(tmp_path):
     RNTupleMerger(sink).Merge([source])
     assert _merged_page_algorithm("rezip_in.root") == (505, b"ZS")
     assert _merged_page_algorithm("rezip_out.root") == (101, b"ZL")
+
+
+def test_a_sealed_page_is_asked_for_by_a_braced_pair_as_well_as_by_the_class(tmp_path):
+    """``LoadSealedPage(column, {0, 0}, page)`` is ``RNTupleLocalIndex{0, 0}`` to C++, which
+    converts a braced pair into that class and which arrives here as two numbers in a list:
+    the page a reader is told to find is the same one either way."""
+    from xrdroot.pyroot.ntuple.views import RNTupleLocalIndex
+
+    model = ROOT.RNTupleModel.Create()
+    field = model.MakeField["int"]("x")
+    field.value = 7
+    writer = ROOT.RNTupleWriter.Recreate(model, "t", "braced.root")
+    writer.Fill()
+    writer.CommitDataset()
+
+    source = ROOT.Internal.RPageSource.Create("t", "braced.root")
+    source.Attach()
+    for index in (RNTupleLocalIndex(0, 0), [0, 0], (0, 0)):
+        sealed = ROOT.Internal.RSealedPage()
+        source.LoadSealedPage(0, index, sealed)
+        assert sealed.GetNElements() == 1
+
+
+def test_a_pair_of_numbers_that_is_no_local_index_is_left_as_it_was_given() -> None:
+    """Only a braced pair becomes an ``RNTupleLocalIndex``: a list of three numbers is no
+    place in a cluster, so it is handed on unchanged and refuses what it cannot answer."""
+    from xrdroot.pyroot.ntuple.reading import _local_index
+    from xrdroot.pyroot.ntuple.views import RNTupleLocalIndex
+
+    made = _local_index([2, 5])
+    assert isinstance(made, RNTupleLocalIndex)
+    assert (made.GetClusterId(), made.GetIndexInCluster()) == (2, 5)
+    assert _local_index([0, 0, 0]) == [0, 0, 0]

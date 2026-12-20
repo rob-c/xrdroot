@@ -1766,6 +1766,7 @@ class RPageSourceFile:
         """
         from ..ntuple.pages import sealed_page as _sealed_page
 
+        index = _local_index(index)
         ntuple = self._attached()._ntuple
         cluster = int(index.GetClusterId())
         raw, elements, summed = _sealed_page(
@@ -1775,6 +1776,20 @@ class RPageSourceFile:
         sealedPage.SetNElements(elements)
         sealedPage.SetHasChecksum(summed)
         _filled_sealed_page(sealedPage, raw)
+
+
+def _local_index(index: Any) -> Any:
+    """An element's place in its cluster, from the pair a brace-init spells.
+
+    ``LoadSealedPage(0, {0, 0}, page)`` is ``RNTupleLocalIndex{0, 0}`` to C++, which
+    converts a braced pair into the class and which arrives here as a list of two numbers;
+    a program that named the class itself hands one over already.
+    """
+    from .views import RNTupleLocalIndex
+
+    if isinstance(index, (list, tuple)) and len(index) == 2:
+        return RNTupleLocalIndex(index[0], index[1])
+    return index
 
 
 #: ``ROOT::Internal::RPageSource``: the one kind of page source here, a file's own.
