@@ -43,6 +43,7 @@ from .selection import (
     requested,
     selected,
     selection_metadata,
+    xml_class_rules,
     xml_io_rules,
     xml_pattern_rules,
     xml_rules,
@@ -238,8 +239,31 @@ _TYPEDEF_LINE = re.compile(
 )
 
 
+def _qualified_target(name: str, target: str, classes: Sequence[str]) -> str:
+    """Qualify an unqualified alias target with its namespace prefix when declared there."""
+    prefix, sep, _ = name.rpartition("::")
+    candidate = f"{prefix}::{target}"
+    return candidate if sep and "::" not in target and candidate in classes else target
+
+
+def _select_xml_alias_targets(library: Library, text: str) -> None:
+    """Selecting a typedef via ``<class name="..."/>`` also selects its target class."""
+    for name in xml_class_rules(text):
+        target = library.aliases.get(name) if name in library.selected else None
+        if target:
+            qualified = _qualified_target(name, target, library.classes)
+            if qualified not in library.selected:
+                library.selected.append(qualified)
+
+
+#: Single-element sequence containers whose optional second template parameter is an allocator.
+_SEQ_CONTAINERS = frozenset({"vector", "list", "deque", "forward_list"})
+
+
 def _normalised_stl(kind: str, args: str) -> str:
     """Normalise an STL instantiation as ROOT's ``TClassEdit`` normalises it."""
+    if kind in _SEQ_CONTAINERS and "," in args:
+        args = args.split(",", 1)[0]
     cleaned = re.sub(r"\bstd::", "", args)
     cleaned = re.sub(r"\s*,\s*", ",", cleaned).strip()
     cleaned = re.sub(r"\s*\*", "*", cleaned)
@@ -522,9 +546,9 @@ def _attach_rules(
         _select_alias_targets(library, text)
         _append_unique_rules(library, rename_rules(text))
     if selection is not None:
-        _append_unique_rules(
-            library, xml_io_rules(selection.read_text(encoding="utf-8", errors="replace"))
-        )
+        sel_text = selection.read_text(encoding="utf-8", errors="replace")
+        _select_xml_alias_targets(library, sel_text)
+        _append_unique_rules(library, xml_io_rules(sel_text))
 
 
 def _write_dictionary_files(

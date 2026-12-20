@@ -404,6 +404,16 @@ def _selected_class(loaded: Loaded, value: Any) -> bool:
     )
 
 
+def _note_unselected_dict(loaded: Loaded, selected: list[str]) -> None:
+    """Record classes declared in a loaded dictionary header that its selection omitted."""
+    if loaded.library.kind != "dictionary" or not selected:
+        return
+    from ...pyroot.core.reflection import UNSELECTED_DICT
+
+    chosen = set(selected)
+    UNSELECTED_DICT.update(cls for cls in loaded.library.classes if cls not in chosen)
+
+
 def _dictionaried(loaded: Loaded) -> None:
     """Tell ROOT's class table which classes this library's dictionary describes.
 
@@ -426,6 +436,7 @@ def _dictionaried(loaded: Loaded) -> None:
     from ...pyroot.core.reflection import FORWARD, note_generated_dictionary
 
     FORWARD.update(set(declared).difference(classes))
+    _note_unselected_dict(loaded, selected)
     note_generated_dictionary(";".join(classes), loaded.library.name)
 
 

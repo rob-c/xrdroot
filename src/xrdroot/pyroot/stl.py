@@ -271,6 +271,37 @@ _ifstream.rdbuf = _ifstream_rdbuf  # type: ignore[attr-defined]
 std.array = _StdArrayTemplate()
 std.move = _move  # type: ignore[method-assign]
 
+_ORIG_TEMPLATE_GENERAL = _Template._general
+#: STL containers that accept trailing allocator/comparator/hash template parameters.
+_ALLOC_CONTAINERS = frozenset(
+    "vector list deque forward_list set multiset map multimap "
+    "unordered_set unordered_multiset unordered_map unordered_multimap".split()
+)
+#: Substrings identifying trailing C++ allocator/comparator/hash policy template arguments.
+_POLICY_TOKENS = ("alloc", "less", "greater", "hash", "equal_to")
+
+
+def _is_policy_arg(arg: Any) -> bool:
+    """Whether ``arg`` spells a C++ allocator, comparator, or hash policy template argument."""
+    lower = str(arg).lower()
+    return any(tok in lower for tok in _POLICY_TOKENS)
+
+
+def _template_general(self: Any, arguments: Any) -> Any:
+    """Accept optional trailing STL allocator/comparator/hash template arguments."""
+    if (
+        self._name in _ALLOC_CONTAINERS
+        and type(arguments) is tuple
+        and len(arguments) > self._arity
+        and all(_is_policy_arg(extra) for extra in arguments[self._arity :])
+    ):
+        trimmed = arguments[: self._arity]
+        return self[trimmed[0] if self._arity == 1 else trimmed]
+    return _ORIG_TEMPLATE_GENERAL(self, arguments)
+
+
+_Template._general = _template_general  # type: ignore[method-assign]
+
 # Compatibility imports share the implementation's globals, including rebinding.
 # A second alias dictionary would bypass user callbacks in numeric lookup tables.
 vars(_generic).update({

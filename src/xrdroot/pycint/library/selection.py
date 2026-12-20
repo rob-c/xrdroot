@@ -26,6 +26,7 @@ __all__ = [
     "selected",
     "linkdef_rules",
     "xml_rules",
+    "xml_class_rules",
     "xml_pattern_rules",
     "xml_io_rules",
     "xml_attributes",
@@ -286,6 +287,18 @@ def xml_io_rules(text: str) -> list[dict[str, str]]:
             attrs["code"] = code
         found.append(attrs)
     return found
+
+
+def xml_class_rules(text: str) -> list[str]:
+    """The ``<class>`` / ``<struct>`` names selected in a genreflex XML file."""
+    names: list[str] = []
+    for element in ELEMENT.finditer(IGNORED.sub("", text)):
+        if element["tag"] not in ("class", "struct"):
+            continue
+        found = NAME.search(element["attributes"])
+        if found is not None:
+            names.append(found["double"] if found["double"] is not None else found["single"])
+    return names
 
 
 def xml_rules(text: str) -> list[str]:

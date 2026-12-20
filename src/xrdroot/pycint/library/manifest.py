@@ -16,6 +16,7 @@ as a whole still works; the rest are absolute.
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 from dataclasses import asdict, dataclass, field
@@ -197,11 +198,26 @@ def generate_rootmap(library: Library) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _matches_any(name: str, rules_text: str) -> bool:
+    """Whether ``name`` matches any newline-separated glob rule in ``rules_text``."""
+    return any(fnmatch.fnmatchcase(name, rule) for rule in rules_text.splitlines() if rule)
+
+
+def _reflex_candidates(library: Library) -> list[str]:
+    """Classes selected for a reflex rootmap, honouring pattern and ``rootmap="false"`` rules."""
+    no_rm = library.attributes.get("__no_rootmap__", {}).get("rules", "")
+    pats = library.attributes.get("__patterns__", {}).get("rules", "")
+    base = library.selected or (
+        [c for c in library.classes if _matches_any(c, pats)] if pats else library.classes
+    )
+    return [c for c in base if not _matches_any(c, no_rm)] if no_rm else list(base)
+
+
 def reflex_rootmap_classes(library: Library) -> list[str]:
     """Sorted class/typedef keys a ROOT 6 genreflex ``.rootmap`` lists for ``library``."""
     declared = set(library.classes)
     names: set[str] = set()
-    for item in library.selected or library.classes:
+    for item in _reflex_candidates(library):
         outer = item.partition("::")[0]
         if "<" not in item and "::" in item and outer in declared:
             names.add(outer)

@@ -631,3 +631,103 @@ def test_split_tree_reading_applies_registered_schema_rules(
         ) == (42, "7", 4, 3, 16)
     finally:
         RULES.pop("SplitRec", None)
+
+
+def test_xml_typedef_selection_and_unselected_warning(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from xrdroot.pycint.library.selection import xml_class_rules
+    from xrdroot.pyroot.core import reflection
+
+    hdr = tmp_path / "w12_td.h"
+    hdr.write_text(
+        "#include <vector>\n"
+        "class TdA {}; class TdB {};\n"
+        "typedef TdA AliasTdA;\n"
+        "typedef TdB AliasTdB;\n"
+        "namespace ns12 { class TdC {}; typedef TdC AliasTdC; }\n"
+        "std::vector<int, std::allocator<int>> w12_vec;\n",
+        encoding="utf-8",
+    )
+    sel = tmp_path / "w12_td.xml"
+    sel.write_text(
+        "<rootdict>\n"
+        "  <class name='AliasTdA' />\n"
+        '  <typedef name="AliasTdB" />\n'
+        '  <class name="ns12::AliasTdC" />\n'
+        '  <class name="TdA" />\n'
+        "</rootdict>\n",
+        encoding="utf-8",
+    )
+    assert xml_class_rules(sel.read_text(encoding="utf-8") + '<class pattern="X*" />') == [
+        "AliasTdA",
+        "ns12::AliasTdC",
+        "TdA",
+    ]
+    built = build.build_dictionary("w12_td_dictrflx", [hdr], selection=sel, out=tmp_path)
+    lib = manifest.read(built)
+    assert lib is not None
+    assert ("TdA" in lib.selected, "ns12::TdC" in lib.selected, "TdB" not in lib.selected) == (
+        True,
+        True,
+        True,
+    )
+    loading.load_library(lib)
+    try:
+        ROOT.TClass.GetClass("TdA")
+        err_a = capsys.readouterr().err
+        ROOT.TClass.GetClass("TdB", True, True)
+        err_silent = capsys.readouterr().err
+        ROOT.TClass.GetClass("TdB")
+        err_first = capsys.readouterr().err
+        ROOT.TClass.GetClass("TdB")
+        err_second = capsys.readouterr().err
+        assert (
+            err_a,
+            err_silent,
+            "no dictionary for class TdB is available" in err_first,
+            err_second,
+        ) == ("", "", True, "")
+    finally:
+        reflection.UNSELECTED_DICT.discard("TdB")
+        reflection._WARNED_UNSELECTED.discard("TdB")
+
+
+def test_reflex_rootmap_patterns_and_stl_allocators() -> None:
+    from xrdroot.pyroot.core import reflection
+
+    pat_lib = manifest.Library(
+        "libpat_dictrflx",
+        "dictionary",
+        "",
+        "p.h",
+        classes=["RootType", "pool::IClassHandler", "pool::Keep"],
+        attributes={
+            "__patterns__": {"rules": "pool::*"},
+            "__no_rootmap__": {"rules": "pool::IClass*"},
+        },
+    )
+    only_pat = manifest.Library(
+        "libpat2_dictrflx",
+        "dictionary",
+        "",
+        "p.h",
+        classes=["RootType", "pool::Keep"],
+        attributes={"__patterns__": {"rules": "pool::*"}},
+    )
+    reflection.note_generated_dictionary("vector<int>", "w12_alloc_test")
+    try:
+        assert (
+            manifest.reflex_rootmap_classes(pat_lib),
+            manifest.reflex_rootmap_classes(only_pat),
+            build._normalised_stl("vector", "int, std::allocator<int>"),
+            ROOT.std.vector["int", "std::allocator<int>"] is ROOT.std.vector["int"],
+            ROOT.std.map["int", "double", "std::less<int>", "std::allocator<int>"]
+            is ROOT.std.map["int", "double"],
+            ROOT.TClassTable.GetDict("vector<int, __gnu_cxx::__mt_alloc<int>>") is not None,
+            ROOT.TClassTable.GetDict("vector<int, NoMatch>") is None,
+        ) == (["pool::Keep"], ["pool::Keep"], "vector<int>", True, True, True, True)
+    finally:
+        reflection.GENERATED.discard("vector<int>")
+    with pytest.raises(TypeError, match="takes 1 template argument"):
+        _ = ROOT.std.vector["int", "int"]

@@ -212,6 +212,10 @@ NUMBERS = frozenset({
 GENERATED: set[str] = set()
 #: Classes known by name until a file, an included header or a dictionary supplies the layout.
 FORWARD: set[str] = set()
+#: Qualified classes declared in a loaded dictionary header that the selection explicitly omitted.
+UNSELECTED_DICT: set[str] = set()
+#: Classes for which ``TClass::GetClass`` has already emitted its missing-dictionary warning.
+_WARNED_UNSELECTED: set[str] = set()
 #: Definitions seen by the interpreter independently of loaded class dictionaries.
 INTERPRETED: set[str] = set()
 
@@ -449,6 +453,8 @@ def forget_dictionaries() -> None:
     """A fresh session's state: the dictionaries a library gave are not there any more."""
     GENERATED.clear()
     FORWARD.clear()
+    UNSELECTED_DICT.clear()
+    _WARNED_UNSELECTED.clear()
     LOADED_CLASSES.clear()
     INTERPRETED.clear()
     CLASS_TEMPLATES.clear()
@@ -1387,6 +1393,16 @@ def demangled_name(text: str) -> str:
     return short if short in _ALTERNATIVES else full
 
 
+def _strip_allocator(name: str) -> str:
+    """Drop a trailing allocator parameter on sequence containers for dictionary lookup."""
+    head, sep, rest = name.partition("<")
+    if sep and head in ("vector", "list", "deque", "forward_list") and "," in rest:
+        first, _, tail = rest.partition(",")
+        if "alloc" in tail.lower():
+            return f"{head}<{first.strip()}>"
+    return name
+
+
 class TClassTable(TObject):
     """``TClassTable``: the classes that have a dictionary, as ROOT's table of them.
 
@@ -1406,6 +1422,8 @@ class TClassTable(TObject):
         normal = _known_as(str(name))
         known = _with_dictionary()
         text = normal if normal in known or "<" in normal else _last(normal)
+        if text not in known:
+            text = _strip_allocator(text)
         return TClass.GetClass(text, False, silent) if text in known else None
 
     @staticmethod
@@ -1579,7 +1597,7 @@ class TClass(TNamed):
         if not text or text in FUNDAMENTAL or _nonclass_member(text):
             return None
         alias = _double32_alias(spelled, text)
-        return alias if alias is not None else _lookup_registered(text, load, spelled)
+        return alias if alias is not None else _lookup_registered(text, load, spelled, silent)
 
     @staticmethod
     def GetDict(name: Any, load: bool = True, silent: bool = False) -> TClass | None:
@@ -3741,10 +3759,17 @@ def _load_container(text: str) -> None:
         gSystem.Load(f"lib{head}Dict")
 
 
-def _lookup_registered(text: str, load: bool, spelled: Any) -> TClass | None:
+def _lookup_registered(
+    text: str, load: bool, spelled: Any, silent: bool = False
+) -> TClass | None:
     """Autoload ``text`` when asked, returning ``None`` for enumerations."""
     _autoload_shared_lib(text, load, spelled)
-    return None if _is_registered_enum(text) else _registered_class(dictionary_name(text, load))
+    if _is_registered_enum(text):
+        return None
+    if not silent and text in UNSELECTED_DICT and text not in _WARNED_UNSELECTED:
+        _WARNED_UNSELECTED.add(text)
+        message("Warning", "TClass::Init", "no dictionary for class %s is available", text)
+    return _registered_class(dictionary_name(text, load))
 
 
 def _autoload_qualified(text: str) -> None:
