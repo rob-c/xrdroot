@@ -292,16 +292,37 @@ def _traits_of(kind: Any) -> int:
         return _narrowed(tag, kind.choices)
     if kind.nullable:
         return _nullable_traits(kind)
-    if kind.array and kind.item is not None:
-        return _traits_of(kind.item) & ~RFieldBase.kTraitMappable
     if kind.bits:
         return RFieldBase.kTraitTriviallyDestructible
-    if kind.vector or kind.collection:
-        # ROOT's ``RVectorField`` and the collection fields under it add no trait of their
-        # own, not even the item's: a vector of floats is no trivial type however a float is.
+    if kind.vector:
         return 0
+    if kind.collection:
+        return 0
+    return _plain_traits(kind)
+
+
+def _plain_traits(kind: Any) -> int:
+    """A field with no length of its own: an array of its item's traits, a record of its
+    members', or a leaf of one value."""
+    if kind.array:
+        return _array_traits(kind)
     if kind.members is not None:
         return _record_traits(kind)
+    return _leaf_traits(kind)
+
+
+def _array_traits(kind: Any) -> int:
+    """``std::array<T,N>``: its item's traits with mappability taken away, since the array
+    is not the memory its items are laid out in."""
+    if kind.item is None:
+        return 0
+    return _traits_of(kind.item) & ~RFieldBase.kTraitMappable
+
+
+def _leaf_traits(kind: Any) -> int:
+    """A field of one value of its own: an ``std::atomic`` keeps its item's trivial bits, a
+    number is trivially made, freed and mapped, and anything else - a ``std::string`` - is
+    none of those, being made and freed a character at a time."""
     if kind.cxx.startswith("std::atomic<"):
         inner = kind.cxx[len("std::atomic<") : -1]
         return _traits_of(field_type(inner)) & RFieldBase.kTraitTrivialType
