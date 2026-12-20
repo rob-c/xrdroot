@@ -365,12 +365,18 @@ class RDatasetSpec:
     def frame(self, **options: Any) -> Any:
         """xrdroot's frame of the samples' trees, chained, through the range of entries."""
         from ... import rdf as _rdf
-        from ...rdf.distributed import Window, source_of
+        from ...rdf.distributed import source_of
+
+        from .entryrange import EntryRange
 
         whole, begin, stop = self.shown(**options)
         if self._range == (0, None):
             return whole
-        return _rdf.RDataFrame(Window(source_of(whole), begin, stop), **options)
+        window = EntryRange(
+            source_of(whole), begin, stop, self._range,
+            options.get("workers") is None and int(_rdf.GetThreadPoolSize()) > 1,
+        )  # fmt: skip
+        return _rdf.RDataFrame(window, **options)
 
 
 #: ROOT's ``std::runtime_error`` for samples whose RNTuples are not all of one name.

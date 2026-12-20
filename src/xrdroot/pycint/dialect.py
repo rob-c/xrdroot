@@ -400,6 +400,15 @@ DATA_MEMBERS = {
         ("edge_index", "int"),
     )
 }
+#: ``RDatasetSpec::REntryRange``: what the ends of a global range are. ROOT's own test texts
+#: join a ``Long64_t`` to a ``std::string``, which C++ has no operator for - the translation
+#: writes it in decimal, as it does every ``std::string + n`` (:func:`_decimal`).
+DATA_MEMBERS.update(
+    {(scope + "RDatasetSpec::REntryRange", member): "long long"
+     for scope in ("", "ROOT::RDF::Experimental::")
+     for member in ("fBegin", "fEnd")}  # fmt: skip
+)
+
 #: ROOT's methods that answer a ``const char *`` in every class that has one.
 TEXT_METHODS = frozenset(
     """c_str Data GetName GetTitle GetOption GetDrawOption ClassName GetClassName GetField
