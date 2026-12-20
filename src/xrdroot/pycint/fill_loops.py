@@ -16,6 +16,7 @@ from typing import Any
 
 from ..pycxx.loops import descendants
 from ..pycxx.nodes import (
+    Assign,
     Binary,
     Block,
     Call,
@@ -29,7 +30,7 @@ from ..pycxx.nodes import (
     Unary,
 )
 
-__all__ = ["VectorDraw", "vector_fill"]
+__all__ = ["NtupleWrite", "VectorDraw", "ntuple_write_fill", "vector_fill"]
 
 #: ``TRandom``'s draws that take ``n`` for an array of them, the stream's next ``n`` in order.
 DRAWS = frozenset(
@@ -271,3 +272,104 @@ class _Plan:
             if isinstance(node, Call) or (isinstance(node, Name) and node.last in self.vectors):
                 return True
         return False
+
+
+@dataclass(eq=False)
+class NtupleWrite:
+    """``x = rnd.Rndm(); total += x; ntuple->Fill();`` - a write of every turn at once."""
+
+    writer: Name
+    random: Name
+    draw: str
+    cells: list[Name]
+    sums: list[Name]
+
+
+#: The draws whose ``n`` at once is the stream's next ``n`` in order, which a fused write
+#: hands to ``RndmArray``. ``Rannor`` needs two arrays and is not one.
+BULK_DRAWS = frozenset(("Rndm",))
+
+
+def ntuple_write_fill(body: Stmt) -> NtupleWrite | None:
+    """The draw, the fields and the running totals of a loop that is nothing but a write of
+    one ntuple - ``x = rnd.Rndm(); total += x; ntuple->Fill();``, to the last bit the same
+    as every turn's draw drawn at once and written as one array - anything else is ``None``,
+    and written as the loop.
+
+    A loop of a quarter of a billion turns cannot be run a turn of Python at a time - the
+    cap on a test is 300 s and the turns alone are minutes - so this is the one shape a
+    translated program's write of a whole file is recognised as.
+    """
+    stmts = body.body if isinstance(body, Block) else [body]
+    if len(stmts) < 2:
+        return None
+    fill = _writer_fill(stmts[-1])
+    drawn = _drawn_into(stmts[0])
+    if fill is None or drawn is None:
+        return None
+    cell, random, draw = drawn
+    sums = _accumulated(stmts[1:-1], cell)
+    if sums is None:
+        return None
+    return NtupleWrite(fill, random, draw, [cell], sums)
+
+
+def _writer_fill(stmt: Stmt) -> Name | None:
+    """``ntuple->Fill()`` or ``writer.Fill()``: the writer, of a call taking nothing."""
+    if not isinstance(stmt, ExprStmt) or not isinstance(stmt.expr, Call):
+        return None
+    call = stmt.expr
+    if call.args or not isinstance(call.func, Member) or call.func.name != "Fill":
+        return None
+    return call.func.obj if isinstance(call.func.obj, Name) else None
+
+
+def _drawn_into(stmt: Stmt) -> tuple[Name, Name, str] | None:
+    """``x = rnd.Rndm();``: the variable, the generator and the draw."""
+    if not isinstance(stmt, ExprStmt) or not isinstance(stmt.expr, Assign):
+        return None
+    assigned = stmt.expr
+    if assigned.op != "=" or not isinstance(assigned.target, Name):
+        return None
+    call = assigned.value
+    if not isinstance(call, Call) or call.args or not isinstance(call.func, Member):
+        return None
+    method = call.func
+    if method.targs is not None or method.name not in BULK_DRAWS:
+        return None
+    if not isinstance(method.obj, Name):
+        return None
+    return assigned.target, method.obj, method.name
+
+
+def _accumulated(stmts: list[Stmt], cell: Name) -> list[Name] | None:
+    """``total += x;`` - each the variable the draw was assigned to, and nothing else.
+
+    A second draw written in the addition is a draw of its own, not the value the field
+    holds, so it is not this shape; nor is anything else the loop adds.
+    """
+    sums = []
+    for stmt in stmts:
+        added = _added_to(stmt)
+        if added is None:
+            return None
+        total, value = added
+        if not _is(value, cell):
+            return None
+        sums.append(total)
+    return sums
+
+
+def _added_to(stmt: Stmt) -> tuple[Name, Expr] | None:
+    """``total += value``: the running total and what is added to it."""
+    if not isinstance(stmt, ExprStmt) or not isinstance(stmt.expr, Assign):
+        return None
+    added = stmt.expr
+    if added.op != "+=" or not isinstance(added.target, Name):
+        return None
+    return added.target, added.value
+
+
+def _is(value: Expr, name: Name) -> bool:
+    return isinstance(value, Name) and value.parts == name.parts
+

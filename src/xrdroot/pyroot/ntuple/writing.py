@@ -478,6 +478,18 @@ class _Sink:
         with self.lock:
             self.ntuple.project(name, field.GetTypeName(), source)
 
+    def extend(self, columns: dict[str, Any], count: int) -> None:
+        """``count`` entries at once: a column of values per field, after those before them.
+
+        ROOT has no such call - a write is one entry at a time - and this is what a fused
+        fill loop hands its arrays to (see :meth:`_Filling._fill_bulk`): the values join the
+        RNTuple as the entries they are, and the clusters break where they fill up.
+        """
+        if not count:
+            return
+        with self.lock:
+            self.ntuple.extend(columns)
+
     def commit(self, taken: tuple[dict[str, list[Any]], int], cluster: bool = False,
                group: bool = False, columns: bool = False) -> None:
         """Entries joining the RNTuple, whole, after those any other thread is adding - and,
@@ -624,6 +636,27 @@ class _Filling:
         taken = self._add(entry)
         status._entries, status._unzipped, status._last = self._since, self._unzipped, taken
         status._flush = self._unzipped >= self._sink.cluster_bytes
+
+    def _fill_bulk(self, columns: dict[str, Any], count: int) -> None:
+        """``count`` entries at once, a column of values per field - a fused fill loop's write.
+
+        A loop that assigns one field and fills it, millions of turns, is written here as
+        the values of every turn at once (:mod:`xrdroot.pycint.runtime.ntuplefill`); what the
+        entries gathered before it are is handed to the file first, so that the arrays join
+        the RNTuple after them and the cluster breaks where a fill of each would break it.
+        """
+        if self._committed:
+            self._check_not_committed("Fill")
+        self._flush()
+        self._sink.extend(columns, count)
+        self._filled += count
+        self._since += count
+        self._unzipped += count * self._widths(columns)
+
+    def _widths(self, columns: dict[str, Any]) -> int:
+        """The bytes one entry of ``columns`` takes unzipped, as the fields' own widths say."""
+        fields = self._model.fields()
+        return sum(fields[name].kind().width or 0 for name in columns)
 
     def _add(self, entry: REntry, trusted: bool = False) -> int:
         """One entry gathered, counted towards its cluster, and the bytes it took; the batch is

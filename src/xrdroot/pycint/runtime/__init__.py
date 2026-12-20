@@ -28,14 +28,15 @@ from .spinning import atomic  # over the runtime's: a spin on one must share the
 
 
 def __getattr__(name: str) -> Any:
-    """``fill_ntuple_histogram``, ``fill_reader_histogram`` and
-    ``fill_reader_array_histograms``, imported when asked for.
+    """``fill_ntuple_histogram``, ``fill_reader_histogram``, ``fill_reader_array_histograms``,
+    ``fill_ntuple_bulk`` and ``sum_view_entries``, imported when asked for.
 
     Only a translated program that fills an ntuple histogram needs it, and that program has
     already imported the runtime's ROOT; ``xrdroot build dictionary`` emits the name as text and
     never calls it, so it used to import pyroot, the trees and roofit's fitting for nothing.
     """
-    if name in ("fill_ntuple_histogram", "fill_reader_histogram"):
+    if name in ("fill_ntuple_bulk", "sum_view_entries", "fill_ntuple_histogram",
+                "fill_reader_histogram"):  # fmt: skip
         from . import ntuplefill
 
         return getattr(ntuplefill, name)
@@ -53,6 +54,8 @@ __all__ = [
     "fill_ntuple_histogram",  # noqa: F405 - defined by __getattr__ above, not imported here
     "fill_reader_histogram",  # noqa: F405 - defined by __getattr__ above, not imported here
     "fill_reader_array_histograms",  # noqa: F405 - defined by __getattr__ above, not imported
+    "fill_ntuple_bulk",  # noqa: F405 - defined by __getattr__ above, not imported here
+    "sum_view_entries",  # noqa: F405 - defined by __getattr__ above, not imported here
     "RootProxy",
     *dict.fromkeys([*_LIBRARY, *_adapters]),
 ]

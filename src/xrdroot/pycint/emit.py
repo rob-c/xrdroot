@@ -17,8 +17,16 @@ from typing import Any
 from ..pycxx.base import Out, P
 from ..pycxx.ctype import CType
 from ..pycxx.nodes import Block, Call, Expr, For, Member, Name, RangeFor, VarDecl, While
-from .fill_loops import VectorDraw, vector_fill
-from .tree_loops import ArrayFill, NtupleFill, array_fill, ntuple_fill, reader_fill
+from .fill_loops import NtupleWrite, VectorDraw, ntuple_write_fill, vector_fill
+from .tree_loops import (
+    ArrayFill,
+    NtupleFill,
+    RangeSum,
+    array_fill,
+    ntuple_fill,
+    range_sum,
+    reader_fill,
+)
 
 __all__ = ["formatted", "class_version", "changing", "counted_loop", "range_loop",
             "while_loop", "text_from_pointer", "value_printed", "SEQUENCES", "CLASS_VERSION"]
@@ -97,10 +105,15 @@ def changing(emitter: Any, owner: CType, target: str, name: str, args: list[str]
 
 
 def counted_loop(emitter: Any, node: For, decl: VarDecl, turns: str) -> bool:
-    """A counted loop filling histograms from a random draw, written all at once if it is one."""
+    """A counted loop filling histograms from a random draw, written all at once if it is one -
+    or writing one ntuple from a draw, which is one array written at once."""
     draw = vector_fill(node.body, decl.name, emitter.typeof)
     if draw is None:
-        return False
+        write = ntuple_write_fill(node.body)
+        if write is None:
+            return False
+        _ntuple_write(emitter, node, decl, turns, write)
+        return True
     _all_at_once(emitter, node, draw, turns)
     return True
 
@@ -117,6 +130,10 @@ def range_loop(emitter: Any, node: RangeFor) -> bool:
     fill = None if turns is None else ntuple_fill(node.body, node.decl.name)
     if fill is not None and node.decl.binding is None:
         _ntuple_fill(emitter, node, fill)
+        return True
+    summed = range_sum(node)
+    if summed is not None:
+        _range_sum(emitter, node, summed)
         return True
     return False
 
@@ -223,3 +240,68 @@ def _sequence(node: Expr, value: Any) -> str | None:
     if node.func.last not in SEQUENCES or not 1 <= len(node.args) <= 3:
         return None
     return f"range({', '.join(value(arg) for arg in node.args)})"
+
+
+def _ntuple_write(emitter: Any, node: For, decl: VarDecl, turns: str,
+                  write: NtupleWrite) -> None:
+    """A loop writing one ntuple from a random draw as the draw of every turn at once and
+    one array written (see :func:`.fill_loops.ntuple_write_fill`): the same values in the
+    same order, and the running totals added up the same order, to the last bit.
+
+    The loop as written follows behind the test, and runs when the objects it names are
+    not the ones the bulk write knows - the loop is the definition, the array the shortcut.
+    """
+    count, result = emitter.fresh("count"), emitter.fresh("bulk")
+    emitter.out.line(f"{count} = len({turns})", node.where)
+    cells = "".join(f"{_holding(emitter)(cell)}, " for cell in write.cells)
+    sums = "".join(f"{_assigned(emitter)(total)}, " for total in write.sums)
+    arguments = (f"{emitter.value(write.writer)}, {count}, {emitter.value(write.random)}, "
+                 f"{write.draw!r}, ({cells}), ({sums})")  # fmt: skip
+    emitter.out.line(f"{result} = fill_ntuple_bulk({arguments})", node.where)
+    emitter.out.line(f"if {result} is None:", node.where)
+    with emitter.out.indented():
+        #: pycxx's own writing of the loop, which is what the test falls back to.
+        emitter._turns(node, decl, turns)
+    emitter.out.line("else:", node.where)
+    with emitter.out.indented():
+        for index, cell in enumerate(write.cells):
+            emitter.out.line(f"{_assigned(emitter)(cell)} = {result}[0][{index}]", node.where)
+        for index, total in enumerate(write.sums):
+            emitter.out.line(f"{_assigned(emitter)(total)} = {result}[1][{index}]", node.where)
+
+
+def _range_sum(emitter: Any, node: RangeFor, summed: RangeSum) -> None:
+    """A loop adding one field's every entry up as the column's own array added in the same
+    order (see :func:`.tree_loops.range_sum`) - the loop as written behind the test, for
+    when the view or the range is not the one a whole column can be read from."""
+    entries, result = emitter.fresh("entries"), emitter.fresh("total")
+    emitter.out.line(f"{entries} = {emitter.value(node.iterable)}", node.where)
+    arguments = f"{emitter.value(summed.view)}, {entries}, {_assigned(emitter)(summed.total)}"
+    emitter.out.line(f"{result} = sum_view_entries({arguments})", node.where)
+    emitter.out.line(f"if {result} is None:", node.where)
+    with emitter.out.indented():
+        emitter.range_loop(node, entries)
+    emitter.out.line("else:", node.where)
+    with emitter.out.indented():
+        emitter.out.line(f"{_assigned(emitter)(summed.total)} = {result}", node.where)
+
+
+def _holding(emitter: Any) -> Any:
+    """What a name holds, as the object the runtime asks about - a field's pointer, not
+    the value at it, which is what reading the name in an expression gives."""
+
+    def name_of(cell: Name) -> str:
+        symbol = emitter.lookup(cell.last)
+        return cell.last if symbol is None else symbol.py
+
+    return name_of
+
+
+def _assigned(emitter: Any) -> Any:
+    """What a statement assigning a name writes: its cell's ``.value``, or the name itself."""
+
+    def target_of(name: Name) -> str:
+        symbol = emitter.lookup(name.last)
+        return name.last if symbol is None else emitter.use(symbol)[0]
+
+    return target_of
