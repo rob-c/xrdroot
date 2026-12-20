@@ -452,18 +452,19 @@ class _Turns:
 
     def _reset(self, stmt: Stmt) -> bool:
         """``if (<a condition on the turn>) { x = <number>; ... }``: each branch's reset."""
-        if not isinstance(stmt, If) or not _on_the_turn(stmt.cond, self.counter):
+        if not isinstance(stmt, If) or stmt.orelse is not None:
             return False
-        if stmt.orelse is not None or isinstance(stmt.cond, VarDecl):
+        condition = stmt.cond
+        if isinstance(condition, VarDecl) or not _on_the_turn(condition, self.counter):
             return False
-        assigned = [_constant_assignment(one) for one in _block(stmt.then)]
-        if not assigned or any(one is None for one in assigned):
+        found = [_constant_assignment(one) for one in _block(stmt.then)]
+        if not found or any(one is None for one in found):
             return False
-        for cell, value in assigned:
+        for cell, value in [one for one in found if one is not None]:
             rule = self._rule(cell)
             if rule is None or rule.reset is not None:
                 return False
-            rule.reset, rule.reset_to = stmt.cond, value
+            rule.reset, rule.reset_to = condition, value
         return True
 
     def _step(self, stmt: Stmt) -> bool:
@@ -511,19 +512,19 @@ def _stepped(stmt: Stmt) -> tuple[Name, str, Expr | None] | None:
     """``x++``, ``x += k`` and ``x = x + k``, ``x = !x``: the branch, what is done and with what."""
     expr = stmt.expr if isinstance(stmt, ExprStmt) else None
     if isinstance(expr, Unary) and expr.op in ("++", "--") and isinstance(expr.operand, Name):
-        return expr.operand, "add", Literal(expr.where, "int", 1 if expr.op == "++" else -1, "int")
-    if not isinstance(expr, Assign) or not isinstance(expr.target, Name):
-        return None
-    return _assigned_step(expr)
+        by = 1 if expr.op == "++" else -1
+        return expr.operand, "add", Literal(expr.where, "int", by, "int")
+    return None if not isinstance(expr, Assign) else _assigned_step(expr)
 
 
 def _assigned_step(expr: Assign) -> tuple[Name, str, Expr | None] | None:
     """What an assignment of a name does to it: ``+= k``, ``= x + k``, ``= !x``."""
-    if expr.op in ("+=", "-=") and _constant(expr.value):
-        return (expr.target, "add", _negated(expr.value) if expr.op == "-=" else expr.value)
-    if expr.op != "=":
+    target = expr.target
+    if not isinstance(target, Name):
         return None
-    return _plain_step(expr.target, expr.value)
+    if expr.op in ("+=", "-=") and _constant(expr.value):
+        return (target, "add", _negated(expr.value) if expr.op == "-=" else expr.value)
+    return None if expr.op != "=" else _plain_step(target, expr.value)
 
 
 def _plain_step(target: Name, value: Expr) -> tuple[Name, str, Expr | None] | None:
@@ -549,7 +550,7 @@ def _negated(expr: Expr) -> Expr:
     if (isinstance(expr, Unary) and expr.op == "-" and isinstance(expr.operand, Literal)
             and expr.operand.kind in ("int", "float")):
         kind = expr.operand.kind
-        return Literal(expr.where, kind, -expr.operand.value, kind)  # type: ignore[attr-defined]
+        return Literal(expr.where, kind, -expr.operand.value, kind)
     return expr
 
 

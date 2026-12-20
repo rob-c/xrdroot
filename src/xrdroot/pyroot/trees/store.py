@@ -79,8 +79,8 @@ def _values_of(values: Any, start: int, count: int) -> list[Any]:
     sequence already.
     """
     if isinstance(values, np.ndarray):
-        return values[start : start + count].tolist()
-    return list(values[start : start + count])
+        return [*values[start : start + count].tolist()]
+    return [*values[start : start + count]]
 
 
 def _read_off_holder(address: Address) -> bool:
