@@ -68,6 +68,7 @@ ROOT_VERSION = (6 << 16) | (40 << 8) | 4
 PREDEFINED = f"""
 #define __CLING__ 1
 #define R__UNIX 1
+#define R__BYTESWAP 1
 #define R__LINUX 1
 #define R__USE_IMT 1
 #define R__HAS_TMVACPU 1
@@ -162,8 +163,24 @@ OUT_OF_SCOPE = (
 
 #: ROOT methods that write through references, by name and number of arguments: which ones.
 OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
-    ("DeserializeInt32", 2): (1,),
+    # ``RNTupleSerializer``'s deserialisers hand their numbers back through the reference a
+    # macro's variable is, as ``DeserializeInt32(buffer, value)`` does, and a string through
+    # the one ``DeserializeString(buffer, size, s)`` fills.
+    ("DeserializeInt16", 2): (1,),
     ("DeserializeUInt16", 2): (1,),
+    ("DeserializeInt32", 2): (1,),
+    ("DeserializeUInt32", 2): (1,),
+    ("DeserializeInt64", 2): (1,),
+    ("DeserializeUInt64", 2): (1,),
+    ("DeserializeString", 3): (2,),
+    ("DeserializeColumnType", 2): (1,),
+    ("DeserializeFieldStructure", 2): (1,),
+    ("DeserializeExtraTypeInfoId", 2): (1,),
+    ("DeserializeFrameHeader", 3): (2,),
+    ("DeserializeFrameHeader", 4): (2, 3),
+    ("DeserializeFeatureFlags", 3): (2,),
+    ("DeserializeEnvelope", 4): (3,),
+    ("SerializeEnvelopePostscript", 3): (2,),
     ("Rannor", 2): (0, 1),
     ("Sphere", 4): (0, 1, 2),
     ("Circle", 3): (0, 1),
