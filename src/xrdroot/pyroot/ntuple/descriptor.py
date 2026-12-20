@@ -36,20 +36,47 @@ class ENTupleStructure:
     kLeaf = 1
 
 
+class RNTupleLocatorObject64:
+    """``ROOT::RNTupleLocatorObject64``: the identity of an object in a DAOS store.
+
+    A DAOS locator names its object by a number rather than by a place in a file, so the
+    position a locator keeps is one of these; ``GetLocation()`` is the number.
+    """
+
+    def __init__(self, location: Any = 0) -> None:
+        self._location = int(location)
+
+    def GetLocation(self) -> int:
+        return self._location
+
+    def __eq__(self, other: Any) -> bool:
+        return isinstance(other, RNTupleLocatorObject64) and self._location == other._location
+
+    def __repr__(self) -> str:
+        return f"<RNTupleLocatorObject64 {self._location}>"
+
+
 class RNTupleLocator:
     """``ROOT::RNTupleLocator``: where in its storage a piece of an RNTuple lies.
 
     An attribute set's anchor is named by one, and ROOT's only kind on disk is the file's
-    own: a position in bytes and the length the piece takes on storage.
+    own: a position in bytes and the length the piece takes on storage. A DAOS store's
+    locator keeps an object's identity where a file's keeps a byte offset.
     """
 
     kTypeFile = 0x00
     kTypeDAOS = 0x02
+    #: ``kLastSerializableType``: the last kind a serialiser writes; the two above it are a
+    #: page-zero locator and one this ROOT does not know.
+    kLastSerializableType = 0x7F
     kTypePageZero = 0x80
     kTypeUnknown = 0x81
 
     def __init__(self) -> None:
-        self._type, self._position, self._nbytes = self.kTypeUnknown, 0, 0
+        #: A locator made and not told what it is is a file's, as ROOT's compact encoding
+        #: reads a zero word.
+        self._type, self._position, self._nbytes = self.kTypeFile, 0, 0
+        self._reserved = 0
 
     def GetType(self) -> int:
         return self._type
@@ -64,24 +91,44 @@ class RNTupleLocator:
         self._nbytes = int(nbytes)
 
     def SetPosition(self, position: Any) -> None:
-        self._position = int(position)
+        if isinstance(position, RNTupleLocatorObject64):
+            self._position = position
+        else:
+            self._position = int(position)
 
     @typed
-    def GetPosition(self, kind: Any = "std::uint64_t") -> int:
-        """``GetPosition<T>()``: where the piece starts, as the width the macro asked for.
+    def GetPosition(self, kind: Any = "std::uint64_t") -> Any:
+        """``GetPosition<T>()``: where the piece starts, as the kind the macro asked for.
 
-        ROOT keeps the position in a 64-bit word whichever kind of locator it is; a test
+        ROOT keeps the position in a 64-bit word whichever kind of locator it is - a test
         asks for it as ``std::uint64_t``, and truncating to a narrower kind is what C++
-        would do with the same word.
+        would do with the same word - unless it is a DAOS object, which is asked for as the
+        object it is.
         """
+        if str(kind) == "ROOT::RNTupleLocatorObject64":
+            if isinstance(self._position, RNTupleLocatorObject64):
+                return self._position
+            return RNTupleLocatorObject64(self._position)
+        if isinstance(self._position, RNTupleLocatorObject64):
+            return self._position.GetLocation() & _mask(kind)
         return self._position & _mask(kind)
+
+    def GetReserved(self) -> int:
+        """``GetReserved()``: the eight bits a locator's head keeps beside its kind."""
+        return self._reserved
+
+    def SetReserved(self, bits: Any) -> None:
+        self._reserved = int(bits) & 0xFF
 
     def __eq__(self, other: Any) -> bool:
         return (
             isinstance(other, RNTupleLocator)
-            and (self._type, self._position, self._nbytes)
-            == (other._type, other._position, other._nbytes)
+            and (self._type, self._position, self._nbytes, self._reserved)
+            == (other._type, other._position, other._nbytes, other._reserved)
         )
+
+    def __hash__(self) -> int:
+        return hash((self._type, self._nbytes, self._reserved))
 
     def __repr__(self) -> str:
         return f"<RNTupleLocator type {self._type} at {self._position}, {self._nbytes} bytes>"

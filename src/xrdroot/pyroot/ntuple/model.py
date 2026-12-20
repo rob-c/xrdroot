@@ -139,6 +139,8 @@ class ENTupleColumnType(metaclass=_EnumClass):
     kSplitUInt16 = 27
     kReal32Trunc = 28
     kReal32Quant = 29
+    #: ``kMax``: one past the last kind, which a test walks every kind up to.
+    kMax = 30
 
 
 def _check_field_name(name: str) -> None:

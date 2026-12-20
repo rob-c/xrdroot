@@ -20,7 +20,12 @@ from .attributes import (
     RNTupleAttrSetWriter,
 )
 from .browsing import BrowseRNTuple, RNTuple
-from .descriptor import CloneDescriptorSchema, ENTupleStructure, RNTupleLocator
+from .descriptor import (
+    CloneDescriptorSchema,
+    ENTupleStructure,
+    RNTupleLocator,
+    RNTupleLocatorObject64,
+)
 from .fields import RFieldPtr, needs_meta_name_as_alias, normalised_name
 from .importer import RNTupleImporter, RNTupleInspector, RNTupleMergeOptions, RNTupleMerger
 from .join import RNTupleJoinTable
@@ -55,6 +60,15 @@ from .processor import (
     RNTupleProcessor,
     RNTupleProcessorOptionalPtr,
     RNTupleProcessorProvenance,
+)
+from .serialize import (
+    EDescriptorDeserializeMode,
+    EExtraTypeInfoIds,
+    RByteSwap,
+    RClusterGroup,
+    RClusterSummary,
+    REnvelopeLink,
+    RNTupleSerializer,
 )
 from .reading import (
     ENTupleInfo,
@@ -101,6 +115,14 @@ __all__ = [
     "ENTupleColumnType",
     "ENTupleStructure",
     "RNTupleLocator",
+    "RNTupleLocatorObject64",
+    "RNTupleSerializer",
+    "RByteSwap",
+    "EExtraTypeInfoIds",
+    "RClusterSummary",
+    "RClusterGroup",
+    "REnvelopeLink",
+    "EDescriptorDeserializeMode",
     "RNTupleModel",
     "REntry",
     "RField",
@@ -194,6 +216,7 @@ INTERNAL: dict[str, Any] = {
     "GetProjectedFieldsOfModel": GetProjectedFieldsOfModel,
     "CloneDescriptorSchema": CloneDescriptorSchema,
     "RProjectedFields": RProjectedFields,
+    "RNTupleSerializer": RNTupleSerializer,
 }
 
 #: ``ROOT::Experimental::Internal``'s: what a join and a descriptor builder are kept under.
