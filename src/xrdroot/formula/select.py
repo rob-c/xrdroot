@@ -200,6 +200,7 @@ def _pointing_at(source: Any) -> Any:
 def _learned(source: Any, names: Sequence[str]) -> Whole:
     """The names the whole-object branches of a tree offer, from the first entries of each."""
     samples: dict[str, Any] = {}
+    classes: dict[str, str] = {}
     for name in names:
         branch = _underlying(source[name])
         if not _whole(branch):
@@ -208,7 +209,10 @@ def _learned(source: Any, names: Sequence[str]) -> Whole:
             samples[name] = branch.array(0, SAMPLE)
         except UnsupportedFeatureError:
             continue
-    return learned(samples, names) if samples else Whole()
+        streamed = str(getattr(getattr(branch, "record", None), "classname", "") or "")
+        if streamed:
+            classes[name] = streamed
+    return learned(samples, names, classes) if samples else Whole()
 
 
 def _local(source: Any, numbers: Array) -> Array | None:
