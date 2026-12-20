@@ -63,12 +63,22 @@ class _Accumulator:
     write, and the translation of that parameter reads and writes ``acc.value``. The total
     is what the cell holds when the batch is folded, never the cell itself: a merger of
     ROOT's takes two ``U``s, as the fold of one batch takes the number it began at.
+
+    Which aggregators those are is read off the names its body mentions, so one that only
+    *reads* a member called ``value`` - ``[](float acc, Row r) { return acc + r.value; }`` -
+    is folded through a cell as well; the cell therefore adds as the number in it does, in
+    either order, and such an aggregator is still the one C++ wrote.
     """
 
     __slots__ = ("value",)
 
     def __init__(self, value: Any) -> None:
         self.value = value
+
+    def __add__(self, other: Any) -> Any:
+        return self.value + other
+
+    __radd__ = __add__
 
 
 def _accumulated(aggregator: Any) -> Any:

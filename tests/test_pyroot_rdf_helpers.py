@@ -122,6 +122,31 @@ def test_a_macros_aggregate_writes_through_the_accumulator_it_is_given() -> None
     assert accumulated.GetValue() == 25.0
 
 
+def test_an_aggregator_that_only_reads_a_member_called_value_still_adds() -> None:
+    """Which aggregators write through their accumulator is read off the names their body
+    mentions, so `[](float acc, Row r) { return acc + r.value; }` is folded through a cell
+    too - and the cell adds as the number in it does, either side of the ``+``, so the
+    aggregator C++ wrote is still the one that runs."""
+
+    class Row:
+        def __init__(self, value: float) -> None:
+            self.value = value
+
+    frame = ROOT.RDataFrame(3).Define("r", lambda: Row(1.0))
+
+    def after(acc: Any, r: Any) -> Any:
+        return acc + r.value
+
+    def before(acc: Any, r: Any) -> Any:
+        return r.value + acc
+
+    def merger(a: Any, b: Any) -> Any:
+        return a + b
+
+    assert frame.Aggregate(_macros(after), _macros(merger), "r").GetValue() == 3.0
+    assert frame.Aggregate(_macros(before), _macros(merger), "r").GetValue() == 3.0
+
+
 def test_an_rnode_of_a_node_is_that_node() -> None:
     node = ROOT.RDataFrame(8).Filter("rdfentry_ > 3")
     again = ROOT.RDF.RNode(node)
