@@ -171,13 +171,14 @@ def test_what_root_will_not_make_of_an_object_is_refused():
     assert tree.Write() == 0  # no branches: nothing to write
 
 
-def test_a_proxy_without_a_macro_is_root_s_error_and_a_cut_is_refused(capsys):
+def test_a_proxy_without_a_macro_is_root_s_error_and_a_cut_is_included(capsys):
     tree = ROOT.TTree("t", "t")
     values = ROOT.std.vector["double"]()
-    tree.Branch("values", values)  # a branch of objects: xrdroot's own proxy, which cuts not
+    tree.Branch("values", values)  # a branch of objects: xrdroot's own proxy, cut included
     assert tree.MakeProxy("sel") == 0
     assert "A file name for the user script is required" in capsys.readouterr().err
     assert not Path("sel.h").exists()
-    with pytest.raises(UnsupportedFeatureError, match=r"cut file cut\.C"):
-        tree.MakeProxy("sel", "draw.C", "cut.C")
+    assert tree.MakeProxy("sel", "draw.C", "cut.C") == 1
+    header = Path("sel.h").read_text(encoding="utf-8")
+    assert ('#include "cut.C"' in header, "if (cut()) draw()" in header) == (True, True)
     assert tree.BranchRef().GetName() == "TRefTable"  # made, though the writer cannot carry it

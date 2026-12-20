@@ -803,9 +803,8 @@ def make_proxy(tree: Any, classname: str, macro: str = "", cutfilename: str = ""
     ROOT refuses a proxy that names no macro - it is that macro's function whose value
     each entry fills the histogram with - so a call without one is ROOT's error. A tree
     of leaves of numbers gets ROOT's own header (:mod:`.proxygen`), cut and all; one
-    with branches of objects gets this simpler one, which reads each branch whole, and
-    whose cut is out of scope - xrdroot reads a cut with ``TTree::Draw`` or a
-    selector's ``Process`` instead.
+    with branches of objects gets this simpler one, which reads each branch whole and
+    guards the macro with ``cutfilename`` when given.
     """
     from ..core.messages import Error
 
