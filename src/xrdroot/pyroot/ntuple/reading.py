@@ -1224,6 +1224,8 @@ class RNTupleReader(Guarded):
         self._model.Freeze()
         self._columns: dict[str, Any] = {}
         self._metrics = ReaderMetrics(ntuple._store)
+        #: What this reader's entry tokens pin, which outlives the reader itself.
+        self._active_entries = _ActiveEntriesControlBlock(self._metrics)
         #: The warning ROOT's ``DeserializeFooter`` prints of a footer that links attribute
         #: sets: the feature is experimental, and a reader is told so once.
         from .attributes import announce
@@ -1273,6 +1275,9 @@ class RNTupleReader(Guarded):
         self._close()
 
     def _close(self) -> None:
+        block = getattr(self, "_active_entries", None)
+        if block is not None:
+            block.close()
         if getattr(self, "_file", None) is not None:
             self._file.close()
 
@@ -1361,12 +1366,16 @@ class RNTupleReader(Guarded):
 
     def CreateActiveEntryToken(self) -> RActiveEntryToken:
         """``CreateActiveEntryToken()``: a token saying which entry a thread is about to use."""
-        return RActiveEntryToken()
+        return RActiveEntryToken(self._active_entries)
 
     def LoadEntry(self, entry: Any, into: Any = None) -> None:
         """``LoadEntry(i)``: entry ``i``'s values put in the default entry, or in ``into``."""
         target = self._model.GetDefaultEntry() if into is None else into
         self._model._check_entry(target)
+        # The fields this entry loads are the source's active columns, so that what the
+        # page source counts is this entry's pages and not a view's whole column.
+        for name in target.values():
+            self._metrics.attach(name)
         for name, held in target.values().items():
             value = self.column(name)[int(entry)]
             kind = target.kind(name)
@@ -1374,6 +1383,7 @@ class RNTupleReader(Guarded):
             self._evolve(name, kind, value, held)
             for callback in self._model.GetField(name)._callbacks:
                 callback(held)
+        self._metrics.load_entry(int(entry), list(target.values()))
 
     def _evolve(self, name: str, kind: FieldType | None, value: Any, held: Any) -> None:
         """Match dictionary rules against the stored class version before running assignments."""
@@ -1606,25 +1616,99 @@ def _filled_sealed_page(sealedPage: Any, raw: bytes) -> None:
     intended.view(np.uint8)[: len(raw)] = np.frombuffer(raw, dtype=np.uint8)
 
 
+class _ActiveEntriesControlBlock:
+    """``RNTupleReader::RActiveEntriesControlBlock``: what a reader and its tokens share.
+
+    A token pins the cluster of the entry it names, so that two threads reading different
+    entries of one reader do not evict each other's pages. The pinning belongs to the
+    reader's page source, and the block is a ``shared_ptr`` so that a token outlives the
+    reader: once the reader is gone the block has no page source, and a token's
+    ``SetEntryNumber`` keeps the number and pins nothing - which is what ROOT does, and why
+    ``token.SetEntryNumber`` after ``reader.reset()`` is no error.
+    """
+
+    def __init__(self, pools: Any) -> None:
+        self._pools = pools
+        self._pins: dict[int, int] = {}
+        self._closed = False
+
+    def close(self) -> None:
+        """The reader let its page source go: what a token does now pins nothing."""
+        self._closed = True
+
+    def activate(self, entry: int) -> None:
+        """Pin the cluster of ``entry``, refusing a number no cluster holds."""
+        if self._closed:
+            return
+        cluster = self._pools.page_pools().cluster_of_entry(entry)
+        if cluster is None:
+            raise RException(f"entry number {entry} out of range")
+        count = self._pins.get(cluster, 0)
+        self._pins[cluster] = count + 1
+        if count == 0:
+            self._pools.page_pools().pin(cluster)
+
+    def deactivate(self, entry: int) -> None:
+        """Let the cluster of ``entry`` go, once no token holds it any more."""
+        if self._closed:
+            return
+        cluster = self._pools.page_pools().cluster_of_entry(entry)
+        if cluster is None:
+            return
+        count = self._pins.get(cluster, 0) - 1
+        if count > 0:
+            self._pins[cluster] = count
+            return
+        self._pins.pop(cluster, None)
+        self._pools.page_pools().unpin(cluster)
+
+
 class RActiveEntryToken:
     """``RNTupleReader::RActiveEntryToken``: the entry a thread sharing a reader is about to use.
 
-    ROOT pins that entry's cluster in its cache, so that two threads reading different
-    entries do not evict each other's pages; the reading here holds a field's whole
-    column once read, so there is nothing to pin, and the token keeps only the number.
+    ROOT pins that entry's cluster in its page source's caches, so that two threads reading
+    different entries do not evict each other's pages: a pinned cluster's pages stay in the
+    page pool when no reading holds them, and the cluster stays in the cluster pool, so
+    reading the entry again reads nothing. The token keeps the entry number, and the pins
+    its control block holds, which outlive the reader.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, control: _ActiveEntriesControlBlock | None = None) -> None:
+        self._control = control
         self._entry: int | None = None
 
+    def __copy__(self) -> RActiveEntryToken:
+        """A copy of a token pins the same entry again, as ``RActiveEntryToken(other)`` does."""
+        copied = RActiveEntryToken(self._control)
+        copied.SetEntryNumber(self.GetEntryNumber())
+        return copied
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> RActiveEntryToken:
+        """The same as ``__copy__``: C++'s copy of a token shares the control block, and pins
+        the same entry again - only the pin count grows, so only it is copied."""
+        return self.__copy__()
+
     def SetEntryNumber(self, entry: Any) -> None:
-        self._entry = int(entry)
+        """Name an entry: its cluster is pinned before the previous entry's is unpinned."""
+        number = int(entry)
+        if number == self._entry or number == 2**64 - 1:
+            return
+        if self._control is not None:
+            self._control.activate(number)
+            if self._entry is not None:
+                self._control.deactivate(self._entry)
+        self._entry = number
 
     def GetEntryNumber(self) -> int:
         """The entry set, or ``kInvalidNTupleIndex`` before one is."""
         return 2**64 - 1 if self._entry is None else self._entry
 
     def Reset(self) -> None:
+        """Release the entry number, and with it the cluster it pinned."""
+        if self._entry is None:
+            return
+        if self._control is not None:
+            self._control.deactivate(self._entry)
         self._entry = None
 
 
