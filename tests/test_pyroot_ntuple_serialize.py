@@ -377,3 +377,18 @@ def test_a_struct_handed_by_address_is_written_into_and_read_back_out_of():
 def test_a_byte_swapped_word_is_the_same_number_the_other_way_round():
     assert RByteSwap.bswap[8](137) == 137 << 56
     assert RByteSwap.bswap[2](0x1234) == 0x3412
+
+
+def test_a_serialiser_writes_from_where_a_pointer_into_a_buffer_points():
+    """``unsigned char *pos = buffer; pos += RNTupleSerializer::SerializeUInt64(n, pos)``:
+    C++ writes each piece where the previous one ended, so a pointer into an array is a
+    buffer whose first byte is the one it points at."""
+    from xrdroot.cppstd.cells import ItemRef
+
+    buffer = array("unsigned char", 12)
+    pos = ItemRef(buffer, 4)
+    assert S.SerializeUInt16(0x1234, pos) == 2
+    assert S.SerializeUInt32(0xDEADBEEF, ItemRef(buffer, 6)) == 4
+    raw = bytes(memoryview(buffer).cast("B"))
+    assert raw[4:10] == struct.pack("<HI", 0x1234, 0xDEADBEEF)
+    assert raw[:4] == b"\0\0\0\0" and raw[10:] == b"\0\0"

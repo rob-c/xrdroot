@@ -120,6 +120,22 @@ def _unpacked(record: Any, raw: bytes | bytearray) -> None:
         setattr(record, name, struct.unpack_from(form, raw, offset)[0])
 
 
+def _pointer_into(where: Any) -> memoryview | None:
+    """The memory a pointer into an array addresses: from where it points to the array's end.
+
+    C++ hands a serialiser ``unsigned char *pos = buffer`` as readily as ``buffer``, and the
+    bytes it writes are the same ones; a pointer here is the ``ItemRef`` the translator makes
+    of ``&buffer[i]``, which keeps the array and the place its key is.
+    """
+    container = getattr(where, "container", None)
+    key = getattr(where, "key", None)
+    if not isinstance(container, np.ndarray) or not isinstance(key, int):
+        return None
+    if not 0 <= key <= container.size:
+        raise _refusal(f"a pointer {key} elements into an array of {container.size}")
+    return memoryview(container).cast("B")[key * container.itemsize :]
+
+
 class _Memory:
     """The bytes behind a buffer a serialiser is handed, or none for a null pointer.
 
@@ -138,6 +154,8 @@ class _Memory:
             self.buf: memoryview | None = None
         elif isinstance(where, np.ndarray):
             self.buf = memoryview(where).cast("B")
+        elif (pointed := _pointer_into(where)) is not None:
+            self.buf = pointed
         elif isinstance(where, (bytes, bytearray, memoryview)):
             # Text read out of a buffer, which a deserialiser walks over; a write into the
             # bytes of a string is refused by Python, where C would be undefined.
