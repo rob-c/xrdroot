@@ -260,6 +260,10 @@ def _column_encodings(kind: Any) -> RFieldBase.RColumnRepresentations:
         return RFieldBase.RColumnRepresentations(*_NULLABLE_ENCODINGS)
     if kind.bits:
         return RFieldBase.RColumnRepresentations(_encodings("kBit"), ())
+    # A cardinality is one type with the name of the count it holds, so it is matched by
+    # its prefix rather than by the exact spelling the table has for the bare type.
+    if str(kind.cxx).startswith(CARDINALITY):
+        return RFieldBase.RColumnRepresentations(*_COLUMN_ENCODINGS["ROOT::RNTupleCardinality"])
     found = _COLUMN_ENCODINGS.get(str(kind.cxx))
     if found is None:
         return RFieldBase.RColumnRepresentations()

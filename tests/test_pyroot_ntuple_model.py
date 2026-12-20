@@ -461,6 +461,9 @@ def test_a_vector_of_values_cppstd_cannot_hold_keeps_its_items_in_a_list() -> No
         ),
         ("std::bitset<8>", [[ROOT.ENTupleColumnType.kBit]]),
         ("ROOT::RNTupleCardinality", [[ROOT.ENTupleColumnType.kSplitIndex64]]),
+        # A cardinality carries the name of the count it holds, so its encodings are found
+        # by the type's prefix and not by the bare name.
+        ("ROOT::RNTupleCardinality<std::int32_t>", [[ROOT.ENTupleColumnType.kSplitIndex64]]),
         ("std::optional<float>", [[ROOT.ENTupleColumnType.kSplitIndex64]]),
         # A collection and a record keep no column of their own: ROOT's default of both is
         # the single empty representation a file's schema has under the field, not under it.
