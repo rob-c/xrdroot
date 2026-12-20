@@ -583,3 +583,70 @@ def test_a_vector_of_a_record_a_program_made_has_the_type_the_record_gives_it() 
     # The same field built from a name the item can spell is still read back from the name.
     assert ROOT.RVectorField("w", ROOT.RField("_0", field_type("float"))).kind().cxx == (
         "std::vector<float>")  # fmt: skip
+
+
+def test_a_member_joins_an_untyped_record_of_a_bare_model_late() -> None:
+    """ROOT's ``Internal::AddItemToRecord``: a model updater grows an untyped record by a
+    member, which changes the record's C++ layout and so its size."""
+    model = ROOT.RNTupleModel.CreateBare()
+    record = ROOT.RRecordField("r", [ROOT.RField("pt", field_type("float"))])
+    model.AddField(record)
+    assert record.GetValueSize() == 4
+    model._extend_record("r", ROOT.RField("vec", field_type("std::vector<float>")))
+    assert [item.GetFieldName() for item in record.GetSubFields()] == ["pt", "vec"]
+    assert record.GetOffsets() == [0, 8]
+
+
+@pytest.mark.parametrize(
+    ("built", "parent", "refusal"),
+    [
+        (
+            "named",
+            "r",
+            "invalid attempt to late-model-extend an untyped record of a non-bare model",
+        ),
+        ("bare", "XYZ", "invalid field: XYZ"),
+        (
+            "bare",
+            "pair",
+            "invalid attempt to extend a field that is not an untyped record: pair",
+        ),
+        (
+            "bare",
+            "v._0",
+            "invalid attempt to extend an untyped record that has a non-record parent: v._0",
+        ),
+    ],
+)
+def test_a_record_a_late_member_cannot_join_is_refused_in_roots_own_words(
+    built: str, parent: str, refusal: str
+) -> None:
+    """ROOT's ``RNTupleModelChangeset::GetParentRecordField``, refusal for refusal and in
+    its own order: the non-bare model first, then the field, then what the field is."""
+    model = (
+        ROOT.RNTupleModel.Create() if built == "named" else ROOT.RNTupleModel.CreateBare()
+    )
+    model.AddField(ROOT.RField("pt", field_type("float")))
+    model.AddField(ROOT.RRecordField("r", []))
+    if built == "bare":
+        model.AddField(
+            ROOT.RPairField(
+                "pair",
+                [
+                    ROOT.RField("_0", field_type("float")),
+                    ROOT.RField("_1", field_type("float")),
+                ],
+            )
+        )
+        model.AddField(ROOT.RVectorField.CreateUntyped("v", ROOT.RRecordField("_0", [])))
+    with pytest.raises(ROOT.RException, match=refusal):
+        model._extend_record(parent, ROOT.RField("E", field_type("float")))
+
+
+def test_a_member_already_in_a_record_is_refused_by_its_name() -> None:
+    """``RRecordField::AddItem``: a record of fields has no class name to tell two members
+    of one name apart, so the second is refused rather than shadowing the first."""
+    model = ROOT.RNTupleModel.CreateBare()
+    model.AddField(ROOT.RRecordField("r", [ROOT.RField("pt", field_type("float"))]))
+    with pytest.raises(ROOT.RException, match="duplicate field name: pt"):
+        model._extend_record("r", ROOT.RField("pt", field_type("double")))

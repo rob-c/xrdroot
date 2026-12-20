@@ -29,6 +29,7 @@ from .fields import (
     BadTemplateArgument,
     FieldType,
     RFieldPtr,
+    _align_up,
     _struct_layout,
     field_type,
     inherited,
@@ -1604,7 +1605,7 @@ class REntry:
     """
 
     def __init__(self, fields: dict[str, RField], schema: int = 0, *, bare: bool = False) -> None:
-        self._values = {name: None if bare else field.kind().holder()
+        self._values = {name: None if bare else _field_holder(field)
                         for name, field in fields.items()}
         self._model_id = self._schema_id = schema
         self._fields = fields
@@ -1957,6 +1958,71 @@ def _tree(field: Any) -> list[Any]:
     return [field, *field._subfields()]
 
 
+def _field_holder(field: Any) -> Any:
+    """A fresh value for an entry of a field: what C++ holds before anything is filled in.
+
+    A field the program composed out of fields - a record of them, a vector of such a
+    record - has no class name for the stand-ins to build, so its holder is what the items
+    it is made of hold: a record of fields is a mapping by member name, and a collection of
+    an item with no type name at all is a plain list.
+    """
+    kind = field.kind()
+    if kind.item is not None and not kind.item.cxx:
+        return []
+    return kind.holder()
+
+
+def _members_of(field: Any) -> list[Any]:
+    """The field objects right under one, as a record or a wrapper field holds them.
+
+    A field made from a type name spells its children out of that type, so walking it makes
+    fresh fields each time; a record or a wrapper a program made holds the very fields it
+    was given, which is what a dotted name looks a member up through and what a model
+    updater adds a member to.
+    """
+    held = getattr(field, "_items", None)
+    if held is not None:
+        return list(held)
+    items = getattr(field, "_item_fields", None)
+    if items is not None:
+        return list(items())
+    return list(field.GetSubFields()) if hasattr(field, "GetSubFields") else []
+
+
+def _walk_of(field: Any) -> list[Any]:
+    """Every field under one, depth first: the children its type spells, or the ones it holds."""
+    walk = getattr(field, "_subfields", None)
+    return list(walk()) if walk is not None else []
+
+
+def _named_member(field: Any, wanted: str) -> Any:
+    """A member of a field, by dotted name, walked through the fields the field holds.
+
+    ``v._0.r4`` is a record a program made inside a collection inside nothing the field's
+    type names, so the walk goes through the member objects rather than through a spelling.
+    """
+    head, _, tail = wanted.partition(".")
+    for item in _members_of(field):
+        if item.GetFieldName() != head:
+            continue
+        found = _named_member(item, tail) if tail else item
+        if found is not None:
+            return found
+    return None
+
+
+def _holder(fields: Any, wanted: Any) -> Any:
+    """The field of a walk that holds ``wanted`` as a member, and nothing if none does."""
+    for field in fields:
+        for item in _members_of(field):
+            if item is wanted:
+                return field
+            found = _holder([item], wanted)
+            if found is not None:
+                return found
+    return None
+
+
 def _check_projection(model: Any, where: str, source: str, wanted: FieldType) -> None:
     """ROOT's refusals for a mapping: a field that is not there, one that is a projection
     already, the projected field itself, and one whose type or structure does not fit."""
@@ -2110,7 +2176,7 @@ class RNTupleModel:
             raise _RValueError(f"field name '{name}' already exists in NTuple model")
         self._fields[name] = field
         if self._entry is not None:
-            self._entry._values[name] = field.kind().holder()
+            self._entry._values[name] = _field_holder(field)
             self._entry._fields = self._fields
 
     def GetField(self, name: Any) -> RField:
@@ -2122,16 +2188,67 @@ class RNTupleModel:
             return found
         if wanted in self._projected:
             return self._projected[wanted].field
-        head, sep, _ = wanted.partition(".")
-        if sep and head in self._fields:
-            for sub in self._fields[head]._subfields():
+        under = self._nested(wanted)
+        if under is None:
+            raise _RKeyError(f"invalid field: {name}")
+        return under
+
+    def _nested(self, wanted: str) -> Any:
+        """A field under a top-level one, by dotted name, and nothing if it is not there.
+
+        The name walks the fields a top-level field's own type spells - ``myEvents.fPt`` -
+        and, for a record or a wrapper a program made itself, the member fields it holds:
+        ``v._0`` is the item record of a vector the program made, whose type names nothing.
+        """
+        head, sep, tail = wanted.partition(".")
+        if not sep:
+            return None
+        held = [self._fields.get(head)]
+        projection = self._projected.get(head)
+        held.append(None if projection is None else projection.field)
+        for field in held:
+            if field is None:
+                continue
+            for sub in _walk_of(field):
                 if sub.GetQualifiedFieldName() == wanted:
                     return sub
-        if sep and head in self._projected:
-            for sub in self._projected[head].field._subfields():
-                if sub.GetQualifiedFieldName() == wanted:
-                    return sub
-        raise _RKeyError(f"invalid field: {name}")
+            found = _named_member(field, tail)
+            if found is not None:
+                return found
+        return None
+
+    def _extend_record(self, parent: Any, field: Any) -> None:
+        """``AddField(field, parent)``: a member added to an untyped record of the model.
+
+        A record made of fields alone has no class behind it, so its layout is the fields it
+        holds: a member added to it mid-file makes it a wider record, which is what a model
+        updater's late extension is for. The checks, and their order, are ROOT's own
+        (``RNTupleModelChangeset::GetParentRecordField``): a bare model first, then the
+        field the member joins, then what that field is and what holds it.
+        """
+        record = self._record_to_extend(str(parent))
+        record.AddItem(field)
+
+    def _record_to_extend(self, parent: str) -> RRecordField:
+        """The untyped record a member joins, or ROOT's refusal to find one."""
+        if not self.IsBare():
+            raise RException(
+                "invalid attempt to late-model-extend an untyped record of a non-bare model"
+            )
+        record = self.GetMutableField(parent)
+        if not isinstance(record, RRecordField) or record.GetTypeName():
+            raise RException(
+                f"invalid attempt to extend a field that is not an untyped record: {parent}"
+            )
+        above = _holder(self._fields.values(), record)
+        while above is not None:
+            if not isinstance(above, RRecordField):
+                raise RException(
+                    "invalid attempt to extend an untyped record that has a non-record "
+                    f"parent: {parent}"
+                )
+            above = _holder(self._fields.values(), above)
+        return record
 
     def AddProjectedField(self, field: Any, mapping: Any) -> RResult:
         """``AddProjectedField(field, mapping)``: a field whose values another field holds.
@@ -2928,6 +3045,19 @@ class RRecordField(RFieldBase):
         """``GetMutableSubfields()``: the members, which a model updater adds to."""
         return list(self._items)
 
+    def AddItem(self, item: Any) -> None:
+        """``AddItem(item)``: a member added to the record, its name checked as it is made.
+
+        Nothing here keeps a C++ layout to rework - the members are the layout, and a walk
+        of them is where ``GetOffsets`` and ``GetValueSize`` read it from - so a member
+        that joins late is the same as one the record was made with.
+        """
+        sub_name = item.GetFieldName()
+        _check_field_name(sub_name)
+        if any(one.GetFieldName() == sub_name for one in self._items):
+            raise _RValueError(f"duplicate field name: {sub_name}")
+        self._items.append(item)
+
     def kind(self) -> FieldType:
         """The type of a record of these members: what their own types make of it.
 
@@ -2953,34 +3083,27 @@ class RRecordField(RFieldBase):
 
         The offsets are C++'s: each member at the next place its own alignment allows,
         which is what a program reading a member through the record's memory adds to it.
+        A member that is a record of fields of its own takes the size its own members lay
+        out, so a record grown a member deep inside grows every record above it as well -
+        an empty one is a single byte, as C++ makes it.
         """
         offsets: list[int] = []
         at = 0
         for item in self._items:
-            kind = field_type(item.GetTypeName()) if item.GetTypeName() else None
-            align = 1 if kind is None else kind.alignment
-            at = -(-at // align) * align
+            at = _align_up(at, item.GetAlignment())
             offsets.append(at)
-            at += 0 if kind is None else kind.value_size
+            at += item.GetValueSize()
         return offsets
 
     def GetAlignment(self) -> int:
         """``GetAlignment()``: the strictest alignment among its members."""
-        return max((field_type(item.GetTypeName()).alignment for item in self._recorded()),
-                   default=1)  # fmt: skip
+        return max((item.GetAlignment() for item in self._items), default=1)
 
     def GetValueSize(self) -> int:
         """``GetValueSize()``: the members laid out as C++ lays a struct out, padded at the
         end to the strictest alignment of them."""
-        parts = [
-            (kind.value_size, kind.alignment) for kind in
-            (field_type(item.GetTypeName()) for item in self._recorded())
-        ]  # fmt: skip
+        parts = [(item.GetValueSize(), item.GetAlignment()) for item in self._items]
         return int(_struct_layout(parts)[0])
-
-    def _recorded(self) -> list[Any]:
-        """The members whose type a layout can be worked out for."""
-        return [item for item in self._items if item.GetTypeName()]
 
 
 class RFieldRepresentationModifier:
