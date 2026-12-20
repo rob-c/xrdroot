@@ -135,6 +135,23 @@ def test_a_lazy_snapshot_that_was_asked_for_says_nothing_of_the_file_it_wrote(
     assert "lazy Snapshot" not in capsys.readouterr().err
 
 
+def test_a_lazy_snapshot_into_an_rntuple_says_only_that_it_was_not_triggered(
+    tmp_path, capsys
+) -> None:
+    """ROOT's ``UntypedSnapshotRNTupleHelper`` names no tree and no file, where the tree's
+    helper names both: measured on the 6.40.04 oracle, and what
+    ``dataframe_snapshot_ntuple.cxx``'s ``LazyNotTriggered`` expects of it."""
+    options = ROOT.RDF.RSnapshotOptions()
+    options.fLazy = True
+    options.fOutputFormat = ROOT.RDF.ESnapshotOutputFormat.kRNTuple
+    ROOT.RDataFrame(3).Define("x", lambda: 1).Snapshot(
+        "t", str(tmp_path / "nottriggered.root"), ["x"], options
+    )
+    assert capsys.readouterr().err == (
+        "Warning in <Snapshot>: A lazy Snapshot action was booked but never triggered.\n"
+    )
+
+
 def test_a_lazy_snapshot_of_an_update_says_the_tree_was_not_updated(tmp_path, capsys) -> None:
     options = ROOT.RDF.RSnapshotOptions("UPDATE")
     options.fLazy = True

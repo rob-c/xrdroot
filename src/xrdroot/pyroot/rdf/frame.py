@@ -423,9 +423,9 @@ class RResultPtr:
         #: The C++ template arguments the booking named - ``Take['std::vector<bool>']`` - which
         #: say what shape the value is where the data alone would not.
         self._kinds: tuple[str, ...] = kinds
-        #: A lazy ``Snapshot``'s ``(tree, file, mode)``, so that a result dropped before the
-        #: write is ever asked for can complain as ROOT's own helper does.
-        self._lazy: tuple[str, str, str] | None = None
+        #: A lazy ``Snapshot``'s ``(tree, file, mode, rntuple)``, so that a result dropped
+        #: before the write is ever asked for can complain as ROOT's own helper does.
+        self._lazy: tuple[str, str, str, bool] | None = None
         if isinstance(inner, RResultPtr):
             # ``RResultPtr<TH1>(pointer)``: another pointer at the same result and object
             self._inner, self._given = inner._inner, inner._given
@@ -443,7 +443,10 @@ class RResultPtr:
                 return
             from ..core.messages import message
 
-            tree, filename, mode = pending
+            tree, filename, mode, rntuple = pending
+            if rntuple:  # ROOT's RNTuple helper says only that the action was not triggered
+                message("Warning", "Snapshot", UNTRIGGERED_SNAPSHOT_RNTUPLE)
+                return
             created = "updated" if mode.lower() == "update" else "created"
             message("Warning", "Snapshot", UNTRIGGERED_SNAPSHOT, tree, filename, created)
         except Exception:  # a pointer nothing can be asked of, or a teardown with no handler
@@ -754,6 +757,11 @@ SIZE_SHORTHAND = re.compile(r"#([A-Za-z_]\w*)")
 
 #: The actions on one column, whose name C++ takes as a ``std::string_view``.
 ONE_COLUMN = frozenset({"Sum", "Mean", "Min", "Max", "StdDev", "Stats", "Take"})
+
+#: ROOT's ``UntypedSnapshotRNTupleHelper`` destructor: a lazy ``Snapshot`` into an RNTuple
+#: that was dropped before the write was ever asked for says only that, and names nothing -
+#: measured on the 6.40.04 oracle beside the tree's own sentence below.
+UNTRIGGERED_SNAPSHOT_RNTUPLE = "A lazy Snapshot action was booked but never triggered."
 
 #: ROOT's ``UntypedSnapshotTTreeHelper`` destructor: a lazy ``Snapshot`` whose result was
 #: dropped before the write was ever asked for says so, naming the tree it would have made.
@@ -1218,7 +1226,8 @@ class RDataFrame:
         except OSError as why:  # a file the write could not make, as ROOT's TFile says it
             _unwritable(str(filename), why)
         if given.get("lazy") and isinstance(result, RResultPtr):
-            result._lazy = (str(treename), str(filename), str(given.get("mode", "RECREATE")))
+            result._lazy = (str(treename), str(filename), str(given.get("mode", "RECREATE")),
+                            bool(given.get("rntuple")))  # fmt: skip
         return result
 
     def Aggregate(
