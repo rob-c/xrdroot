@@ -31,6 +31,7 @@ with a rootmap says so itself; one built without is found only through a
 from __future__ import annotations
 
 import ast
+import fnmatch
 import hashlib
 import os
 import sys
@@ -63,6 +64,7 @@ __all__ = [
     "declare_namespaces",
     "autoload",
     "autoload_enum",
+    "autoload_header",
     "forget_all",
     "ROOT_LIBRARIES",
 ]
@@ -279,11 +281,34 @@ def _declare(loaded: Loaded) -> None:
     declare_functions(module, functions)
     for name, members in loaded.library.namespaces.items():
         DECLARED[name] = _namespace(DECLARED.get(name), name, members, module)
+    _nested_classes(loaded)
     _aliased(loaded)
     _dictionaried(loaded)
     _attributed(loaded)
     _enumerated(loaded)
     _ruled(loaded)
+
+
+def _resolve_owner(owner_path: str) -> Any:
+    """Resolve a dotted/``::``-qualified class path from ``DECLARED``."""
+    owner: Any = DECLARED
+    for depth, part in enumerate(owner_path.split("::")):
+        owner = owner.get(part) if depth == 0 else getattr(owner, part, None)
+        if owner is None:
+            return None
+    return owner
+
+
+def _nested_classes(loaded: Loaded) -> None:
+    """Attach nested classes (``Outer::Inner``) as attributes of their enclosing class."""
+    for qualified in loaded.library.classes:
+        if "::" not in qualified:
+            continue
+        owner_path, _, short = qualified.rpartition("::")
+        inner = loaded.module.get(short)
+        owner = _resolve_owner(owner_path) if isinstance(inner, type) else None
+        if isinstance(owner, type) and not hasattr(owner, short):
+            setattr(owner, short, inner)
 
 
 def _aliased(loaded: Loaded) -> None:
@@ -496,6 +521,7 @@ def forget_all() -> None:
     ROOT_LOADED.clear()
     INDEX.clear()
     ROOTMAPS.clear()
+    ROOTMAP_HEADERS.clear()
 
 
 # -- one class Foo: a macro's copy of a library's header bound back to the library ----------
@@ -630,12 +656,29 @@ def _indexed(path: Path) -> Library | None:
     return kept[1]
 
 
+def _matches_rules(name: str, rules_text: str) -> bool:
+    return any(fnmatch.fnmatchcase(name, r) for r in rules_text.splitlines() if r)
+
+
+def _rootmap_suppressed(library: Library, name: str) -> bool:
+    """Whether genreflex ``rootmap="false"`` suppresses ``name`` from autoloading."""
+    no_rm = library.attributes.get("__no_rootmap__", {}).get("rules", "")
+    if not no_rm:
+        return False
+    if _matches_rules(name, no_rm):
+        return True
+    pat_text = library.attributes.get("__patterns__", {}).get("rules", "")
+    return bool(pat_text) and not _matches_rules(name, pat_text)
+
+
 def provides(library: Library, name: str) -> bool:
     """Whether ``library`` declares ``name`` at its top: a class, function, namespace or
     enumeration - what its rootmap makes it loadable for. A library built with no rootmap
     never reaches here: ``_indexed`` keeps it out, so asking for one of its classes prints
     the missing-dictionary warning rather than finding the library.
     """
+    if _rootmap_suppressed(library, name):
+        return False
     if name in library.names or any(each.get("name") == name for each in library.enums):
         return True
     if "::" in name:
@@ -717,6 +760,50 @@ MAPPED = ("class", "namespace", "typedef", "enum")
 #: Each rootmap file seen on the search path: when it was read, and the library it says each
 #: name is in.
 ROOTMAPS: dict[str, tuple[int, dict[str, str]]] = {}
+#: Header-to-library mappings parsed from ``header <name>`` lines in ``.rootmap`` files.
+ROOTMAP_HEADERS: dict[str, tuple[int, dict[str, str]]] = {}
+
+
+def parse_rootmap_headers(text: str) -> dict[str, str]:
+    """Extract ``header <name> -> library`` entries from a ROOT ``.rootmap`` file."""
+    found: dict[str, str] = {}
+    library = ""
+    for line in map(str.strip, text.splitlines()):
+        kind, _, listed = line.partition(" ")
+        if line.startswith("["):
+            library = "".join(line[1:].partition("]")[0].split()[:1])
+        elif library and kind == "header":
+            header = listed.strip().strip('"').strip("'")
+            if header:
+                found.setdefault(header, library)
+                found.setdefault(Path(header).name, library)
+    return found
+
+
+def _rootmap_headers(path: Path) -> dict[str, str]:
+    """Cached ``header -> library`` table for the rootmap file at ``path``."""
+    try:
+        stamp = path.stat().st_mtime_ns
+        kept = ROOTMAP_HEADERS.get(str(path))
+        if kept is None or kept[0] != stamp:
+            mapping = parse_rootmap_headers(path.read_text(errors="replace"))
+            kept = ROOTMAP_HEADERS[str(path)] = stamp, mapping
+    except OSError:
+        return {}
+    return kept[1]
+
+
+def autoload_header(header: str) -> bool:
+    """Autoload the library a ``.rootmap`` maps ``header`` to on ``#include``."""
+    short = Path(str(header)).name
+    loaded_any = False
+    for place in search_directories():
+        for file in sorted(place.glob(f"*{ROOTMAP_SUFFIX}")):
+            table = _rootmap_headers(file)
+            lib = table.get(str(header)) or table.get(short)
+            if lib and load(lib) >= 0:
+                loaded_any = True
+    return loaded_any
 
 
 def parse_rootmap(text: str, *, qualified: bool = False) -> dict[str, str]:

@@ -129,6 +129,19 @@ _GENREFLEX_TAG = re.compile(
 #: ``<exclusion>...</exclusion>`` block in a genreflex ``selection.xml`` file.
 _EXCLUSION_BLOCK = re.compile(r"<exclusion\b[^>]*>(.*?)</exclusion\s*>", re.S)
 
+#: ``<class ...>...</class>`` body matcher for nested ``<field ...>`` metadata elements.
+_CLASS_BLOCK = re.compile(
+    r"<(?P<tag>class|struct)\b(?P<attributes>(?:\s+[\w:-]+\s*=\s*"
+    r'(?:"[^"]*"|\'[^\']*\'))*)\s*>(?P<body>.*?)</(?P=tag)\s*>',
+    re.S,
+)
+
+#: Nested ``<field ...>`` inside a genreflex ``<class>`` block.
+_FIELD_TAG = re.compile(
+    r"<field\b(?P<attributes>(?:\s+[\w:-]+\s*=\s*"
+    r'(?:"[^"]*"|\'[^\']*\'))*)\s*/?>'
+)
+
 #: An element's ``name`` attribute.
 NAME = re.compile(r"""\bname\s*=\s*(?:"(?P<double>[^"]*)"|'(?P<single>[^']*)')""")
 
@@ -184,6 +197,43 @@ def xml_attributes(text: str) -> dict[str, dict[str, str]]:
         if name and pairs:
             found[name] = pairs
     return found
+
+
+def xml_field_attributes(text: str) -> dict[str, dict[str, str]]:
+    """Nested ``<field name="..." ...>`` attributes inside genreflex ``<class>`` blocks."""
+    found: dict[str, dict[str, str]] = {}
+    cleaned = IGNORED.sub("", text)
+    for block in _CLASS_BLOCK.finditer(cleaned):
+        cls_attrs = _attrs_dict(block.group("attributes"))
+        cls_name = cls_attrs.get("name")
+        if not cls_name:
+            continue
+        for field_match in _FIELD_TAG.finditer(block.group("body")):
+            f_attrs = _attrs_dict(field_match.group("attributes"))
+            field_name = f_attrs.pop("name", None)
+            if field_name and f_attrs:
+                found[f"__member__:{cls_name}:{field_name}"] = f_attrs
+    return found
+
+
+def _xml_rootmap_meta(text: str) -> dict[str, dict[str, str]]:
+    """Extract ``rootmap="false"`` exclusions and ``pattern`` selectors from selection XML."""
+    no_rm: list[str] = []
+    patterns: list[str] = []
+    for element in ELEMENT.finditer(IGNORED.sub("", text)):
+        pairs = _attrs_dict(element.group("attributes"))
+        spec = pairs.get("name") or pairs.get("pattern") or ""
+        if not spec:
+            continue
+        patterns.append(spec)
+        if pairs.get("rootmap", "").lower() == "false":
+            no_rm.append(spec)
+    if not no_rm:
+        return {}
+    return {
+        "__no_rootmap__": {"rules": "\n".join(no_rm)},
+        "__patterns__": {"rules": "\n".join(patterns)},
+    }
 
 
 def xml_rules(text: str) -> list[str]:
@@ -253,6 +303,21 @@ def _linkdef_attributes(text: str) -> tuple[dict[str, dict[str, str]], set[str]]
     return attrs, excluded
 
 
+def _merge_selection_xml(
+    text: str, attrs: dict[str, dict[str, str]], excluded: set[str]
+) -> None:
+    """Merge class, field, rootmap, exclusion, and transient metadata from selection XML."""
+    for mapping_src in (xml_attributes(text), xml_field_attributes(text), _xml_rootmap_meta(text)):
+        for key, mapping in mapping_src.items():
+            attrs.setdefault(key, {}).update(mapping)
+    parsed = parse_selection_xml(text)
+    excluded.update(
+        name for entry in parsed["excluded"] if (name := entry["attributes"].get("name"))
+    )
+    if parsed["transient"]:
+        attrs.setdefault("__transient__", {})["fields"] = ",".join(parsed["transient"])
+
+
 def selection_metadata(
     linkdef: Path | None, selection: Path | None
 ) -> tuple[dict[str, dict[str, str]], set[str]]:
@@ -260,21 +325,15 @@ def selection_metadata(
     attrs: dict[str, dict[str, str]] = {}
     excluded: set[str] = set()
     if linkdef is not None:
-        ld_text = linkdef.read_text(encoding="utf-8", errors="replace")
-        ld_attrs, ld_excl = _linkdef_attributes(ld_text)
+        ld_attrs, ld_excl = _linkdef_attributes(
+            linkdef.read_text(encoding="utf-8", errors="replace")
+        )
         attrs.update(ld_attrs)
         excluded.update(ld_excl)
     if selection is not None:
-        text = selection.read_text(encoding="utf-8", errors="replace")
-        for cls_name, mapping in xml_attributes(text).items():
-            attrs.setdefault(cls_name, {}).update(mapping)
-        parsed = parse_selection_xml(text)
-        for entry in parsed["excluded"]:
-            name = entry["attributes"].get("name")
-            if name:
-                excluded.add(name)
-        if parsed["transient"]:
-            attrs.setdefault("__transient__", {})["fields"] = ",".join(parsed["transient"])
+        _merge_selection_xml(
+            selection.read_text(encoding="utf-8", errors="replace"), attrs, excluded
+        )
     return attrs, excluded
 
 

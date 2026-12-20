@@ -452,8 +452,10 @@ VECTOR_ALIASES = {"RVecC": "char", "RVecD": "double", "RVecF": "float", "RVecI":
 
 def _loaded(module: dict[str, Any], made: Any) -> None:
     """A macro's names from a header a loaded library was built from are the library's."""
-    from .library.loading import rebind
+    from .library.loading import autoload_header, rebind
 
+    for header in getattr(made, "included", ()):
+        autoload_header(header)
     rebind(module, made)
 
 

@@ -423,6 +423,10 @@ def _lost(mine: Layout, on_file: Layout) -> list[Element]:
     return [element for element in on_file[2] if element[1] not in declared]
 
 
+#: Default GenVector coordinate tag omitted by ``TClassEdit`` normalisation.
+_DEFAULT_COORD_TAG = ",ROOT::Math::DefaultCoordinateSystemTag>"
+
+
 def _known_as(name: str) -> str:
     """The name a class is known by: the type normalised, without ``std::``, as ROOT keeps the
     one name for a class whatever spelling it was asked for with.
@@ -431,7 +435,10 @@ def _known_as(name: str) -> str:
     what ``TClass::GetClass`` answers with - including a type's own ``const`` in front, so a
     ``vector<Data<int const> >`` is asked for and answered as ``vector<Data<const int> >``.
     """
-    return normal_name(name)
+    text = normal_name(name)
+    if _DEFAULT_COORD_TAG in text:
+        text = normal_name(text.replace(_DEFAULT_COORD_TAG, ">"))
+    return text
 
 
 def forget_dictionaries() -> None:
@@ -1455,9 +1462,11 @@ def _vector_dictionary(name: str) -> bool:
     head, _, coords = name.partition("<")
     return head in {
         "ROOT::Math::DisplacementVector3D", "ROOT::Math::PositionVector3D",
+        "ROOT::Math::DisplacementVector2D", "ROOT::Math::PositionVector2D",
     } and coords.replace(" ", "") in {
         "ROOT::Math::Cartesian3D<double>>", "ROOT::Math::Polar3D<double>>",
         "ROOT::Math::Cylindrical3D<double>>", "ROOT::Math::CylindricalEta3D<double>>",
+        "ROOT::Math::Cartesian2D<double>>", "ROOT::Math::Polar2D<double>>",
     }
 
 
@@ -1522,10 +1531,7 @@ class TClass(TNamed):
         if not text or text in FUNDAMENTAL or _nonclass_member(text):
             return None
         alias = _double32_alias(spelled, text)
-        if alias is not None:
-            return alias
-        _autoload_shared_lib(text, load, spelled)
-        return _registered_class(text)
+        return alias if alias is not None else _lookup_registered(text, load, spelled)
 
     @staticmethod
     def GetDict(name: Any, load: bool = True, silent: bool = False) -> TClass | None:
@@ -2323,6 +2329,10 @@ class TClass(TNamed):
             made.Add(method)
         return made
 
+    def GetNmethods(self) -> int:
+        """``GetNmethods``: number of methods declared directly on this class."""
+        return len(self.GetListOfMethods())
+
     def GetListOfAllPublicMethods(self, load: bool = True) -> Any:
         """Every public method, this class's and its bases'."""
         made = self.GetListOfMethods(load)
@@ -2631,6 +2641,18 @@ class TDataMember(TNamed):
 
     def GetClass(self) -> TClass:
         return self._owner
+
+    def GetAttributeMap(self) -> Any:
+        """``GetAttributeMap()``: genreflex ``<field>`` attribute map for this member."""
+        from .interpmeta import member_attributes
+
+        return member_attributes(self._owner.GetName(), self._name)
+
+    def CreateAttributeMap(self) -> Any:
+        """``CreateAttributeMap()``: ensure and return this member's :class:`TDictAttributeMap`."""
+        from .interpmeta import member_attributes
+
+        return member_attributes(self._owner.GetName(), self._name, create=True)
 
     def GetTypeName(self) -> str:
         """The type as the dictionary names it, less the stars of a pointer: ``Double32_t``,
@@ -3667,6 +3689,23 @@ def _load_container(text: str) -> None:
         gSystem.Load(f"lib{head}Dict")
 
 
+def _lookup_registered(text: str, load: bool, spelled: Any) -> TClass | None:
+    """Autoload ``text`` when asked, returning ``None`` for enumerations."""
+    _autoload_shared_lib(text, load, spelled)
+    return None if _is_registered_enum(text) else _registered_class(text)
+
+
+def _autoload_qualified(text: str) -> None:
+    """Autoload a qualified class or scoped enumeration through the interpreter."""
+    from .troot import _translator, gInterpreter
+
+    if not gInterpreter.autoloading or gInterpreter.AutoLoad(text):
+        return
+    load_enum = _translator("autoload_enum")
+    if load_enum is not None:
+        load_enum(text)
+
+
 def _autoload_shared_lib(text: str, load: bool, spelled: Any = None) -> None:
     """Look up type information, explicitly mapped libraries and qualified names."""
     if spelled is not None and load:
@@ -3681,10 +3720,14 @@ def _autoload_shared_lib(text: str, load: bool, spelled: Any = None) -> None:
 
         gSystem.Load(lib)
     elif "::" in text:
-        from .troot import gInterpreter
+        _autoload_qualified(text)
 
-        if gInterpreter.autoloading:
-            gInterpreter.AutoLoad(text)
+
+def _is_registered_enum(name: str) -> bool:
+    """Whether ``name`` resolves to a registered ``TEnum`` rather than a class."""
+    from .troot import find_enum
+
+    return find_enum(name) is not None and _declared(name) is None and _class_named(name) is None
 
 
 #: LP64 ``sizeof`` for standard library containers reported by ``TClass::GetClassSize``.

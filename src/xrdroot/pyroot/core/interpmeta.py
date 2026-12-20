@@ -34,6 +34,8 @@ CLASS_SHARED_LIBS: dict[str, str] = {}
 
 #: Dictionary attribute maps attached to classes (from genreflex XML or ``CreateAttributeMap``).
 CLASS_ATTRIBUTES: dict[str, TDictAttributeMap] = {}
+#: Dictionary attribute maps attached to class data members (from genreflex ``<field>`` XML).
+MEMBER_ATTRIBUTES: dict[tuple[str, str], TDictAttributeMap] = {}
 
 #: Matches a top-level C++ function definition head: ``ret name(params) { ...``.
 _FUNC_DEF = re.compile(
@@ -64,14 +66,24 @@ def get_class_shared_libs(classname: Any) -> str | None:
     return CLASS_SHARED_LIBS.get(str(classname).strip())
 
 
+def _store_attributes(target: TDictAttributeMap, mapping: dict[str, str]) -> None:
+    for key, value in mapping.items():
+        target.AddProperty(key, value)
+
+
 def note_class_attributes(attributes: dict[str, dict[str, str]]) -> None:
-    """Install genreflex XML class attributes onto each class's :class:`TDictAttributeMap`."""
+    """Install genreflex XML class and field attributes onto their :class:`TDictAttributeMap`."""
     for classname, mapping in attributes.items():
         if not mapping:
             continue
-        target = CLASS_ATTRIBUTES.setdefault(classname, TDictAttributeMap())
-        for key, value in mapping.items():
-            target.AddProperty(key, value)
+        if classname.startswith("__member__:"):
+            _, cls_name, field_name = classname.split(":", 2)
+            target = MEMBER_ATTRIBUTES.setdefault((cls_name, field_name), TDictAttributeMap())
+        elif classname.startswith("__"):
+            continue
+        else:
+            target = CLASS_ATTRIBUTES.setdefault(classname, TDictAttributeMap())
+        _store_attributes(target, mapping)
 
 
 def class_attributes(classname: str, *, create: bool = False) -> TDictAttributeMap | None:
@@ -79,6 +91,17 @@ def class_attributes(classname: str, *, create: bool = False) -> TDictAttributeM
     found = CLASS_ATTRIBUTES.get(classname)
     if found is None and create:
         found = CLASS_ATTRIBUTES[classname] = TDictAttributeMap()
+    return found
+
+
+def member_attributes(
+    classname: str, membername: str, *, create: bool = False
+) -> TDictAttributeMap | None:
+    """Return a data member's :class:`TDictAttributeMap`, creating one if ``create`` is set."""
+    key = (classname, membername)
+    found = MEMBER_ATTRIBUTES.get(key)
+    if found is None and create:
+        found = MEMBER_ATTRIBUTES[key] = TDictAttributeMap()
     return found
 
 

@@ -45,6 +45,12 @@ def _type_of(cl: Any) -> str:
 class TBuffer(TObject):
     """``TBuffer``: bytes an object is streamed into or out of, and which way."""
 
+    class EMode:
+        """``TBuffer::EMode``: reading from or writing to a buffer."""
+
+        kRead = 0
+        kWrite = 1
+
     kRead, kWrite = 0, 1
     kInitialSize = 1024
 

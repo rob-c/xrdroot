@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Any
+
 import pytest
 
 import xrdroot.cppyy as cppyy
 import xrdroot.pyroot as ROOT
 from xrdroot.cppstd.cells import Cell
-from xrdroot.pycint.library import selection
+from xrdroot.pycint.library import build, loading, manifest, selection
 from xrdroot.pyroot import numbadeclare
-from xrdroot.pyroot.core import reflection, troot
+from xrdroot.pyroot.core import interpmeta, reflection, troot
 
 
 def test_parse_linkdef_handles_options_flags_and_all_pragma_kinds() -> None:
@@ -216,3 +219,176 @@ def test_cppyy_hierarchy_pythonization_director_overload_and_numba_typedefs() ->
         numbadeclare.CxxType("RVec<Float_t>").element,
         numbadeclare.CxxType("std::vector<Long64_t>").element,
     ) == ("int", "double", "float", "long")
+
+
+def test_genreflex_field_attributes_rootmap_exclusions_and_member_maps() -> None:
+    xml = """
+    <rootdict>
+      <class> <field name="ignored" k="v"/> </class>
+      <class name="DemoProp">
+        <field mapping="no_name">
+        <field name="plain"/>
+        <field name="m_v" mapping="blob">
+      </class>
+      <class />
+      <class name="KeepMe" />
+      <class pattern="HideMe*" rootmap="false" />
+    </rootdict>
+    """
+    fields = selection.xml_field_attributes(xml)
+    rm_meta = selection._xml_rootmap_meta(xml)
+    interpmeta.note_class_attributes({
+        "__member__:DemoProp:m_v": {"mapping": "blob"},
+        "__transient__": {"fields": "x"},
+        "DemoProp": {"id": "42"},
+    })
+    cls = ROOT.TClass.GetClass("TH1F")
+    dm_v = reflection.TDataMember(reflection.TClass("DemoProp"), "m_v", "int", "", ())
+    dm_new = reflection.TDataMember(reflection.TClass("DemoProp"), "m_new", "int", "", ())
+    am_v = dm_v.GetAttributeMap()
+    am_none = dm_new.GetAttributeMap()
+    am_created = dm_new.CreateAttributeMap()
+    am_again = dm_new.CreateAttributeMap()
+    assert (
+        fields,
+        "HideMe*" in rm_meta["__no_rootmap__"]["rules"],
+        "KeepMe" in rm_meta["__patterns__"]["rules"],
+        am_v.GetPropertyAsString("mapping"),
+        am_none,
+        am_created is am_again,
+        cls.GetNmethods() > 0,
+        (ROOT.TBuffer.EMode.kRead, ROOT.TBuffer.EMode.kWrite),
+    ) == (
+        {"__member__:DemoProp:m_v": {"mapping": "blob"}},
+        True,
+        True,
+        "blob",
+        None,
+        True,
+        True,
+        (0, 1),
+    )
+
+
+def test_directory_get_object_checked_and_make_project_compile_and_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from xrdroot import plugins
+
+    p = tmp_path / "checked.root"
+    f = ROOT.TFile(str(p), "RECREATE")
+    h = ROOT.TH1F("h", "h", 4, 0, 1)
+    h.Write()
+    f.Close()
+
+    fr = ROOT.TFile(str(p))
+    assert (
+        fr.GetObjectChecked("missing", "TH1F"),
+        fr.GetObjectChecked("h", "TTree"),
+        fr.GetObjectChecked("h", "TH1F").GetName(),
+        fr.GetObjectChecked("h", ROOT.TClass.GetClass("TH1F")).GetName(),
+    ) == (None, None, "h", "h")
+
+    proj = tmp_path / "proj"
+    fr.MakeProject(str(proj), "*", "RECREATE++")
+    out1 = capsys.readouterr().out
+    assert (
+        (proj / "MAKEP").is_file(),
+        "MAKEP file has been generated" in out1,
+        "has been dynamically linked" in out1,
+    ) == (True, True, True)
+
+    proj_nobuild = tmp_path / "proj_nb"
+    monkeypatch.setattr(plugins, "lookup", lambda _pt: None)
+    fr.MakeProject(str(proj_nobuild), "*", "RECREATE+")
+    assert (proj_nobuild / "MAKEP").is_file()
+
+    def _boom(*_a: Any, **_kw: Any) -> None:
+        raise RuntimeError("boom")
+
+    proj_err = tmp_path / "proj_err"
+    monkeypatch.setattr(plugins, "lookup", lambda _pt: _boom)
+    fr.MakeProject(str(proj_err), "*", "RECREATE++")
+    assert "has been dynamically linked" in capsys.readouterr().out
+    fr.Close()
+
+
+def test_rootmap_header_autoload_nested_classes_and_rootmap_suppression(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    rm = tmp_path / "custom.rootmap"
+    rm.write_text("[ libHist ]\nheader my_hdr.h\nheader \nclass Ignored\n", encoding="utf-8")
+    parsed = loading.parse_rootmap_headers(rm.read_text(encoding="utf-8"))
+    first = loading._rootmap_headers(rm)
+    second = loading._rootmap_headers(rm)
+    missing = loading._rootmap_headers(tmp_path / "no_such.rootmap")
+    assert (
+        parsed["my_hdr.h"],
+        first is second,
+        missing,
+        loading.autoload_header("my_hdr.h"),
+        loading.autoload_header("unmapped_hdr.h"),
+    ) == ("libHist", True, {}, True, False)
+
+    hdr = tmp_path / "nested.h"
+    hdr.write_text("class Box { public: class Item {}; };\n", encoding="utf-8")
+    built = build.build_dictionary("nested_w9", [hdr], out=tmp_path)
+    lib = manifest.read(built)
+    assert lib is not None
+    loaded = loading.load_library(lib)
+    assert hasattr(loading.DECLARED["Box"], "Item")
+    assert loading._resolve_owner("NoSuchOuter::Inner") is None
+    loading._nested_classes(loaded)
+
+    lib.attributes["__no_rootmap__"] = {"rules": "Hide*"}
+    lib.attributes["__patterns__"] = {"rules": "Box\nHide*"}
+    assert (
+        loading.provides(lib, "HideMe"),
+        loading.provides(lib, "Unlisted"),
+        loading.provides(lib, "Box"),
+    ) == (False, False, True)
+
+
+def test_scoped_enum_autoload_genvector_default_tag_and_cppyy_global_pythonization(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    n1 = (
+        "ROOT::Math::DisplacementVector2D<"
+        "ROOT::Math::Cartesian2D<double>,ROOT::Math::DefaultCoordinateSystemTag>"
+    )
+    n2 = "ROOT::Math::DisplacementVector2D<ROOT::Math::Cartesian2D<double> >"
+    assert ROOT.TClass.GetClass(n1) is ROOT.TClass.GetClass(n2)
+
+    troot.note_enum("W9Scope::MyEnum", [("kA", 0)], "W9Scope", "int", True)
+    assert ROOT.TClass.GetClass("W9Scope::MyEnum", False) is None
+
+    called: list[str] = []
+    monkeypatch.setattr(troot.gInterpreter, "autoloading", False)
+    reflection._autoload_qualified("W9Ns::Missing")
+    monkeypatch.setattr(troot.gInterpreter, "autoloading", True)
+    monkeypatch.setattr(troot.gInterpreter, "AutoLoad", lambda _n: 0)
+    monkeypatch.setattr(troot, "_translator", lambda _k: (lambda n: called.append(n)))
+    reflection._autoload_qualified("W9Ns::MissingEnum")
+    monkeypatch.setattr(troot, "_translator", lambda _k: None)
+    reflection._autoload_qualified("W9Ns::MissingEnum")
+    assert called == ["W9Ns::MissingEnum"]
+
+    with pytest.raises(TypeError, match="callable"):
+        cppyy.py.add_pythonization(123)  # type: ignore[arg-type]
+
+    seen: list[str] = []
+
+    def _glob(klass: type, name: str) -> None:
+        seen.append(name)
+
+    cppyy.py.add_pythonization(_glob)
+    try:
+
+        class ScopedCls:
+            __cpp_name__ = "GlobalTestNS::ScopedCls"
+
+        cppyy.py.pythonized(ScopedCls, "ScopedCls", "GlobalTestNS")
+        assert "GlobalTestNS::ScopedCls" in seen
+    finally:
+        cppyy.py.remove_pythonization(_glob)
