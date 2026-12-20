@@ -441,3 +441,63 @@ def test_a_vector_of_values_cppstd_cannot_hold_keeps_its_items_in_a_list() -> No
     held.emplace_back(ROOT.std.bitset[3](2))
     assert held.size() == 2
     assert [held.at(index).to_string() for index in range(2)] == ["101", "010"]
+
+
+@pytest.mark.parametrize(
+    ("cxx", "stored"),
+    [
+        # ROOT's own table, `RField.cxx` in 6.40: a type's default is the first encoding a
+        # writer of it may use, so a float starts out split and a half-precision one does
+        # not; `char` and `std::int8_t` are one field here, and so the one encoding.
+        ("float", [[ROOT.ENTupleColumnType.kSplitReal32]]),
+        ("double", [[ROOT.ENTupleColumnType.kSplitReal64]]),
+        ("std::int32_t", [[ROOT.ENTupleColumnType.kSplitInt32]]),
+        ("std::uint64_t", [[ROOT.ENTupleColumnType.kSplitUInt64]]),
+        ("bool", [[ROOT.ENTupleColumnType.kBit]]),
+        ("std::byte", [[ROOT.ENTupleColumnType.kByte]]),
+        (
+            "std::string",
+            [[ROOT.ENTupleColumnType.kSplitIndex64, ROOT.ENTupleColumnType.kChar]],
+        ),
+        ("std::bitset<8>", [[ROOT.ENTupleColumnType.kBit]]),
+        ("ROOT::RNTupleCardinality", [[ROOT.ENTupleColumnType.kSplitIndex64]]),
+        ("std::optional<float>", [[ROOT.ENTupleColumnType.kSplitIndex64]]),
+        # A collection and a record keep no column of their own: ROOT's default of both is
+        # the single empty representation a file's schema has under the field, not under it.
+        ("std::vector<float>", [[]]),
+        ("CustomStruct", [[]]),
+    ],
+)
+def test_a_field_is_stored_in_the_default_encoding_of_its_type(cxx, stored) -> None:
+    """``RField<T>::GetColumnRepresentatives()`` before a program tells the field anything.
+
+    ROOT answers the type's own first encoding rather than an empty list, which is what a
+    macro compares a field it never configured against.
+    """
+    assert ROOT.RField("f", field_type(cxx)).GetColumnRepresentatives() == stored
+
+
+def test_a_representative_a_field_cannot_be_stored_in_is_refused_in_roots_words() -> None:
+    """``SetColumnRepresentatives`` takes only the encodings the field's type has.
+
+    A float field is no bit, and ROOT says so with the one sentence a program catches;
+    a representative it can take is kept from the type's own list of encodings.
+    """
+    real = ROOT.ENTupleColumnType
+    field = ROOT.RField("f", field_type("float"))
+    with pytest.raises(ROOT.RException, match="invalid column representative"):
+        field.SetColumnRepresentatives([[real.kBit]])
+    field.SetColumnRepresentatives([[real.kReal32]])
+    assert field.GetColumnRepresentatives() == [[real.kReal32]]
+    assert ROOT.RField("g", field_type("std::int32_t")).GetColumnRepresentatives() == [
+        [real.kSplitInt32]
+    ]
+
+
+def test_a_half_precision_field_is_stored_in_the_half_encoding() -> None:
+    """``SetHalfPrecision()`` is ``SetColumnRepresentatives({{kReal16}})`` in ROOT, and a
+    program reading the field back sees the half column it asked for."""
+    field = ROOT.RField["float"]("f")
+    field.SetHalfPrecision()
+    assert field.GetColumnRepresentatives() == [[ROOT.ENTupleColumnType.kReal16]]
+    assert field.kind().spec is not None and "half" in repr(field.kind().spec)

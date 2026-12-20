@@ -144,6 +144,128 @@ class ENTupleColumnType(metaclass=_EnumClass):
     kMax = 30
 
 
+#: The encodings every integral field reads beside its own: ROOT lets an integer field
+#: read a column of any other integer width, and one bit, whichever type wrote it.
+_INTEGRAL_READINGS = (
+    "kChar",
+    "kInt8",
+    "kUInt8",
+    "kInt16",
+    "kUInt16",
+    "kInt32",
+    "kUInt32",
+    "kInt64",
+    "kUInt64",
+    "kSplitInt16",
+    "kSplitUInt16",
+    "kSplitInt32",
+    "kSplitUInt32",
+    "kSplitInt64",
+    "kSplitUInt64",
+    "kBit",
+)
+
+
+def _encodings(*spellings: str) -> tuple[tuple[int, ...], ...]:
+    """Column codes from their enumerator names, one tuple per representation."""
+    return tuple(
+        tuple(getattr(ENTupleColumnType, name) for name in spelling.split("+"))
+        for spelling in spellings
+    )
+
+
+def _readings_without(*written: str) -> tuple[tuple[int, ...], ...]:
+    """The integral readings a field of the given encodings cannot take: its own."""
+    return _encodings(*(name for name in _INTEGRAL_READINGS if name not in written))
+
+
+#: ROOT's own table of column representations, type by type: the encodings a writer of a
+#: field of that type may use, and the further ones only a reader takes. A type the table
+#: does not name - a record, a collection, a class a dictionary describes - has the one
+#: empty representation ``RFieldBase``'s default ``RColumnRepresentations`` holds.
+_COLUMN_ENCODINGS: dict[str, tuple[tuple[tuple[int, ...], ...], tuple[tuple[int, ...], ...]]] = {
+    "ROOT::RNTupleCardinality": (
+        _encodings("kSplitIndex64", "kIndex64", "kSplitIndex32", "kIndex32"),
+        (),
+    ),
+    "std::int8_t": (_encodings("kInt8"), _readings_without("kInt8")),
+    "std::uint8_t": (_encodings("kUInt8"), _readings_without("kUInt8")),
+    "std::byte": (_encodings("kByte"), ()),
+    "bool": (_encodings("kBit"), _readings_without("kBit")),
+    "float": (
+        _encodings("kSplitReal32", "kReal32", "kReal16", "kReal32Trunc", "kReal32Quant"),
+        _encodings("kSplitReal64", "kReal64"),
+    ),
+    "double": (
+        _encodings(
+            "kSplitReal64",
+            "kReal64",
+            "kSplitReal32",
+            "kReal32",
+            "kReal16",
+            "kReal32Trunc",
+            "kReal32Quant",
+        ),
+        (),
+    ),
+    "std::int16_t": (
+        _encodings("kSplitInt16", "kInt16"),
+        _readings_without("kInt16", "kSplitInt16"),
+    ),
+    "std::uint16_t": (
+        _encodings("kSplitUInt16", "kUInt16"),
+        _readings_without("kUInt16", "kSplitUInt16"),
+    ),
+    "std::int32_t": (
+        _encodings("kSplitInt32", "kInt32"),
+        _readings_without("kInt32", "kSplitInt32"),
+    ),
+    "std::uint32_t": (
+        _encodings("kSplitUInt32", "kUInt32"),
+        _readings_without("kUInt32", "kSplitUInt32"),
+    ),
+    "std::int64_t": (
+        _encodings("kSplitInt64", "kInt64"),
+        _readings_without("kInt64", "kSplitInt64"),
+    ),
+    "std::uint64_t": (
+        _encodings("kSplitUInt64", "kUInt64"),
+        _readings_without("kUInt64", "kSplitUInt64"),
+    ),
+    "std::string": (
+        _encodings(
+            "kSplitIndex64+kChar", "kIndex64+kChar", "kSplitIndex32+kChar", "kIndex32+kChar"
+        ),
+        (),
+    ),
+}
+
+#: What a nullable field - one holding a value or none - is written in, and what it reads
+#: beside that: the four index encodings of its presence, and a value it does not hold.
+_NULLABLE_ENCODINGS = (
+    _encodings("kSplitIndex64", "kIndex64", "kSplitIndex32", "kIndex32"),
+    ((),),
+)
+
+
+def _column_encodings(kind: Any) -> RFieldBase.RColumnRepresentations:
+    """ROOT's encodings for a field of this type, as its ``GetColumnRepresentations()``.
+
+    A nullable field is written in the index encodings whatever it holds, so it is the
+    nullability of the type that decides and not its name; a bitset is one bit a value.
+    Every other type is looked up by its normalised name, and a type the table does not
+    name keeps the single empty representation ROOT's base class answers.
+    """
+    if kind.nullable:
+        return RFieldBase.RColumnRepresentations(*_NULLABLE_ENCODINGS)
+    if kind.bits:
+        return RFieldBase.RColumnRepresentations(_encodings("kBit"), ())
+    found = _COLUMN_ENCODINGS.get(str(kind.cxx))
+    if found is None:
+        return RFieldBase.RColumnRepresentations()
+    return RFieldBase.RColumnRepresentations(*found)
+
+
 def _check_field_name(name: str) -> None:
     """Validate a top-level or child field name according to ROOT's RNTuple naming rules."""
     if not name:
@@ -944,6 +1066,16 @@ class RField(RFieldBase, metaclass=_FieldClass):
     def SetDescription(self, description: Any) -> None:
         self._description = str(description)
 
+    def GetColumnRepresentations(self) -> RFieldBase.RColumnRepresentations:
+        """``GetColumnRepresentations()``: how a field of this type may be stored.
+
+        ROOT answers this from the field's C++ type and not from what the program told the
+        field: a float may be written as a split 32-bit column, a plain one, a half, a
+        truncated one and a quantised one, and it reads a 64-bit column as well. A record
+        or a collection keeps ROOT's own empty representation, being no column of its own.
+        """
+        return _column_encodings(self.kind())
+
     def SetColumnRepresentatives(self, reps: Any) -> None:
         """``SetColumnRepresentatives``: override on-disk column encoding representatives.
 
@@ -951,15 +1083,32 @@ class RField(RFieldBase, metaclass=_FieldClass):
         makes a field for each subfield every time it is asked, and a clone of the model
         makes its own, so what was told to one of them has to be where the type keeps it -
         which is what makes ``SetColumnRepresentatives`` on ``v._0`` a change the clone of
-        the model still answers.
+        the model still answers. A representative the type has no encoding for is ROOT's
+        own refusal, in ROOT's words, which is how a program learns a float is no bit.
         """
-        selected = [[int(code) for code in group] for group in reps]
+        encodings = self.GetColumnRepresentations()
+        allowed = [tuple(sorted(one)) for one in encodings.GetSerializationTypes()]
+        selected = []
+        for given in _Selection(reps):
+            wanted = tuple(sorted(int(code) for code in given))
+            if wanted not in allowed:
+                raise _RValueError("invalid column representative")
+            selected.append(list(encodings.GetSerializationTypes()[allowed.index(wanted)]))
         if selected == [[ENTupleColumnType.kReal16]]:
-            self.SetHalfPrecision()
+            self._low_precision(LowPrecisionSpec.half(self._type.dtype))
         self._type.column_reps = selected
 
     def GetColumnRepresentatives(self) -> list[list[int]]:
-        """``GetColumnRepresentatives``: the configured column encoding representatives."""
+        """``GetColumnRepresentatives``: the configured column encoding representatives.
+
+        A field no program told anything about is stored in its type's default encoding,
+        which is the first one a writer of that type may use - one split 32-bit column for
+        an integer, one half for a ``SetHalfPrecision()`` float - so the answer is a list of
+        one representation even where nothing was configured. ROOT's default of a type that
+        keeps no column of its own is the single empty representation.
+        """
+        if not self._type.column_reps:
+            return [list(self.GetColumnRepresentations().GetSerializationDefault())]
         return [list(group) for group in self._type.column_reps]
 
     def SetPrimaryColumnRepresentation(self, index: Any) -> None:
@@ -1109,8 +1258,13 @@ class RField(RFieldBase, metaclass=_FieldClass):
         self._type.precision = precision
 
     def SetHalfPrecision(self) -> None:
-        """``SetHalfPrecision()``: an IEEE half, 16 bits where a float has 32."""
-        self._low_precision(LowPrecisionSpec.half(self._type.dtype))
+        """``SetHalfPrecision()``: an IEEE half, 16 bits where a float has 32.
+
+        ROOT's own definition of it is ``SetColumnRepresentatives({{kReal16}})``, so a field
+        told this is a field whose representative is the half-precision column - which is
+        what a program reads back, and what a writer stores.
+        """
+        self.SetColumnRepresentatives([[ENTupleColumnType.kReal16]])
 
     def SetTruncated(self, bits: Any) -> None:
         """``SetTruncated(bits)``: the value's top ``bits``, every one below dropped."""
