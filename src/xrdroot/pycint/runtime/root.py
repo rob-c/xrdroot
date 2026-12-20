@@ -93,6 +93,24 @@ class RootProxy(HostNamespace):
         provided = {**casts, **state, "TestSupport": _test_support, "gCling": _no_cling}
         super().__init__(_pyroot, USED, provided, _std)
 
+    def __getattr__(self, name: str) -> Any:
+        """A ROOT name, remembered once it has been found with nothing else bound.
+
+        Looking one up is a search of :mod:`xrdroot.pyroot` for a name it may not have, and
+        a translated loop names ROOT's at every turn - ``ROOT.frombuf`` a value of a bulk
+        read, ``ROOT.testing`` a check of a unit test - which is 0.4 µs a turn, ten million
+        times a read of ten million entries. What a program itself binds is not affected: a
+        name set on this namespace is an attribute of it, and an attribute is found before
+        this is asked. Nor is a test's own namespace: while one is bound what it holds may
+        change under the reader, so nothing is remembered then.
+        """
+        value = super().__getattr__(name)
+        if not self._bound and not name.startswith("__"):
+            #: An attribute of this namespace from now on, which the next lookup finds
+            #: without asking anything - the way a name the program binds is found.
+            object.__setattr__(self, name, value)
+        return value
+
 
 #: The Python a value of each kind of C++ arithmetic type is, by the type's name.
 CASTS: dict[str, Any] = {"float": float, "double": float, "long double": float, "bool": bool}
