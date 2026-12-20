@@ -871,11 +871,11 @@ def test_a_batch_gathers_each_field_into_the_column_its_plan_names() -> None:
     del writer
 
 
-def test_a_field_stored_two_ways_is_a_column_a_representation_and_live_one_a_cluster() -> None:
-    """``ntuple_parallel_writer``'s ``StagedMultiColumn``, and ``ntuple_multi_column``'s
-    ``MultiColumnRepresentationSimple``: a ``float`` told to be stored as ``kReal32`` and
-    ``kReal16`` is two physical columns, one a representation, and every cluster writes the
-    live one's pages and suppresses the others - their window then being the live column's.
+def _two_ways(path: str = "two.root") -> tuple[object, object]:
+    """A ``float`` written three times, its live representation moved on: 1 and 3 as a
+    ``kReal32`` and 2 as a ``kReal16``, each its own cluster - what
+    ``ntuple_parallel_writer``'s ``StagedMultiColumn`` and ``ntuple_multi_column``'s
+    ``MultiColumnRepresentationSimple`` do. The writer, and ``px`` the field's pointer.
     """
     model = ROOT.RNTupleModel.Create()
     field = ROOT.RFieldBase.Create("px", "float").Unwrap()
@@ -884,7 +884,7 @@ def test_a_field_stored_two_ways_is_a_column_a_representation_and_live_one_a_clu
     )
     model.AddField(field)
     px = model.GetDefaultEntry().GetPtr["float"]("px")
-    writer = ROOT.RNTupleWriter.Recreate(ROOT.std.move(model), "ntpl", "two.root")
+    writer = ROOT.RNTupleWriter.Recreate(ROOT.std.move(model), "ntpl", path)
     for value, live in ((1.0, 0), (2.0, 1), (3.0, 0)):
         ROOT.Internal.RFieldRepresentationModifier.SetPrimaryColumnRepresentation(
             writer.GetModel().GetConstField("px"), live
@@ -893,18 +893,32 @@ def test_a_field_stored_two_ways_is_a_column_a_representation_and_live_one_a_clu
         writer.Fill()
         writer.CommitCluster()
     del writer
-    reader = ROOT.RNTupleReader.Open("ntpl", "two.root")
+    return px, ROOT.RNTupleReader.Open("ntpl", path)
+
+
+def test_a_field_stored_two_ways_is_a_column_for_each_representation_of_it() -> None:
+    """ROOT's ``SetColumnRepresentatives`` makes a field one column per representation, each
+    by its own representation index, and its logical columns are all of them."""
+    _px, reader = _two_ways()
     desc = reader.GetDescriptor()
     found = desc.GetFieldDescriptor(desc.FindFieldId("px"))
     assert found.GetColumnCardinality() == 1
     rep32, rep16 = found.GetLogicalColumnIds()
     assert found.GetColumnRepresentatives() == [
         [ROOT.ENTupleColumnType.kReal32], [ROOT.ENTupleColumnType.kReal16]]
+    assert desc.GetColumnDescriptor(rep32).GetRepresentationIndex() == 0
+    assert desc.GetColumnDescriptor(rep16).GetRepresentationIndex() == 1
+
+
+def test_a_cluster_suppresses_every_representation_of_a_field_but_the_live_one() -> None:
+    """The clusters that took the other representation hold a suppressed range for this
+    column: no compression setting, and the first element and count of the live one's."""
+    _px, reader = _two_ways()
+    desc = reader.GetDescriptor()
+    rep32, rep16 = desc.GetFieldDescriptor(desc.FindFieldId("px")).GetLogicalColumnIds()
     live32 = [desc.GetClusterDescriptor(i).GetColumnRange(rep32).IsSuppressed() for i in range(3)]
     live16 = [desc.GetClusterDescriptor(i).GetColumnRange(rep16).IsSuppressed() for i in range(3)]
-    assert live32 == [False, True, False]
-    assert live16 == [True, False, True]
-    #: A suppressed range has no compression setting, and the live column's window.
+    assert (live32, live16) == ([False, True, False], [True, False, True])
     suppressed = desc.GetClusterDescriptor(1).GetColumnRange(rep32)
     assert suppressed.GetCompressionSettings() is None
     assert (suppressed.GetFirstElementIndex(), suppressed.GetNElements()) == (1, 1)
