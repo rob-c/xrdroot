@@ -883,9 +883,6 @@ class TTree(_Player):
         store = getattr(self, "_store", None)
         return store if store is not None and not getattr(store, "closed", False) else None
 
-    def SetMaxTreeSize(self, maxsize: int = 100_000_000_000) -> None:
-        """How big ROOT lets a file grow before starting another; one file here."""
-
     #: ``TTree::SetBranchStyle``: 1 splits objects into ``TBranchElement``s, 0 into the
     #: ``TBranchObject``s of ROOT 3.
     _branch_style = 1

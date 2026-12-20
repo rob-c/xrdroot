@@ -15,6 +15,7 @@ multi-dimensional title's dims are what ``WrapLeaf``'s ``getMultiDims`` parses o
 from __future__ import annotations
 
 import array
+from typing import Any
 
 import numpy as np
 import pytest
@@ -269,3 +270,18 @@ def test_a_leaf_list_of_mixed_types_is_still_a_leaf_to_a_branch() -> None:
     back = read.Get("mixed")
     assert [b.name for b in back._layout()] == ["mi", "mf"]
     read.Close()
+
+
+def test_a_tree_size_limit_past_the_gigabyte_root_allows_is_reset_with_a_warning(
+    capsys: Any,
+) -> None:
+    """``TTree::SetMaxTreeSize`` is ROOT's global file-size limit: a smaller one is kept and
+    read back, and one past ``kMaxTreeSize`` - a gigabyte - is reset to it in ROOT's own
+    warning. This kit never changes file, so nothing else of the setting reaches a write."""
+    assert ROOT.TTree.GetMaxTreeSize() == ROOT.TTree.kMaxTreeSize == 1_000_000_000
+    ROOT.TTree.SetMaxTreeSize(1000)
+    assert ROOT.TTree.GetMaxTreeSize() == 1000
+    ROOT.TTree.SetMaxTreeSize(ROOT.TTree.kMaxTreeSize * 2)
+    assert ROOT.TTree.GetMaxTreeSize() == ROOT.TTree.kMaxTreeSize
+    assert "Warning in <TTree::SetMaxTreeSize>: Tree size has to be <= 1000000000. " \
+        "It has been reset to that value" in capsys.readouterr().err
