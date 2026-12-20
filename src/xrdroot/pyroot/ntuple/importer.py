@@ -1135,28 +1135,92 @@ class RNTupleMerger:
         refused = _compression_mismatch(options, keeps)
         if refused is not None:
             return RResult(error=refused)
+        mode = int(getattr(options, "fMergingMode", ENTupleMergingMode.kFilter))
         sources[0].Attach()
-        sink.Init(sources[0].GetSharedDescriptorGuard().CreateModel())
+        prototype = sources[0].GetSharedDescriptorGuard()
+        sink.Init(prototype.CreateModel())
+        # The destination is the prototype model's, so a source whose fields are kept in
+        # another order - or numbered differently - has its pages written where its fields
+        # are, not where its columns were: ROOT's merger sorts them out by name too.
+        placed = _destination_columns(prototype)
         for source in sources:
             source.Attach()
-            _copied_clusters(source, source.GetSharedDescriptorGuard(), sink, sealer, keeps)
+            described = source.GetSharedDescriptorGuard()
+            refused = _schema_refusal(described, placed, mode, source is sources[0])
+            if refused is not None:
+                return RResult(error=refused)
+            _copied_clusters(source, described, sink, sealer, keeps, placed)
         sink.CommitDataset()
         return RResult(None)
 
 
+def _destination_columns(prototype: Any) -> dict[tuple[str, int], int]:
+    """Where each of the prototype model's columns is written, by the field it belongs to.
+
+    C++ numbers a column by its place in the model, and two files that hold the same fields
+    in another order number them differently; ROOT's merger follows the field - and the
+    representation of it, since a field may be stored more than one way - which is what the
+    prototype model's own source says here.
+    """
+    return {
+        (_column_field_name(prototype, column),
+         int(prototype.GetColumnDescriptor(column).GetRepresentationIndex())): column
+        for column in _physical_columns(prototype)
+    }  # fmt: skip
+
+
+def _column_field_name(descriptor: Any, column: int) -> str:
+    """The qualified name of the field a column belongs to."""
+    described = descriptor.GetColumnDescriptor(column)
+    return str(descriptor.GetQualifiedFieldName(described.GetFieldId()))
+
+
+def _schema_refusal(descriptor: Any, placed: dict[tuple[str, int], int], mode: int,
+                    first: bool) -> str | None:  # fmt: skip
+    """Why a merge of this source into the prototype model is refused, as ROOT refuses it.
+
+    ``kFilter`` keeps the prototype model and refuses a source that does not have every
+    field of it; ``kStrict`` refuses any source but the first whose schema is not that
+    model exactly, since its columns cannot be mapped onto it at all.
+    """
+    if first or mode not in (ENTupleMergingMode.kFilter, ENTupleMergingMode.kStrict):
+        return None
+    here = {(_column_field_name(descriptor, column),
+             int(descriptor.GetColumnDescriptor(column).GetRepresentationIndex()))
+            for column in _physical_columns(descriptor)}  # fmt: skip
+    wanted = set(placed)
+    if mode == ENTupleMergingMode.kStrict and here != wanted:
+        return ("In strict merging mode, the schema of the RNTuples must be exactly the "
+                "same, including the column order.")
+    if mode == ENTupleMergingMode.kFilter and not wanted <= here:
+        return ("In filter merging mode, all fields of the first RNTuple must be present "
+                "in all subsequent RNTuples.")
+    return None
+
+
 def _copied_clusters(source: Any, descriptor: Any, sink: Any, sealer: Any,
-                     keeps: int | None) -> None:  # fmt: skip
-    """Every cluster of one source, its columns' pages one at a time into the sink."""
+                     keeps: int | None, placed: dict[tuple[str, int], int]) -> None:  # fmt: skip
+    """Every cluster of one source, its columns' pages one at a time into the sink.
+
+    A source column the prototype model does not have is dropped, which is what ``kFilter``
+    means: the destination holds the prototype's fields and nothing else.
+    """
     for cluster in range(int(descriptor.GetNClusters())):
         entries = descriptor.GetClusterDescriptor(cluster)
         for column in _physical_columns(descriptor):
-            _copied_column(source, descriptor, entries, cluster, column, sink, sealer, keeps)
+            where = placed.get((_column_field_name(descriptor, column),
+                                int(descriptor.GetColumnDescriptor(column).GetRepresentationIndex())))
+            if where is None:
+                continue
+            _copied_column(source, descriptor, entries, cluster, column, where, sink,
+                           sealer, keeps)  # fmt: skip
         sink.CommitCluster(entries.GetNEntries())
 
 
 def _copied_column(source: Any, descriptor: Any, entries: Any, cluster: int, column: int,
-                   sink: Any, sealer: Any, keeps: int | None) -> None:  # fmt: skip
-    """One column's pages in one cluster, resealed where its compression differs."""
+                   where: int, sink: Any, sealer: Any, keeps: int | None) -> None:  # fmt: skip
+    """One column's pages in one cluster, into the destination's column, resealed where its
+    compression differs."""
     from .pages import RColumnElementBase
     from .views import RNTupleLocalIndex
 
@@ -1169,7 +1233,7 @@ def _copied_column(source: Any, descriptor: Any, entries: Any, cluster: int, col
         sealed = _page_sealed(source, column, RNTupleLocalIndex(cluster, at))
         if reseal:
             sealed = _resealed(source, sealer, element, sealed)
-        sink.CommitSealedPage(column, sealed)
+        sink.CommitSealedPage(where, sealed)
         at += max(int(sealed.GetNElements()), 1)
 
 
