@@ -674,3 +674,19 @@ def test_a_field_of_a_class_answers_the_checksum_its_dictionary_gives_the_class(
     base = RFieldBase.Create("f3", "TObject").Unwrap()
     assert base.GetTraits() & RFieldBase.kTraitTypeChecksum
     assert base.GetTypeChecksum() == checksum("TObject")
+
+
+def test_a_collection_of_a_record_a_program_made_answers_the_calls_a_vector_takes() -> None:
+    """The value an entry holds for a collection whose item field has no type name has to
+    answer what a macro asks of ``std::vector<MyStruct>``: ``ntuple_show.Collections``
+    pushes two records in that way before it fills."""
+    members = [ROOT.RField("myShort", field_type("short")),
+               ROOT.RField("myFloat", field_type("float"))]
+    record = ROOT.RRecordField("_0", members)
+    model = ROOT.RNTupleModel.Create()
+    model.AddField(ROOT.RVectorField.CreateUntyped("myCollection", record))
+    model.Freeze()
+    held = model.GetDefaultEntry().GetPtr("myCollection")
+    held.emplace_back({"myShort": 1, "myFloat": 10.0})
+    held.push_back({"myShort": 2, "myFloat": 20.0})
+    assert held.size() == 2 and held.at(0)["myShort"] == 1 and len(held) == 2

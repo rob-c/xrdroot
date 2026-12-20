@@ -30,6 +30,7 @@ from .fields import (
     FieldType,
     RFieldPtr,
     _align_up,
+    _ListHolder,
     _struct_layout,
     field_type,
     inherited,
@@ -1980,11 +1981,12 @@ def _field_holder(field: Any) -> Any:
     A field the program composed out of fields - a record of them, a vector of such a
     record - has no class name for the stand-ins to build, so its holder is what the items
     it is made of hold: a record of fields is a mapping by member name, and a collection of
-    an item with no type name at all is a plain list.
+    an item with no type name at all is a list - the shape cppstd has no stand-in for, so
+    it is the list that answers the calls a macro makes of a vector of them.
     """
     kind = field.kind()
     if kind.item is not None and not kind.item.cxx:
-        return []
+        return _ListHolder()
     return kind.holder()
 
 
