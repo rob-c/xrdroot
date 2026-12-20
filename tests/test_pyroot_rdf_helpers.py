@@ -292,3 +292,40 @@ def test_an_aggregator_that_fills_a_graph_begins_at_a_graph() -> None:
     graph = frame.Aggregate(_macros(fill), _macros(merger), "x").GetValue()
     assert graph.GetN() == 4
     assert graph.GetPointY(3) == 16.0
+
+
+def test_a_columns_type_is_read_off_the_value_a_translation_builds() -> None:
+    """``dataframe_interface.GetColumnType``: "[]() { return std::vector<int>{}; }" is an
+    ``int`` column of a ``vector``, and a translation writes the construction rather than a
+    literal - ``ROOT.std.vector['int']([])`` - whose type the constant alone does not say.
+    ``1.f`` likewise is ``f32(1.0)``, a ``float``, where the constant is a ``double``.
+    """
+    from xrdroot.pycint.runtime import f32
+    from xrdroot.pyroot.rdf.entrywise import _inferred_return_type
+
+    assert _inferred_return_type(lambda: ROOT.std.vector["int"]([])) == "vector<int>"
+    assert _inferred_return_type(lambda: f32(1.0)) == "float"
+    assert _inferred_return_type(lambda: ROOT.RVecI([-1, 2])) == "ROOT::VecOps::RVec<int>"
+    # an ``RVec`` of ``RVec``s: the alias is what the inner collection stands for
+    assert _inferred_return_type(lambda: ROOT.RVec["ROOT::RVecF"]([1.0])) == (
+        "ROOT::VecOps::RVec<ROOT::VecOps::RVec<float>>"
+    )
+    # a class of the program's own, which no table of ROOT's names
+    assert _inferred_return_type(lambda: ROOT.RVec["Jet"]([])) == "ROOT::VecOps::RVec<Jet>"
+    # a statement that builds nothing a name says is no declaration
+    assert _inferred_return_type(lambda x: x) is None
+    assert _inferred_return_type(lambda: 1) == "int"
+
+
+def test_a_cache_keeps_the_type_its_template_argument_names() -> None:
+    """``Cache<int>({"x"})``: ROOT reads each cached column's type off the template argument,
+    and the column's values alone answer ``double`` for an integer one."""
+    frame = ROOT.RDataFrame(10).Define("x", "rdfentry_")
+    assert frame.GetColumnType("x") == "ULong64_t"
+    cached = frame.Cache["int"](["x"])
+    assert cached.GetColumnType("x") == "int"
+    assert cached.Sum("x").GetValue() == 45
+    cached.close()
+    # no template argument: a column keeps the type it had
+    assert frame.Cache(["x"]).GetColumnType("x") == "ULong64_t"
+    frame.close()

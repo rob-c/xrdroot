@@ -1402,10 +1402,12 @@ class RDataFrame:
 
         ROOT caches through a data source of its own, so the event loop runs when the cache
         is made - the definitions it read are not read again - and the cached frame's
-        entries start again at nought. ``Cache<TH1F>({"c0"})``'s type is not needed: a
-        column keeps the type it had, an object column among them (see :func:`_cached_frame`).
+        entries start again at nought. ``Cache<int>({"x"})`` names the type each of the
+        cached columns has, which the columns of a cache have no other way to say: their
+        values are what a frame reads, and a cache of ``int``s said ``double`` (see
+        :func:`_cached_frame`).
         """
-        return _Method("Cache", functools.partial(_cached_frame, self))
+        return _Cached("Cache", functools.partial(_cached_frame, self))
 
     @property
     def HistoND(self) -> _Method:
@@ -1524,7 +1526,9 @@ def _snapshot_with_friends(inner: Any) -> tuple[Any, list[str]]:
     return inner, cols
 
 
-def _cached_frame(frame: Any, columns: Any = None, exclude: Any = None) -> Any:
+def _cached_frame(
+    frame: Any, columns: Any = None, exclude: Any = None, declared: str | None = None
+) -> Any:
     """``Cache``: a frame over the columns of ``frame``, read once and kept in memory.
 
     ROOT books a ``Take`` of each column - which runs no loop by itself - and reads the
@@ -1534,7 +1538,10 @@ def _cached_frame(frame: Any, columns: Any = None, exclude: Any = None) -> Any:
     """
     inner = frame._inner
     names = inner._names(_unwrapped(columns), _unwrapped(exclude), "Cache")
-    types = {name: frame.GetColumnType(name) for name in names}
+    # ``Cache<T>`` is the type every cached column has, and ROOT reads it off the template
+    # argument alone: a column's own answer is what its values are, which a cache keeps but
+    # does not name - an ``int`` column of a cache would say ``double``.
+    types = {name: declared or frame.GetColumnType(name) for name in names}
     taken = {name: inner.Take(_taken_column(inner, name)) for name in names}
     made = _rdf.RDataFrame(_CacheSource(taken, types))
     #: A data source of columns already read holds no branch to write the columns back into.
@@ -1550,6 +1557,14 @@ def _taken_column(inner: Any, name: str) -> str:
     if name in inner._columns:
         return name
     return str(getattr(plain(inner._columns[name]), "name", name))
+
+
+class _Cached(_Method):
+    """``Cache``, whose template argument is the type the cached columns are held as."""
+
+    def __call__(self, *arguments: Any, **options: Any) -> Any:
+        return super().__call__(*arguments, declared=self.types[0] if self.types else None,
+                                **options)
 
 
 class _CacheSource(Columns):

@@ -228,6 +228,97 @@ class _Told:
         return hash(self._sample)
 
 
+#: The C++ type of a value a translation *stored* rather than wrote as a literal: a C++
+#: ``1.f`` is `f32(1.0)` here, and the constant alone would say ``double``.
+NARROWED = {"f32": "float", "i8": "char", "i16": "short", "i32": "int",
+            "i64": "long long", "u8": "unsigned char", "u16": "unsigned short",
+            "u32": "unsigned int", "u64": "unsigned long long"}  # fmt: skip
+
+#: What each of ``ROOT::VecOps``' ``RVec`` typedefs holds, as a translation constructs one:
+#: ``ROOT.RVecI`` is ``ROOT::VecOps::RVec<int>``, which is the type ROOT names it by.
+RVEC_HELD = {"RVecB": "bool", "RVecC": "char", "RVecD": "double", "RVecF": "float",
+             "RVecI": "int", "RVecL": "long", "RVecLL": "long long",
+             "RVecU": "unsigned int", "RVecUL": "unsigned long",
+             "RVecULL": "unsigned long long"}  # fmt: skip
+
+#: The type each name that says it declares on its own, as a translation calls it: the width
+#: conversions, and the ``RVec`` typedefs whose argument their own name spells.
+DECLARED = {**NARROWED, **{name: f"ROOT::VecOps::RVec<{holds}>"
+                           for name, holds in RVEC_HELD.items()}}  # fmt: skip
+
+#: The standard collections a translation constructs by subscripting the template, as in
+#: ``ROOT.std.vector['int']``.
+TEMPLATES = frozenset({"vector", "array", "deque", "list", "set", "pair"})
+
+#: The opcodes that push a name a translation builds a value with, and the two that reach a
+#: member of one - ``LOAD_METHOD`` is what 3.11 compiles ``ROOT.RVecI(…)`` into.
+LOADED = ("LOAD_GLOBAL", "LOAD_NAME", "LOAD_FAST", "LOAD_DEREF")
+ATTRIBUTE = ("LOAD_ATTR", "LOAD_METHOD")
+
+
+def _callee(ops: list[Any]) -> str | None:
+    """The name a statement calls, as the bytecode spells it: ``ROOT.RVecI`` of
+    ``return ROOT.RVecI([-1, 2])``, and ``None`` for a statement that calls nothing.
+
+    A translated lambda's body is nearly always one statement, so the first name it loads is
+    what the value it returns is made by - a width conversion ``f32``, a class the program
+    declared, or a template instance whose argument is a constant it loaded beside it.
+    """
+    spelled: list[str] = []
+    for ins in ops:
+        if ins.opname in LOADED:
+            spelled.append(str(ins.argval))
+        elif ins.opname in ATTRIBUTE and spelled:
+            spelled[-1] = f"{spelled[-1]}.{ins.argval}"
+        elif ins.opname == "CALL":
+            return spelled[0] if spelled else None
+    return None
+
+
+def _strings(ops: list[Any]) -> list[str]:
+    """The string constants a statement loads, in order: a template's arguments."""
+    return [ins.argval for ins in ops
+            if ins.opname == "LOAD_CONST" and isinstance(ins.argval, str)]  # fmt: skip
+
+
+def _held_type(name: str) -> str:
+    """What a template argument names, as C++ spells it: an ``RVec``'s typedef is the
+    collection it stands for, and anything else is its own name."""
+    bare = name.rsplit("::", 1)[-1]
+    return f"ROOT::VecOps::RVec<{RVEC_HELD[bare]}>" if bare in RVEC_HELD else name
+
+
+def _instantiated(template: str, arguments: list[str]) -> str | None:
+    """The type of a template instance a translation makes, from its name and the argument
+    it was subscripted by - ``vector<int>`` of ``ROOT.std.vector['int']``."""
+    if not arguments:
+        return None
+    if template == "RVec":  # ``ROOT.RVec['ROOT::RVecF']``: the template written out
+        return f"ROOT::VecOps::RVec<{_held_type(arguments[0])}>"
+    if template in TEMPLATES:
+        return f"{template}<{_held_type(arguments[0])}>"
+    return None
+
+
+def _made_type(ops: list[Any]) -> str | None:
+    """The C++ type of what a statement makes, when the name it calls says it - which a
+    translated lambda's value declares as surely as a literal does.
+
+    ``dataframe_vary`` compares the type a ``Vary`` function declares with the column's own,
+    so ``[]{ return 1.f; }`` - translated ``return f32(1.0)`` - is a ``float`` and not the
+    ``double`` its constant would say; ``[]{ return ROOT::RVecI{-1, 2}; }`` is an
+    ``RVec<int>``. A name this says nothing about - a variable, a call of a function - is
+    no declaration, and ``None`` is the answer then.
+    """
+    called = _callee(ops)
+    if called is None:
+        return None
+    tail = called.rsplit(".", 1)[-1]
+    if tail in DECLARED:
+        return DECLARED[tail]
+    return _instantiated(tail, _strings(ops))
+
+
 def _literal_cxx_type(value: Any) -> str | None:
     """C++ scalar type name for a Python literal returned by a translated macro lambda."""
     if isinstance(value, bool):
@@ -253,7 +344,8 @@ def _inferred_return_type(function: Callable[..., Any]) -> str | None:
     code = getattr(call, "__code__", None)
     if not inspect.iscode(code):
         return None
-    return _literal_return(dis.get_instructions(code))
+    ops = [ins for ins in dis.get_instructions(code) if ins.opname != "CACHE"]
+    return _made_type(ops) or _literal_return(ops)
 
 
 def _literal_return(instructions: Any) -> str | None:

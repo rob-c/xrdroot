@@ -11,6 +11,7 @@ import pytest
 
 import xrdroot.pyroot as ROOT
 from xrdroot import create
+from xrdroot.pycint.runtime import f32
 from xrdroot.tree import Jagged
 
 VariationsFor = ROOT.RDF.Experimental.VariationsFor
@@ -70,6 +71,26 @@ def test_the_arguments_may_be_named_as_roots_are():
     assert list(VariationsFor(varied.Sum("x")).GetKeys()) == ["nominal", "named:down", "named:up"]
     counted = _frame().Vary(colNames=["x"], expression="ROOT::RVecI{0, 2}", nVariations=2)
     assert list(VariationsFor(counted.Sum("x")).GetKeys()) == ["nominal", "x:0", "x:1"]
+
+
+def test_a_macros_function_is_checked_against_the_columns_type(declared):
+    """``RequireVariationsHaveConsistentType``: ROOT compiles one answer of a ``Vary``
+    function into the type of the column it varies, so an ``RVecI`` cannot vary a ``float``
+    column. A translation of this kit's own says nothing beside the function yet, so the
+    type is read off the value its body builds - ``ROOT.RVecI{-1, 2}`` is an
+    ``RVec<int>`` - and a column that a ``Define`` declared a ``float`` is refused.
+    """
+    def one_float():
+        return f32(1.0)
+
+    one_float.__module__ = "__cint__"  # a macro's lambda, as its translation defines one
+    frame = ROOT.RDataFrame(10).Define("x", one_float)
+    with pytest.raises(RuntimeError) as told:
+        frame.Vary("x", declared.vary_fixed, [], 2)
+    assert str(told.value) == (
+        'Varied values for column "x" have a different type (int) than the nominal value (float).'
+    )
+    frame.close()
 
 
 def test_a_macros_function_is_called_for_each_entry(declared):

@@ -30,7 +30,7 @@ from ...rdf.actions import Unvariable
 from ...rdf.variations import NOMINAL, variations_for
 from ..stl import _Container, _Vector
 from . import naming
-from .entrywise import ENTRY, _entries, is_macros
+from .entrywise import ENTRY, _entries, _inferred_return_type, is_macros
 from .jitted import jitted, translatable
 
 __all__ = ["RResultMap", "RVariationsDescription", "described", "unvaried", "vary", "varied"]
@@ -149,6 +149,10 @@ def _varied_type(inner: Any, read: dict[str, Any]) -> None:
     kit calls as it is - is given no type and is not asked.
     """
     declared = getattr(read["expression"], "__cxx_returns__", None)
+    if not declared:
+        # A translation of this kit's own says nothing beside the function yet; the type its
+        # body builds is the one the C++ compiler would have written there.
+        declared = _inferred_return_type(read["expression"])
     if not declared:
         return
     names = read["names"]
