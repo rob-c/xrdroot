@@ -18,6 +18,7 @@ from typing import Any
 
 import numpy as np
 
+from ...cppstd import typenames
 from ...cppstd.containers import string as StdString
 from ...cppstd.objects import Pair
 from ...rdf.graph import ByEntry
@@ -479,10 +480,14 @@ def _carry_declared(function: Any) -> None:
     and xrdroot's frame types a column by what it computes - a Python ``int`` of no width and
     no signedness - unless the translation's answer is carried: ``ULong64_t`` for a lambda of
     a ``ULong64_t e`` that returns ``e + 100``, where the value alone says ``Long64_t``.
+
+    The name is spelt as ROOT spells a jitted column's - ``TClassEdit::ShortType``, which is
+    what ``GetColumnType`` answers with: the source's ``std::vector<int>`` is ``vector<int>``
+    and ``std::string`` is ``string``, while ``ROOT::VecOps::RVec<float>`` is its own name.
     """
     declared = getattr(function, "__cxx_returns__", None)
     if declared is not None and not hasattr(function, "_rdf_return_type"):
-        function._rdf_return_type = str(declared)
+        function._rdf_return_type = typenames.short_type(str(declared), typenames.DROP_STD)
 
 
 def _counted_function(function: Any) -> Any:

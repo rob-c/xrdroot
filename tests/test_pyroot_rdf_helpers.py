@@ -317,6 +317,30 @@ def test_a_columns_type_is_read_off_the_value_a_translation_builds() -> None:
     assert _inferred_return_type(lambda: 1) == "int"
 
 
+def test_a_carried_type_is_spelt_as_root_demangles_it() -> None:
+    """``dataframe_interface.GetColumnType``: a ``Define`` of ``[]() { return std::vector<int>{}; }``
+    is ``vector<int>`` to ROOT, not the ``std::vector<int>`` the source wrote, because ROOT names
+    a jitted column's type with ``TClassEdit::ShortType`` - ``std::`` dropped and a standard
+    template's defaults gone, measured on the 6.40 oracle: ``vector<string>``, ``array<int,6>``,
+    ``string``, and ``ROOT::VecOps::RVec<float>`` untouched.
+    """
+    frame = ROOT.RDataFrame(1)
+
+    def vectors() -> Any:
+        return ROOT.std.vector["int"]([])
+
+    vectors.__cxx_returns__ = "std::vector<int>"  # what a translation writes beside it
+    told = frame.Define("vi", _macros(vectors))
+    assert told.GetColumnType("vi") == "vector<int>"
+
+    def texts() -> Any:
+        return ROOT.std.vector["std::string"]([])
+
+    texts.__cxx_returns__ = "std::vector<std::string>"
+    assert told.Define("vs", _macros(texts)).GetColumnType("vs") == "vector<string>"
+    frame.close()
+
+
 def test_a_cache_keeps_the_type_its_template_argument_names() -> None:
     """``Cache<int>({"x"})``: ROOT reads each cached column's type off the template argument,
     and the column's values alone answer ``double`` for an integer one."""
