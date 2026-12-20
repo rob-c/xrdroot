@@ -710,13 +710,6 @@ class _ArrayItems(list[Any]):
     def value(self) -> _ArrayItems:
         return self
 
-    def at(self, at: Any) -> Any:
-        """``array.at(i)``: an item, refusing an index outside the array as C++ does."""
-        index = int(at)
-        if not 0 <= index < len(self):
-            raise IndexError(f"array::at: __n (which is {index}) >= _Nm (which is {len(self)})")
-        return self[index]
-
     @value.setter
     def value(self, given: Any) -> None:
         items = list(given)
@@ -728,6 +721,13 @@ class _ArrayItems(list[Any]):
             )
         for at, one in enumerate(items):
             self[at] = one
+
+    def at(self, at: Any) -> Any:
+        """``array.at(i)``: an item, refusing an index outside the array as C++ does."""
+        index = int(at)
+        if not 0 <= index < len(self):
+            raise IndexError(f"array::at: __n (which is {index}) >= _Nm (which is {len(self)})")
+        return self[index]
 
 
 def _array_holder(item: FieldType, size: int) -> Any:

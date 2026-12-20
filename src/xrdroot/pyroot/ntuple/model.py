@@ -462,8 +462,6 @@ class _BulkPointer:
     def __ne__(self, other: Any) -> bool:
         return not self.__eq__(other)
 
-    __hash__ = None  # a pointer is compared by where it points, as C++'s is
-
 
 class RBulkValues:
     """``RFieldBase::RBulkValues``: a bulk of one field's values, and the mask of them.
@@ -474,15 +472,12 @@ class RBulkValues:
     """
 
     def __init__(self, other: Any = None) -> None:
-        if isinstance(other, RBulkValues):
-            # ``RBulkValues b(std::move(a))``: the same array, under ROOT's move.
-            self._state = other._state
-            return
         if other is None:
             raise RException(
                 "an RBulkValues is made by RNTupleModel::CreateBulk or by a view's CreateBulk"
             )
-        self._state: _BulkState = other
+        #: What the bulk holds - the one a moved bulk held, as ``std::move`` keeps it.
+        self._state: _BulkState = other._state if isinstance(other, RBulkValues) else other
 
     def __repr__(self) -> str:
         return f"<RBulkValues of {self._state.size} values>"
