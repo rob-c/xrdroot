@@ -422,6 +422,21 @@ class TGraph(TNamed, TAttLine, TAttFill, TAttMarker):
     def GetPointY(self, i: int) -> float:
         return float(self._points[1][i]) if 0 <= i < self.GetN() else -1.0
 
+    def Merge(self, other: Any) -> int:
+        """``Merge(list)``: the points of every graph of ``list`` appended after the last
+        point of this one, and how many points it holds afterwards.
+
+        A macro merges the partial graphs of an ``RDataFrame`` aggregation this way - the
+        list holds pointers to the partials of ``std::vector<TGraph>``, which here are the
+        iterators that stand at them - so a graph that already has its own points keeps them.
+        """
+        if other is None or len(other) == 0:
+            return 0
+        for each in other:
+            for at in range(int(each.GetN())):
+                self.SetPoint(self.GetN(), each.GetPointX(at), each.GetPointY(at))
+        return self.GetN()
+
     def RemovePoint(self, i: int) -> int:
         if not 0 <= i < self.GetN():
             return -1
