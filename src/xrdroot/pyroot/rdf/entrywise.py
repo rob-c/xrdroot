@@ -40,14 +40,24 @@ ENTRY = "rdfentry_"
 
 
 def _entries(column: Any) -> list[Any]:
-    """A batch's values, one for each entry, as a C++ function takes them."""
+    """A batch's values, one for each entry, as a C++ function takes them.
+
+    A collection column is an ``RVec`` for each entry - the type ROOT's own reader gives a
+    C array's or a ``std::vector``'s column, so ``row.size()`` is a call - and a number or a
+    string is the scalar it is. A fixed-size C array's batch is a plain two-dimensional
+    array, so its rows are made into ``RVec``s here, as a variable-size column's already are.
+    """
     if isinstance(column, Jagged):
         from .vectorrows import rows
 
         prepared = rows(column, _made)
         return prepared if prepared is not None else [_made(np.asarray(row)) for row in column]
+    if isinstance(column, np.ndarray) and column.dtype != object:
+        if column.ndim == 2:
+            return [_made(np.asarray(row)) for row in column]
+        return list(column.tolist())
     if isinstance(column, np.ndarray):
-        return list(column.tolist()) if column.dtype != object else list(column)
+        return list(column)
     return list(column)
 
 

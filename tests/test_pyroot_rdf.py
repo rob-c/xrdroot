@@ -14,6 +14,7 @@ import pytest
 
 import xrdroot
 import xrdroot.pyroot as ROOT
+from xrdroot.pyroot.rdf.entrywise import entrywise
 from xrdroot.pyroot.rdf.frame import RResultPtr
 from xrdroot.pyroot.trees import hooks
 
@@ -330,6 +331,21 @@ def test_take_of_fixed_size_arrays_gives_a_row_each_in_the_container_asked_for()
         assert type(outer).__name__.startswith(named)
         assert [list(row) for row in outer] == [[0.0, 1.0], [2.0, 3.0], [4.0, 5.0], [6.0, 7.0]]
         assert outer.begin() is not None
+
+
+def test_a_take_of_an_rvec_names_each_row_an_rvec_that_compares_elementwise():
+    """``Take<RVecF>`` is a ``std::vector<RVecF>``, and an ``RVec``'s ``==`` is elementwise."""
+    df = ROOT.RDF.FromNumpy({"arr": np.arange(8.0).reshape(4, 2)})
+    rows = df.Take["ROOT::VecOps::RVecF"]("arr").GetValue()
+    assert type(rows.at(0)).__name__ == "ROOT::VecOps::RVec<double>"  # the column's own type
+    compared = rows.at(0) == ROOT.RVecD([0.0, 1.0])
+    assert all(compared) and len(compared) == 2
+
+
+def test_a_function_of_one_entry_is_given_a_fixed_size_array_as_an_rvec():
+    """ROOT's reader gives a C array's column as an ``RVec``, so ``row.size()`` is a call."""
+    column = np.arange(6, dtype=np.float32).reshape(3, 2)
+    assert entrywise(lambda row: row.size())(column).tolist() == [2, 2, 2]
 
 
 def test_stats_refuses_a_weight_column_when_only_one_of_the_two_types_is_named():

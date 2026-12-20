@@ -10,7 +10,8 @@ from __future__ import annotations
 
 from typing import Any
 
-__all__ = ["IsInternalColumn", "RSnapshotOptions", "ESnapshotOutputFormat", "keywords_of"]
+__all__ = ["IsInternalColumn", "RSnapshotOptions", "ESnapshotOutputFormat", "flat_braces",
+           "keywords_of", "warn_of_unused"]  # fmt: skip
 
 #: ``ROOT::RCompressionSetting::EAlgorithm``'s algorithms, by number, as xrdroot names them.
 ALGORITHMS = {1: "zlib", 2: "lzma", 4: "lz4", 5: "zstd"}
@@ -84,6 +85,57 @@ def rvec_branch(code: str) -> Any:
     from ...wbranch import CXX, Vector
 
     return Vector(code, f"ROOT::VecOps::RVec<{CXX[code]}>")
+
+
+def flat_braces(columns: Any) -> Any:
+    """ROOT's column list, whose braces elide: ``{{"ans"}}`` is one name, not a list of one.
+
+    ``Snapshot(t, f, {{"ans"}})`` builds a ``std::vector<std::string>`` of one name - the
+    inner braces initialise that name's ``std::string`` - so a nested list of names given
+    where a column list is expected is flattened, level by level, into the names it holds.
+    """
+    while (isinstance(columns, (list, tuple)) and columns
+           and all(isinstance(each, (list, tuple)) for each in columns)):  # fmt: skip
+        columns = [name for each in columns for name in each]
+    return columns
+
+
+#: The ``RSnapshotOptions`` members only a ``TTree`` output reads, as ROOT names them.
+TREE_ONLY = ("fAutoFlush", "fSplitLevel", "fBasketSize")
+#: ... and the ones only an RNTuple output reads.
+NTUPLE_ONLY = ("fApproxZippedClusterSize", "fMaxUnzippedClusterSize",
+               "fInitialUnzippedPageSize", "fMaxUnzippedPageSize",
+               "fEnablePageChecksums", "fEnableSamePageMerging")  # fmt: skip
+#: ROOT's ``CheckSnapshotOptionsFormatCompatibility``: an option of the other output format.
+RNTUPLE_OPTION = (
+    "The RNTuple-specific %s option in RSnapshotOptions has been set, but the output format "
+    "is set to TTree, so this option won't have any effect. Use the other options available "
+    "in RSnapshotOptions to configure the output TTree. Alternatively, change fOutputFormat "
+    "to snapshot to RNTuple instead."
+)
+#: ... and its mirror image for an RNTuple output.
+TREE_OPTION = (
+    "The TTree-specific %s option in RSnapshotOptions has been set, but the output format is "
+    "set to RNTuple, so this option won't have any effect. Use the fNTupleWriteOptions option "
+    "available in RSnapshotOptions to configure the output RNTuple. Alternatively, change "
+    "fOutputFormat to snapshot to TTree instead."
+)
+
+
+def warn_of_unused(options: Any, rntuple: bool) -> None:
+    """ROOT's ``CheckSnapshotOptionsFormatCompatibility``: the first option of the *other*
+    output format that differs from its default has no effect, and ROOT says so.
+
+    ROOT's struct cannot say whether a member was set or left at its default, so a value that
+    differs from the default is the one it complains of - in the order its own check reads.
+    """
+    from ..core.messages import message
+
+    default = RSnapshotOptions()
+    for name in TREE_ONLY if rntuple else NTUPLE_ONLY:
+        if getattr(options, name) != getattr(default, name):
+            message("Warning", "Snapshot", TREE_OPTION if rntuple else RNTUPLE_OPTION, name)
+            return
 
 
 def keywords_of(options: Any) -> dict[str, Any]:

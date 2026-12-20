@@ -235,24 +235,42 @@ def _folded(function: Any, kind: str) -> Any:
     return fold
 
 
+def _row_class(kinds: tuple[str, ...], dtype: Any) -> Any:
+    """The class one row of a ``Take`` is: ``std::vector<V>``, or the ``RVec<V>`` its
+    template argument names.
+
+    ROOT's ``Take<RVecF>`` is a ``std::vector<RVecF>``, so each row is an ``RVecF`` - a
+    collection whose ``==`` is the elementwise comparison ``All(row == other)`` needs, where
+    a ``std::vector``'s is one predicate of the two.
+    """
+    from ..stl import std
+
+    if kinds and "RVec" in kinds[0]:
+        from .rvec import RVec
+
+        return RVec[dtype]
+    return std.vector[dtype]
+
+
 def _vector_of(values: Any, kinds: tuple[str, ...] = ()) -> Any:
     """What ``Take`` gives back: the container of a column - numbers, or strings - as
     ROOT's does, so that ``Take['string']('name').at(0)`` reads one.
 
     ``Take<V>`` gives ``std::vector<V>``, so a column of *vectors* asked for as
-    ``Take<std::vector<bool>>`` is a vector of vectors: each row a ``std::vector`` of its own.
-    That is what ROOT's value is, and it is where ``vec.size()`` and ``vec[0].size()`` both
-    answer - the ``Jagged`` a row arrives in is a NumPy array, whose ``size`` is a number and
-    not a call. A column of fixed-size C arrays arrives as one array per row and is given
-    the same way, and ``Take<V, std::deque<V>>`` is a deque of those rows.
+    ``Take<std::vector<bool>>`` is a vector of vectors: each row a ``std::vector`` of its own,
+    or an ``RVec`` when that is the ``V`` asked for. That is what ROOT's value is, and it is
+    where ``vec.size()`` and ``vec[0].size()`` both answer - the ``Jagged`` a row arrives in
+    is a NumPy array, whose ``size`` is a number and not a call. A column of fixed-size C
+    arrays arrives as one array per row and is given the same way, and ``Take<V,
+    std::deque<V>>`` is a deque of those rows.
     """
     from ..stl import std
 
     if kinds and isinstance(values, Jagged):
-        rows = std.vector[values.content.dtype]
+        rows = _row_class(kinds, values.content.dtype)
         return _container(kinds, std)[rows]([rows(row) for row in values])
     if isinstance(values, np.ndarray) and values.ndim == 2 and kinds:
-        rows = std.vector[values.dtype]
+        rows = _row_class(kinds, values.dtype)
         return _container(kinds, std)[rows]([rows(row) for row in values])
     if isinstance(values, np.ndarray) and values.ndim == 1:
         if values.dtype.kind in "biuf":
@@ -340,10 +358,31 @@ class RResultPtr:
         #: The C++ template arguments the booking named - ``Take['std::vector<bool>']`` - which
         #: say what shape the value is where the data alone would not.
         self._kinds: tuple[str, ...] = kinds
+        #: A lazy ``Snapshot``'s ``(tree, file, mode)``, so that a result dropped before the
+        #: write is ever asked for can complain as ROOT's own helper does.
+        self._lazy: tuple[str, str, str] | None = None
         if isinstance(inner, RResultPtr):
             # ``RResultPtr<TH1>(pointer)``: another pointer at the same result and object
             self._inner, self._given = inner._inner, inner._given
             self._taken, self._kinds = inner._taken, inner._kinds
+            self._lazy = inner._lazy
+
+    def __del__(self) -> None:
+        """A lazy ``Snapshot`` dropped without its write: ROOT's helper warns as it is
+        destroyed, naming the tree and file that were never made."""
+        pending = getattr(self, "_lazy", None)
+        if not pending or self._given or self._inner is None:
+            return
+        try:
+            if self._inner.IsReady():
+                return
+            from ..core.messages import message
+
+            tree, filename, mode = pending
+            created = "updated" if mode.lower() == "update" else "created"
+            message("Warning", "Snapshot", UNTRIGGERED_SNAPSHOT, tree, filename, created)
+        except Exception:  # a pointer nothing can be asked of, or a teardown with no handler
+            return
 
     #: C++'s ``*booked`` reads its value through the macro runtime's cell protocol.
     _cint_cell = True
@@ -356,6 +395,7 @@ class RResultPtr:
         moved = RResultPtr(self)
         self._inner = None
         self._given = []
+        self._lazy = None
         return moved
 
     def __deepcopy__(self, memo: dict[int, Any]) -> RResultPtr:
@@ -649,6 +689,15 @@ SIZE_SHORTHAND = re.compile(r"#([A-Za-z_]\w*)")
 
 #: The actions on one column, whose name C++ takes as a ``std::string_view``.
 ONE_COLUMN = frozenset({"Sum", "Mean", "Min", "Max", "StdDev", "Stats", "Take"})
+
+#: ROOT's ``UntypedSnapshotTTreeHelper`` destructor: a lazy ``Snapshot`` whose result was
+#: dropped before the write was ever asked for says so, naming the tree it would have made.
+UNTRIGGERED_SNAPSHOT = (
+    "A lazy Snapshot action was booked but never triggered. The tree '%s' in output file "
+    "'%s' was not %s. In case it was desired instead, remember to trigger the Snapshot "
+    "operation, by storing its result in a variable and for example calling the GetValue() "
+    "method on it."
+)
 
 #: Fundamental and 1-D container Python types that Numba signature inference supports.
 _NUMBA_COMPATIBLE = (bool, int, float, np.generic, np.ndarray)
@@ -1047,9 +1096,16 @@ class RDataFrame:
     ) -> Any:
         """``Snapshot``: as xrdroot's, with ROOT's ``RSnapshotOptions`` as the fourth argument
         and its column list as a list, a tuple, a vector or a regular expression."""
-        from .snapshot import IsInternalColumn, keywords_of, rvec_branch, storage_options
+        from .snapshot import (
+            IsInternalColumn,
+            flat_braces,
+            keywords_of,
+            rvec_branch,
+            storage_options,
+            warn_of_unused,
+        )
 
-        columns = _unwrapped(columnNameRegexp)
+        columns = flat_braces(_unwrapped(columnNameRegexp))
         if isinstance(columns, tuple):
             columns = list(columns)
         columns = None if columns == "" else columns
@@ -1059,16 +1115,24 @@ class RDataFrame:
             # ROOT's own columns are no tree's: ROOT writes none of them unless one is asked
             # for by name (see ``IsInternalColumn``).
             columns = [name for name in columns if not IsInternalColumn(name)]
+        if not isinstance(columns, str):  # a regular expression is one name pattern, not names
+            columns = [str(name) for name in columns]
+            inner, columns = _without_dots(inner, columns)
+            columns = _counted_by(inner, columns)
         if isinstance(options, (tuple, list)):
             options = RSnapshotOptions(*options)
         given = {**keywords_of(options), **keywords}
         if options is not None:
             storage_options(options, given)
+            warn_of_unused(options, bool(given.get("rntuple")))
         if options is None or options.fVector2RVec:
             given["vector_factory"] = rvec_branch
         bind_result("Snapshot", ())
-        return _Method("Snapshot", inner.Snapshot)(str(treename), str(filename), columns,
-                                                   **given)  # fmt: skip
+        result = _Method("Snapshot", inner.Snapshot)(str(treename), str(filename), columns,
+                                                     **given)  # fmt: skip
+        if given.get("lazy") and isinstance(result, RResultPtr):
+            result._lazy = (str(treename), str(filename), str(given.get("mode", "RECREATE")))
+        return result
 
     def Aggregate(
         self, aggregator: Any, merger: Any, columnName: Any = "", initValue: Any = _NO_START,
@@ -1142,6 +1206,66 @@ class RDataFrame:
         bind_result("AsNumpy", ())  # its columns' ``Take``s
         made = AsNumpyResult(lambda: inner.AsNumpy(names, left_out), columns_of)
         return made if lazy else made.GetValue()
+
+
+def _counted_by(inner: Any, columns: list[str]) -> list[str]:
+    """ROOT's ``AddSizeBranches``: the count of a variable-size C array is written too.
+
+    A branch declared ``vec[sz]/F`` cannot be written without the leaf counting its rows, so
+    ``Snapshot`` writes ``sz`` just before ``vec`` even when only ``vec`` was asked for - the
+    reopened frame then has both columns, as ROOT's does.
+    """
+    from ...rdf.graph import SourceColumn, plain
+
+    tree = _rdf._schema(getattr(inner._graph.source, "table", None))
+    if not isinstance(tree, TTree):
+        return columns
+    try:
+        inputs = inner._columns_of(columns, "Snapshot")
+    except Exception:  # a name this frame has no column for: the booking says so in ROOT's words
+        return columns
+    written = list(columns)
+    for index in reversed(range(len(columns))):
+        source = plain(inputs[index])
+        if not isinstance(source, SourceColumn):
+            continue
+        branch = tree.branches.get(tree.qualified.get(source.name, source.name))
+        record = getattr(branch, "record", None)
+        if record is None or record.element is not None or len(record.leaves) != 1:
+            continue  # not a plain branch of one leaf, so not a variable-size C array
+        count = record.leaves[0].count
+        if count is None or count.name in written:
+            continue
+        written.insert(index, count.name)
+    return written
+
+
+def _without_dots(inner: Any, columns: list[str]) -> tuple[Any, list[str]]:
+    """ROOT's ``ReplaceDotWithUnderscore``: ``v.a`` is written as the branch ``v_a``.
+
+    A dot means a leaf of a split branch, which is no name a tree holds a branch of, so
+    ``Snapshot`` writes it with an underscore, says so in ROOT's own ``Info`` line, and does
+    it through an alias - the column read is still ``v.a``, the one written ``v_a``. A name
+    that would then be one the caller already asked for is refused in ROOT's words.
+    """
+    from ..core.messages import message
+
+    written = list(columns)
+    for index, name in enumerate(columns):
+        text = str(name)
+        dot = text.find(".")
+        if dot <= 0 or dot == len(text) - 1:
+            continue
+        renamed = text.replace(".", "_")
+        if renamed in columns:
+            raise RuntimeError(
+                f"Column {text} would be written as {renamed} but this column already "
+                f"exists. Please use Alias to select a new name for {text}"
+            )
+        message("Info", "Snapshot", "Column %s will be saved as %s", text, renamed)
+        inner = inner.Alias(renamed, text)
+        written[index] = renamed
+    return inner, written
 
 
 def _friend_tables(inner: Any) -> list[tuple[str, Any]]:
