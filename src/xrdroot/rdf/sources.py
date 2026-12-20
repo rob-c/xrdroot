@@ -24,6 +24,9 @@ from pyrdf.engine.sources import (
     Table as Table,
 )
 from pyrdf.engine.sources import (
+    column_type as column_type,
+)
+from pyrdf.engine.sources import (
     holds_ntuple as holds_ntuple,
 )
 from pyrdf.engine.sources import (
@@ -35,7 +38,7 @@ from pyrdf.engine.sources import (
 
 from . import RDataFrame as _wired  # noqa: F401 - wires pyrdf.engine hooks
 
-__all__ = ["Empty", "Joined", "NTUPLES", "SampleInfo", "Source", "Table", "holds_ntuple",
-           "open_named", "wrap"]  # fmt: skip
+__all__ = ["Empty", "Joined", "NTUPLES", "SampleInfo", "Source", "Table", "column_type",
+           "holds_ntuple", "open_named", "wrap"]  # fmt: skip
 
 _sys.modules[__name__] = _importlib.import_module("pyrdf.engine.sources")

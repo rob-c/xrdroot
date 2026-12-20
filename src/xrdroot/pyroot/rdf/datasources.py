@@ -17,7 +17,7 @@ import numpy as np
 
 from ...cppstd.containers import string
 from ...rdf.csvsource import CsvOptions, from_csv
-from ...rdf.sources import NTUPLES, Joined
+from ...rdf.sources import NTUPLES, Joined, column_type
 from ...rdf.sqlitesource import DECLARED as SQLITE_TYPES
 from ...rdf.sqlitesource import from_sqlite
 from ...rdf.tabular import REMOTE, Columns
@@ -254,29 +254,6 @@ class RLazyDS(RDataSource):
         return self._data
 
 
-#: What ROOT's ``RNTupleDS`` calls the columns of a collection of numbers: an ``RVec`` of
-#: them. A collection that is not a vector - a ``std::set``, a ``std::map`` - keeps the type
-#: name the file records it with.
-VECTORS = ("std::vector<", "ROOT::VecOps::RVec<", "std::array<")
-
-#: ``ROOT::RNTupleCardinality<T>``: a count of a collection, which is a ``T`` to a frame.
-CARDINALITY = "ROOT::RNTupleCardinality<"
-
-
-def _elements(node: Any) -> str:
-    """The C++ type of a collection's column as ROOT's ``RNTupleDS`` spells it: an ``RVec``
-    of the item - or of the item's own ``RVec``, for a collection of collections."""
-    from pyrootfile.rntuple.fields import Cardinality, Collection, Leaf
-
-    if isinstance(node, Cardinality):
-        inner = node.field.type
-        return inner[len(CARDINALITY) : -1] if inner.startswith(CARDINALITY) else inner
-    if isinstance(node, Collection) and node.field.type.startswith(VECTORS):
-        inner = node.item.field.type if isinstance(node.item, Leaf) else _elements(node.item)
-        return f"ROOT::VecOps::RVec<{inner}>"
-    return str(node.field.type)
-
-
 def _files_of(files: Any) -> list[str]:
     """The files an ``RNTupleDS`` is made of: one name, a ``std::vector`` of them, or a list."""
     if isinstance(files, (str, os.PathLike)):
@@ -344,8 +321,7 @@ class RNTupleDS(Joined):
 
     def _type_of(self, name: str) -> str:
         """A column's type as ROOT's ``RNTupleDS`` names it, from the field it reads."""
-        node = self._table()[name].node
-        return _elements(node)
+        return column_type(self._table()[name].node)
 
     def _fields(self) -> list[str]:
         table = self._table()
