@@ -189,6 +189,19 @@ class _BuiltAttrSet:
         made._locator.SetPosition(self._locator.GetPosition())
         return made
 
+    def _state(self) -> tuple[Any, ...]:
+        return (self._name, self._major, self._minor, self._anchor_length,
+                self._locator)  # fmt: skip
+
+    def __eq__(self, other: Any) -> bool:
+        """Two attribute sets are the same one when ROOT writes the same record for them."""
+        if not isinstance(other, _BuiltAttrSet):
+            return NotImplemented
+        return self._state() == other._state()
+
+    def __hash__(self) -> int:
+        return hash(self._state())
+
     def __repr__(self) -> str:
         return f"<RNTupleAttrSetDescriptor {self._name!r}>"
 
@@ -274,6 +287,10 @@ class _Range:
         return iter(self._items)
 
     def __len__(self) -> int:
+        return len(self._items)
+
+    def size(self) -> int:
+        """``size()``: how many descriptors the range holds, as a container is asked."""
         return len(self._items)
 
     def __getitem__(self, index: Any) -> Any:
@@ -635,6 +652,619 @@ class RColumnDescriptorBuilder:
     def Unwrap(self) -> _BuiltColumn:
         return self._column
 
+    def GetFieldId(self) -> int:
+        return self._column.field
+
+    def GetLogicalId(self) -> int:
+        return self._column.logical
+
+    def GetPhysicalId(self) -> int:
+        return self._column.physical
+
+    def GetIndex(self) -> int:
+        return self._column.index
+
+    def GetRepresentationIndex(self) -> int:
+        return self._column.rep
+
+    def GetType(self) -> int:
+        return self._column.type
+
+    def GetValueRange(self) -> tuple[float, float] | None:
+        return self._column.range
+
+
+def _optional(value: Any) -> int | None:
+    """``std::optional<std::uint32_t>``: the number a compression setting is, or nothing.
+
+    A macro writes an unset optional as ``{}``, which a translated brace-init spells ``[]``;
+    a column that is deferred or suppressed has no compression settings at all.
+    """
+    if value is None or value == []:
+        return None
+    return int(value)
+
+
+class RClusterDescriptor:
+    """``ROOT::RClusterDescriptor``: a cluster - its entries, and each column's window.
+
+    A cluster is a run of consecutive entries written together. For every physical column
+    of the schema it records the window of the column's elements the cluster holds and the
+    pages those elements lie in, which is what a page list in a file spells out. The three
+    nested classes are ROOT's, under the names a macro writes them by.
+    """
+
+    class RColumnRange:
+        """``RClusterDescriptor::RColumnRange``: one column's elements in one cluster."""
+
+        __slots__ = ("_physical", "_first", "_n", "_compression", "_suppressed")
+
+        def __init__(self, physical: Any = kInvalidDescriptorId,
+                     first: Any = kInvalidNTupleIndex, n: Any = kInvalidNTupleIndex,
+                     compression: Any = None, suppressed: Any = False) -> None:  # fmt: skip
+            self._physical = int(physical)
+            self._first = int(first)
+            self._n = int(n)
+            self._compression = _optional(compression)
+            self._suppressed = bool(suppressed)
+
+        def GetPhysicalColumnId(self) -> int:
+            return self._physical
+
+        def SetPhysicalColumnId(self, physical: Any) -> None:
+            self._physical = int(physical)
+
+        def GetFirstElementIndex(self) -> int:
+            return self._first
+
+        def SetFirstElementIndex(self, index: Any) -> None:
+            self._first = int(index)
+
+        def IncrementFirstElementIndex(self, by: Any) -> None:
+            self._first += int(by)
+
+        def GetNElements(self) -> int:
+            return self._n
+
+        def SetNElements(self, n: Any) -> None:
+            self._n = int(n)
+
+        def IncrementNElements(self, by: Any) -> None:
+            self._n += int(by)
+
+        def GetCompressionSettings(self) -> int | None:
+            return self._compression
+
+        def SetCompressionSettings(self, compression: Any) -> None:
+            self._compression = _optional(compression)
+
+        def IsSuppressed(self) -> bool:
+            return self._suppressed
+
+        def SetIsSuppressed(self, suppressed: Any) -> None:
+            self._suppressed = bool(suppressed)
+
+        def Contains(self, index: Any) -> bool:
+            """Is this element of the column one the cluster holds?"""
+            return self._first <= int(index) < self._first + self._n
+
+        def _state(self) -> tuple[Any, ...]:
+            return (self._physical, self._first, self._n, self._compression,
+                    self._suppressed)  # fmt: skip
+
+        def __eq__(self, other: Any) -> bool:
+            if not isinstance(other, RClusterDescriptor.RColumnRange):
+                return NotImplemented
+            return self._state() == other._state()
+
+        def __repr__(self) -> str:
+            return (f"<RColumnRange column {self._physical}: elements {self._first}"
+                    f"+{self._n}{' suppressed' if self._suppressed else ''}>")  # fmt: skip
+
+    class RPageInfo:
+        """``RClusterDescriptor::RPageInfo``: one page - its elements, place and checksum."""
+
+        __slots__ = ("_locator", "_n", "_checksum")
+
+        def __init__(self, n: Any = 0xFFFFFFFF, locator: Any = None,
+                     checksum: Any = False) -> None:  # fmt: skip
+            self._locator = RNTupleLocator() if locator is None else locator
+            self._n = int(n)
+            self._checksum = bool(checksum)
+
+        def GetLocator(self) -> RNTupleLocator:
+            return self._locator
+
+        def SetLocator(self, locator: Any) -> None:
+            self._locator = locator
+
+        def GetNElements(self) -> int:
+            return self._n
+
+        def SetNElements(self, n: Any) -> None:
+            self._n = int(n)
+
+        def HasChecksum(self) -> bool:
+            return self._checksum
+
+        def SetHasChecksum(self, checksum: Any) -> None:
+            self._checksum = bool(checksum)
+
+        def __eq__(self, other: Any) -> bool:
+            if not isinstance(other, RClusterDescriptor.RPageInfo):
+                return NotImplemented
+            return (self._locator, self._n, self._checksum) == (
+                other._locator, other._n, other._checksum,
+            )  # fmt: skip
+
+        def __repr__(self) -> str:
+            where = self._locator.GetPosition()
+            return f"<RPageInfo {self._n} elements at {where}>"
+
+    class RPageRange:
+        """``RClusterDescriptor::RPageRange``: the pages a column's elements lie in."""
+
+        __slots__ = ("_physical", "_infos")
+
+        def __init__(self, physical: Any = kInvalidDescriptorId, infos: Any = None) -> None:
+            self._physical = int(physical)
+            self._infos = _vector_of_pages([] if infos is None else infos)
+
+        def GetPhysicalColumnId(self) -> int:
+            return self._physical
+
+        def SetPhysicalColumnId(self, physical: Any) -> None:
+            self._physical = int(physical)
+
+        def GetPageInfos(self) -> Any:
+            return self._infos
+
+        def Clone(self) -> RClusterDescriptor.RPageRange:
+            made = RClusterDescriptor.RPageRange(self._physical)
+            for info in self._infos:
+                made._infos.emplace_back(
+                    RClusterDescriptor.RPageInfo(info.GetNElements(),
+                                                 _locator_copy(info.GetLocator()),
+                                                 info.HasChecksum())
+                )  # fmt: skip
+            return made
+
+        def __eq__(self, other: Any) -> bool:
+            if not isinstance(other, RClusterDescriptor.RPageRange):
+                return NotImplemented
+            return (self._physical, list(self._infos)) == (other._physical, list(other._infos))
+
+        def __repr__(self) -> str:
+            return f"<RPageRange column {self._physical} with {len(self._infos)} pages>"
+
+    __slots__ = ("_id", "_first", "_n_entries", "_ranges", "_pages")
+
+    def __init__(self) -> None:
+        self._id = kInvalidDescriptorId
+        self._first = kInvalidNTupleIndex
+        self._n_entries = kInvalidNTupleIndex
+        self._ranges: dict[int, Any] = {}
+        self._pages: dict[int, Any] = {}
+
+    def GetId(self) -> int:
+        return self._id
+
+    def GetFirstEntryIndex(self) -> int:
+        return self._first
+
+    def GetNEntries(self) -> int:
+        return self._n_entries
+
+    def GetColumnRange(self, physical: Any) -> Any:
+        return self._ranges[int(physical)]
+
+    def GetPageRange(self, physical: Any) -> Any:
+        return self._pages[int(physical)]
+
+    def GetColumnRangeIterable(self) -> _Range:
+        return _Range([self._ranges[key] for key in sorted(self._ranges)])
+
+    def ContainsColumn(self, physical: Any) -> bool:
+        return int(physical) in self._ranges
+
+    def GetNBytesOnStorage(self) -> int:
+        """Every byte the cluster's pages take, as the page list's locators say."""
+        return sum(int(page.GetLocator().GetNBytesOnStorage())
+                   for pages in self._pages.values() for page in pages.GetPageInfos())  # fmt: skip
+
+    def Clone(self) -> RClusterDescriptor:
+        made = RClusterDescriptor()
+        made._id, made._first, made._n_entries = self._id, self._first, self._n_entries
+        made._ranges = {
+            key: RClusterDescriptor.RColumnRange(*range_._state())
+            for key, range_ in self._ranges.items()
+        }
+        made._pages = {key: pages.Clone() for key, pages in self._pages.items()}
+        return made
+
+    def __repr__(self) -> str:
+        return (f"<RClusterDescriptor {self._id}: entries {self._first}+{self._n_entries},"
+                f" {len(self._ranges)} columns>")  # fmt: skip
+
+
+def _locator_copy(locator: Any) -> RNTupleLocator:
+    """A locator as ROOT copies one: the same kind, place and length, a separate object."""
+    made = RNTupleLocator()
+    made.SetType(locator.GetType())
+    made.SetNBytesOnStorage(locator.GetNBytesOnStorage())
+    made.SetPosition(locator.GetPosition())
+    return made
+
+
+def _vector_of_pages(infos: Any) -> Any:
+    """ROOT's ``std::vector<RPageInfo>``, which a macro appends a page to."""
+    from ..stl import std
+
+    return std.vector["ROOT::RNTupleDescriptor::RPageRange::RPageInfo"](infos)
+
+
+class RClusterDescriptorBuilder:
+    """``RClusterDescriptorBuilder``: one cluster's descriptor, a column window at a time."""
+
+    def __init__(self) -> None:
+        self._cluster = RClusterDescriptor()
+        self._suppressed: dict[int, Any] = {}
+
+    def ClusterId(self, cluster_id: Any) -> RClusterDescriptorBuilder:
+        self._cluster._id = int(cluster_id)
+        return self
+
+    def FirstEntryIndex(self, index: Any) -> RClusterDescriptorBuilder:
+        self._cluster._first = int(index)
+        return self
+
+    def NEntries(self, n: Any) -> RClusterDescriptorBuilder:
+        self._cluster._n_entries = int(n)
+        return self
+
+    def CommitColumnRange(self, physical: Any, first: Any, compression: Any,
+                          pages: Any) -> RResult:  # fmt: skip
+        """One column's window and pages, counted from the pages it is given."""
+        key = int(physical)
+        if key != int(pages.GetPhysicalColumnId()):
+            return RResult(error="column ID mismatch")
+        if key in self._cluster._ranges:
+            return RResult(error="column ID conflict")
+        held = RClusterDescriptor.RColumnRange(key, first, 0, compression)
+        for info in pages.GetPageInfos():
+            held.IncrementNElements(info.GetNElements())
+        self._cluster._pages[key] = pages.Clone()
+        self._cluster._ranges[key] = held
+        return RResult(True)
+
+    def MarkSuppressedColumnRange(self, physical: Any) -> RResult:
+        """A column this cluster has no page of, whose window the primary column's is."""
+        key = int(physical)
+        if key in self._cluster._ranges:
+            return RResult(error="column ID conflict")
+        held = RClusterDescriptor.RColumnRange(key)
+        held.SetIsSuppressed(True)
+        self._cluster._ranges[key] = held
+        self._suppressed[key] = held
+        return RResult(True)
+
+    def CommitSuppressedColumnRanges(self, desc: Any) -> RResult:
+        """Fill each suppressed window from the column of another representation."""
+        for key, held in self._suppressed.items():
+            found = _other_representation(desc, self._cluster, key)
+            if found is None:
+                return RResult(
+                    error=f"cannot find non-suppressed column for column ID {key}, "
+                    f"cluster ID: {self._cluster.GetId()}"
+                )
+            held.SetFirstElementIndex(found.GetFirstElementIndex())
+            held.SetNElements(found.GetNElements())
+        return RResult(True)
+
+    def AddExtendedColumnRanges(self, desc: Any) -> RClusterDescriptorBuilder:
+        """``AddExtendedColumnRanges(desc)``: a window for every column a later model added.
+
+        A cluster written before a model grew has no metadata for the columns that came
+        after it, so a reader synthesises their windows: all of the cluster's entries for a
+        field's own column, and the same window as the first representation for any further
+        representation of it. The pages are ROOT's page-zero ones, which a page source fills
+        from the values it already holds.
+        """
+        if desc.GetHeaderExtension() is None:
+            return self
+        for field in desc.GetTopLevelFields():
+            self._extend_subtree(desc, field.GetId(), max(int(field.GetNRepetitions()), 1))
+        return self
+
+    def _extend_subtree(self, desc: Any, field_id: Any, repetitions: int) -> None:
+        for column in desc.GetColumnIterable(field_id):
+            self._extend_column(desc, field_id, column, repetitions)
+        for child in desc.GetFieldIterable(field_id):
+            self._extend_subtree(
+                desc, child.GetId(), max(int(child.GetNRepetitions()), 1) * repetitions
+            )
+
+    def _extend_column(self, desc: Any, field_id: Any, column: Any, reps: int) -> None:
+        physical = int(column.GetPhysicalId())
+        if physical not in self._cluster._ranges:
+            held = RClusterDescriptor.RColumnRange(physical, 0, 0, None,
+                                                   column.IsSuppressedDeferredColumn())  # fmt: skip
+            self._cluster._ranges[physical] = held
+        held = self._cluster._ranges[physical]
+        if not column.IsDeferredColumn():
+            if not held.IsSuppressed():
+                self._cluster._pages.setdefault(
+                    physical, RClusterDescriptor.RPageRange(physical)
+                )
+            return
+        self._defer_window(desc, field_id, column, held, physical, reps)
+        if not held.IsSuppressed():
+            self._cluster._pages[physical] = _synthetic_pages(
+                RClusterDescriptor, physical, held, int(column.GetBitsOnStorage())
+            )
+
+    def _defer_window(self, desc: Any, field_id: Any, column: Any, held: Any, physical: int,
+                      reps: int) -> None:  # fmt: skip
+        """The window a deferred column would have had if it had not been deferred."""
+        if int(column.GetRepresentationIndex()) == 0:
+            held.SetFirstElementIndex(int(self._cluster.GetFirstEntryIndex()) * reps)
+            held.SetNElements(int(self._cluster.GetNEntries()) * reps)
+            return
+        field = desc.GetFieldDescriptor(field_id)
+        first = int(field.GetLogicalColumnIds()[int(column.GetIndex())])
+        from_first = self._cluster._ranges[first]
+        held.SetFirstElementIndex(from_first.GetFirstElementIndex())
+        held.SetNElements(from_first.GetNElements())
+
+    def GetColumnRange(self, physical: Any) -> Any:
+        return self._cluster.GetColumnRange(physical)
+
+    def MoveDescriptor(self) -> RResult:
+        """The cluster, or why nothing would have written it."""
+        if self._cluster._id == kInvalidDescriptorId:
+            return RResult(error="unset cluster ID")
+        if self._cluster._n_entries == 0:
+            return RResult(error="empty cluster")
+        for key in self._cluster._pages:
+            if key not in self._cluster._ranges:
+                return RResult(error="missing column range")
+        made = self._cluster
+        self._cluster = RClusterDescriptor()
+        self._suppressed = {}
+        return RResult(made)
+
+    def Unwrap(self) -> RClusterDescriptor:
+        return self._cluster
+
+
+#: ``ROOT::Internal::RPage::kPageZeroSize``: the bytes a page-zero locator stands for.
+_PAGE_ZERO_SIZE = 64 * 1024
+
+
+def _synthetic_pages(cluster: Any, physical: int, held: Any, bits: int) -> Any:
+    """The page-zero pages a deferred column's window is filled from, as ROOT makes them."""
+    per_page = _PAGE_ZERO_SIZE // max(bits // 8, 1)
+    pages = cluster.RPageRange(physical)
+    remaining = int(held.GetNElements()) - sum(
+        int(page.GetNElements()) for page in pages.GetPageInfos()
+    )
+    if remaining < 0:
+        raise _RValueError("invalid attempt to shrink RPageRange")
+    while remaining > 0:
+        count = min(per_page, remaining)
+        locator = RNTupleLocator()
+        locator.SetType(RNTupleLocator.kTypePageZero)
+        locator.SetNBytesOnStorage(count * max(bits // 8, 1))
+        pages.GetPageInfos().emplace_back(cluster.RPageInfo(count, locator, False))
+        remaining -= count
+    return pages
+
+
+def _other_representation(desc: Any, cluster: Any, physical: int) -> Any:
+    """The window of the same column index in another representation, if the cluster has
+    one - the column a suppressed window takes its elements from, as ROOT takes it."""
+    column = desc.GetColumnDescriptor(physical)
+    field = desc.GetFieldDescriptor(column.GetFieldId())
+    for other in field.GetLogicalColumnIds():
+        held = desc.GetColumnDescriptor(other)
+        if held.GetRepresentationIndex() == column.GetRepresentationIndex():
+            continue
+        if held.GetIndex() != column.GetIndex():
+            continue
+        if not cluster.ContainsColumn(held.GetPhysicalId()):
+            continue
+        found = cluster.GetColumnRange(held.GetPhysicalId())
+        if not found.IsSuppressed():
+            return found
+    return None
+
+
+class RClusterGroupDescriptor:
+    """``RClusterGroupDescriptor``: which clusters one page list in a footer describes.
+
+    A cluster group is what a footer writes instead of one descriptor per cluster: where
+    the page list of its clusters lies, how long it is, and the entries the group spans.
+    """
+
+    __slots__ = ("_id", "_locator", "_length", "_min_entry", "_span", "_n_clusters",
+                 "_cluster_ids", "_details")  # fmt: skip
+
+    def __init__(self) -> None:
+        self._id = kInvalidDescriptorId
+        self._locator = RNTupleLocator()
+        self._length, self._min_entry, self._span = 0, 0, 0
+        self._n_clusters = 0
+        self._cluster_ids: list[int] = []
+        self._details = False
+
+    def GetId(self) -> int:
+        return self._id
+
+    def GetPageListLocator(self) -> RNTupleLocator:
+        return self._locator
+
+    def GetPageListLength(self) -> int:
+        return self._length
+
+    def GetMinEntry(self) -> int:
+        return self._min_entry
+
+    def GetEntrySpan(self) -> int:
+        return self._span
+
+    def GetNClusters(self) -> int:
+        return self._n_clusters
+
+    def GetClusterIds(self) -> list[int]:
+        return self._cluster_ids
+
+    def HasClusterDetails(self) -> bool:
+        return self._details
+
+    def CloneSummary(self) -> RClusterGroupDescriptor:
+        made = RClusterGroupDescriptor()
+        for part in ("_id", "_length", "_min_entry", "_span", "_n_clusters", "_details"):
+            setattr(made, part, getattr(self, part))
+        made._locator = _locator_copy(self._locator)
+        return made
+
+    def Clone(self) -> RClusterGroupDescriptor:
+        made = self.CloneSummary()
+        made._cluster_ids = list(self._cluster_ids)
+        return made
+
+    def __repr__(self) -> str:
+        return (f"<RClusterGroupDescriptor {self._id}: {self._n_clusters} clusters from"
+                f" entry {self._min_entry} spanning {self._span}>")  # fmt: skip
+
+
+class RClusterGroupDescriptorBuilder:
+    """``RClusterGroupDescriptorBuilder``: one cluster group's descriptor, a step at a time."""
+
+    def __init__(self) -> None:
+        self._group = RClusterGroupDescriptor()
+
+    @classmethod
+    def FromSummary(cls, group: Any) -> RClusterGroupDescriptorBuilder:
+        made = cls()
+        made.ClusterGroupId(group.GetId())
+        made.PageListLocator(group.GetPageListLocator())
+        made.PageListLength(group.GetPageListLength())
+        made.MinEntry(group.GetMinEntry())
+        made.EntrySpan(group.GetEntrySpan())
+        made.NClusters(group.GetNClusters())
+        return made
+
+    def ClusterGroupId(self, group_id: Any) -> RClusterGroupDescriptorBuilder:
+        self._group._id = int(group_id)
+        return self
+
+    def PageListLocator(self, locator: Any) -> RClusterGroupDescriptorBuilder:
+        self._group._locator = locator
+        return self
+
+    def PageListLength(self, length: Any) -> RClusterGroupDescriptorBuilder:
+        self._group._length = int(length)
+        return self
+
+    def MinEntry(self, entry: Any) -> RClusterGroupDescriptorBuilder:
+        self._group._min_entry = int(entry)
+        return self
+
+    def EntrySpan(self, span: Any) -> RClusterGroupDescriptorBuilder:
+        self._group._span = int(span)
+        return self
+
+    def NClusters(self, n: Any) -> RClusterGroupDescriptorBuilder:
+        self._group._n_clusters = int(n)
+        return self
+
+    def AddSortedClusters(self, cluster_ids: Any) -> None:
+        """The group's clusters, in the order their entries lie in."""
+        if len(cluster_ids) != self._group._n_clusters:
+            raise RException("mismatch of number of clusters")
+        self._group._cluster_ids = [int(each) for each in cluster_ids]
+        self._group._details = True
+
+    def MoveDescriptor(self) -> RResult:
+        if self._group._id == kInvalidDescriptorId:
+            return RResult(error="unset cluster group ID")
+        made = self._group
+        self._group = RClusterGroupDescriptor()
+        return RResult(made)
+
+    def Unwrap(self) -> RClusterGroupDescriptor:
+        return self._group
+
+
+class RExtraTypeInfoDescriptor:
+    """``RExtraTypeInfoDescriptor``: a piece of type information a file carries beside the
+    schema - today, a class's streamer info, as the string the anchor holds."""
+
+    __slots__ = ("_content_id", "_type_version", "_type_name", "_content")
+
+    def __init__(self) -> None:
+        self._content_id = 0
+        self._type_version = 0
+        self._type_name = ""
+        self._content = ""
+
+    def GetContentId(self) -> int:
+        return self._content_id
+
+    def GetTypeVersion(self) -> int:
+        return self._type_version
+
+    def GetTypeName(self) -> str:
+        return self._type_name
+
+    def GetContent(self) -> str:
+        return self._content
+
+    def _state(self) -> tuple[Any, ...]:
+        return (self._content_id, self._type_version, self._type_name, self._content)
+
+    def __eq__(self, other: Any) -> bool:
+        if not isinstance(other, RExtraTypeInfoDescriptor):
+            return NotImplemented
+        return self._state() == other._state()
+
+    def __repr__(self) -> str:
+        return f"<RExtraTypeInfoDescriptor {self._content_id} for {self._type_name!r}>"
+
+
+class RExtraTypeInfoDescriptorBuilder:
+    """``RExtraTypeInfoDescriptorBuilder``: one extra type info's descriptor, a step at a time."""
+
+    def __init__(self) -> None:
+        self._info = RExtraTypeInfoDescriptor()
+
+    def ContentId(self, content_id: Any) -> RExtraTypeInfoDescriptorBuilder:
+        self._info._content_id = int(content_id)
+        return self
+
+    def TypeVersion(self, version: Any) -> RExtraTypeInfoDescriptorBuilder:
+        self._info._type_version = int(version)
+        return self
+
+    def TypeName(self, name: Any) -> RExtraTypeInfoDescriptorBuilder:
+        self._info._type_name = str(name)
+        return self
+
+    def Content(self, content: Any) -> RExtraTypeInfoDescriptorBuilder:
+        self._info._content = str(content)
+        return self
+
+    def MoveDescriptor(self) -> RResult:
+        if self._info._content_id == 0:
+            raise RException("invalid extra type info content id")
+        made = self._info
+        self._info = RExtraTypeInfoDescriptor()
+        return RResult(made)
+
+    def Unwrap(self) -> RExtraTypeInfoDescriptor:
+        return self._info
+
 
 class _HeaderExtension:
     """The fields and columns a header extension added, as the descriptor keeps them.
@@ -647,12 +1277,20 @@ class _HeaderExtension:
     def __init__(self) -> None:
         self.fields: list[int] = []
         self.columns: list[int] = []
+        #: The columns that extend a field of the *regular* header with another
+        #: representation. ROOT serialises those in the extension without their field.
+        self.representations: list[int] = []
+        self._physical = 0
 
     def MarkExtendedField(self, field: _BuiltField) -> None:
         self.fields.append(field.GetId())
 
     def MarkExtendedColumn(self, column: _BuiltColumn) -> None:
         self.columns.append(column.GetLogicalId())
+        if not column.IsAliasColumn():
+            self._physical += 1
+        if column.GetFieldId() not in self.fields:
+            self.representations.append(column.GetLogicalId())
 
     def GetNFields(self) -> int:
         return len(self.fields)
@@ -663,12 +1301,18 @@ class _HeaderExtension:
     def GetNPhysicalColumns(self) -> int:
         """The extension's columns that are stored themselves, an alias column's page
         being another field's."""
-        return len([column for column in self.columns if not self._is_alias(column)])
+        return self._physical
 
-    def _is_alias(self, logical: int) -> bool:
-        return getattr(self, "_descriptor", None) is not None and (
-            self._descriptor.GetColumnDescriptor(logical).IsAliasColumn()  # type: ignore[union-attr]
-        )
+    def GetExtendedColumnRepresentations(self) -> list[int]:
+        """``GetExtendedColumnRepresentations()``: the columns that extend a regular
+        field's own column with another representation of it."""
+        return self.representations
+
+    def ContainsField(self, field_id: Any) -> bool:
+        return int(field_id) in self.fields
+
+    def ContainsExtendedColumnRepresentation(self, column: Any) -> bool:
+        return int(column) in self.representations
 
     def GetTopMostFields(self, desc: Any) -> list[int]:
         """``GetTopMostFields(desc)``: the extension's fields that nothing in it holds, in
@@ -696,13 +1340,14 @@ class RNTupleDescriptorBuilder:
         self._columns: dict[int, _BuiltColumn] = {}
         self._zero: int = kInvalidDescriptorId
         self._clusters: dict[int, Any] = {}
-        self._groups: list[Any] = []
+        self._groups: dict[int, Any] = {}
+        self._group_summaries = 0
+        self._extra_type_infos: list[RExtraTypeInfoDescriptor] = []
         self._attribute_sets: list[_BuiltAttrSet] = []
         self._features: set[int] = set()
         self._extension: _HeaderExtension | None = None
         self._n_physical = 0
         self._n_entries = 0
-        self._n_clusters = 0
         self._on_disk_header: tuple[int, int, int] = (0, 0, 0)
 
     def SetVersionForWriting(self) -> RNTupleDescriptorBuilder:
@@ -853,20 +1498,47 @@ class RNTupleDescriptorBuilder:
         return None
 
     def AddCluster(self, cluster: Any) -> RNTupleDescriptorBuilder:
+        if int(cluster.GetId()) in self._clusters:
+            raise _RValueError("cluster id clash")
         self._n_entries = max(
             self._n_entries, int(cluster.GetFirstEntryIndex()) + int(cluster.GetNEntries())
         )
-        self._n_clusters += 1
         self._clusters[int(cluster.GetId())] = cluster
         return self
 
     def AddClusterGroup(self, group: Any) -> RNTupleDescriptorBuilder:
+        """``AddClusterGroup(group)``: one page list's clusters, and the entries they span."""
+        if int(group.GetId()) in self._groups:
+            raise _RValueError("cluster group id clash")
         self._n_entries = max(
             self._n_entries, int(group.GetMinEntry()) + int(group.GetEntrySpan())
         )
-        self._n_clusters = max(self._n_clusters, int(group.GetNClusters()))
-        self._groups.append(group)
+        self._group_summaries += int(group.GetNClusters())
+        self._groups[int(group.GetId())] = group
         return self
+
+    def AddExtraTypeInfo(self, info: Any) -> RResult:
+        """``AddExtraTypeInfo(info)``: a class's streamer info, once."""
+        if info in self._extra_type_infos:
+            return RResult(error="extra type info duplicates")
+        self._extra_type_infos.append(info)
+        return RResult(True)
+
+    def ShiftAliasColumns(self, offset: Any) -> None:
+        """``ShiftAliasColumns(n)``: move the alias columns a later block of columns comes
+        before, which is what a header read after an extension needs."""
+        if not self._columns:
+            return
+        for logical in sorted(self._columns, reverse=True):
+            if logical < self._n_physical:
+                continue
+            column = self._columns.pop(logical)
+            moved = column.Clone()
+            moved.logical = logical + int(offset)
+            self._columns[moved.logical] = moved
+            for field in self._fields.values():
+                field.columns = [moved.logical if link == logical else link
+                                 for link in field.columns]  # fmt: skip
 
     def AddAttributeSet(self, attr_set: Any) -> RNTupleDescriptorBuilder:
         self._attribute_sets.append(attr_set)
@@ -898,9 +1570,15 @@ class RNTupleDescriptorBuilder:
         return _BuiltDescriptor(self)
 
     def MoveDescriptor(self) -> _BuiltDescriptor:
-        """``MoveDescriptor()``: the descriptor, once it is one ROOT could have written."""
+        """``MoveDescriptor()``: the descriptor, once it is one ROOT could have written.
+
+        ROOT *moves* the descriptor out - what it built is what the builder no longer
+        holds, and a second ``MoveDescriptor`` answers what was added since.
+        """
         self.EnsureValidDescriptor().ThrowOnError()
-        return _BuiltDescriptor(self)
+        made = _BuiltDescriptor(self)
+        RNTupleDescriptorBuilder.__init__(self)
+        return made
 
 
 def CloneDescriptorSchema(descriptor: Any) -> _BuiltDescriptor:
@@ -1000,12 +1678,17 @@ class _BuiltDescriptor:
 
     __slots__ = ("_order", "_clusters", "_grouped", "_name", "_description", "_fields",
                  "_columns", "_zero", "_extension", "_version", "_physical", "_entries",
-                 "_attribute_sets", "_on_disk")  # fmt: skip
+                 "_attribute_sets", "_on_disk", "_groups", "_group_summaries",
+                 "_extra_type_infos", "_features")  # fmt: skip
 
     def __init__(self, builder: RNTupleDescriptorBuilder) -> None:
         self._clusters = dict(builder._clusters)
         self._order = list(builder._clusters)
-        grouped = [each for group in builder._groups for each in group.GetClusterIds()]
+        self._groups = dict(builder._groups)
+        self._group_summaries = builder._group_summaries
+        self._extra_type_infos = list(builder._extra_type_infos)
+        self._features = set(builder._features)
+        grouped = [each for group in builder._groups.values() for each in group.GetClusterIds()]
         self._grouped = [each for each in grouped if each in self._clusters] or list(self._order)
         self._name, self._description = builder._name, builder._description
         self._fields = {key: field.Clone() for key, field in builder._fields.items()}
@@ -1045,10 +1728,115 @@ class _BuiltDescriptor:
         return self._physical
 
     def GetNClusters(self) -> int:
+        """How many clusters the footer's groups announce.
+
+        ROOT counts them as the groups add them up, so a descriptor read from a header and
+        a footer answers their sum before any page list arrived; a descriptor built by hand
+        with clusters and no group answers the clusters it holds.
+        """
+        return max(self._group_summaries, len(self._clusters))
+
+    def GetNActiveClusters(self) -> int:
+        """How many clusters a page list brought the details of, which is what a reader
+        needs before it can find a page."""
         return len(self._clusters)
 
     def GetNClusterGroups(self) -> int:
-        return len(self._clusters)
+        return len(self._groups)
+
+    def GetNExtraTypeInfos(self) -> int:
+        return len(self._extra_type_infos)
+
+    def GetExtraTypeInfoIterable(self) -> _Range:
+        """``GetExtraTypeInfoIterable()``: the type information a footer carried."""
+        return _Range(self._extra_type_infos)
+
+    def GetClusterIterable(self) -> _Range:
+        """``GetClusterIterable()``: the clusters whose details arrived, in group order."""
+        return _Range([self._clusters[each] for each in self._order if each in self._clusters])
+
+    def GetClusterGroupDescriptor(self, group_id: Any) -> Any:
+        found = self._groups.get(int(group_id))
+        if found is None:
+            raise _RValueError(f"there is no cluster group {int(group_id)} in this RNTuple")
+        return found
+
+    def GetClusterGroupIterable(self) -> _Range:
+        return _Range([self._groups[key] for key in sorted(self._groups)])
+
+    def GetFeatureFlags(self) -> list[int]:
+        """``GetFeatureFlags()``: the flags as the words a header and a footer write.
+
+        The builder keeps them as bit numbers - ROOT's ``SetFeature`` takes one - and a
+        file holds them sixty-four to a word, every word but the last marked by its top bit.
+        """
+        words: list[int] = [0]
+        base = 0
+        for flag in sorted(self._features):
+            if flag % 64 == 0:
+                raise _RValueError(f"invalid feature flag: {flag}")
+            while flag > base + 63:
+                words.append(0)
+                base += 64
+            words[-1] |= 1 << (flag - base)
+        return words
+
+    def AddClusterGroupDetails(self, group_id: Any, clusters: Any) -> RResult:
+        """``AddClusterGroupDetails(id, clusters)``: a page list's clusters join the group.
+
+        ROOT fills a group's details in one go, once its page list has been read, and
+        refuses a second helping of them - which is what reading one page list twice is.
+        """
+        found = self._groups.get(int(group_id))
+        if found is None:
+            return RResult(error="invalid attempt to add details of unknown cluster group")
+        if found.HasClusterDetails():
+            return RResult(error="invalid attempt to re-populate cluster group details")
+        held = list(clusters)
+        if found.GetNClusters() != len(held):
+            return RResult(error="mismatch of number of clusters")
+        for cluster in held:
+            if int(cluster.GetId()) in self._clusters:
+                return RResult(error="invalid attempt to re-populate existing cluster")
+        by_entry = sorted(held, key=lambda cluster: cluster.GetFirstEntryIndex())
+        for cluster in held:
+            self._clusters[int(cluster.GetId())] = cluster
+        made = RClusterGroupDescriptorBuilder.FromSummary(found)
+        made.AddSortedClusters([cluster.GetId() for cluster in by_entry])
+        self._groups[int(group_id)] = made.MoveDescriptor().Unwrap()
+        self._order = [int(cluster.GetId()) for cluster in by_entry]
+        return RResult(True)
+
+    def FindLogicalColumnId(self, field_id: Any, index: Any, rep: Any = 0) -> int:
+        """``FindLogicalColumnId(field, columnIndex, representationIndex)``: which column of
+        a field stores that index in that representation."""
+        held = self._fields.get(int(field_id))
+        if held is None or int(index) >= held.GetColumnCardinality():
+            return kInvalidDescriptorId
+        at = int(rep) * held.GetColumnCardinality() + int(index)
+        columns = held.GetLogicalColumnIds()
+        if at >= len(columns):
+            return kInvalidDescriptorId
+        return int(columns[at])
+
+    def FindClusterId(self, physical: Any, index: Any) -> int:
+        """``FindClusterId(columnId, index)``: the cluster whose window of that column holds
+        that element of it, or ``kInvalidDescriptorId``.
+
+        A descriptor with no cluster group has no element to point at, and a column no
+        cluster holds is nowhere: ROOT answers the invalid id for both.
+        """
+        if not self._groups:
+            return kInvalidDescriptorId
+        wanted, at = int(physical), int(index)
+        for key in sorted(self._groups):
+            for cluster_id in self._groups[key].GetClusterIds():
+                cluster = self._clusters.get(int(cluster_id))
+                if cluster is None or not cluster.ContainsColumn(wanted):
+                    return kInvalidDescriptorId
+                if cluster.GetColumnRange(wanted).Contains(at):
+                    return int(cluster_id)
+        return kInvalidDescriptorId
 
     def GetNEntries(self) -> int:
         """Every entry of every cluster, as the clusters claim them."""
@@ -1148,6 +1936,31 @@ class _BuiltDescriptor:
         if found is None:
             raise KeyError(f"this RNTuple descriptor has no cluster {cluster_id}")
         return found
+
+    def Clone(self) -> _BuiltDescriptor:
+        """``Clone()``: the same descriptor, which a test then reads further into."""
+        builder = RNTupleDescriptorBuilder()
+        builder._name, builder._description = self._name, self._description
+        builder._fields = {key: field.Clone() for key, field in self._fields.items()}
+        builder._columns = {key: column.Clone() for key, column in self._columns.items()}
+        builder._zero = self._zero
+        builder._n_physical = self._physical
+        builder._n_entries = self._entries
+        builder._clusters = {key: cluster.Clone() for key, cluster in self._clusters.items()}
+        builder._groups = {key: group.Clone() for key, group in self._groups.items()}
+        builder._group_summaries = self._group_summaries
+        builder._extra_type_infos = list(self._extra_type_infos)
+        builder._attribute_sets = list(self._attribute_sets)
+        builder._features = set(self._features)
+        builder._extension = self._extension
+        builder._on_disk_header = self._on_disk
+        epoch = (self._version >> 48) & 0xFFFF
+        major = (self._version >> 32) & 0xFFFF
+        builder._epoch, builder._major = epoch, major
+        builder._minor, builder._patch = (self._version >> 16) & 0xFFFF, self._version & 0xFFFF
+        made = _BuiltDescriptor(builder)
+        made._order = list(self._order)
+        return made
 
     def FindFieldId(self, name: Any, parent: Any = None) -> int:
         for field in self._fields.values():

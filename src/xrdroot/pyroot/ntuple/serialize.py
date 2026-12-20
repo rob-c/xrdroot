@@ -564,13 +564,14 @@ def DeserializeFeatureFlags(buffer: Any, bufsize: Any, flags: Any) -> Any:
         found.append(word & ~(1 << 63))
         if not word & (1 << 63):
             break
-    if hasattr(flags, "clear"):
-        flags.clear()
+    held = flags.value if hasattr(flags, "value") and isinstance(flags.value, list) else flags
+    if hasattr(held, "clear"):
+        held.clear()
     for word in found:
-        if hasattr(flags, "emplace_back"):
-            flags.emplace_back(word)
+        if hasattr(held, "emplace_back"):
+            held.emplace_back(word)
         else:
-            flags.append(word)
+            held.append(word)
     return RResult(taken)
 
 
@@ -801,6 +802,1176 @@ def DeserializeClusterGroup(buffer: Any, bufsize: Any, group: Any) -> Any:
     return RResult(frame)
 
 
+# --- the schema, the header, the footer ----------------------------------------------
+
+#: The flags a field's record and a column's record are written with.
+kFlagRepetitiveField, kFlagProjectedField = 0x01, 0x02
+kFlagHasTypeChecksum, kFlagIsSoACollection = 0x04, 0x08
+kFlagDeferredColumn, kFlagHasValueRange = 0x01, 0x02
+
+#: The three envelopes of the format: a file's header, its footer and its page lists.
+kEnvelopeTypeHeader, kEnvelopeTypeFooter, kEnvelopeTypePageList = 0x01, 0x02, 0x03
+
+#: The field number ROOT gives the field zero it keeps in memory, which no file holds.
+kZeroFieldId = 2**64 - 2
+
+#: The first element index that marks a suppressed column in a page list.
+kSuppressedColumnMarker = -(2**63)
+
+
+class RContext:
+    """``RNTupleSerializer::RContext``: the numbers a descriptor's pieces are written with.
+
+    A file numbers its fields, its columns, its clusters and its cluster groups from zero in
+    the order they are written, while a descriptor made in memory numbers them as it likes.
+    Serialising a header assigns the on-disk numbers and remembers them, so that a footer
+    and the page lists written after it can name the same fields and columns by the same
+    numbers, and a reader can map them back.
+    """
+
+    __slots__ = ("_header_size", "_header_xxhash3", "_to_disk", "_to_memory")
+
+    def __init__(self) -> None:
+        self._header_size = 0
+        self._header_xxhash3 = 0
+        self._to_disk: dict[str, dict[int, int]] = {
+            "field": {}, "column": {}, "cluster": {}, "group": {},
+        }  # fmt: skip
+        self._to_memory: dict[str, list[int]] = {
+            "field": [], "column": [], "cluster": [], "group": [],
+        }  # fmt: skip
+
+    def SetHeaderSize(self, size: Any) -> None:
+        self._header_size = int(size)
+
+    def GetHeaderSize(self) -> int:
+        return self._header_size
+
+    def SetHeaderXxHash3(self, value: Any) -> None:
+        self._header_xxhash3 = int(value)
+
+    def GetHeaderXxHash3(self) -> int:
+        return self._header_xxhash3
+
+    def _map(self, kind: str, mem_id: Any) -> int:
+        remembered = self._to_disk[kind]
+        key = int(mem_id)
+        if key not in remembered:
+            remembered[key] = len(self._to_memory[kind])
+            self._to_memory[kind].append(key)
+        return remembered[key]
+
+    def MapFieldId(self, mem_id: Any) -> int:
+        return self._map("field", mem_id)
+
+    def MapPhysicalColumnId(self, mem_id: Any) -> int:
+        return self._map("column", mem_id)
+
+    def MapClusterId(self, mem_id: Any) -> int:
+        """A cluster gets a new on-disk number every time it is mapped, as ROOT's does."""
+        on_disk = len(self._to_memory["cluster"])
+        self._to_disk["cluster"][int(mem_id)] = on_disk
+        self._to_memory["cluster"].append(int(mem_id))
+        return on_disk
+
+    def MapClusterGroupId(self, mem_id: Any) -> int:
+        on_disk = len(self._to_memory["group"])
+        self._to_disk["group"][int(mem_id)] = on_disk
+        self._to_memory["group"].append(int(mem_id))
+        return on_disk
+
+    def GetOnDiskFieldId(self, mem_id: Any) -> int:
+        return self._to_disk["field"][int(mem_id)]
+
+    def GetOnDiskColumnId(self, mem_id: Any) -> int:
+        return self._to_disk["column"][int(mem_id)]
+
+    def GetOnDiskClusterId(self, mem_id: Any) -> int:
+        return self._to_disk["cluster"][int(mem_id)]
+
+    def GetOnDiskClusterGroupId(self, mem_id: Any) -> int:
+        return self._to_disk["group"][int(mem_id)]
+
+    def GetMemFieldId(self, on_disk: Any) -> int:
+        return self._to_memory["field"][int(on_disk)]
+
+    def GetMemColumnId(self, on_disk: Any) -> int:
+        return self._to_memory["column"][int(on_disk)]
+
+    def GetMemClusterId(self, on_disk: Any) -> int:
+        return self._to_memory["cluster"][int(on_disk)]
+
+    def GetMemClusterGroupId(self, on_disk: Any) -> int:
+        return self._to_memory["group"][int(on_disk)]
+
+    def GetOnDiskFieldList(self) -> list[int]:
+        """The in-memory field of each on-disk number, in that order."""
+        return list(self._to_memory["field"])
+
+    def MapSchema(self, desc: Any, for_header_extension: bool = False) -> None:
+        """Assign on-disk numbers to the fields and columns of a schema, or of its extension."""
+        extension = desc.GetHeaderExtension()
+        roots = [desc.GetFieldZeroId()] if not for_header_extension else []
+        if for_header_extension and extension is not None:
+            roots = list(extension.GetTopMostFields(desc))
+        for field in _depth_first(desc, roots):
+            self.MapFieldId(field.GetId())
+        for field in _depth_first(desc, roots):
+            for column in desc.GetColumnIterable(field):
+                if not column.IsAliasColumn():
+                    self.MapPhysicalColumnId(column.GetPhysicalId())
+        if for_header_extension and extension is not None:
+            for logical in extension.GetExtendedColumnRepresentations():
+                column = desc.GetColumnDescriptor(logical)
+                if not column.IsAliasColumn():
+                    self.MapPhysicalColumnId(column.GetPhysicalId())
+
+
+def _depth_first(desc: Any, roots: Any) -> list[Any]:
+    """Every field under ``roots`` that holds a value, in the order ROOT walks them.
+
+    ROOT walks a schema with a queue whose front is the field just visited and whose
+    children are pushed in front of what is left: a field, then its whole subtree, then its
+    next sibling - which is the order a header writes its fields in.
+    """
+    zero = desc.GetFieldZeroId()
+    queue = list(roots)
+    found: list[Any] = []
+    while queue:
+        field_id = queue.pop(0)
+        if int(field_id) != int(zero):
+            found.append(desc.GetFieldDescriptor(field_id))
+        queue[0:0] = [child.GetId() for child in desc.GetFieldIterable(field_id)]
+    return found
+
+
+def _field_record(field: Any, parent: Any, source: Any, out: _Out) -> int:
+    """One field's record: what it is called, what it is made of, and which field holds it."""
+    mark = out.frame_record()
+    out.u32(field.GetFieldVersion())
+    out.u32(field.GetTypeVersion())
+    out.u32(parent)
+    _structure(field.GetStructure(), out)
+    flags = 0
+    if int(field.GetNRepetitions()) > 0:
+        flags |= kFlagRepetitiveField
+    if field.IsProjectedField():
+        flags |= kFlagProjectedField
+    if field.GetTypeChecksum() is not None:
+        flags |= kFlagHasTypeChecksum
+    if field.IsSoACollection():
+        flags |= kFlagIsSoACollection
+    out.u16(flags)
+    out.text(field.GetFieldName()) + out.text(field.GetTypeName())
+    out.text(field.GetTypeAlias()) + out.text(field.GetFieldDescription())
+    if flags & kFlagRepetitiveField:
+        out.u64(field.GetNRepetitions())
+    if flags & kFlagProjectedField:
+        out.u32(source)
+    if flags & kFlagHasTypeChecksum:
+        out.u32(field.GetTypeChecksum())
+    return out.close(mark)
+
+
+def _structure(structure: Any, out: _Out) -> None:
+    """A field's structure as a file numbers it."""
+    on_disk = _ON_DISK_STRUCTURES.get(int(structure))
+    if on_disk is None:
+        raise _refusal("unexpected field structure type")
+    out.u16(on_disk)
+
+
+def _field_list(desc: Any, field_list: Any, first_on_disk: int, context: RContext,
+                out: _Out) -> int:  # fmt: skip
+    """The fields of a schema, each with the on-disk number of the field that holds it."""
+    zero = desc.GetFieldZeroId()
+    on_disk = first_on_disk
+    for field_id in field_list:
+        field = desc.GetFieldDescriptor(field_id)
+        parent = on_disk if int(field.GetParentId()) == int(zero) else (
+            context.GetOnDiskFieldId(field.GetParentId())
+        )
+        source = context.GetOnDiskFieldId(field.GetProjectionSourceId()) if (
+            field.IsProjectedField()
+        ) else _INVALID  # fmt: skip
+        _field_record(field, parent, source, out)
+        on_disk += 1
+    return out.pos
+
+
+#: ``ROOT::kInvalidDescriptorId``: the number no field or column has.
+_INVALID = 2**64 - 1
+
+
+def _column_record(column: Any, context: RContext, out: _Out) -> int:
+    """One column's record: its type, its width, its field and where its elements begin."""
+    mark = out.frame_record()
+    on_disk = _ON_DISK_COLUMN_TYPES.get(int(column.GetType()))
+    if on_disk is None:
+        raise _refusal("unexpected column type")
+    out.u16(on_disk)
+    out.u16(column.GetBitsOnStorage())
+    out.u32(context.GetOnDiskFieldId(column.GetFieldId()))
+    flags = 0
+    if column.IsDeferredColumn():
+        flags |= kFlagDeferredColumn
+    if column.GetValueRange() is not None:
+        flags |= kFlagHasValueRange
+    first = int(column.GetFirstElementIndex())
+    if column.IsSuppressedDeferredColumn():
+        first = -first
+    out.u16(flags) + out.u16(column.GetRepresentationIndex())
+    if flags & kFlagDeferredColumn:
+        out.i64(first)
+    if flags & kFlagHasValueRange:
+        low, high = column.GetValueRange() or (0.0, 0.0)
+        out.u64(_bits_of(low)) + out.u64(_bits_of(high))
+    return out.close(mark)
+
+
+def _bits_of(value: Any) -> int:
+    """A ``double`` as the word a file keeps it in."""
+    return int(struct.unpack("<Q", struct.pack("<d", float(value)))[0])
+
+
+def _columns_of_fields(desc: Any, field_list: Any, context: RContext, out: _Out,
+                       for_header_extension: bool) -> None:  # fmt: skip
+    """Every stored column of every field of the list, in schema order."""
+    extension = None if for_header_extension else desc.GetHeaderExtension()
+    for field_id in field_list:
+        if extension is not None and extension.ContainsField(field_id):
+            continue
+        for column in desc.GetColumnIterable(field_id):
+            if column.IsAliasColumn():
+                continue
+            if extension is not None and extension.ContainsExtendedColumnRepresentation(
+                column.GetLogicalId()
+            ):  # fmt: skip
+                continue
+            _column_record(column, context, out)
+    del for_header_extension
+
+
+def _alias_column(column: Any, context: RContext, out: _Out) -> int:
+    """A projected field's alias column: the stored column it reads, and the field it feeds."""
+    mark = out.frame_record()
+    out.u32(context.GetOnDiskColumnId(column.GetPhysicalId()))
+    out.u32(context.GetOnDiskFieldId(column.GetFieldId()))
+    return out.close(mark)
+
+
+def _alias_columns_of_fields(desc: Any, field_list: Any, context: RContext, out: _Out,
+                             for_header_extension: bool) -> None:  # fmt: skip
+    extension = None if for_header_extension else desc.GetHeaderExtension()
+    for field_id in field_list:
+        if extension is not None and extension.ContainsField(field_id):
+            continue
+        for column in desc.GetColumnIterable(field_id):
+            if not column.IsAliasColumn():
+                continue
+            if extension is not None and extension.ContainsExtendedColumnRepresentation(
+                column.GetLogicalId()
+            ):  # fmt: skip
+                continue
+            _alias_column(column, context, out)
+
+
+def _extra_type_info(info: Any, out: _Out) -> int:
+    """One piece of extra type information: its kind, its type and the string it holds."""
+    mark = out.frame_record()
+    if int(info.GetContentId()) != EExtraTypeInfoIds.kStreamerInfo:
+        raise _refusal("unexpected extra type info id")
+    out.u32(0x00)
+    out.u32(info.GetTypeVersion())
+    out.text(info.GetTypeName())
+    out.text(info.GetContent())
+    return out.close(mark)
+
+
+def _extra_type_info_list(desc: Any, out: _Out) -> None:
+    for info in desc.GetExtraTypeInfoIterable():
+        _extra_type_info(info, out)
+
+
+def _schema_description(desc: Any, context: RContext, out: _Out,
+                        for_header_extension: bool = False) -> int:  # fmt: skip
+    """``SerializeSchemaDescription``: the fields needing a frame each, and their columns."""
+    counts = _schema_counts(desc, for_header_extension)
+    extension = desc.GetHeaderExtension()
+    extra = []
+    if for_header_extension and extension is not None:
+        extra = [desc.GetColumnDescriptor(each)
+                 for each in extension.GetExtendedColumnRepresentations()]  # fmt: skip
+    start = out.pos
+    fields = context.GetOnDiskFieldList()[counts[3]:counts[3] + counts[0]]
+    mark = out.frame_list(counts[0])
+    _field_list(desc, fields, counts[3], context, out)
+    out.close(mark, listed=True)
+    mark = out.frame_list(counts[1])
+    _columns_of_fields(desc, fields, context, out, for_header_extension)
+    for column in extra:
+        if not column.IsAliasColumn():
+            _column_record(column, context, out)
+    out.close(mark, listed=True)
+    mark = out.frame_list(counts[2])
+    _alias_columns_of_fields(desc, fields, context, out, for_header_extension)
+    for column in extra:
+        if column.IsAliasColumn():
+            _alias_column(column, context, out)
+    out.close(mark, listed=True)
+    mark = out.frame_list(desc.GetNExtraTypeInfos() if for_header_extension else 0)
+    if for_header_extension:
+        _extra_type_info_list(desc, out)
+    out.close(mark, listed=True)
+    return out.pos - start
+
+
+def _schema_counts(desc: Any, for_header_extension: bool) -> tuple[int, int, int, int]:
+    """The fields, stored columns, alias columns and first field number a schema block holds."""
+    extension = desc.GetHeaderExtension()
+    if for_header_extension:
+        if extension is None:
+            return 0, 0, 0, 0
+        fields = extension.GetNFields()
+        stored = extension.GetNPhysicalColumns()
+        return (fields, stored, extension.GetNLogicalColumns() - stored,
+                desc.GetNFields() - fields - 1)
+    if extension is None:
+        return (desc.GetNFields() - 1, desc.GetNPhysicalColumns(),
+                desc.GetNLogicalColumns() - desc.GetNPhysicalColumns(), 0)
+    return (desc.GetNFields() - extension.GetNFields() - 1,
+            desc.GetNPhysicalColumns() - extension.GetNPhysicalColumns(),
+            desc.GetNLogicalColumns() - desc.GetNPhysicalColumns() - (
+                extension.GetNLogicalColumns() - extension.GetNPhysicalColumns()
+            ), 0)
+
+
+def SerializeSchemaDescription(buffer: Any, desc: Any, context: Any) -> Any:
+    """``SerializeSchemaDescription(buffer, desc, context)``: a schema as a header holds it."""
+    from .model import RResult
+
+    return RResult(_schema_description(desc, context, _Out(buffer)))
+
+
+def SerializeHeader(buffer: Any, desc: Any) -> Any:
+    """``SerializeHeader(buffer, desc)``: a file's header, and the numbers it assigned."""
+    from .model import RResult
+
+    out = _Out(buffer)
+    out.u64(kEnvelopeTypeHeader)
+    _feature_flags(desc.GetFeatureFlags(), out)
+    out.text(desc.GetName())
+    out.text(desc.GetDescription())
+    out.text(_writer())
+    context = RContext()
+    context.MapSchema(desc, for_header_extension=False)
+    _schema_description(desc, context, out)
+    size = out.pos
+    context.SetHeaderSize(size + _POSTSCRIPT)
+    context.SetHeaderXxHash3(_seal(out, size))
+    return RResult(context)
+
+
+#: ``ROOT_RELEASE``: the release a header names as its writer, which is the format's own.
+_WRITER = "ROOT v6.40/04"
+
+
+def _writer() -> str:
+    """The writer a header names, as ROOT writes its release string there."""
+    return _WRITER
+
+
+def _seal(out: _Out, size: int) -> int:
+    """An envelope's last word: its length filled into its first, and the XXH3 after it."""
+    if out.memory.buf is None:
+        out.pos = size + _POSTSCRIPT
+        return 0
+    if size < _POSTSCRIPT:
+        raise _refusal("envelope size too small")
+    if size >= 1 << 48:
+        raise _refusal("envelope size too big")
+    word = struct.unpack("<Q", out.memory.read(0, 8))[0]
+    out.memory.write(0, struct.pack("<Q", word | ((size + _POSTSCRIPT) << _SIZE_SHIFT)))
+    found = int(_checksum(out.memory.read(0, size)))
+    out.pos = size
+    out.put(struct.pack("<Q", found))
+    return found
+
+
+def _feature_flags(flags: Any, out: _Out) -> None:
+    """The feature flags as the words a file holds: every one but the last marked."""
+    held = [int(flag) for flag in flags]
+    if not held:
+        out.u64(0)
+        return
+    for at, flag in enumerate(held):
+        if flag & (1 << 63):
+            raise _refusal("feature flag out of bounds")
+        out.u64(flag if at == len(held) - 1 else flag | (1 << 63))
+
+
+
+# --- reading a header, a footer and a page list ---------------------------------------
+
+
+def SerializePageList(buffer: Any, desc: Any, clusters: Any, context: Any) -> Any:
+    """``SerializePageList(buffer, desc, clusterIds, context)``: where every page lies.
+
+    One envelope holds each cluster's summary - the entries it spans - and then, cluster by
+    cluster, each column's pages as a frame of its own: how many elements a page holds
+    (negated when the page is followed by its checksum), where it lies, where the column's
+    elements begin in the cluster and with what compression they were written. A column the
+    cluster does not store says so by one page-less frame and ROOT's suppressed marker.
+    """
+    from .model import RResult
+
+    out = _Out(buffer)
+    out.u64(kEnvelopeTypePageList)
+    out.u64(context.GetHeaderXxHash3())
+    ids = [int(each) for each in clusters]
+    mark = out.frame_list(len(ids))
+    for on_disk in ids:
+        cluster = desc.GetClusterDescriptor(context.GetMemClusterId(on_disk))
+        info = out.frame_record()
+        out.u64(cluster.GetFirstEntryIndex())
+        out.u64(cluster.GetNEntries())
+        out.put(struct.pack("<B", 0))
+        out.close(info)
+    out.close(mark, listed=True)
+    top = out.frame_list(len(ids))
+    for on_disk in ids:
+        cluster = desc.GetClusterDescriptor(context.GetMemClusterId(on_disk))
+        _cluster_pages(cluster, out)
+    out.close(top, listed=True)
+    size = out.pos
+    _seal(out, size)
+    return RResult(size + _POSTSCRIPT)
+
+
+def _cluster_pages(cluster: Any, out: _Out) -> None:
+    """One cluster's columns, each a frame of its pages or of the suppressed marker."""
+    columns = sorted(int(range_.GetPhysicalColumnId())
+                     for range_ in cluster.GetColumnRangeIterable())  # fmt: skip
+    outer = out.frame_list(len(columns))
+    for physical in columns:
+        _one_column_pages(cluster, physical, out)
+    out.close(outer, listed=True)
+
+
+def _one_column_pages(cluster: Any, physical: int, out: _Out) -> None:
+    """One column's pages inside a cluster, or the marker that it has none there."""
+    column_range = cluster.GetColumnRange(physical)
+    if column_range.IsSuppressed():
+        inner = out.frame_list(0)
+        out.i64(kSuppressedColumnMarker)
+    else:
+        infos = cluster.GetPageRange(physical).GetPageInfos()
+        inner = out.frame_list(len(infos))
+        for info in infos:
+            count = int(info.GetNElements())
+            out.i32(-count if info.HasChecksum() else count)
+            _locator(info.GetLocator(), out)
+        out.i64(column_range.GetFirstElementIndex())
+        settings = column_range.GetCompressionSettings()
+        out.u32(0 if settings is None else settings)
+    out.close(inner, listed=True)
+
+
+def SerializeFooter(buffer: Any, desc: Any, context: Any) -> Any:
+    """``SerializeFooter(buffer, desc, context)``: the groups, the extension and the sets."""
+    from .model import RResult
+
+    out = _Out(buffer)
+    out.u64(kEnvelopeTypeFooter)
+    _feature_flags(desc.GetFeatureFlags(), out)
+    out.u64(context.GetHeaderXxHash3())
+    frame = out.frame_record()
+    _schema_description(desc, context, out, for_header_extension=True)
+    out.close(frame)
+    frame = out.frame_list(desc.GetNClusterGroups())
+    for on_disk in range(desc.GetNClusterGroups()):
+        _cluster_group(desc.GetClusterGroupDescriptor(context.GetMemClusterGroupId(on_disk)), out)
+    out.close(frame, listed=True)
+    _announce(desc.GetNAttributeSets())
+    frame = out.frame_list(desc.GetNAttributeSets())
+    for attr_set in desc.GetAttrSetIterable():
+        _attribute_set(attr_set, out)
+    out.close(frame, listed=True)
+    size = out.pos
+    _seal(out, size)
+    return RResult(size + _POSTSCRIPT)
+
+
+def _announce(count: Any) -> None:
+    """The line ROOT prints on writing and on reading a footer that links attribute sets."""
+    from .attributes import announce
+
+    announce(int(count))
+
+
+def _cluster_group(group: Any, out: _Out) -> int:
+    """One cluster group: the entries it spans, and where its page list lies."""
+    mark = out.frame_record()
+    out.u64(group.GetMinEntry())
+    out.u64(group.GetEntrySpan())
+    out.u32(group.GetNClusters())
+    out.u64(group.GetPageListLength())
+    _locator(group.GetPageListLocator(), out)
+    return out.close(mark)
+
+
+def _attribute_set(attr_set: Any, out: _Out) -> int:
+    """One attribute set: its schema version, its anchor and its name."""
+    mark = out.frame_record()
+    out.u16(attr_set.GetSchemaVersionMajor())
+    out.u16(attr_set.GetSchemaVersionMinor())
+    out.u32(attr_set.GetAnchorLength())
+    _locator(attr_set.GetAnchorLocator(), out)
+    out.text(attr_set.GetName())
+    return out.close(mark)
+
+
+def SerializeAttributeSet(attr_set: Any, buffer: Any) -> Any:
+    """``SerializeAttributeSet(set, buffer)``: one attribute set's record."""
+    from .model import RResult
+
+    return RResult(_attribute_set(attr_set, _Out(buffer)))
+
+
+class _Left:
+    """How far into a frame a deserialiser has read, and how much of it is left."""
+
+    __slots__ = ("_memory", "at", "_end")
+
+    def __init__(self, memory: _Memory, at: int, size: int) -> None:
+        self._memory = memory
+        self.at = at
+        self._end = size
+
+    def left(self) -> int:
+        return self._end - self.at
+
+    def advance(self, by: int) -> None:
+        self.at += by
+
+    def move_to(self, at: int) -> None:
+        """Continue after a frame that ended at ``at``, which is where its length says."""
+        self.at = at
+
+    def read(self, size: int) -> bytes:
+        if self.left() < size:
+            raise _refusal("frame too short")
+        found = self._memory.read(self.at, size)
+        self.at += size
+        return found
+
+    def u16(self) -> int:
+        return int(struct.unpack("<H", self.read(2))[0])
+
+    def u32(self) -> int:
+        return int(struct.unpack("<I", self.read(4))[0])
+
+    def u64(self) -> int:
+        return int(struct.unpack("<Q", self.read(8))[0])
+
+    def i64(self) -> int:
+        return int(struct.unpack("<q", self.read(8))[0])
+
+    def string(self) -> str:
+        """A string as a frame holds it: its length, then its bytes."""
+        held = _Number()
+        found = DeserializeString(self._memory.read(self.at, self.left()), self.left(), held)
+        if not found:
+            raise _refusal(str(found.error))
+        self.advance(int(found.Unwrap()))
+        return str(held.value)
+
+    def inside(self, at: int, end: int) -> _Left:
+        """A frame's contents, which start after its preamble and end where it says."""
+        return _Left(self._memory, at, end)
+
+
+def _frame_bounds(memory: _Memory, left: _Left) -> tuple[int, int, int]:
+    """A frame's items, the offset its contents start at, and the offset it ends at.
+
+    ROOT's frames declare their own length, negated for a list frame, and a list's item
+    count follows the length.
+    """
+    found = DeserializeFrameHeader(memory.read(left.at, left.left()), left.left(),
+                                   _Number(), _Number())  # fmt: skip
+    if not found:
+        raise _refusal(str(found.error))
+    taken = int(found.Unwrap())
+    marker = int(struct.unpack("<q", memory.read(left.at, _RECORD_PREAMBLE))[0])
+    size = -marker if marker < 0 else marker
+    count = 0
+    if marker < 0:
+        count = int(struct.unpack("<I", memory.read(left.at + _RECORD_PREAMBLE, 4))[0])
+    return count, left.at + taken, left.at + size
+
+
+def DeserializeField(buffer: Any, bufsize: Any, builder: Any) -> Any:
+    """``DeserializeField(buffer, size, builder)``: one field's record into a builder."""
+    from .model import RResult
+
+    memory = _Memory(buffer)
+    left = _Left(memory, 0, int(bufsize))
+    _, start, end = _frame_bounds(memory, left)
+    inside = left.inside(start, end)
+    builder.FieldVersion(inside.u32())
+    builder.TypeVersion(inside.u32())
+    builder.ParentId(inside.u32())
+    structure = _Number()
+    found = DeserializeFieldStructure(inside._memory.read(inside.at, inside.left()), structure)
+    if not found:
+        return found
+    inside.advance(int(found.Unwrap()))
+    builder.Structure(int(structure.value))
+    flags = inside.u16()
+    builder.FieldName(inside.string())
+    builder.TypeName(inside.string())
+    builder.TypeAlias(inside.string())
+    builder.FieldDescription(inside.string())
+    if flags & kFlagRepetitiveField:
+        builder.NRepetitions(inside.u64())
+    if flags & kFlagProjectedField:
+        builder.ProjectionSourceId(inside.u32())
+    if flags & kFlagHasTypeChecksum:
+        builder.TypeChecksum(inside.u32())
+    if flags & kFlagIsSoACollection:
+        builder.IsSoACollection(True)
+    return RResult(end)
+
+
+def DeserializeColumn(buffer: Any, bufsize: Any, builder: Any) -> Any:
+    """``DeserializeColumn(buffer, size, builder)``: one column's record into a builder."""
+    from .model import RResult
+
+    memory = _Memory(buffer)
+    left = _Left(memory, 0, int(bufsize))
+    _, start, end = _frame_bounds(memory, left)
+    inside = left.inside(start, end)
+    kind = _Number()
+    found = DeserializeColumnType(memory.read(inside.at, inside.left()), kind)
+    if not found:
+        return found
+    inside.advance(int(found.Unwrap()))
+    bits = inside.u16()
+    field_id = inside.u32()
+    flags = inside.u16()
+    representation = inside.u16()
+    first = 0
+    if flags & kFlagDeferredColumn:
+        first = inside.i64()
+    if flags & kFlagHasValueRange:
+        builder.ValueRange(_double_of(inside.u64()), _double_of(inside.u64()))
+    builder.FieldId(field_id)
+    builder.BitsOnStorage(bits)
+    builder.Type(int(kind.value))
+    builder.RepresentationIndex(representation)
+    builder.FirstElementIndex(abs(first))
+    if first < 0:
+        builder.SetSuppressedDeferred()
+    return RResult(end)
+
+
+def _double_of(word: Any) -> float:
+    """A word read back as the ``double`` a file keeps its value range in."""
+    return float(struct.unpack("<d", struct.pack("<Q", int(word)))[0])
+
+
+def DeserializeAliasColumn(buffer: Any, bufsize: Any, physical: Any, field: Any) -> Any:
+    """``DeserializeAliasColumn(buffer, size, physicalId, fieldId)``: which column it reads."""
+    from .model import RResult
+
+    memory = _Memory(buffer)
+    left = _Left(memory, 0, int(bufsize))
+    _, start, end = _frame_bounds(memory, left)
+    inside = left.inside(start, end)
+    _write_number(physical, inside.u32())
+    _write_number(field, inside.u32())
+    return RResult(end)
+
+
+def DeserializeExtraTypeInfo(buffer: Any, bufsize: Any, builder: Any) -> Any:
+    """``DeserializeExtraTypeInfo(buffer, size, builder)``: one piece of type information."""
+    from .model import RResult
+
+    memory = _Memory(buffer)
+    left = _Left(memory, 0, int(bufsize))
+    _, start, end = _frame_bounds(memory, left)
+    inside = left.inside(start, end)
+    kind = _Number()
+    found = DeserializeExtraTypeInfoId(memory.read(inside.at, inside.left()), kind)
+    if not found:
+        return found
+    inside.advance(int(found.Unwrap()))
+    builder.ContentId(int(kind.value))
+    builder.TypeVersion(inside.u32())
+    builder.TypeName(inside.string())
+    builder.Content(inside.string())
+    return RResult(end)
+
+
+def DeserializeHeader(buffer: Any, bufsize: Any, builder: Any) -> Any:
+    """``DeserializeHeader(buffer, size, builder)``: a file's header into a descriptor."""
+    from .descriptor import RFieldDescriptorBuilder
+
+    memory = _Memory(buffer)
+    hashed = _Number()
+    left = _Left(memory, 0, int(bufsize))
+    found = DeserializeEnvelope(memory, bufsize, kEnvelopeTypeHeader, hashed)
+    if not found:
+        return found
+    left.advance(int(found.Unwrap()))
+    builder.SetOnDiskHeaderXxHash3(hashed.value)
+    found = _read_feature_flags(memory, left)
+    if not found:
+        return found
+    builder.SetNTuple(left.string(), left.string())
+    left.string()  # the writer's own name, which no descriptor keeps
+    builder.AddField(_zero_field(RFieldDescriptorBuilder))
+    return DeserializeSchemaDescription(memory.read(left.at, left.left()), left.left(), builder)
+
+
+def _zero_field(field_builder: Any) -> Any:
+    """The field zero a header does not hold: ROOT's descriptor adds it before the rest."""
+    made = field_builder()
+    made.FieldId(kZeroFieldId)
+    made.Structure(1)
+    return made.MakeDescriptor().Unwrap()
+
+
+def _read_feature_flags(memory: _Memory, left: _Left) -> Any:
+    """The feature flags of a header or a footer, refused if they ask for what this has not."""
+    from .model import RResult
+
+    flags = _vector_of_numbers()
+    found = DeserializeFeatureFlags(memory.read(left.at, left.left()), left.left(), flags)
+    if not found:
+        return found
+    left.advance(int(found.Unwrap()))
+    _check_feature_flags(flags)
+    return RResult(True)
+
+
+def _vector_of_numbers() -> Any:
+    """ROOT's ``std::vector<std::uint64_t>``, which a deserialiser fills."""
+    from ..stl import std
+
+    return std.vector["std::uint64_t"]([])
+
+
+def _check_feature_flags(flags: Any) -> None:
+    """Refuse a file that needs a feature this reader does not have, as ROOT does."""
+    for at, word in enumerate(flags):
+        if not word:
+            continue
+        bit = 0
+        while not word & (1 << bit):
+            bit += 1
+        raise _refusal(f"unsupported format feature: {at * 64 + bit}")
+
+
+def DeserializeFooter(buffer: Any, bufsize: Any, builder: Any) -> Any:
+    """``DeserializeFooter(buffer, size, builder)``: the groups, the extension and the sets."""
+    from .descriptor import RNTupleAttrSetDescriptorBuilder
+    from .model import RResult
+
+    memory = _Memory(buffer)
+    left = _Left(memory, 0, int(bufsize))
+    found = DeserializeEnvelope(memory, bufsize, kEnvelopeTypeFooter)
+    if not found:
+        return found
+    left.advance(int(found.Unwrap()))
+    found = _read_feature_flags(memory, left)
+    if not found:
+        return found
+    if left.left() < 8:
+        return RResult(error="footer too short")
+    if left.u64() != builder.GetDescriptor().GetOnDiskHeaderXxHash3():
+        return RResult(error="XxHash-3 mismatch between header and footer")
+    return _footer_rest(memory, left, builder, RNTupleAttrSetDescriptorBuilder)
+
+
+def _footer_rest(memory: _Memory, left: _Left, builder: Any, set_builder: Any) -> Any:
+    """A footer's schema extension, its cluster groups and its attribute sets."""
+    from .model import RResult
+
+    count, start, end = _frame_bounds(memory, left)
+    del count
+    if end > start:
+        builder.BeginHeaderExtension()
+        found = DeserializeSchemaDescription(memory.read(start, end - start), end - start, builder)
+        if not found:
+            return found
+    left.move_to(end)
+    found = _deserialize_groups(memory, left, builder)
+    if not found:
+        return found
+    if left.left() > 8:
+        return _deserialize_attr_sets(memory, left, builder, set_builder)
+    return RResult(True)
+
+
+def _deserialize_groups(memory: _Memory, left: _Left, builder: Any) -> Any:
+    """The cluster groups a footer lists, each with the page list it describes."""
+    from .descriptor import RClusterGroupDescriptorBuilder
+    from .model import RResult
+
+    count, start, end = _frame_bounds(memory, left)
+    inside = left.inside(start, end)
+    for group_id in range(count):
+        group = RClusterGroup()
+        found = DeserializeClusterGroup(memory.read(inside.at, inside.left()), inside.left(),
+                                        group)  # fmt: skip
+        if not found:
+            return found
+        inside.advance(int(found.Unwrap()))
+        builder.AddToOnDiskFooterSize(group.fPageListEnvelopeLink.fLocator.GetNBytesOnStorage())
+        made = RClusterGroupDescriptorBuilder()
+        made.ClusterGroupId(group_id)
+        made.PageListLocator(group.fPageListEnvelopeLink.fLocator)
+        made.PageListLength(group.fPageListEnvelopeLink.fLength)
+        made.MinEntry(group.fMinEntry)
+        made.EntrySpan(group.fEntrySpan)
+        made.NClusters(group.fNClusters)
+        builder.AddClusterGroup(made.MoveDescriptor().Unwrap())
+    left.move_to(end)
+    return RResult(True)
+
+
+def _deserialize_attr_sets(memory: _Memory, left: _Left, builder: Any, set_builder: Any) -> Any:
+    """The attribute sets a footer links, which a footer before 1.0.1.0 does not hold."""
+    from .model import RResult
+
+    count, start, end = _frame_bounds(memory, left)
+    _announce(count)
+    inside = left.inside(start, end)
+    for _ in range(count):
+        made = set_builder()
+        found = DeserializeAttributeSet(memory.read(inside.at, inside.left()), inside.left(),
+                                        made)  # fmt: skip
+        if not found:
+            return found
+        inside.advance(int(found.Unwrap()))
+        builder.AddAttributeSet(made.MoveDescriptor().Unwrap())
+    left.move_to(end)
+    return RResult(True)
+
+
+def DeserializeAttributeSet(buffer: Any, bufsize: Any, builder: Any) -> Any:
+    """``DeserializeAttributeSet(buffer, size, builder)``: one set's name, version and anchor."""
+    from .descriptor import RNTupleLocator
+    from .model import RResult
+
+    memory = _Memory(buffer)
+    left = _Left(memory, 0, int(bufsize))
+    _, start, end = _frame_bounds(memory, left)
+    if end - start < 8:
+        return RResult(error="record frame too short")
+    inside = left.inside(start, end)
+    major, minor = inside.u16(), inside.u16()
+    anchor = inside.u32()
+    locator = RNTupleLocator()
+    found = DeserializeLocator(memory.read(inside.at, inside.left()), inside.left(), locator)
+    if not found:
+        return found
+    inside.advance(int(found.Unwrap()))
+    name = inside.string()
+    builder.SchemaVersion(major, minor)
+    builder.AnchorLength(anchor)
+    builder.AnchorLocator(locator)
+    builder.Name(name)
+    return RResult(end)
+
+
+def DeserializeSchemaDescription(buffer: Any, bufsize: Any, builder: Any) -> Any:
+    """``DeserializeSchemaDescription(buffer, size, builder)``: fields, columns and type info."""
+    from .model import RResult
+
+    memory = _Memory(buffer)
+    left = _Left(memory, 0, int(bufsize))
+    for read in (_field_records, _column_records, _alias_records, _extra_type_info_records):
+        found = read(memory, left, builder)
+        if not found:
+            return found
+    return RResult(True)
+
+
+def _field_records(memory: _Memory, left: _Left, builder: Any) -> Any:
+    """The fields of a schema block, linked into the descriptor as the file lists them."""
+    from .descriptor import RFieldDescriptorBuilder
+    from .model import RResult
+
+    count, start, end = _frame_bounds(memory, left)
+    first = builder.GetDescriptor().GetNFields() - 1
+    inside = left.inside(start, end)
+    for at in range(count):
+        field_id = first + at
+        made = RFieldDescriptorBuilder()
+        found = DeserializeField(memory.read(inside.at, inside.left()), inside.left(), made)
+        if not found:
+            return found
+        inside.advance(int(found.Unwrap()))
+        if field_id == made.GetParentId():
+            made.ParentId(kZeroFieldId)
+        descriptor = made.FieldId(field_id).MakeDescriptor()
+        if not descriptor:
+            return descriptor
+        parent = descriptor.Unwrap().GetParentId()
+        source = descriptor.Unwrap().GetProjectionSourceId()
+        builder.AddField(descriptor.Unwrap())
+        found = builder.AddFieldLink(parent, field_id)
+        if not found:
+            return found
+        if int(source) != _INVALID:
+            found = builder.AddFieldProjection(source, field_id)
+            if not found:
+                return found
+    left.move_to(end)
+    return RResult(True)
+
+
+def _next_column_index(builder: Any, field_id: Any, representation: Any) -> int:
+    """The index a column takes, counted from the columns the field already holds."""
+    columns = builder.GetDescriptor().GetFieldDescriptor(field_id).GetLogicalColumnIds()
+    if not columns:
+        return 0
+    last = builder.GetDescriptor().GetColumnDescriptor(columns[-1])
+    return last.GetIndex() + 1 if last.GetRepresentationIndex() == int(representation) else 0
+
+
+def _column_records(memory: _Memory, left: _Left, builder: Any) -> Any:
+    """The stored columns of a schema block, numbered as the file lists them."""
+    from .descriptor import RColumnDescriptorBuilder
+    from .model import RResult
+
+    count, start, end = _frame_bounds(memory, left)
+    if builder.GetDescriptor().GetNLogicalColumns() > builder.GetDescriptor().GetNPhysicalColumns():
+        builder.ShiftAliasColumns(count)
+    first = builder.GetDescriptor().GetNPhysicalColumns()
+    inside = left.inside(start, end)
+    for at in range(count):
+        made = RColumnDescriptorBuilder()
+        found = DeserializeColumn(memory.read(inside.at, inside.left()), inside.left(), made)
+        if not found:
+            return found
+        inside.advance(int(found.Unwrap()))
+        made.Index(_next_column_index(builder, made.GetFieldId(), made.GetRepresentationIndex()))
+        made.LogicalColumnId(first + at)
+        made.PhysicalColumnId(first + at)
+        descriptor = made.MakeDescriptor()
+        if not descriptor:
+            return descriptor
+        found = builder.AddColumn(descriptor.Unwrap())
+        if not found:
+            return found
+    left.move_to(end)
+    return RResult(True)
+
+
+def _alias_records(memory: _Memory, left: _Left, builder: Any) -> Any:
+    """The alias columns of a schema block: a field reading another field's column."""
+    from .descriptor import RColumnDescriptorBuilder
+    from .model import RResult
+
+    count, start, end = _frame_bounds(memory, left)
+    first = builder.GetDescriptor().GetNLogicalColumns()
+    inside = left.inside(start, end)
+    for at in range(count):
+        physical, field = _Number(), _Number()
+        found = DeserializeAliasColumn(memory.read(inside.at, inside.left()), inside.left(),
+                                       physical, field)  # fmt: skip
+        if not found:
+            return found
+        inside.advance(int(found.Unwrap()))
+        stored = builder.GetDescriptor().GetColumnDescriptor(int(physical.value))
+        made = RColumnDescriptorBuilder()
+        made.LogicalColumnId(first + at)
+        made.PhysicalColumnId(int(physical.value))
+        made.FieldId(int(field.value))
+        made.BitsOnStorage(stored.GetBitsOnStorage())
+        made.ValueRange(stored.GetValueRange())
+        made.Type(stored.GetType())
+        made.RepresentationIndex(stored.GetRepresentationIndex())
+        made.Index(_next_column_index(builder, made.GetFieldId(), made.GetRepresentationIndex()))
+        descriptor = made.MakeDescriptor()
+        if not descriptor:
+            return descriptor
+        found = builder.AddColumn(descriptor.Unwrap())
+        if not found:
+            return found
+    left.move_to(end)
+    return RResult(True)
+
+
+def _extra_type_info_records(memory: _Memory, left: _Left, builder: Any) -> Any:
+    """The extra type information of a schema block, in the only kind ROOT writes."""
+    from .descriptor import RExtraTypeInfoDescriptorBuilder
+    from .model import RResult
+
+    count, start, end = _frame_bounds(memory, left)
+    inside = left.inside(start, end)
+    for _ in range(count):
+        made = RExtraTypeInfoDescriptorBuilder()
+        found = DeserializeExtraTypeInfo(memory.read(inside.at, inside.left()),
+                                         inside.left(), made)  # fmt: skip
+        if not found:
+            return found
+        inside.advance(int(found.Unwrap()))
+        descriptor = made.MoveDescriptor()
+        if descriptor:
+            builder.AddExtraTypeInfo(descriptor.Unwrap())
+    left.move_to(end)
+    return RResult(True)
+
+
+def DeserializePageListRaw(buffer: Any, bufsize: Any, group: Any, desc: Any) -> Any:
+    """``DeserializePageListRaw(buffer, size, groupId, desc)``: the page lists' clusters."""
+    from .descriptor import RClusterDescriptorBuilder
+    from .model import RResult
+
+    memory = _Memory(buffer)
+    left = _Left(memory, 0, int(bufsize))
+    found = DeserializeEnvelope(memory, bufsize, kEnvelopeTypePageList)
+    if not found:
+        return found
+    left.advance(int(found.Unwrap()))
+    if left.left() < 8:
+        return RResult(error="page list too short")
+    if left.u64() != desc.GetOnDiskHeaderXxHash3():
+        return RResult(error="XxHash-3 mismatch between header and page list")
+    first = 0
+    for at in range(int(group)):
+        first += int(desc.GetClusterGroupDescriptor(at).GetNClusters())
+    builders = _cluster_summaries(memory, left, first, RClusterDescriptorBuilder)
+    if not builders:
+        return builders
+    return _cluster_page_ranges(memory, left, builders.Unwrap())
+
+
+def _cluster_summaries(memory: _Memory, left: _Left, first: int, cluster_builder: Any) -> Any:
+    """Each cluster's summary: the entries it spans, which is what a page list starts with."""
+    from .model import RResult
+
+    count, start, end = _frame_bounds(memory, left)
+    inside = left.inside(start, end)
+    made = []
+    for at in range(count):
+        summary = RClusterSummary()
+        found = DeserializeClusterSummary(memory.read(inside.at, inside.left()),
+                                         inside.left(), summary)  # fmt: skip
+        if not found:
+            return found
+        inside.advance(int(found.Unwrap()))
+        builder = cluster_builder()
+        builder.ClusterId(first + at)
+        builder.FirstEntryIndex(summary.fFirstEntry)
+        builder.NEntries(summary.fNEntries)
+        made.append(builder)
+    left.move_to(end)
+    return RResult(made)
+
+
+def _cluster_page_ranges(memory: _Memory, left: _Left, builders: Any) -> Any:
+    """Each cluster's columns: their pages, or ROOT's marker for a suppressed one."""
+    from .descriptor import RClusterDescriptor
+    from .model import RResult
+
+    count, start, end = _frame_bounds(memory, left)
+    if count != len(builders):
+        return RResult(error="mismatch between number of clusters and number of cluster summaries")
+    inside = left.inside(start, end)
+    for at in range(count):
+        found = _one_cluster(memory, inside, builders[at], RClusterDescriptor)
+        if not found:
+            return found
+    left.move_to(end)
+    return RResult(builders)
+
+
+def _one_cluster(memory: _Memory, inside: _Left, builder: Any, cluster: Any) -> Any:
+    """One cluster's columns, each numbered by where it lies in the schema."""
+    from .model import RResult
+
+    count, start, end = _frame_bounds(memory, inside)
+    columns = inside.inside(start, end)
+    for physical in range(count):
+        found = _one_column(memory, columns, builder, physical, cluster)
+        if not found:
+            return found
+    inside.move_to(end)
+    return RResult(True)
+
+
+def _one_column(memory: _Memory, columns: _Left, builder: Any, physical: int, cluster: Any) -> Any:
+    """One column's pages in one cluster, and where its elements begin."""
+    from .model import RResult
+
+    count, start, end = _frame_bounds(memory, columns)
+    pages = cluster.RPageRange(physical)
+    inside = columns.inside(start, end)
+    for _ in range(count):
+        found = _page(inside, pages, cluster)
+        if not found:
+            return found
+    offset = inside.i64()
+    if offset < 0:
+        if count > 0:
+            return RResult(error="unexpected non-empty page list")
+        builder.MarkSuppressedColumnRange(physical)
+    else:
+        found = builder.CommitColumnRange(physical, offset, inside.u32(), pages)
+        if not found:
+            return found
+    columns.move_to(end)
+    return RResult(True)
+
+
+def _page(inside: _Left, pages: Any, cluster: Any) -> Any:
+    """One page: how many elements it holds, where it lies, and whether a checksum follows."""
+    from .descriptor import RNTupleLocator
+    from .model import RResult
+
+    count = int(struct.unpack("<i", inside.read(4))[0])
+    locator = RNTupleLocator()
+    found = DeserializeLocator(inside._memory.read(inside.at, inside.left()), inside.left(),
+                               locator)  # fmt: skip
+    if not found:
+        return found
+    inside.advance(int(found.Unwrap()))
+    pages.GetPageInfos().emplace_back(cluster.RPageInfo(abs(count), locator, count < 0))
+    return RResult(True)
+
+
+def DeserializePageList(buffer: Any, bufsize: Any, group: Any, desc: Any, mode: Any) -> Any:
+    """``DeserializePageList(buffer, size, groupId, desc, mode)``: a reader's clusters.
+
+    The mode says what the pages are for: a reader needs the windows of the columns a model
+    extension added filled in as well (``kForReading``), a writer only the suppressed ones,
+    and an inspection neither.
+    """
+    from .model import RResult
+
+    found = DeserializePageListRaw(buffer, bufsize, group, desc)
+    if not found:
+        return found
+    clusters = []
+    for builder in found.Unwrap():
+        if int(mode) != EDescriptorDeserializeMode.kRaw:
+            fixed = builder.CommitSuppressedColumnRanges(desc)
+            if not fixed:
+                return fixed
+            if int(mode) == EDescriptorDeserializeMode.kForReading:
+                builder.AddExtendedColumnRanges(desc)
+        clusters.append(builder.MoveDescriptor().Unwrap())
+    added = desc.AddClusterGroupDetails(int(group), clusters)
+    if not added:
+        return added
+    return RResult(True)
+
+
 class _Number:
     """A number a deserialiser writes back for the count it read, in place of a macro's
     variable: ROOT's deserialisers take their results by reference."""
@@ -824,11 +1995,16 @@ class EExtraTypeInfoIds:
 
 
 class EDescriptorDeserializeMode:
-    """``RNTupleSerializer::EDescriptorDeserializeMode``: whether a page list being read is
-    one this process will read from, or one whose pages are only described."""
+    """``RNTupleSerializer::EDescriptorDeserializeMode``: what a page list being read is for.
 
-    kForReading = 0
-    kForInspection = 1
+    An inspection keeps the pages exactly as the file describes them, a writer wants the
+    suppressed windows filled in, and a reader wants the columns a model extension added
+    filled in as well.
+    """
+
+    kRaw = 0
+    kForWriting = 1
+    kForReading = 2
 
 
 def _swapped(width: int) -> Any:
@@ -908,3 +2084,15 @@ class RNTupleSerializer:
     DeserializeClusterSummary = staticmethod(DeserializeClusterSummary)
     SerializeClusterGroup = staticmethod(SerializeClusterGroup)
     DeserializeClusterGroup = staticmethod(DeserializeClusterGroup)
+    RContext = RContext
+    SerializeSchemaDescription = staticmethod(SerializeSchemaDescription)
+    SerializeHeader = staticmethod(SerializeHeader)
+    SerializePageList = staticmethod(SerializePageList)
+    SerializeFooter = staticmethod(SerializeFooter)
+    SerializeAttributeSet = staticmethod(SerializeAttributeSet)
+    DeserializeSchemaDescription = staticmethod(DeserializeSchemaDescription)
+    DeserializeHeader = staticmethod(DeserializeHeader)
+    DeserializePageList = staticmethod(DeserializePageList)
+    DeserializePageListRaw = staticmethod(DeserializePageListRaw)
+    DeserializeFooter = staticmethod(DeserializeFooter)
+    DeserializeAttributeSet = staticmethod(DeserializeAttributeSet)

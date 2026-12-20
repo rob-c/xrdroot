@@ -23,6 +23,15 @@ from .browsing import BrowseRNTuple, RNTuple
 from .descriptor import (
     CloneDescriptorSchema,
     ENTupleStructure,
+    RClusterDescriptor,
+    RClusterDescriptorBuilder,
+    RClusterGroupDescriptor,
+    RClusterGroupDescriptorBuilder,
+    RColumnDescriptorBuilder,
+    RExtraTypeInfoDescriptor,
+    RExtraTypeInfoDescriptorBuilder,
+    RFieldDescriptorBuilder,
+    RNTupleDescriptorBuilder,
     RNTupleLocator,
     RNTupleLocatorObject64,
 )
@@ -117,6 +126,9 @@ __all__ = [
     "ENTupleStructure",
     "RNTupleLocator",
     "RNTupleLocatorObject64",
+    "RClusterDescriptor",
+    "RClusterGroupDescriptor",
+    "RExtraTypeInfoDescriptor",
     "RNTupleSerializer",
     "RByteSwap",
     "EExtraTypeInfoIds",
@@ -219,6 +231,12 @@ INTERNAL: dict[str, Any] = {
     "RProjectedFields": RProjectedFields,
     "RNTupleSerializer": RNTupleSerializer,
     "RFieldRepresentationModifier": RFieldRepresentationModifier,
+    "RColumnDescriptorBuilder": RColumnDescriptorBuilder,
+    "RFieldDescriptorBuilder": RFieldDescriptorBuilder,
+    "RNTupleDescriptorBuilder": RNTupleDescriptorBuilder,
+    "RClusterDescriptorBuilder": RClusterDescriptorBuilder,
+    "RClusterGroupDescriptorBuilder": RClusterGroupDescriptorBuilder,
+    "RExtraTypeInfoDescriptorBuilder": RExtraTypeInfoDescriptorBuilder,
 }
 
 #: ``ROOT::Experimental::Internal``'s: what a join and a descriptor builder are kept under.
