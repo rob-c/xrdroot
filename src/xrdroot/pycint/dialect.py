@@ -162,6 +162,8 @@ OUT_OF_SCOPE = (
 
 #: ROOT methods that write through references, by name and number of arguments: which ones.
 OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
+    ("DeserializeInt32", 2): (1,),
+    ("DeserializeUInt16", 2): (1,),
     ("Rannor", 2): (0, 1),
     ("Sphere", 4): (0, 1, 2),
     ("Circle", 3): (0, 1),
@@ -513,6 +515,16 @@ def _data(obj: str, args: list[str]) -> str:
     return obj
 
 
+#: ROOT's constants that a macro includes rather than declares, and whose number it needs:
+#: ``inline constexpr`` variables of a header that an angle include brings and a translation
+#: does not read. ``kTestFutureColumnType`` is ``static_cast<ENTupleColumnType>(
+#: numeric_limits<underlying_type_t<ENTupleColumnType>>::max() - 1)`` - an enumerator no
+#: ROOT class assigns, a value beyond every real column type.
+LIBRARY_CONSTANTS: dict[str, int] = {
+    "ROOT::Internal::kTestFutureColumnType": 2**31 - 2,
+}
+
+
 def _library_constant(name: str) -> int | None:
     """The number ROOT gives a constant a macro never sees declared: an enumerator of an
     enumeration ROOT's headers define and a macro includes by angle bracket, which a
@@ -522,6 +534,8 @@ def _library_constant(name: str) -> int | None:
     The runtime names those enumerations, so their items' numbers are the ones C++ would
     give and the translation's keys agree with the objects it runs against.
     """
+    if name in LIBRARY_CONSTANTS:
+        return LIBRARY_CONSTANTS[name]
     parts = name.split("::")
     if len(parts) < 2:
         return None

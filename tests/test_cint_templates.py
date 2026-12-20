@@ -595,3 +595,30 @@ def test_a_specialisation_keyed_by_one_of_root_s_enumerators_is_that_enumerator(
     """
     assert "class RColumnElement__bool_0" in translate(source, "t.C")
     assert output(capsys, source) == "7 4\n"
+
+
+def test_a_specialisation_of_root_s_own_future_column_translates_whole() -> None:
+    """ROOT's ``RColumnElement<ROOT::Internal::RTestFutureColumn,
+    ROOT::Internal::kTestFutureColumnType>`` is keyed by an ``inline constexpr`` variable of
+    <ROOT/RNTupleTypes.hxx> and sized by a struct <ROOT/RColumnElementBase.hxx> declares,
+    and a translation reads neither: the constant's number is ROOT's own - the largest an
+    ``ENTupleColumnType`` can be, less one - and the stand-in struct is one ``uint32_t``.
+
+    Both are the data points ntuple_endian and ntuple_packing reach once the whole of
+    ``RColumnElement.hxx`` parses; the rest of what they need is pyroot's.
+    """
+    source = """
+    template <typename CppT, ENTupleColumnType ColumnT = ENTupleColumnType::kUnknown>
+    class RColumnElement : public RColumnElementBase {
+    public:
+       RColumnElement() : RColumnElementBase(sizeof(CppT)) {} };
+    template <>
+    class RColumnElement<ROOT::Internal::RTestFutureColumn,
+                         ROOT::Internal::kTestFutureColumnType> final : public RColumnElementBase {
+    public:
+       static constexpr std::size_t kSize = sizeof(ROOT::Internal::RTestFutureColumn);
+       RColumnElement() : RColumnElementBase(kSize) {} };
+    """
+    made = translate(source, "t.C")
+    assert "class RColumnElement__ROOT_Internal_RTestFutureColumn_2147483646" in made
+    assert "kSize = 4" in made

@@ -16,6 +16,8 @@ __all__ = ["LAYOUTS"]
 
 #: Each ROOT class's size, alignment, data size and whether it is polymorphic.
 LAYOUTS: dict[str, tuple[int, int, int | None, bool]] = {
+    # ROOT's stand-in for a column type a future ROOT writes: one ``std::uint32_t``.
+    "ROOT::Internal::RTestFutureColumn": (4, 4, 4, False),
     "RooAbsAnaConvPdf": (1712, 8, 1712, True),
     "RooAbsArg": (688, 8, 688, True),
     "RooAbsBinning": (72, 8, 72, True),
