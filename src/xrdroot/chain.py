@@ -108,7 +108,7 @@ class Chain(Drawable):
 
     # ``__weakref__`` so that what formulas learn of a chain's whole objects can be
     # kept against the chain itself, and let go with it.
-    __slots__ = ("tree_name", "config", "_links", "_counts", "__weakref__")
+    __slots__ = ("tree_name", "config", "_links", "_counts", "_beside", "__weakref__")
 
     def __init__(
         self,
@@ -136,6 +136,11 @@ class Chain(Drawable):
         if not self._links:
             raise ValueError(f"a chain of {tree_name!r} needs at least one file to hold it")
         self._counts: list[int] | None = None
+        #: The trees read beside this chain, by the name each is asked for under: what
+        #: ``AddFriend`` of the chain itself attached, which no file records. A ``TTree`` of
+        #: one file keeps them on the tree, and a chain keeps them here - its files' trees
+        #: are opened one at a time and are no place for a friendship of the chain.
+        self._beside: dict[str, Any] = {}
 
     def __repr__(self) -> str:
         return f"<Chain {self.tree_name!r} over {len(self._links)} files>"
@@ -230,8 +235,10 @@ class Chain(Drawable):
 
     @property
     def friends(self) -> dict[str, Any]:
-        """Friends recorded on the first file's tree (e.g. persisted ``fFriends``)."""
-        return self.tree(self._first()).friends
+        """The friends this chain was given, and those its first file's tree recorded."""
+        found = dict(self.tree(self._first()).friends)
+        found.update(self._beside)
+        return found
 
     def __contains__(self, name: object) -> bool:
         return self._column(name) is not None
@@ -244,7 +251,7 @@ class Chain(Drawable):
             return str(name)
         if not isinstance(name, str):
             return None
-        if first._befriended(name) is not None:
+        if self._befriended(name) is not None:
             return name
         return first.leaf_column(name)
 
@@ -261,6 +268,60 @@ class Chain(Drawable):
     def keys(self) -> list[str]:
         """Every column of the first file's tree, which every file is taken to share."""
         return self.tree(self._first()).keys()
+
+    def add_friend(self, other: Any, alias: str | None = None) -> None:
+        """Read ``other`` beside this chain, entry for entry, as ``TChain::AddFriend`` does.
+
+        A friend attached to the chain is read for every file of it, so it is the chain that
+        holds it rather than the tree of whichever file is open: ROOT attaches it to the first
+        file's tree as well, and a chain whose files are opened one at a time cannot.
+        """
+        self._beside[str(alias or other.name)] = other
+
+    def _branch_beside(self, name: str) -> Any:
+        """The branch of a friend this chain itself was given, when no file's tree has the name.
+
+        A friend of a chain is one tree for every file of it, and it holds as many entries as
+        the whole chain: ROOT reads it at the chain's own entry, which is why a ``TChain``
+        sets the chain offset of each friend's tree as it loads a file. A name the files'
+        trees have stays theirs, since a branch is read before a friend is looked into.
+        """
+        if not self._beside:
+            return None
+        if name in self.tree(self._first()).branches:
+            return None
+        return self._beside_friend(name)
+
+    def _beside_friend(self, name: str) -> Any:
+        """The branch of a friend this chain itself was given, or ``None``.
+
+        A friend attached to the chain is one tree for every file of it, so its column is the
+        friend's own branch - which the tree of a file, and the friends that file recorded,
+        know nothing of. Only a name the files' own trees have not got comes here.
+        """
+        alias, dot, rest = name.partition(".")
+        if dot and alias in self._beside:
+            found = self._beside[alias]
+            return found[rest] if rest in found.keys() else None
+        holders = [tree for tree in self._beside.values() if name in tree.keys()]
+        return holders[0][name] if holders else None
+
+    def _befriended(self, name: str) -> Any:
+        """A friend's column: ``alias.branch``, or a bare name only one friend has.
+
+        The friends attached to this chain itself are read before the ones its first file
+        recorded. A bare name that two friends both have is the first one's, as ROOT's own
+        player reads a chain whose ``AddFriend`` was given them in that order - which is why
+        no ambiguity is refused here as a single tree refuses it.
+        """
+        friends = self.friends
+        alias, dot, rest = name.partition(".")
+        if dot and alias in friends and rest in friends[alias].keys():
+            return friends[alias][rest]
+        holders = [alias for alias, tree in friends.items() if name in tree.keys()]
+        if holders:
+            return friends[holders[0]][name]
+        return self.tree(self._first())._projected(name)
 
     def readable(self) -> list[str]:
         """The columns ``arrays`` reads when given no names: the first file's readable ones."""
@@ -398,6 +459,8 @@ class ChainedBranch:
     def _branch(self, index: int) -> Any:
         tree = self.chain.tree(index)
         found = tree.branches.get(self.name)
+        if found is None:  # a friend the chain itself was given, which no file records
+            found = self.chain._branch_beside(self.name)
         if found is None:  # and not merely empty, as a branch of no entries is
             found = tree._befriended(self.name)
         if found is None:
@@ -433,6 +496,16 @@ class ChainedBranch:
         return self._branch(self.chain._first()).leaf
 
     @property
+    def record(self) -> Any:
+        """The record of the first file's branch, which says what the column is made of."""
+        return self._branch(self.chain._first()).record
+
+    @property
+    def length(self) -> int:
+        """How many values one entry holds, as the first file's branch has it."""
+        return int(self._branch(self.chain._first()).length)
+
+    @property
     def is_jagged(self) -> bool:
         """Whether each entry holds its own number of elements, as the first file has it."""
         return bool(self._branch(self.chain._first()).is_jagged)
@@ -450,6 +523,9 @@ class ChainedBranch:
             return self.pick(self.chain._selected(entries))
         self.typename  # noqa: B018 - asked for the refusal a disagreement makes
         start, stop = _bounds(len(self.chain), entry_start, entry_stop)
+        beside = self.chain._branch_beside(self.name)
+        if beside is not None:  # one tree for the whole chain, read at the chain's own entries
+            return beside.array(start, stop)
         pieces = [
             self._branch(index).array(low, high)
             for index, low, high in self.chain.spans(start, stop)
@@ -460,6 +536,10 @@ class ChainedBranch:
         """The whole objects of a range of the chain's entries, as each file's branch keeps them."""
         self.typename  # noqa: B018 - asked for the refusal a disagreement makes
         start, stop = _bounds(len(self.chain), entry_start, entry_stop)
+        beside = self.chain._branch_beside(self.name)
+        if beside is not None:  # one tree for the whole chain, at the chain's own entries
+            objects = getattr(beside, "objects", None)
+            return list(beside.array(start, stop) if objects is None else objects(start, stop))
         out: list[Any] = []
         for index, low, high in self.chain.spans(start, stop):
             branch = self._branch(index)
@@ -470,6 +550,9 @@ class ChainedBranch:
     def pick(self, rows: np.ndarray[Any, Any]) -> Any:
         """The values of the chain's entries numbered in ``rows``, in that order."""
         self.typename  # noqa: B018 - asked for the refusal a disagreement makes
+        beside = self.chain._branch_beside(self.name)
+        if beside is not None:  # one tree for the whole chain, numbered as the chain is
+            return beside.pick(rows)
         starts = self.chain.starts()
 
         def read(home: int, inside: np.ndarray[Any, Any]) -> Any:

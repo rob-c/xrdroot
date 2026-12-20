@@ -668,3 +668,66 @@ def test_a_scan_of_a_chain_reads_the_columns_beside_a_whole_object(tmp_path):
         chain.AddFriend(weights)
         assert chain.Scan("x", "", "", 3) == 3
         assert chain.Scan("w") == 3
+
+
+def _chain_of_two_files(tmp_path):
+    """A chain of two files of the same tree, its entries split across them."""
+    paths = []
+    for part, (first, last) in enumerate(((0, 20), (20, 40))):
+        tree = TTree("T", "a chain of two files")
+        run, event, x = np.zeros(1, "i"), np.zeros(1, "i"), np.zeros(1, "f")
+        tree.Branch("Run", run, "Run/I")
+        tree.Branch("Event", event, "Event/I")
+        tree.Branch("x", x, "x/F")
+        for i in range(first, last):
+            run[0], event[0], x[0] = 1 + i // 20, i, i * 0.25
+            tree.Fill()
+        paths.append(_write(tmp_path, tree, f"part{part}"))
+    chain = TChain("T")
+    for path in paths:
+        chain.Add(path)
+    return chain
+
+
+def _weights_of(entries: int) -> TTree:
+    """A friend tree of one branch, its values far from any of the parent's."""
+    weights = TTree("W", "")
+    w = np.zeros(1)
+    weights.Branch("w", w, "w/D")
+    for i in range(entries):
+        w[0] = 1000 + i
+        weights.Fill()
+    return weights
+
+
+def test_a_friend_a_chain_is_given_is_read_at_the_entries_of_every_file(tmp_path):
+    """ROOT gives ``TChain::AddFriend`` to the chain, not to the tree of whichever file is
+    open, so the friend's column is there for the entries of every file of it."""
+    chain = _chain_of_two_files(tmp_path)
+    weights = _weights_of(ENTRIES)
+    assert chain.AddFriend(weights, "W") is weights
+    assert chain.GetFriend("W") is weights and "W" in chain._source.friends
+    read = chain._source.arrays(["Event", "W.w"])
+    assert read["Event"].tolist() == list(range(ENTRIES))
+    assert read["W.w"].tolist() == [1000 + i for i in range(ENTRIES)]
+    assert chain.Draw("W.w", "W.w > 1010", "goff") == ENTRIES - 11
+
+
+def test_a_friends_bare_branch_is_read_when_only_one_friend_has_that_name(tmp_path):
+    """A friend's own branch is readable by its own name, as a tree's formula finds one by
+    the leaf it holds, and the friend's file records nothing of the chain's friendship."""
+    chain = _chain_of_two_files(tmp_path)
+    weights = _weights_of(ENTRIES)
+    chain.AddFriend(weights)
+    assert chain._source.arrays(["w"])["w"].tolist() == [1000 + i for i in range(ENTRIES)]
+    assert chain._source._beside_friend("nobody") is None
+
+
+def test_a_branch_of_a_chain_answers_what_the_first_files_branch_is_made_of(tmp_path):
+    """A friend's branch is asked of the first file, which is what says of what a column is
+    made - the chain's own branch of that name being no file's."""
+    chain = _chain_of_two_files(tmp_path)
+    weights = _weights_of(ENTRIES)
+    chain.AddFriend(weights, "W")
+    branch = chain._source["W.w"]
+    assert branch.record is not None and branch.length == 1
