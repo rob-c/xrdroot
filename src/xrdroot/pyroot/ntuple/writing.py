@@ -426,7 +426,15 @@ class _Sink:
         #: fill context's counters and a parallel writer's refusals are worked out from.
         self.options = options
         model.Freeze()
-        specs = {field: made.kind().spec for field, made in model.fields().items()}
+        fields = model.fields()
+        specs = {field: made.kind().spec for field, made in fields.items()}
+        #: The fields told to be stored in more than one column representation, as the engine
+        #: names the columns - ``{"px": ["Real32", "Real16"]}`` - which the file records one
+        #: column a representation for, and writes the live one of in each cluster.
+        representatives = {
+            name: _representation_columns(name, made.kind()) for name, made in fields.items()
+            if made.kind().column_reps
+        }
         sizes = {"cluster_size": max(options.GetApproxZippedClusterSize(), 1),
                  "page_size": max(options.GetMaxUnzippedPageSize(), 1)}  # fmt: skip
         #: How many bytes, unzipped, make a cluster full enough for a fill to say flush it.
@@ -434,7 +442,8 @@ class _Sink:
         self.ntuple = directory.rntuple(
             str(name), specs, description=model.GetDescription(), allow_empty=True,
             page_checksums=options.GetEnablePageChecksums(),
-            merge_pages=options.GetEnableSamePageMerging(), **sizes,
+            merge_pages=options.GetEnableSamePageMerging(),
+            representatives=representatives or None, **sizes,
         )
         #: The type alias a macro wrote and the description the model gave each field: ROOT
         #: keeps both with the field, and the file records them, so that a reader is told
@@ -478,7 +487,8 @@ class _Sink:
         with self.lock:
             self.ntuple.project(name, field.GetTypeName(), source)
 
-    def extend(self, columns: dict[str, Any], count: int) -> None:
+    def extend(self, columns: dict[str, Any], count: int,
+               primaries: dict[str, int] | None = None) -> None:
         """``count`` entries at once: a column of values per field, after those before them.
 
         ROOT has no such call - a write is one entry at a time - and this is what a fused
@@ -488,10 +498,11 @@ class _Sink:
         if not count:
             return
         with self.lock:
-            self.ntuple.extend(columns)
+            self.ntuple.extend(columns, primaries)
 
     def commit(self, taken: tuple[dict[str, list[Any]], int], cluster: bool = False,
-               group: bool = False, columns: bool = False) -> None:
+               group: bool = False, columns: bool = False,
+               primaries: dict[str, int] | None = None) -> None:
         """Entries joining the RNTuple, whole, after those any other thread is adding - and,
         with ``cluster``, the cluster they are in ended there, as ``CommitCluster`` ends one -
         and with ``group``, the cluster group it is in ended with it. ``columns`` seals
@@ -499,7 +510,7 @@ class _Sink:
         values, count = taken
         with self.lock:
             if count:
-                self.ntuple.extend(values or [{}] * count)
+                self.ntuple.extend(values or [{}] * count, primaries)
             if columns:
                 self.ntuple.commit_columns()
             if cluster:
@@ -545,6 +556,37 @@ _WRITING: weakref.WeakSet[Any] = weakref.WeakSet()
 def _finish_all() -> None:
     for writer in list(_WRITING):
         writer._let_go()
+
+
+def _representation_columns(name: str, kind: FieldType) -> list[str]:
+    """The engine's name for each representation a field was told to be stored in.
+
+    ``{kReal32}, {kReal16}`` on a ``float`` is one column either way, and the engine's
+    encodings carry ROOT's enumerator names without the ``k`` - so the representatives are
+    their names. A field of several columns per representation - a ``std::string``'s index
+    and characters, a vector's offsets and items - would need each of them said, which no
+    ROOT call asks for and this writer does not write.
+    """
+    from .importer import COLUMN_TYPE_NAMES
+
+    groups = []
+    for group in kind.column_reps:
+        if len(group) != 1:
+            raise UnsupportedFeatureError(
+                f"the field {name!r} is told to be stored in the representations "
+                f"{group!r}, and each of them is {len(group)} columns: a representation of "
+                f"{kind.cxx} that is more than one column is not something this writer "
+                f"writes, and only a number's one-column representations are"
+            )
+        code = int(group[0])
+        if code not in COLUMN_TYPE_NAMES:
+            raise UnsupportedFeatureError(
+                f"the field {name!r} is told to be stored as column type {code}, which is "
+                f"not one of ROOT's encodings; its representations are "
+                f"{kind.column_reps!r}, and each is one of kBit, kReal32 and the rest"
+            )
+        groups.append(COLUMN_TYPE_NAMES[code])
+    return groups
 
 
 def _given_model(model: Any) -> RNTupleModel:
@@ -648,7 +690,7 @@ class _Filling:
         if self._committed:
             self._check_not_committed("Fill")
         self._flush()
-        self._sink.extend(columns, count)
+        self._sink.extend(columns, count, self._primaries())
         self._filled += count
         self._since += count
         self._unzipped += count * self._widths(columns)
@@ -705,7 +747,18 @@ class _Filling:
         handed on, and with ``cluster`` the cluster it is in ended - and with ``group``, the
         cluster group that cluster was in, and with ``columns`` every column's page sealed
         where this batch ends."""
-        self._sink.commit(self._batch.take(), cluster, group, columns)
+        self._sink.commit(self._batch.take(), cluster, group, columns, self._primaries())
+
+    def _primaries(self) -> dict[str, int]:
+        """Which column representation of each field is live now, as the entries being
+        handed on were filled: ``SetPrimaryColumnRepresentation`` changes it between
+        clusters, so it is read where the cluster is handed on and not once for the file."""
+        live = {}
+        for name, made in self._model.fields().items():
+            kind = made.kind()
+            if kind.column_reps:
+                live[name] = kind.primary_rep
+        return live
 
     def FlushColumns(self) -> None:
         """``FlushColumns``: every column's page sealed where the entries so far end, and the
@@ -984,7 +1037,7 @@ class RNTupleFillContext(_Filling):
     def __init__(self, model: RNTupleModel, sink: _Sink) -> None:
         super().__init__(model, sink)
         self._staging = False
-        self._staged: list[tuple[dict[str, list[Any]], int]] = []
+        self._staged: list[tuple[dict[str, list[Any]], int, dict[str, int]]] = []
         self._released = False
 
     def EnableMetrics(self) -> None:
@@ -1045,13 +1098,17 @@ class RNTupleFillContext(_Filling):
         if not self._staging:
             super()._flush(cluster, group, columns)
         elif cluster and self._batch.size:
-            self._staged.append(self._batch.take())
+            values, count = self._batch.take()
+            #: The representations live now, kept with the entries: a staged cluster is
+            #: committed later, and which one is live is a thing of the cluster, not of
+            #: the moment the file takes it.
+            self._staged.append((values, count, self._primaries()))
 
     def CommitStagedClusters(self) -> None:
         """The clusters kept back joining the RNTuple, each a cluster, in the order they were
         flushed."""
-        for staged in self._staged:
-            self._sink.commit(staged, cluster=True)
+        for values, count, primaries in self._staged:
+            self._sink.commit((values, count), cluster=True, primaries=primaries)
         self._staged.clear()
 
 

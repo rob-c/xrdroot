@@ -869,3 +869,43 @@ def test_a_batch_gathers_each_field_into_the_column_its_plan_names() -> None:
     assert all(second[name] is batch.columns[name] for name in second)
     assert all(second[name] is not first[name] for name in second)
     del writer
+
+
+def test_a_field_stored_two_ways_is_a_column_a_representation_and_live_one_a_cluster() -> None:
+    """``ntuple_parallel_writer``'s ``StagedMultiColumn``, and ``ntuple_multi_column``'s
+    ``MultiColumnRepresentationSimple``: a ``float`` told to be stored as ``kReal32`` and
+    ``kReal16`` is two physical columns, one a representation, and every cluster writes the
+    live one's pages and suppresses the others - their window then being the live column's.
+    """
+    model = ROOT.RNTupleModel.Create()
+    field = ROOT.RFieldBase.Create("px", "float").Unwrap()
+    field.SetColumnRepresentatives(
+        [[ROOT.ENTupleColumnType.kReal32], [ROOT.ENTupleColumnType.kReal16]]
+    )
+    model.AddField(field)
+    px = model.GetDefaultEntry().GetPtr["float"]("px")
+    writer = ROOT.RNTupleWriter.Recreate(ROOT.std.move(model), "ntpl", "two.root")
+    for value, live in ((1.0, 0), (2.0, 1), (3.0, 0)):
+        ROOT.Internal.RFieldRepresentationModifier.SetPrimaryColumnRepresentation(
+            writer.GetModel().GetConstField("px"), live
+        )
+        px._value = value
+        writer.Fill()
+        writer.CommitCluster()
+    del writer
+    reader = ROOT.RNTupleReader.Open("ntpl", "two.root")
+    desc = reader.GetDescriptor()
+    found = desc.GetFieldDescriptor(desc.FindFieldId("px"))
+    assert found.GetColumnCardinality() == 1
+    rep32, rep16 = found.GetLogicalColumnIds()
+    assert found.GetColumnRepresentatives() == [
+        [ROOT.ENTupleColumnType.kReal32], [ROOT.ENTupleColumnType.kReal16]]
+    live32 = [desc.GetClusterDescriptor(i).GetColumnRange(rep32).IsSuppressed() for i in range(3)]
+    live16 = [desc.GetClusterDescriptor(i).GetColumnRange(rep16).IsSuppressed() for i in range(3)]
+    assert live32 == [False, True, False]
+    assert live16 == [True, False, True]
+    #: A suppressed range has no compression setting, and the live column's window.
+    suppressed = desc.GetClusterDescriptor(1).GetColumnRange(rep32)
+    assert suppressed.GetCompressionSettings() is None
+    assert (suppressed.GetFirstElementIndex(), suppressed.GetNElements()) == (1, 1)
+    assert [reader.GetView["float"]("px")(i) for i in range(3)] == [1.0, 2.0, 3.0]

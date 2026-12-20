@@ -198,9 +198,11 @@ class RFieldDescriptor:
         return self._columns[int(column)]
 
     def GetLogicalColumnIds(self) -> list[int]:
-        """``GetLogicalColumnIds()``: the ids of the default representation's columns."""
-        groups = self._representatives()
-        return list(groups[0]) if groups else []
+        """``GetLogicalColumnIds()``: every column the field is stored in, its representations
+        one after another - so a field kept two ways names two columns here, and
+        ``GetLogicalColumnId(index, rep)`` is the ``rep * cardinality + index``-th of them.
+        """
+        return [int(column) for group in self._representatives() for column in group]
 
     def GetLogicalColumnId(self, columnIndex: Any, representationIndex: Any = 0) -> int:
         """One column's logical id, by which column of which representation it is."""
@@ -630,15 +632,18 @@ class RNTupleDescriptor:
     def GetClusterDescriptor(self, index: int) -> RClusterDescriptor:
         """The ``index``-th cluster, in the order the groups list them."""
         cluster = self._cluster(int(index))
-        return RClusterDescriptor(cluster, _columns(self._ntuple._store.schema))
+        return RClusterDescriptor(
+            cluster, _columns(self._ntuple._store.schema), self._ntuple._store.schema
+        )
 
     def GetClusterIterable(self) -> Any:
         """``GetClusterIterable()``: every cluster, in the order the groups list them."""
         from .descriptor import _Range
 
-        names = _columns(self._ntuple._store.schema)
+        schema = self._ntuple._store.schema
+        names = _columns(schema)
         return _Range(
-            RClusterDescriptor(self._cluster(index), names)
+            RClusterDescriptor(self._cluster(index), names, schema)
             for index in range(self.GetNClusters())
         )
 
@@ -750,9 +755,12 @@ class RColumnDescriptor:
 class RClusterDescriptor:
     """``RNTupleDescriptor::RClusterDescriptor``: one cluster's pages, column by column."""
 
-    def __init__(self, cluster: Any, columns: list[str]) -> None:
+    def __init__(self, cluster: Any, columns: list[str], schema: Any = None) -> None:
         self._cluster = cluster
         self._columns = columns
+        #: The schema the cluster's columns belong to, which says which other representation
+        #: of a field a suppressed column range takes its window from.
+        self._schema = schema
 
     def GetFirstEntryIndex(self) -> int:
         return int(self._cluster.first_entry)
@@ -782,7 +790,7 @@ class RClusterDescriptor:
         index = self._column_id(column)
         if not 0 <= index < len(self._cluster.columns):
             raise IndexError(f"No physical column {index} is present in this cluster.")
-        return RColumnRange(index, self._cluster.columns[index])
+        return RColumnRange(index, self._cluster, self._schema)
 
     def GetPageRange(self, column: int | str) -> RPageRange:
         """The pages of one column in this cluster, by the column's name as well as its number."""
@@ -797,26 +805,61 @@ class RClusterDescriptor:
 
 
 class RColumnRange:
-    """A physical column's element interval and compression in one cluster."""
+    """A physical column's element interval and compression in one cluster.
 
-    def __init__(self, column: int, pages: Any) -> None:
+    A column range of a representation another one took the cluster's values for is
+    suppressed: no pages and no compression settings, and the window - where the elements
+    start and how many there are - is the live representation's, as ROOT fills it in
+    ``RClusterDescriptorBuilder::CommitSuppressedColumnRanges``.
+    """
+
+    def __init__(self, column: int, cluster: Any, schema: Any = None) -> None:
         self._column = column
-        self._pages = pages
+        self._cluster = cluster
+        self._schema = schema
+        self._pages = cluster.columns[column]
 
     def GetPhysicalColumnId(self) -> int:
         return self._column
 
     def GetFirstElementIndex(self) -> int:
-        return int(self._pages.first)
+        live = self._live()
+        return int((self._pages if live is None else live).first)
 
     def GetNElements(self) -> int:
-        return int(self._pages.total)
+        live = self._live()
+        return int((self._pages if live is None else live).total)
 
     def GetCompressionSettings(self) -> int | None:
         return None if self.IsSuppressed() else int(self._pages.compression)
 
     def IsSuppressed(self) -> bool:
         return bool(self._pages.suppressed)
+
+    def _live(self) -> Any:
+        """The page list of the representation whose values this cluster holds instead, or
+        ``None`` for a column that holds its own - and for one whose live column this
+        cluster has nothing of either."""
+        if not self.IsSuppressed() or self._schema is None:
+            return None
+        columns = self._schema.columns
+        field = columns[self._column].field
+        groups = self._schema.fields[field].columns
+        for group in groups:
+            if self._column not in group:
+                continue
+            at = group.index(self._column)
+            break
+        else:
+            return None
+        for group in groups:
+            other = group[at] if at < len(group) else None
+            if other is None or other >= len(self._cluster.columns):
+                continue
+            pages = self._cluster.columns[other]
+            if not pages.suppressed:
+                return pages
+        return None
 
 
 class RPageRange:
