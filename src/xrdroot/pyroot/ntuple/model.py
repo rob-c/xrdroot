@@ -240,12 +240,13 @@ _COLUMN_ENCODINGS: dict[str, tuple[tuple[tuple[int, ...], ...], tuple[tuple[int,
     ),
 }
 
+#: The four index encodings a collection's length is written in, which is every
+#: representation a collection field has of its own: its items are collected a field lower.
+_INDEX_ENCODINGS = _encodings("kSplitIndex64", "kIndex64", "kSplitIndex32", "kIndex32")
+
 #: What a nullable field - one holding a value or none - is written in, and what it reads
 #: beside that: the four index encodings of its presence, and a value it does not hold.
-_NULLABLE_ENCODINGS = (
-    _encodings("kSplitIndex64", "kIndex64", "kSplitIndex32", "kIndex32"),
-    ((),),
-)
+_NULLABLE_ENCODINGS = (_INDEX_ENCODINGS, ((),))
 
 
 def _column_encodings(kind: Any) -> RFieldBase.RColumnRepresentations:
@@ -260,6 +261,11 @@ def _column_encodings(kind: Any) -> RFieldBase.RColumnRepresentations:
         return RFieldBase.RColumnRepresentations(*_NULLABLE_ENCODINGS)
     if kind.bits:
         return RFieldBase.RColumnRepresentations(_encodings("kBit"), ())
+    if kind.vector or kind.collection:
+        # A collection writes the length of a value in one of the four index encodings, and
+        # only a ``std::vector<bool>`` reads one more: a value that holds no item of its own.
+        extra = ((),) if str(kind.cxx) == "std::vector<bool>" else ()
+        return RFieldBase.RColumnRepresentations(_INDEX_ENCODINGS, extra)
     # A cardinality is one type with the name of the count it holds, so it is matched by
     # its prefix rather than by the exact spelling the table has for the bare type.
     if str(kind.cxx).startswith(CARDINALITY):

@@ -467,7 +467,12 @@ def test_a_vector_of_values_cppstd_cannot_hold_keeps_its_items_in_a_list() -> No
         ("std::optional<float>", [[ROOT.ENTupleColumnType.kSplitIndex64]]),
         # A collection and a record keep no column of their own: ROOT's default of both is
         # the single empty representation a file's schema has under the field, not under it.
-        ("std::vector<float>", [[]]),
+        # A collection writes the length of a value in one of the four index encodings: its
+        # items are collected a field lower, and only a `std::vector<bool>` reads one more.
+        ("std::vector<float>", [[ROOT.ENTupleColumnType.kSplitIndex64]]),
+        ("std::vector<bool>", [[ROOT.ENTupleColumnType.kSplitIndex64]]),
+        ("std::set<float>", [[ROOT.ENTupleColumnType.kSplitIndex64]]),
+        ("std::array<float,3>", [[]]),
         ("CustomStruct", [[]]),
     ],
 )
