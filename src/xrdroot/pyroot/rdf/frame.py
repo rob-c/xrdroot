@@ -60,23 +60,15 @@ class _Accumulator:
 
     ROOT's ``Aggregate`` takes the accumulator by reference, so
     ``[](int &acc, int x) { acc += x; }`` is the shape of every aggregator its own tests
-    write, and the translation of that parameter reads and writes ``acc.value``. An
-    aggregator that returns its new total instead - ``[](float red, ...) { return red + s; }``
-    - is ROOT's too, so the cell adds as the number it holds does.
+    write, and the translation of that parameter reads and writes ``acc.value``. The total
+    is what the cell holds when the batch is folded, never the cell itself: a merger of
+    ROOT's takes two ``U``s, as the fold of one batch takes the number it began at.
     """
 
     __slots__ = ("value",)
 
     def __init__(self, value: Any) -> None:
         self.value = value
-
-    def __add__(self, other: Any) -> Any:
-        return self.value + other
-
-    __radd__ = __add__
-
-    def __eq__(self, other: object) -> bool:
-        return self.value == other
 
 
 def _accumulated(aggregator: Any) -> Any:

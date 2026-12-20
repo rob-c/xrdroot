@@ -110,9 +110,14 @@ def test_a_macros_aggregate_writes_through_the_accumulator_it_is_given() -> None
     def merger(a: Any, b: Any) -> Any:
         return a + b
 
+    def both(acc: Any, x: Any) -> Any:
+        acc.value = acc.value + x
+        return acc.value
+
     assert frame.Aggregate(_macros(by_reference), _macros(merger), "x").GetValue() == 15.0
     assert frame.Aggregate(_macros(returned), _macros(merger), "x").GetValue() == 15.0
-    # the cell adds as the number it holds does, which is how a merger meets one
+    # an aggregator that writes the cell *and* returns the total is folded the same way
+    assert frame.Aggregate(_macros(both), _macros(merger), "x").GetValue() == 15.0
     accumulated = frame.Aggregate(_macros(by_reference), _macros(merger), "x", 10.0)
     assert accumulated.GetValue() == 25.0
 
