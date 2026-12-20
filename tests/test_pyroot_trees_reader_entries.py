@@ -14,7 +14,14 @@ import pytest
 import xrdroot
 import xrdroot.pyroot as ROOT
 from xrdroot.pyroot.stl import std
-from xrdroot.pyroot.trees import TChain, TEntryList, TTree, TTreeReader, TTreeReaderValue
+from xrdroot.pyroot.trees import (
+    TChain,
+    TEntryList,
+    TTree,
+    TTreeReader,
+    TTreeReaderValue,
+    wrap,
+)
 
 ENTRIES = 10
 
@@ -549,3 +556,117 @@ def test_a_value_reader_of_a_collection_has_no_address_to_hand_out():
     assert reader.Next()
     assert list(value.__deref__()) == [1, 2]
     assert value.GetAddress() is None
+
+
+def test_a_reader_notifies_its_proxies_when_its_tree_changes_and_not_at_every_entry(tree):
+    """The proxies of a read are notified of the tree of an entry, and a walk over one tree
+    has the same tree at every entry - which is ROOT's ``fLastTree`` answering at once.
+
+    Notifying is a search of the tree for every branch a value names, so it is asked once
+    for the tree a reader holds, and once more for a chain whose next file is another tree.
+    """
+    reader = TTreeReader(tree)
+    value = TTreeReaderValue["double"](reader, "x")
+    notified: list[str] = []
+    known = reader._found_in
+
+    def counted(here: object, where: str) -> bool:
+        notified.append(where)
+        return known(here, where)
+
+    reader._found_in = counted  # type: ignore[method-assign]
+    walked = [(reader.Next(), value.__deref__()) for _ in range(5)]
+    assert walked == [(True, float(i)) for i in range(5)]
+    assert notified == [""]
+    reader.SetEntry(7)
+    assert (notified, value.__deref__()) == ([""], 7.0)
+    reader.SetTree(tree)  # the same tree told again: ROOT's SetTree notifies the proxies again
+    assert reader.Next() and notified == ["", ""]
+
+
+def test_a_reader_gathers_the_friends_it_reads_once_and_not_at_every_entry(tree):
+    """Which trees a reader's values read is a property of the values, not of the entry, so a
+    walk gathers them once rather than rebuilding the list an entry times."""
+    reader = TTreeReader(tree)
+    TTreeReaderValue["double"](reader, "x")
+    gathered: list[int] = []
+    known = reader._friends_read
+
+    def counted() -> list[object]:
+        gathered.append(len(gathered))
+        return known()
+
+    reader._friends_read = counted  # type: ignore[method-assign]
+    assert [reader.Next() for _ in range(5)] == [True] * 5
+    assert gathered == [0]
+    # A value added to the reader after the walk began is gathered in turn: the list a
+    # reader walks is the list of the values built on it now.
+    TTreeReaderValue["double"](reader, "x")
+    assert reader.Next()
+    assert gathered == [0, 1]
+
+
+def test_a_value_of_a_plain_number_settles_what_class_it_holds_once_not_an_entry(tmp_path):
+    """A branch of a number is not a ``TArrayD`` and holds no class of its own, so the
+    questions a read asks to find out are answered once for the read, not an entry.
+
+    A branch read from a file carries its ``TBranch``, which is what makes ``TArrayD',
+    ``TObject`` and a collection's class worth asking about: the leaf's own class name is a
+    constant of the read, and a loop over a reader asks it ten million times.
+    """
+    x = np.zeros(1)
+    t = TTree("t", "t")
+    t.Branch("x", x, "x/D")
+    for i in range(ENTRIES):
+        x[0] = float(i)
+        t.Fill()
+    with xrdroot.create(str(tmp_path / "plain.root")) as f:
+        t.SetDirectory(f)
+        t.Write()
+    with xrdroot.open_root(str(tmp_path / "plain.root")) as f:
+        reader = TTreeReader(wrap(f["t"]))
+        value = TTreeReaderValue["double"](reader, "x")
+        asked: list[int] = []
+        known = value._tarray
+
+        def counted(held: object, spelled: str) -> object:
+            asked.append(len(asked))
+            return known(held, spelled)
+
+        value._tarray = counted  # type: ignore[method-assign]
+        assert [value.__deref__() for _ in range(5) if reader.Next()] == [
+            0.0, 1.0, 2.0, 3.0, 4.0]
+        assert len(asked) <= 1
+
+
+def test_a_walk_that_runs_past_the_last_entry_says_so_and_stops(tree):
+    """The walk a reader takes when nothing changes an entry is the tree's own count, so the
+    entry past its last one is asked about in full and answers as ``SetEntry`` answers."""
+    reader = TTreeReader(tree)
+    TTreeReaderValue["double"](reader, "x")
+    walked = 0
+    while reader.Next():
+        walked += 1
+    assert walked == ENTRIES
+    assert (reader.GetEntryStatus(), reader.GetCurrentEntry()) == (
+        TTreeReader.kEntryBeyondEnd, ENTRIES)
+    assert reader.Next() is False
+    assert (reader.GetEntryStatus(), reader.GetCurrentEntry()) == (
+        TTreeReader.kEntryBeyondEnd, ENTRIES + 1)
+    # A tree that grew after the walk began is walked to its new end: the count is the
+    # tree's own, asked at every entry rather than once for the reader.
+    x = np.zeros(1)
+    t = TTree("grown", "t")
+    t.Branch("x", x, "x/D")
+    for i in range(3):
+        x[0] = float(i)
+        t.Fill()
+    grown = TTreeReader(t)
+    grown_value = TTreeReaderValue["double"](grown, "x")
+    assert grown.Next() and grown_value.__deref__() == 0.0
+    x[0] = 3.0
+    t.Fill()
+    read = []
+    while grown.Next():
+        read.append(grown_value.__deref__())
+    assert read == [1.0, 2.0, 3.0]

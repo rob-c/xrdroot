@@ -341,8 +341,28 @@ class TTreeReader(_TObjectLike):
         #: a reader that has a tree before it reads, so a value asks for its branch only
         #: once an entry is set, and before that its setup is ``kSetupNotSetup``.
         self._proxies_set = False
-        #: The tree and the file the proxies were last told of, as ``fLastTree`` is ROOT's.
-        self._notified: tuple[Any, str] | None = None
+        #: The tree and the file the proxies were last told of, as ``fLastTree`` is ROOT's:
+        #: either the tree itself for one that keeps its file, or the ``(tree, file)`` a chain
+        #: moves between.
+        self._notified: Any = None
+        #: Whether the tree can move between files, which only a chain does: a walk over one
+        #: tree asks its file's name never, and a chain asks it when it moves.
+        self._chain_like = False
+        #: The friends the values read, gathered once per walk of the values: ``_check_friends``
+        #: asks it of every entry, and it is a property of the values, not of the entry.
+        self._friends: list[Any] | None = None
+        self._friends_for: Any = None
+        self._friends_reads = -1
+        #: Whether the gathered list is the answer for as long as no value joins: what
+        #: ``_check_friends`` asks at every entry of a walk, answered with one test.
+        self._friends_known = False
+        #: The tree's own entry count, when a walk needs nothing per entry but the number:
+        #: no entry list to place it in, no range end, no friend and no proxy to notify, the
+        #: reader having been at this tree at the entry before. ``Next`` then walks with two
+        #: attribute stores and a call, where ``SetEntry`` asks five questions an entry.
+        self._walk: Any = None
+
+        self._chain_like = self._tree is not None and hasattr(self._tree, "_home")
 
     def __iter__(self) -> Iterator[int]:
         while self.Next():
@@ -368,6 +388,18 @@ class TTreeReader(_TObjectLike):
 
     def Next(self) -> bool:
         """Move to the next entry; whether there was one."""
+        walk = self._walk
+        if walk is not None:
+            entry = self._entry + 1
+            self._entry = entry
+            if entry < walk[1]():
+                walk[0]._read_entry = entry
+                self._status = ENTRY_VALID
+                return True
+            # Past the last entry, or the tree grew shorter: the whole of the question is
+            # asked again, which is what says whether the walk is over and why.
+            self._status = self._set_entry()
+            return self._status == ENTRY_VALID
         return self.SetEntry(self._entry + 1) == ENTRY_VALID
 
     def SetEntry(self, entry: int) -> int:
@@ -384,23 +416,36 @@ class TTreeReader(_TObjectLike):
 
     def _set_entry(self) -> int:
         """``SetEntryBase``: the status of the entry just given, and the read it sets up."""
-        if self._tree is None:
+        tree = self._tree
+        if tree is None:
             return ENTRY_NO_TREE
+        entry = self._entry
         self._proxies_set = True  # ROOT's SetProxies, which finds every branch the first time
-        if self._end >= 0 and self._entry >= self._end:
+        if self._end >= 0 and entry >= self._end:
             return ENTRY_BEYOND_END
         self._resolve_reads()
-        if not 0 <= self._entry < self.GetEntries():
+        listed = self._list
+        if not 0 <= entry < (tree.GetEntries() if listed is None else listed.GetN()):
             self._warn_longer_friends()
             return ENTRY_BEYOND_END
         number = self._walked_entry()
         if number < 0:  # an index no sub-list of the chain holds: no such entry
             return ENTRY_NOT_FOUND
-        self._tree._read_entry = int(number)
+        tree._read_entry = int(number)
         if not self._notify():
             return ENTRY_MISSING_BRANCH_WHEN_SWITCHING_TREE
-        self._check_friends(self._entry)
+        self._check_friends(entry)
+        self._walk = self._settled_walk()
         return ENTRY_VALID
+
+    def _settled_walk(self) -> Any:
+        """The tree's entry count, when every entry of the walk after this one is the same
+        question: the tree of this entry is the tree of the next, no entry list places it,
+        no range ends it and no friend is checked."""
+        if (self._settled and self._list is None and self._end < 0
+                and self._notified is self._tree and not self._friends_held()):  # fmt: skip
+            return self._tree, self._tree.GetEntries
+        return None
 
     def _read_file(self) -> str:
         """The file of the chain the reader is at, named as the chain's file list names it.
@@ -426,6 +471,15 @@ class TTreeReader(_TObjectLike):
         tree = self._tree
         if tree is None:
             return True
+        if not self._chain_like:
+            # One tree reads the file it was opened from at every entry, so its file's name is
+            # asked of it once - when its proxies are notified - and never again until
+            # ``SetTree`` forgets them. Asking it is a ``hasattr`` and a lookup of the chain's
+            # file list for each of ten million entries, to answer what cannot have changed.
+            if self._notified is tree:
+                return True
+            self._notified = tree
+            return self._found_in(tree, "")
         here = tree.GetTree() if hasattr(tree, "_home") else tree
         where = self._read_file()
         if self._notified is not None and self._notified[0] is here and self._notified[1] == where:
@@ -437,6 +491,10 @@ class TTreeReader(_TObjectLike):
             # the file does, which a chain does as it walks its files.
             return True
         self._notified = (here, where)
+        return self._found_in(here, where)
+
+    def _found_in(self, here: Any, where: str) -> bool:
+        """Whether every value's branch is in this tree, as ``TBranchProxy::Setup`` asks."""
         missing = [read for read in self._reads if read._absent_from(here, where)]
         if not missing:
             return True
@@ -511,9 +569,24 @@ class TTreeReader(_TObjectLike):
                 found.setdefault(id(holder), holder)
         return list(found.values())
 
+    def _friends_held(self) -> list[Any]:
+        """The friends this reader's values read, gathered once for the values there are.
+
+        A friend is a tree a value's leaf was found in, which is settled with the leaf - once
+        per value, before any entry of a walk - so the list is gathered when a value joins a
+        reader whose values have all found their branches, and handed back for every entry
+        after: ``_check_friends`` asks it of each of ten million entries.
+        """
+        if self._friends_known and self._friends_reads == len(self._reads):
+            return self._friends  # type: ignore[return-value]
+        self._friends = self._friends_read()
+        self._friends_for, self._friends_reads = self._tree, len(self._reads)
+        self._friends_known = self._settled and self._friends_for is self._tree
+        return self._friends
+
     def _check_friends(self, entry: int) -> None:
         """``entry`` held by every friend read beside the tree, as ROOT's reader insists."""
-        for friend in self._friends_read():
+        for friend in self._friends_held():
             if friend._index is not None:  # an indexed friend answers for fewer entries
                 continue
             if int(friend.GetEntries()) <= entry:
@@ -530,7 +603,7 @@ class TTreeReader(_TObjectLike):
         from ..core.messages import message
 
         main = str(self._tree.GetName())
-        for friend in self._friends_read():
+        for friend in self._friends_held():
             if friend._index is not None or self._entry >= int(friend.GetEntries()):
                 continue
             message("Warning", "SetEntryBase()",
@@ -561,6 +634,7 @@ class TTreeReader(_TObjectLike):
         if self._end <= self._begin:
             self._end = -1
         self._entry = self._begin - 1
+        self._walk = None  # the range is the walk's, and it just changed
         self._status = ENTRY_VALID
         return ENTRY_VALID
 
@@ -600,6 +674,11 @@ class TTreeReader(_TObjectLike):
         self._tree = None if tree is None else _tree_of(tree, where)  # a worker's, at first
         self._settled = False
         self._proxies_set = False  # ROOT's SetTree forgets the proxies of the tree it had
+        self._notified = None  # ... and notifies them of the tree it has now
+        self._chain_like = self._tree is not None and hasattr(self._tree, "_home")
+        self._friends_for = None
+        self._friends_known = False
+        self._walk = None
         self._list = entrylist
         self._entry = self._begin - 1
         self._status = ENTRY_NOT_LOADED if self._tree is not None else ENTRY_NO_TREE
@@ -633,6 +712,36 @@ def _unflattened(row: Mapping[str, Any], branch: str = "") -> dict[str, Any]:
 def _branch_of(leaf: Any) -> str:
     """The name of the branch a leaf is in, as ``GetBranchName`` answers it."""
     return str(leaf.branch).rstrip(".")
+
+
+def _raw_type(raw: Any) -> type:
+    """The kind of a raw value a read hands over as it is, as a bare ``type`` to compare.
+
+    A tuple is not a type, so a read whose values may still be a ``Mapping``, a list or a
+    class of its own settles on one and compares with ``is``, one call an entry rather than
+    the three :meth:`_object_value` makes to ask what the value's class is.
+    """
+    return type(raw)
+
+
+def _caster(leaf: Any) -> Any:
+    """What makes a Python value of a raw one, settled once for the leaf it is read from.
+
+    ``python_value`` asks the leaf's title for its dimensions, its class name for a ``char[n]``
+    and its vector-ness - the same answers for every entry of the read - so a leaf that is
+    none of those is a number or a string that is handed over as it is, a NumPy scalar being
+    the one kind that is not. A leaf that is one of them keeps the whole of the question.
+    """
+    if leaf.vector or "[" in leaf.title:
+        def whole(raw: Any) -> Any:
+            return python_value(raw, leaf)
+
+        return whole
+
+    def made(raw: Any) -> Any:
+        return raw.item() if isinstance(raw, np.generic) else raw
+
+    return made
 
 
 def _holds_many(leaf: Any) -> bool:
@@ -725,7 +834,14 @@ class _Read:
         #: The tree (or friend) ``_buffered`` was made for, and the buffer itself.
         self._buffered_for: Any = object()
         self._buffered: ReaderBuffer | None = None
+        #: The raw value's type and what makes a Python value of it, for a read that hands
+        #: every entry over as it is: ``None`` until an entry shows that it does. A branch of
+        #: a number holds no class of its own and is no ``TArray``, so the questions
+        #: :meth:`_object_value` asks about a value's class have one answer for the read, and
+        #: a loop over a reader asks them ten million times.
+        self._plain: tuple[type, Any] | None = None
         reader._reads.append(self)
+        reader._walk = None  # a walk gathers the friends of the values there are
         self._attach()
 
     def _attach(self, at_entry: bool = False) -> None:
@@ -837,7 +953,8 @@ class _Read:
         return (matches[0] if matches else None), matches
 
     def _value(self) -> Any:
-        self._attach()
+        if not self._resolved:
+            self._attach()
         tree = self._reader._tree
         if tree is None or tree._read_entry < 0:
             self._read_status = self.kReadError
@@ -891,7 +1008,13 @@ class _Read:
         the class the branch holds when C++ declared that class - ROOT's reader hands a macro
         the ``ArrayHolder`` itself, so that ``r->ToString()`` runs the class's own method -
         and otherwise, or when the class was never declared here, what it gave before."""
-        value = python_value(self._value(), self._leaf)
+        raw = self._value()
+        plain = self._plain
+        if plain is not None and type(raw) is plain[0]:
+            # An entry of the kind the last one was, of a read that hands its values over as
+            # they are: the whole of the question below was answered for that kind already.
+            return plain[1](raw)
+        value = python_value(raw, self._leaf)
         if self._branch is None:
             return value
         held = self._tarray(value, "")
@@ -905,6 +1028,7 @@ class _Read:
                 value = _unflattened(value, self._branch.name)
             made = self._made(value)
             return value if made is None else made
+        self._plain = (_raw_type(raw), _caster(self._leaf))
         return value
 
     def _made(self, value: Any) -> Any:
