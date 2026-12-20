@@ -1073,14 +1073,20 @@ class RNTupleMerger:
         compression the destination does not write being the one such refusal here.
         """
         given = list(sources)
+        if not given:
+            raise RException("RNTupleMerger::Merge requires at least one source")
         if destination is None and _is_page_sink(self._destination):
             return self._merge_sealed(given, options)
+        self._merge_between_files(given, destination, ntuple_name)
+        return RResult(None)
+
+    def _merge_between_files(self, specs: list[Any], destination: Any,
+                             ntuple_name: str) -> None:  # fmt: skip
+        """Merge the ``(name, path)`` pairs by values: a reader of each, and a writer of the
+        schema the first one holds."""
         from .reading import RNTupleReader
 
         target = str(destination or self._destination)
-        specs = given
-        if not specs:
-            raise RException("RNTupleMerger::Merge requires at least one source")
         first_name, first_path = specs[0]
         out_name = ntuple_name or str(first_name)
         first = RNTupleReader.Open(str(first_name), str(first_path))
@@ -1094,7 +1100,6 @@ class RNTupleMerger:
                     batch = {fname: reader.column(fname) for fname in fields}
                     ntuple.extend(batch)
 
-
     def _merge_sealed(self, sources: list[Any], options: Any = None) -> Any:
         """Copy every source's clusters into the destination sink, page by page, sealed.
 
@@ -1105,46 +1110,57 @@ class RNTupleMerger:
         destination's compression is the one its write options asked for, as ROOT's merger
         takes the sink's own.
         """
-        from .pages import RColumnElementBase
-        from .views import RNTupleLocalIndex
-
-        if not sources:
-            raise RException("RNTupleMerger::Merge requires at least one source")
         sink = self._destination
         sealer, keeps = _resealer(sink)
         refused = _compression_mismatch(options, keeps)
         if refused is not None:
             return RResult(error=refused)
         sources[0].Attach()
-        model = sources[0].GetSharedDescriptorGuard().CreateModel()
-        sink.Init(model)
+        sink.Init(sources[0].GetSharedDescriptorGuard().CreateModel())
         for source in sources:
             source.Attach()
-            descriptor = source.GetSharedDescriptorGuard()
-            for cluster in range(descriptor.GetNClusters()):
-                entries = descriptor.GetClusterDescriptor(cluster)
-                for column in _physical_columns(descriptor):
-                    held = entries.GetColumnRange(column).GetNElements()
-                    element = RColumnElementBase.Generate(
-                        descriptor.GetColumnDescriptor(column).GetType())
-                    stored_as = entries.GetColumnRange(column).GetCompressionSettings()
-                    reseal = sealer is not None and _resealing(stored_as, keeps)
-                    at = 0
-                    while at < held:
-                        index = RNTupleLocalIndex(cluster, at)
-                        sealed = _sealed_page()
-                        # The page's size first, as ROOT's merger asks for it, and then the
-                        # page itself into a buffer of that size.
-                        source.LoadSealedPage(column, index, sealed)
-                        sealed.SetBuffer(np.zeros(sealed.GetBufferSize(), np.uint8))
-                        source.LoadSealedPage(column, index, sealed)
-                        if reseal:
-                            sealed = _resealed(source, sealer, element, sealed)
-                        sink.CommitSealedPage(column, sealed)
-                        at += max(int(sealed.GetNElements()), 1)
-                sink.CommitCluster(entries.GetNEntries())
+            _copied_clusters(source, source.GetSharedDescriptorGuard(), sink, sealer, keeps)
         sink.CommitDataset()
         return RResult(None)
+
+
+def _copied_clusters(source: Any, descriptor: Any, sink: Any, sealer: Any,
+                     keeps: int | None) -> None:  # fmt: skip
+    """Every cluster of one source, its columns' pages one at a time into the sink."""
+    for cluster in range(int(descriptor.GetNClusters())):
+        entries = descriptor.GetClusterDescriptor(cluster)
+        for column in _physical_columns(descriptor):
+            _copied_column(source, descriptor, entries, cluster, column, sink, sealer, keeps)
+        sink.CommitCluster(entries.GetNEntries())
+
+
+def _copied_column(source: Any, descriptor: Any, entries: Any, cluster: int, column: int,
+                   sink: Any, sealer: Any, keeps: int | None) -> None:  # fmt: skip
+    """One column's pages in one cluster, resealed where its compression differs."""
+    from .pages import RColumnElementBase
+    from .views import RNTupleLocalIndex
+
+    held = entries.GetColumnRange(column).GetNElements()
+    element = RColumnElementBase.Generate(descriptor.GetColumnDescriptor(column).GetType())
+    reseal = sealer is not None and _resealing(
+        entries.GetColumnRange(column).GetCompressionSettings(), keeps)
+    at = 0
+    while at < held:
+        sealed = _page_sealed(source, column, RNTupleLocalIndex(cluster, at))
+        if reseal:
+            sealed = _resealed(source, sealer, element, sealed)
+        sink.CommitSealedPage(column, sealed)
+        at += max(int(sealed.GetNElements()), 1)
+
+
+def _page_sealed(source: Any, column: int, index: Any) -> Any:
+    """The sealed page an element lies in, read into a buffer of the size it first asks for:
+    ROOT's merger's own two calls."""
+    sealed = _sealed_page()
+    source.LoadSealedPage(column, index, sealed)
+    sealed.SetBuffer(np.zeros(sealed.GetBufferSize(), np.uint8))
+    source.LoadSealedPage(column, index, sealed)
+    return sealed
 
 
 def _resealer(sink: Any) -> tuple[Any, int | None]:

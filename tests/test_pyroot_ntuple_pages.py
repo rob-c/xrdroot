@@ -398,3 +398,42 @@ def test_a_mappable_pairs_pack_copies_the_bytes_root_copies() -> None:
     sealed = bytearray(8)
     element.Pack(sealed, memory, 2)
     assert bytes(sealed) == b"\x00\x00" + bytes(6)
+    back = bytearray(8)
+    element.Unpack(back, memory, 2)  # the memory itself again, byte for byte
+    assert bytes(back) == b"\x00\x00" + bytes(6)
+
+
+def test_a_generated_element_prints_as_the_pair_it_is() -> None:
+    from xrdroot.pyroot.ntuple.model import ENTupleColumnType
+
+    element = pages.RColumnElementBase.Generate(ENTupleColumnType.kReal16)
+    assert repr(element) == "<RColumnElement float as column Real16, 16 bits on storage>"
+
+
+def test_a_fixed_width_column_refuses_a_width_it_does_not_keep() -> None:
+    from xrdroot.pyroot.ntuple.model import ENTupleColumnType
+
+    element = pages.RColumnElementBase.Generate(ENTupleColumnType.kReal32)
+    element.SetBitsOnStorage(32)  # the width it already has is no change, as ROOT says
+    assert element.GetBitsOnStorage() == 32
+    with pytest.raises(RException, match="cannot change bit width"):
+        element.SetBitsOnStorage(31)
+
+
+def test_only_the_quantised_column_takes_a_value_range() -> None:
+    from xrdroot.pyroot.ntuple.model import ENTupleColumnType
+
+    with pytest.raises(RException, match="cannot change value range"):
+        pages.RColumnElementBase.Generate(ENTupleColumnType.kReal32Trunc).SetValueRange(0, 1)
+
+
+def test_a_page_handed_over_as_text_packs_its_characters_as_the_bytes_they_are() -> None:
+    """A ``std::string``'s characters reach a packing element as text, and an element that
+    packs bytes takes the byte behind each character, as ``memcpy`` of a C string does."""
+    from xrdroot.pyroot.ntuple.model import ENTupleColumnType
+
+    element = pages.RColumnElementBase.Generate(ENTupleColumnType.kReal16)
+    memory = "".join(chr(byte) for byte in (0x00, 0x00, 0xC0, 0x3F))  # the bytes of 1.5f
+    sealed = bytearray(element.GetPackedSize(1))
+    element.Pack(sealed, memory, 1)
+    assert bytes(sealed) == bytes.fromhex("003e")  # the top half of 1.5, as kReal16 keeps it

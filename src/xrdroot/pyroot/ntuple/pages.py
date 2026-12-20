@@ -365,13 +365,10 @@ class _GeneratedElement(RColumnElementBase):
 
 
 def _byte_at(source: Any, at: int) -> int:
-    """One byte of a buffer, whichever kind of buffer a program hands over."""
+    """One byte of a buffer, whichever kind of buffer a program hands over: memory packed
+    as bytes, or a ``std::string``'s characters, which are the same bytes."""
     value = source[at]
-    if isinstance(value, (bytes, bytearray)):
-        return value[0] if len(value) else 0
-    if isinstance(value, str):
-        return ord(value)
-    return int(value)
+    return ord(value) if isinstance(value, str) else int(value)
 
 
 def _bytes_of(source: Any, count: int) -> bytes:
@@ -397,14 +394,18 @@ _MEMORY_TYPES: dict[str, str] = {
 }  # fmt: skip
 
 
+#: The format's own description of each encoding, by the name ROOT gives it, which is how
+#: an element finds the code that packs it.
+_KINDS: dict[str, Any] = {}
+
+
 def _kind_of(element: _GeneratedElement) -> Any:
     """The format's own description of an encoding, by the name ROOT gives it."""
-    from ...rntuple import columns
+    if not _KINDS:
+        from ...rntuple import columns
 
-    for kind in columns.ENCODINGS.values():
-        if kind.name == element._name:
-            return kind
-    raise RException(f"no column element for column type {element._column_type}")
+        _KINDS.update({kind.name: kind for kind in columns.ENCODINGS.values()})
+    return _KINDS[element._name]
 
 
 class _Held:

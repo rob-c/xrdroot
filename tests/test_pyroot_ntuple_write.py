@@ -957,8 +957,8 @@ def test_a_merge_into_another_compression_rezips_every_page(tmp_path):
     model = ROOT.RNTupleModel.Create()
     field = model.MakeField["int"]("x")
     writer = ROOT.RNTupleWriter.Recreate(model, "t", "rezip_in.root", compressor)
-    for at in range(1000):
-        field.value = at // 1000  # one repeated value compresses, as a page of random ones would not
+    for _at in range(1000):
+        field.value = 1  # one repeated value compresses, as a page of random ones would not
         writer.Fill()
     writer.CommitDataset()
 
@@ -1019,3 +1019,80 @@ def test_a_sink_keeps_the_options_it_was_made_with_though_the_program_changes_th
     assert sink.GetWriteOptions().GetCompression() == 404
     plain = RPageSinkFile("t", "plain.root")
     assert plain.GetWriteOptions().GetCompression() == 505  # ROOT's own default
+
+
+def _compressed_input(path: str, setting: int = 505) -> None:
+    """A one-column RNTuple of 1000 identical numbers, written at ``setting``."""
+    options = ROOT.RNTupleWriteOptions()
+    options.SetCompression(setting)
+    model = ROOT.RNTupleModel.Create()
+    field = model.MakeField["int"]("x")
+    writer = ROOT.RNTupleWriter.Recreate(model, "t", path, options)
+    for _ in range(1000):
+        field.value = 1
+        writer.Fill()
+    writer.CommitDataset()
+
+
+def test_a_merge_asked_for_another_compression_than_the_sink_writes_is_refused(tmp_path):
+    """ROOT's ``Merge`` answers ``RResult<void>``, and its one refusal before a page is
+    read is a compression ``RNTupleMergeOptions`` names that the destination sink does not
+    write: the pages it copies are written at the sink's setting, so a merge told another
+    would have to lie about the file's footer."""
+    from xrdroot.pyroot.ntuple import RPageSinkFile
+    from xrdroot.pyroot.ntuple.importer import RNTupleMergeOptions, RNTupleMerger
+
+    _compressed_input("opt_in.root")
+    write = ROOT.RNTupleWriteOptions()
+    write.SetCompression(101)
+    sink = RPageSinkFile("t", "opt_out.root", write)
+    options = RNTupleMergeOptions()
+    options.fCompressionSettings = 404
+    source = ROOT.Internal.RPageSource.Create("t", "opt_in.root")
+    result = RNTupleMerger(sink).Merge([source], options)
+    assert bool(result) is False
+    assert "different from that of the sink" in result.GetError().GetReport()
+    options.fCompressionSettings = 101  # the sink's own is no refusal
+    result = RNTupleMerger(sink).Merge([ROOT.Internal.RPageSource.Create("t", "opt_in.root")],
+                                      options)  # fmt: skip
+    assert bool(result) is True
+
+
+def test_a_merge_into_a_sink_with_no_write_options_copies_pages_as_they_lie(tmp_path):
+    """A sink that says nothing of its compression is left to take the pages it is given:
+    nothing is unzipped for a setting that was never asked for."""
+    from xrdroot.pyroot.ntuple.importer import RNTupleMerger
+
+    class Sink:
+        """A page sink as ROOT's is used: pages in, clusters and the dataset ended."""
+
+        def __init__(self) -> None:
+            self.pages: list[bytes] = []
+
+        def Init(self, model: object) -> None:
+            self.model = model
+
+        def CommitSealedPage(self, column: object, sealed: object) -> None:
+            self.pages.append(bytes(bytes(sealed.GetBuffer())))  # type: ignore[call-overload]
+
+        def CommitCluster(self, entries: object) -> None:
+            pass
+
+        def CommitDataset(self) -> None:
+            pass
+
+    _compressed_input("copy_in.root")
+    sink = Sink()
+    RNTupleMerger(sink).Merge([ROOT.Internal.RPageSource.Create("t", "copy_in.root")])
+    assert sink.pages and all(page[:2] == b"ZS" for page in sink.pages)
+
+
+def test_a_merge_with_no_sources_is_refused_before_the_destination_is_touched() -> None:
+    """``RNTupleMerger::Merge`` of no sources has nothing to merge, as ROOT's says: the
+    destination's file is not made."""
+    from xrdroot.pyroot.ntuple import RException, RPageSinkFile
+    from xrdroot.pyroot.ntuple.importer import RNTupleMerger
+
+    sink = RPageSinkFile("t", "nothing.root", ROOT.RNTupleWriteOptions())
+    with pytest.raises(RException, match="at least one source"):
+        RNTupleMerger(sink).Merge([])
