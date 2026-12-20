@@ -1051,7 +1051,7 @@ class TFile(TDirectoryFile):
             from .troot import gROOT
 
             gROOT.GetListOfFiles().Add(self)
-        _OPEN.append(self)
+        _OPEN[id(self)] = self
         self.cd()
 
     def GetUUID(self) -> Any:
@@ -1356,8 +1356,7 @@ class TFile(TDirectoryFile):
         from .troot import gROOT
 
         gROOT.GetListOfFiles().Remove(self)
-        if self in _OPEN:
-            _OPEN.remove(self)
+        _OPEN.pop(id(self), None)
         forget_file(self)
 
     def _destruct(self) -> None:
@@ -1374,13 +1373,16 @@ class TFile(TDirectoryFile):
         return not self._zombie
 
 
-#: The files still open, to be closed when the program ends as ROOT closes them.
-_OPEN: list[TFile] = []
+#: The files still open, to be closed when the program ends as ROOT closes them, by the
+#: identity of each - a dictionary and not a list, because a program that opens thousands of
+#: files and closes none of them (a gtest that holds each file in a ``std::unique_ptr`` and
+#: never destructs it) makes a scan of this list cost more at every close than the close does.
+_OPEN: dict[int, TFile] = {}
 
 
 @atexit.register
 def _close_all() -> None:
-    for opened in list(_OPEN):
+    for opened in list(_OPEN.values()):
         opened.Close()
 
 

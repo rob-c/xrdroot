@@ -270,11 +270,11 @@ def test_a_file_is_a_context_manager_and_closes_at_the_end():
         made.Write()
     expect(
         (bool(not made.IsOpen()), True),
-        (bool(made not in files._OPEN), True),
+        (bool(id(made) not in files._OPEN), True),
     )
     ROOT.TFile("left.root", "RECREATE")
     files._close_all()
-    assert files._OPEN == []
+    assert files._OPEN == {}
 
 
 def test_a_remote_name_is_taken_to_be_there():
@@ -974,3 +974,17 @@ def test_keys_are_found_by_name_as_they_are_written_renamed_and_dropped():
     loose.SetName("renamed")  # a key in no directory has no index to tell
     expect((loose.GetName(), "renamed"))
     out.Close()
+
+
+def test_the_files_a_program_leaves_open_are_held_by_being_that_file():
+    """``gROOT`` keeps every file a program opened and never closed, and a close takes its own
+    file out by identity: a gtest that opens thousands and closes none of them must not make
+    every later close cost a scan of the ones it left open."""
+    first = ROOT.TFile("held-one.root", "RECREATE")
+    second = ROOT.TFile("held-two.root", "RECREATE")
+    assert [id(first) in files._OPEN, id(second) in files._OPEN] == [True, True]
+    assert files._OPEN[id(first)] is first
+    first.Close()
+    assert id(first) not in files._OPEN and id(second) in files._OPEN
+    files._close_all()
+    assert files._OPEN == {} and not second.IsOpen()
