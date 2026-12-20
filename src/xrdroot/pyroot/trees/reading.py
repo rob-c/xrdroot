@@ -113,6 +113,40 @@ def _made_container(address: Any, leaf: Any) -> Any:
     return named or class_for(leaf.typename)
 
 
+def _value_nbytes(value: Any) -> int:
+    """Byte size reported by ``TTree::GetEntry`` for one read column value."""
+    if isinstance(value, np.generic):
+        return max(int(value.dtype.itemsize), 1)  # one number: the bytes of its own width
+    if isinstance(value, str):
+        return max(len(value), 1)
+    return max(int(np.asarray(value).nbytes), 1)
+
+
+def _record_split_field(
+    rows: dict[int, tuple[Any, dict[str, Any]]] | None, address: Any, value: Any
+) -> None:
+    """Record a raw on-file split-branch field when its target class has schema rules."""
+    if rows is None:
+        return
+    from ..core.schemarules import RULES
+
+    obj = getattr(address, "obj", None)
+    field = getattr(address, "name", "")
+    if obj is not None and field and type(obj).__name__ in RULES:
+        _, row = rows.setdefault(id(obj), (obj, {}))
+        row[field] = value
+
+
+def _apply_split_rules(rows: dict[int, tuple[Any, dict[str, Any]]]) -> None:
+    """Apply registered schema-evolution code rules to split objects read in one entry."""
+    if not rows:
+        return
+    from ..core.schemarules import apply_code_rules
+
+    for obj, row in rows.values():
+        apply_code_rules(type(obj).__name__, row, obj)
+
+
 def _being_read(tree: Any) -> None:
     """``tree`` is reading an entry now: a reference that finds no object asks it for one."""
     from .branches import TRefTable
@@ -285,16 +319,23 @@ class _Reading(_TreeCore):
             cache._entry_read(entry)
         _being_read(self)
         wanted = self._columns() if columns is None else columns
+        split_rows: dict[int, tuple[Any, dict[str, Any]]] = {}
         nbytes = 0
         for column in wanted:
             if not self._active(column):
                 continue
-            nbytes += self._put(column, entry)
+            nbytes += self._put(column, entry, split_rows)
+        _apply_split_rules(split_rows)
         if columns is None:
             self._load_friends(entry)
         return max(nbytes, 1)
 
-    def _put(self, column: str, entry: int) -> int:
+    def _put(
+        self,
+        column: str,
+        entry: int,
+        split_rows: dict[int, tuple[Any, dict[str, Any]]] | None = None,
+    ) -> int:
         held = self._reader_buffers.get(column)
         if held is not None:
             held.reload(entry)
@@ -302,13 +343,11 @@ class _Reading(_TreeCore):
         if address is None:
             return 4
         value = self._batch.value(column, entry)
+        plain = value.item() if isinstance(value, np.generic) else value
         if held is None or held.address is not address:
-            address.put(value.item() if isinstance(value, np.generic) else value)
-        if isinstance(value, np.generic):
-            return max(int(value.dtype.itemsize), 1)  # one number: the bytes of its own width
-        if isinstance(value, str):
-            return max(len(value), 1)
-        return max(int(np.asarray(value).nbytes), 1)
+            address.put(plain)
+        _record_split_field(split_rows, address, plain)
+        return _value_nbytes(value)
 
     def _load_friends(self, entry: int) -> None:
         """Read the same entry of every friend, or the entry its index matches."""

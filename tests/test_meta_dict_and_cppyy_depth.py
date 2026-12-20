@@ -462,3 +462,172 @@ def test_rootmap_duplicate_warnings_and_rootmap_class_parsing(
         "While processing ./r2.rootmap, class DupCls was found to be associated to libb.so" in err,
         "SameCls" not in err,
     ) == ([], True, True)
+
+
+def test_xml_io_rules_and_schema_rule_cout_and_range_for(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from xrdroot.pycint.library.selection import xml_io_rules
+    from xrdroot.pyroot.core.schemarules import (
+        RULES,
+        TSchemaRule,
+        apply_code_rules,
+        register_rule,
+    )
+
+    xml_text = (
+        "<rootdict>"
+        '<ioread sourceClass="W11Obj" targetClass="W11Obj" source="int ver" target="ver">'
+        '<![CDATA[ std::cout << \\"v=\\" << onfile.ver << std::endl; ver = 99; ]]></ioread>'
+        '<ioread sourceClass="W11Obj" targetClass="W11Obj" source="vector<int> arr" target="arr">'
+        '<![CDATA[ int i=0; for (int c : onfile.arr) { arr[i++] = c; '
+        'std::cout << "c=" << c << "\\n"; } ; ]]></ioread>'
+        '<read sourceClass="OnlySource"><code/></read>'
+        '<ioread sourceClass="W11Obj" targetClass="W11Obj" source="int ver"></ioread>'
+        "</rootdict>"
+    )
+    parsed = xml_io_rules(xml_text)
+    assert len(parsed) == 3 and "code" not in parsed[2]
+    assert 'std::cout << "v="' in parsed[0]["code"]
+
+    class W11Obj:
+        def __init__(self) -> None:
+            self.ver = 2
+            self.arr = [0, 0]
+
+    obj = W11Obj()
+    RULES.pop("W11Obj", None)
+    try:
+        for entry in parsed[:2]:
+            register_rule(entry)
+        assert apply_code_rules("W11Obj", {"ver": 1, "arr": [4, 7]}, obj)
+        out = capsys.readouterr().out
+        assert (obj.ver, obj.arr, out) == (99, [4, 7], "v=1\nc=4\nc=7\n")
+
+        extra = TSchemaRule()
+        extra.SetSourceClass("W11Obj")
+        extra.SetTargetClass("W11Obj")
+        extra.SetSource("vector<int> arr")
+        extra.SetCode(
+            "{ int j=0; arr[j] = 11; for (int x : onfile.arr) noop(x); "
+            'bad = 1 / 0; ;; std::cout << "ok\\t\\"x\\""; }'
+        )
+        assert extra.Apply({"arr": [1]}, obj) and obj.arr[0] == 11
+        assert capsys.readouterr().out == 'ok\t"x"'
+        extra.SetCode("{ int k = 1; }")
+        assert not extra.Apply({"arr": [1]}, obj)
+    finally:
+        RULES.pop("W11Obj", None)
+
+
+def test_reflex_artifacts_rootmap_and_debug_autoparse(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    hdr = tmp_path / "w11_reflex.h"
+    hdr.write_text(
+        "#include <vector>\n#include <set>\n"
+        "class OuterW11 { public: class InnerW11 {}; typedef InnerW11 InTd; "
+        "template <class T> class Tm {}; };\n"
+        "class RawA {}; typedef RawA AliasA;\n"
+        "namespace ns11 { class C11 {}; typedef RawA NsAlias; }\n"
+        "typedef std::vector<float> floats11;\n"
+        "typedef int INT11;\n",
+        encoding="utf-8",
+    )
+    sel = tmp_path / "w11_sel.xml"
+    sel.write_text(
+        "<rootdict>\n"
+        '  <class name="OuterW11::InnerW11" noStreamer="false" />\n'
+        '  <class name="OuterW11::InTd" />\n'
+        '  <class name="OuterW11::Tm<int>" noStreamer="true" />\n'
+        '  <class name="ns11::C11" />\n'
+        '  <class name="ns11::NsAlias" />\n'
+        '  <class name="AliasA" />\n'
+        '  <class name="vector<int>" />\n'
+        '  <class name="floats11" />\n'
+        '  <class name="set<INT11>" />\n'
+        '  <class name="vector<vector<int>>" />\n'
+        "</rootdict>\n",
+        encoding="utf-8",
+    )
+    built = build.build_dictionary(
+        "w11_mod_dictrflx", [hdr], selection=sel, out=tmp_path, debug=True
+    )
+    out = capsys.readouterr().out
+    rmap = (tmp_path / "w11_mod.rootmap").read_text(encoding="utf-8")
+    cxx = (tmp_path / "w11_mod.cxx").read_text(encoding="utf-8")
+    lib = manifest.read(built)
+    assert lib is not None
+    build._append_unique_rules(lib, [{"targetClass": "A", "source": "x", "target": "y"}])
+    build._append_unique_rules(lib, [{"targetClass": "A", "source": "x", "target": "y"}])
+    build._report_excluded_autoparse(None, [hdr])
+    no_ns = manifest.Library("libplain_dictrflx", "dictionary", "", "p.h", classes=["Plain"])
+    no_ns_rmap = manifest.generate_reflex_rootmap(no_ns)
+    plain_built = build.build_dictionary(
+        "w11_plain", [hdr], selection=sel, out=tmp_path, rootmap=False
+    )
+    build.build_dictionary(
+        "w11_norm_dictrflx", [hdr], selection=sel, out=tmp_path, rootmap=False
+    )
+    # Rebuilding into a dir that already covers the classes skips writing a duplicate rootmap.
+    build.build_dictionary("w11_dup_dictrflx", [hdr], selection=sel, out=tmp_path)
+    empty_lib = manifest.Library("libempty_dictrflx", "dictionary", "", "e.h")
+    assert (
+        "{ decls }\nnamespace ns11 {  }\n\n[ libw11_mod_dictrflx.so ]" in rmap,
+        "class OuterW11" in rmap and "class RawA" in rmap and "class OuterW11::Tm<int>" in rmap,
+        "void OuterW11::InnerW11::Streamer(TBuffer &R__b) {}" in cxx,
+        "OuterW11::Tm<int>::Streamer" not in cxx,
+        "Info: Class vector<float> is not included in the set of autoparse keys." in out,
+        "Info: Class vector<vector<int> > is not included in the set of autoparse keys." in out,
+        "Info: Class set<int> is not included in the set of autoparse keys." in out,
+        "{ decls }" not in no_ns_rmap and "class Plain" in no_ns_rmap,
+        plain_built.is_file() and not (tmp_path / "w11_norm.rootmap").exists(),
+        not (tmp_path / "w11_dup.rootmap").exists(),
+        build._rootmap_already_covered(tmp_path, empty_lib) is False,
+        len(lib.rules) == 1,
+    ) == (True, True, True, True, True, True, True, True, True, True, True, True)
+
+
+def test_split_tree_reading_applies_registered_schema_rules(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import numpy as np
+
+    from xrdroot.pyroot.core.schemarules import RULES, register_rule
+    from xrdroot.pyroot.trees.reading import (
+        _apply_split_rules,
+        _record_split_field,
+        _value_nbytes,
+    )
+
+    class SplitRec:
+        def __init__(self) -> None:
+            self.ver = 0
+
+    class Addr:
+        def __init__(self, obj: Any, name: str) -> None:
+            self.obj, self.name = obj, name
+
+    rec = SplitRec()
+    rows: dict[int, tuple[Any, dict[str, Any]]] = {}
+    _record_split_field(None, Addr(rec, "ver"), 1)
+    _record_split_field(rows, Addr(rec, "ver"), 1)
+    assert rows == {}
+    _apply_split_rules(rows)
+    RULES.pop("SplitRec", None)
+    try:
+        register_rule(
+            'sourceClass="SplitRec" targetClass="SplitRec" source="int ver" '
+            'code="std::cout << onfile.ver; ver = 42;"'
+        )
+        _record_split_field(rows, Addr(rec, "ver"), 7)
+        _apply_split_rules(rows)
+        assert (
+            rec.ver,
+            capsys.readouterr().out,
+            _value_nbytes(np.int32(5)),
+            _value_nbytes("abc"),
+            _value_nbytes([1, 2]),
+        ) == (42, "7", 4, 3, 16)
+    finally:
+        RULES.pop("SplitRec", None)

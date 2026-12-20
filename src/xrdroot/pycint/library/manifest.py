@@ -32,7 +32,10 @@ __all__ = [
     "read",
     "write",
     "generate_rootmap",
+    "generate_reflex_rootmap",
+    "reflex_rootmap_classes",
     "write_rootmap",
+    "write_reflex_rootmap",
     "stem_of",
 ]
 
@@ -194,9 +197,46 @@ def generate_rootmap(library: Library) -> str:
     return "\n".join(lines) + "\n"
 
 
+def reflex_rootmap_classes(library: Library) -> list[str]:
+    """Sorted class/typedef keys a ROOT 6 genreflex ``.rootmap`` lists for ``library``."""
+    declared = set(library.classes)
+    names: set[str] = set()
+    for item in library.selected or library.classes:
+        outer = item.partition("::")[0]
+        if "<" not in item and "::" in item and outer in declared:
+            names.add(outer)
+        else:
+            names.add(item)
+            target = library.aliases.get(item)
+            if target and target in declared:
+                names.add(target)
+    return sorted(names)
+
+
+def generate_reflex_rootmap(library: Library) -> str:
+    """Format a ROOT 6 genreflex ``.rootmap`` with ``{ decls }`` and selected classes."""
+    lines: list[str] = []
+    if library.namespaces:
+        lines.append("{ decls }")
+        lines.extend(f"namespace {ns} {{  }}" for ns in sorted(library.namespaces))
+        lines.append("")
+    lines.append(f"[ {library.name}.so ]")
+    lines.append("# List of selected classes")
+    lines.extend(f"class {name}" for name in reflex_rootmap_classes(library))
+    lines.append("# List of selected typedefs and outer classes")
+    return "\n".join(lines) + "\n"
+
+
 def write_rootmap(library: Library, destination: Path) -> Path:
     """Write ``library``'s ``.rootmap`` text to ``destination`` (file or directory)."""
     target = destination / f"{library.name}.rootmap" if destination.is_dir() else destination
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(generate_rootmap(library), encoding="utf-8")
     return target
+
+
+def write_reflex_rootmap(library: Library, destination: Path) -> Path:
+    """Write ``library``'s ROOT 6 genreflex ``.rootmap`` text to ``destination``."""
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(generate_reflex_rootmap(library), encoding="utf-8")
+    return destination

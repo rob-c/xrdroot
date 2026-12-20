@@ -27,6 +27,7 @@ __all__ = [
     "linkdef_rules",
     "xml_rules",
     "xml_pattern_rules",
+    "xml_io_rules",
     "xml_attributes",
 ]
 
@@ -247,6 +248,37 @@ def xml_pattern_rules(text: str) -> list[str]:
         if pat:
             patterns.append(pat)
     return patterns
+
+
+#: ``<ioread ...>...</ioread>`` or ``<read ...>...</read>`` schema-evolution rule block.
+_IOREAD_BLOCK = re.compile(
+    r"<(?P<tag>ioread|read)\b(?P<attributes>(?:\s+[\w:-]+\s*=\s*"
+    r'(?:"[^"]*"|\'[^\']*\'))*)\s*>(?P<body>.*?)</(?P=tag)\s*>',
+    re.S,
+)
+
+#: Optional ``<![CDATA[...]]>`` wrapper inside an ``<ioread>`` body.
+_CDATA = re.compile(r"<!\[CDATA\[(.*?)\]\]>", re.S)
+
+
+def _unescape_io_code(raw: str) -> str:
+    """Strip ``<![CDATA[...]]>`` and unescape XML-escaped quotes and newlines in rule code."""
+    text = _CDATA.sub(r"\1", raw).strip()
+    return text.replace('\\"', '"').replace("\\\\n", "\\n")
+
+
+def xml_io_rules(text: str) -> list[dict[str, str]]:
+    """Schema-evolution ``<ioread>`` / ``<read>`` rules declared in a genreflex XML file."""
+    found: list[dict[str, str]] = []
+    for match in _IOREAD_BLOCK.finditer(IGNORED.sub("", text)):
+        attrs = _attrs_dict(match.group("attributes"))
+        if not (attrs.get("sourceClass") and attrs.get("targetClass")):
+            continue
+        code = _unescape_io_code(match.group("body"))
+        if code:
+            attrs["code"] = code
+        found.append(attrs)
+    return found
 
 
 def xml_rules(text: str) -> list[str]:

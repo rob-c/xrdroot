@@ -88,6 +88,7 @@ _GENREFLEX_FLAGS = (
     ("--selSyntaxOnly", "--selection-syntax-only"),
     ("--verbose", "--verbose"),
     ("-v", "--verbose"),
+    ("--debug", "--debug"),
 )
 
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 import ast
 import operator
 import re
+import sys
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -43,10 +44,27 @@ _UNOPS: dict[type[ast.unaryop], Callable[[Any], Any]] = {
 
 #: One simple assignment statement inside a ``#pragma read`` C++ code block.
 _ASSIGN = re.compile(r"^\s*(?:newObj->)?([A-Za-z_]\w*)\s*=\s*(.+?)\s*$")
+#: Local variable declaration such as ``int i = 0``.
+_LOCAL_DECL = re.compile(
+    r"^\s*(?:const\s+)?(?:int|long|unsigned|size_t|double|float|auto)\s+([A-Za-z_]\w*)\s*=\s*(.+?)\s*$"
+)
+#: Indexed member assignment such as ``fArray[i++] = cont``.
+_INDEX_ASSIGN = re.compile(
+    r"^\s*(?:newObj->)?([A-Za-z_]\w*)\s*\[\s*([A-Za-z_]\w*)(\+\+)?\s*\]\s*=\s*(.+?)\s*$"
+)
+#: Range-based ``for`` loop inside a schema-evolution rule code block.
+_RANGE_FOR = re.compile(
+    r"^\s*for\s*\(\s*(?:const\s+)?(?:[\w:<>]+\s*[&*]?\s+)?([A-Za-z_]\w*)\s*:\s*([^)]+?)\)\s*(.+)$",
+    re.S,
+)
+#: ``std::cout << ...`` stream output inside a schema-evolution rule code block.
+_COUT = re.compile(r"^\s*(?:std::)?cout\s*<<\s*(.+)$", re.S)
 #: ``onfile.member`` reference inside a ``#pragma read`` code block.
 _ONFILE = re.compile(r"\bonfile\.([A-Za-z_]\w*)")
 #: Key-value attribute pair in a ``TSchemaRule`` string specification.
 _ATTR = re.compile(r'(\w+)\s*=\s*"([^"]*)"')
+#: Basic C++ string-literal escape table.
+_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", '"': '"', "\\": "\\"}
 
 
 def _safe_eval(node: ast.AST, env: Mapping[str, Any]) -> Any:
@@ -64,9 +82,16 @@ def _safe_eval(node: ast.AST, env: Mapping[str, Any]) -> Any:
     raise ValueError(f"unsupported schema-rule expression node: {type(node).__name__}")
 
 
-def _eval_expr(expr: str, row: Mapping[str, Any], target_obj: Any) -> Any:
-    """Evaluate a C++ expression referencing ``onfile.<m>`` or target attributes."""
+def _eval_expr(
+    expr: str,
+    row: Mapping[str, Any],
+    target_obj: Any,
+    locals_env: Mapping[str, Any] | None = None,
+) -> Any:
+    """Evaluate a C++ expression referencing ``onfile.<m>``, locals, or target attributes."""
     env: dict[str, Any] = dict(vars(target_obj)) if hasattr(target_obj, "__dict__") else {}
+    if locals_env:
+        env.update(locals_env)
 
     def _bind(match: re.Match[str]) -> str:
         field = match.group(1)
@@ -77,6 +102,142 @@ def _eval_expr(expr: str, row: Mapping[str, Any], target_obj: Any) -> Any:
     rewritten = _ONFILE.sub(_bind, expr.strip())
     tree = ast.parse(rewritten, mode="eval")
     return _safe_eval(tree.body, env)
+
+
+def _split_top_level(text: str, sep: str) -> list[str]:
+    """Split ``text`` on ``sep`` outside double quotes and braces."""
+    parts: list[str] = []
+    depth, in_str, esc, start, idx = 0, False, False, 0, 0
+    step = len(sep)
+    while idx < len(text):
+        ch = text[idx]
+        if in_str:
+            in_str, esc = (in_str, False) if esc else (ch != '"', ch == "\\")
+        elif ch == '"':
+            in_str = True
+        elif ch in "{}":
+            depth += 1 if ch == "{" else -1
+        elif depth == 0 and text.startswith(sep, idx):
+            parts.append(text[start:idx])
+            idx += step
+            start = idx
+            continue
+        idx += 1
+    parts.append(text[start:])
+    return parts
+
+
+def _decode_cpp_string(token: str) -> str:
+    """Unquote a C++ string literal, decoding common backslash escapes."""
+    inner = token[1:-1]
+    return re.sub(r"\\([ntr\"\\])", lambda m: _ESCAPES[m.group(1)], inner)
+
+
+def _format_cout_part(
+    part: str,
+    onfile: Mapping[str, Any],
+    target_obj: Any,
+    locals_env: Mapping[str, Any],
+) -> str:
+    """Format one ``<<`` operand for ``std::cout`` inside a schema rule."""
+    token = part.strip()
+    if token in ("std::endl", "endl"):
+        return "\n"
+    if len(token) >= 2 and token[0] == '"' and token[-1] == '"':
+        return _decode_cpp_string(token)
+    return str(_eval_expr(token, onfile, target_obj, locals_env))
+
+
+def _apply_index_assign(
+    match: re.Match[str],
+    onfile: Mapping[str, Any],
+    target_obj: Any,
+    locals_env: dict[str, Any],
+) -> bool:
+    """Apply ``arr[idx] = expr`` (with optional ``idx++`` post-increment)."""
+    arr_name, idx_name, post_inc, rhs = match.groups()
+    idx = int(locals_env[idx_name])
+    value = _eval_expr(rhs, onfile, target_obj, locals_env)
+    arr = getattr(target_obj, arr_name)
+    arr[idx] = value
+    if post_inc:
+        locals_env[idx_name] = idx + 1
+    return True
+
+
+def _apply_range_for(
+    match: re.Match[str],
+    onfile: Mapping[str, Any],
+    target_obj: Any,
+    locals_env: dict[str, Any],
+) -> bool:
+    """Execute ``for (T var : iterable) { ... }`` inside a schema rule."""
+    var, iterable_expr, raw_body = match.groups()
+    inner = raw_body.strip()
+    if inner.startswith("{") and inner.endswith("}"):
+        inner = inner[1:-1].strip()
+    seq = _eval_expr(iterable_expr, onfile, target_obj, locals_env)
+    applied = False
+    for item in seq:
+        locals_env[var] = item
+        if _apply_block(inner, onfile, target_obj, locals_env):
+            applied = True
+    return applied
+
+
+def _apply_stmt(
+    stmt: str,
+    onfile: Mapping[str, Any],
+    target_obj: Any,
+    locals_env: dict[str, Any],
+) -> bool:
+    """Execute one C++ statement inside a schema-evolution rule code block."""
+    if (m := _RANGE_FOR.match(stmt)) is not None:
+        return _apply_range_for(m, onfile, target_obj, locals_env)
+    if (m := _COUT.match(stmt)) is not None:
+        chunks = [
+            _format_cout_part(p, onfile, target_obj, locals_env)
+            for p in _split_top_level(m.group(1), "<<")
+        ]
+        sys.stdout.write("".join(chunks))
+        return True
+    if (m := _LOCAL_DECL.match(stmt)) is not None:
+        locals_env[m.group(1)] = _eval_expr(m.group(2), onfile, target_obj, locals_env)
+        return False
+    if (m := _INDEX_ASSIGN.match(stmt)) is not None:
+        return _apply_index_assign(m, onfile, target_obj, locals_env)
+    if (m := _ASSIGN.match(stmt)) is not None:
+        setattr(target_obj, m.group(1), _eval_expr(m.group(2), onfile, target_obj, locals_env))
+        return True
+    return False
+
+
+def _apply_block(
+    body: str,
+    onfile: Mapping[str, Any],
+    target_obj: Any,
+    locals_env: dict[str, Any],
+) -> bool:
+    """Execute every top-level statement in ``body``, tolerating unsupported statements."""
+    applied = False
+    for stmt in _split_top_level(body, ";"):
+        text = stmt.strip()
+        if not text:
+            continue
+        try:
+            if _apply_stmt(text, onfile, target_obj, locals_env):
+                applied = True
+        except (
+            AttributeError,
+            IndexError,
+            KeyError,
+            ValueError,
+            SyntaxError,
+            TypeError,
+            ZeroDivisionError,
+        ):
+            continue
+    return applied
 
 
 def _version_matches(spec: str, version: int) -> bool:
@@ -231,28 +392,16 @@ class TSchemaRule(TObject):
         return " ".join(f'{k}="{v}"' for k, v in pairs if v)
 
     def Apply(self, onfile: Mapping[str, Any], target_obj: Any) -> bool:
-        """Apply this rule's ``code`` assignments to ``target_obj`` from ``onfile``."""
-        body = self._code.strip().strip("{}").strip()
+        """Apply this rule's ``code`` statements to ``target_obj`` from ``onfile``."""
+        body = self._code.strip()
+        if body.startswith("{") and body.endswith("}"):
+            body = body[1:-1].strip()
         if not body:
             return False
         needed = _member_names(self._source)
         if any(name not in onfile for name in needed):
             return False
-        applied = False
-        for stmt in body.split(";"):
-            text = stmt.strip()
-            if not text:
-                continue
-            match = _ASSIGN.match(text)
-            if match is None:
-                continue
-            lhs, rhs = match.group(1), match.group(2)
-            try:
-                setattr(target_obj, lhs, _eval_expr(rhs, onfile, target_obj))
-                applied = True
-            except (KeyError, ValueError, SyntaxError, TypeError, ZeroDivisionError):
-                continue
-        return applied
+        return _apply_block(body, onfile, target_obj, {})
 
 
 class TSchemaRuleSet(TObject):

@@ -169,9 +169,10 @@ def test_dictionary_generators_run_as_xrdroot_build_dictionary(tmp_path, monkeyp
     assert argv[3:] == ("build", "dictionary", "--name", "D", "--linkdef", "DLinkDef.h", "-I",
                         f"{ctx.work}/inc", "D.h")
     argv, _ = plan.command_line(("genreflex", "a.h", "--select=s.xml", "-o", "<build>/d/a_rflx.cpp",
-                                 "-I", "x", "--verbose"), ctx)
+                                 "-I", "x", "--verbose", "--debug"), ctx)
     assert argv[3:] == ("build", "dictionary", "--name", "a_rflx", "--selection", "s.xml",
-                        "--verbose", "-I", "x", "--out", f"{ctx.work}/d", "--no-rootmap", "a.h")
+                        "--verbose", "--debug", "-I", "x", "--out", f"{ctx.work}/d",
+                        "--no-rootmap", "a.h")
     monkeypatch.setattr(plan.shutil, "which", lambda name: f"/bin/{name}")  # with CMake or not
     kept = ("cmake", "-E", "env", "A=1", "sh", "x")
     assert plan.command_line(kept, ctx)[0] == kept

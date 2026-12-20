@@ -28,13 +28,22 @@ from ...pycxx import cache
 from ...pycxx.errors import CxxError
 from ..dialect import LIBRARY as DIALECT
 from . import checks
-from .manifest import SUFFIX, Library, read, write, write_rootmap
+from .manifest import (
+    SUFFIX,
+    Library,
+    read,
+    reflex_rootmap_classes,
+    write,
+    write_reflex_rootmap,
+    write_rootmap,
+)
 from .selection import (
     linkdef_rules,
     parse_linkdef,
     requested,
     selected,
     selection_metadata,
+    xml_io_rules,
     xml_pattern_rules,
     xml_rules,
 )
@@ -346,6 +355,168 @@ def _report_selected(
             sys.stdout.write(f"Selected class -> {shown} for ROOT: {root_name}\n")
 
 
+#: Matches ``#include <header>`` lines for STL container ordering under ``--debug``.
+_STD_INCLUDE = re.compile(r"^\s*#\s*include\s*<([a-z_]+)>", re.M)
+#: Built-in C++ scalar/string keywords allowed inside pure-STL autoparse exclusions.
+_BUILTIN_ATOMS = frozenset(
+    "bool char short int long float double void signed unsigned size_t string".split()
+)
+#: Extended STL container names including ``forward_list``.
+_STL_CONTAINERS = STANDARD | frozenset({"forward_list"})
+
+
+def _format_autoparse(spec: str) -> str:
+    """Normalise an STL class name as ROOT's autoparse diagnostics spell it."""
+    cleaned = re.sub(r"\bstd::", "", spec.strip())
+    cleaned = re.sub(r"\s*,\s*", ",", cleaned)
+    cleaned = re.sub(r"\s*<\s*", "<", cleaned)
+    cleaned = re.sub(r"\s*>", ">", cleaned)
+    while ">>" in cleaned:
+        cleaned = cleaned.replace(">>", "> >")
+    return cleaned
+
+
+def _resolve_raw_typedefs(spec: str, typedefs: dict[str, str]) -> str:
+    """Substitute header typedef names inside ``spec``."""
+    return re.sub(r"\b([A-Za-z_]\w*)\b", lambda m: typedefs.get(m.group(1), m.group(1)), spec)
+
+
+def _is_pure_stl(spec: str) -> bool:
+    """Whether ``spec`` is a template instantiation built solely from STL and scalar types."""
+    head, sep, _ = spec.partition("<")
+    if not sep or head not in _STL_CONTAINERS:
+        return False
+    tokens = re.findall(r"[A-Za-z_]\w*", spec)
+    return all(tok in _STL_CONTAINERS or tok in _BUILTIN_ATOMS for tok in tokens)
+
+
+def _header_stl_context(files: Sequence[Path]) -> tuple[dict[str, int], dict[str, str], set[str]]:
+    """Return ``(include_order, raw_typedefs, header_stl_types)`` extracted from ``files``."""
+    order: dict[str, int] = {}
+    typedefs: dict[str, str] = {}
+    for path in files:
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for hit in _STD_INCLUDE.finditer(text):
+            order.setdefault(hit.group(1), len(order))
+        for hit in _TYPEDEF_LINE.finditer(text):
+            typedefs[hit.group("alias")] = hit.group("target").strip()
+    in_header = {
+        _format_autoparse(_resolve_raw_typedefs(val, typedefs)) for val in typedefs.values()
+    }
+    return order, typedefs, in_header
+
+
+def _mention_order(selected_stl: list[str]) -> dict[str, int]:
+    """Reverse-mention order matching Clang's template specialization list."""
+    rank: dict[str, int] = {}
+    selected_set = set(selected_stl)
+    for item in reversed(selected_stl):
+        rank.setdefault(item, len(rank))
+        for candidate in selected_set:
+            if candidate in item:
+                rank.setdefault(candidate, len(rank))
+    return rank
+
+
+def _report_excluded_autoparse(selection: Path | None, files: Sequence[Path]) -> None:
+    """Print genreflex ``--debug`` autoparse exclusion lines for pure-STL selected classes."""
+    if selection is None:
+        return
+    sel_text = selection.read_text(encoding="utf-8", errors="replace")
+    order, typedefs, in_header = _header_stl_context(files)
+    stl_items = [
+        norm
+        for raw in xml_rules(sel_text)
+        if _is_pure_stl(norm := _format_autoparse(_resolve_raw_typedefs(raw, typedefs)))
+    ]
+    ranks = _mention_order(stl_items)
+    ordered = sorted(
+        dict.fromkeys(stl_items),
+        key=lambda item: (
+            order.get(item.partition("<")[0], 999),
+            0 if item in in_header else 1,
+            ranks[item],
+        ),
+    )
+    for item in ordered:
+        sys.stdout.write(f"Info: Class {item} is not included in the set of autoparse keys.\n")
+
+
+def _rootmap_already_covered(place: Path, library: Library) -> bool:
+    """Whether existing ``.rootmap`` files in ``place`` already cover ``library``'s classes."""
+    classes = reflex_rootmap_classes(library)
+    if not classes:
+        return False
+    covered = {
+        cls
+        for path in place.glob("*.rootmap")
+        for cls in re.findall(r"^\s*class\s+(.+?)\s*$", path.read_text(errors="replace"), re.M)
+    }
+    return all(cls in covered for cls in classes)
+
+
+def _emit_reflex_artifacts(
+    library: Library, place: Path, rootmap: bool, rootmap_file: Path | None
+) -> None:
+    """Write genreflex's ``<stem>.cxx`` streamer stub and default ``<stem>.rootmap``."""
+    if not library.name.endswith("_dictrflx"):
+        return
+    stem = library.name.removeprefix("lib").removesuffix("_dictrflx")
+    classes = library.selected or library.classes
+    streamers = [
+        f"void {cls}::Streamer(TBuffer &R__b) {{}}"
+        for cls in classes
+        if library.attributes.get(cls, {}).get("noStreamer", "").lower() != "true"
+    ]
+    (place / f"{stem}.cxx").write_text("\n".join(streamers) + "\n", encoding="utf-8")
+    rmap_path = place / f"{stem}.rootmap"
+    if (
+        rootmap
+        and rootmap_file is None
+        and not rmap_path.exists()
+        and not _rootmap_already_covered(place, library)
+    ):
+        write_reflex_rootmap(library, rmap_path)
+
+
+def _append_unique_rules(library: Library, rules: list[dict[str, Any]]) -> None:
+    """Append schema-evolution rules to ``library.rules`` without duplicates."""
+    for rule in rules:
+        if rule not in library.rules:
+            library.rules.append(rule)
+
+
+def _attach_rules(
+    library: Library, linkdef: Path | None, selection: Path | None
+) -> None:
+    """Attach LinkDef alias targets and LinkDef/XML schema-evolution rules to ``library``."""
+    if linkdef is not None:
+        text = linkdef.read_text(encoding="utf-8")
+        _select_alias_targets(library, text)
+        _append_unique_rules(library, rename_rules(text))
+    if selection is not None:
+        _append_unique_rules(
+            library, xml_io_rules(selection.read_text(encoding="utf-8", errors="replace"))
+        )
+
+
+def _write_dictionary_files(
+    library: Library,
+    place: Path,
+    *,
+    genreflex: bool,
+    rootmap: bool,
+    rootmap_file: Path | None,
+) -> Path:
+    """Write ``.xrdlib`` plus any explicit or default genreflex ``.rootmap`` / ``.cxx``."""
+    written = write(library, place)
+    if rootmap_file is not None:
+        write_rootmap(library, rootmap_file)
+    if genreflex:
+        _emit_reflex_artifacts(library, place, rootmap, rootmap_file)
+    return written
+
+
 def _finish_dictionary(
     library: Library,
     place: Path,
@@ -357,26 +528,26 @@ def _finish_dictionary(
     rootmap: bool,
     rootmap_file: Path | None,
     verbose: bool = False,
+    debug: bool = False,
 ) -> Path:
     """Attach selection metadata, write ``.xrdlib``, and optionally emit a ``.rootmap``."""
     attrs, excluded = selection_metadata(linkdef, selection)
     library.kind, library.rootmap = "dictionary", rootmap
     base_sel = [item for item in selected(linkdef, selection) if item not in excluded]
-    stl_sel = _stl_pattern_matches(files, selection)
-    library.selected = list(dict.fromkeys([*base_sel, *stl_sel]))
+    library.selected = list(dict.fromkeys([*base_sel, *_stl_pattern_matches(files, selection)]))
     library.attributes = attrs
-    if linkdef is not None:
-        text = linkdef.read_text(encoding="utf-8")
-        _select_alias_targets(library, text)
-        for rule in rename_rules(text):
-            if rule not in library.rules:
-                library.rules.append(rule)
+    _attach_rules(library, linkdef, selection)
     if verbose and found is not None:
         _report_selected(selection, files, found, excluded)
-    written = write(library, place)
-    if rootmap_file is not None:
-        write_rootmap(library, rootmap_file)
-    return written
+    if debug:
+        _report_excluded_autoparse(selection, files)
+    return _write_dictionary_files(
+        library,
+        place,
+        genreflex=selection is not None and linkdef is None,
+        rootmap=rootmap,
+        rootmap_file=rootmap_file,
+    )
 
 
 def _dictionary_warnings(
@@ -403,6 +574,7 @@ def build_dictionary(
     libraries: Sequence[str] = (),
     strict: Strictness | None = None,
     verbose: bool = False,
+    debug: bool = False,
 ) -> Path:
     """rootcling's (or genreflex's) dictionary of ``files`` as ``lib<name>.xrdlib``; its path.
 
@@ -424,7 +596,7 @@ def build_dictionary(
     library.libraries = _joined(existing, libraries)
     return _finish_dictionary(
         library, place, files=inputs, found=found, linkdef=linkdef, selection=selection,
-        rootmap=rootmap, rootmap_file=rootmap_file, verbose=verbose,
+        rootmap=rootmap, rootmap_file=rootmap_file, verbose=verbose, debug=debug,
     )
 
 
