@@ -38,7 +38,7 @@ from ..stl import is_vector
 from ..trees import hooks
 from . import naming
 from .asnumpy import AsNumpyResult, column
-from .datasources import RCsvDS, RLazyDS, RSqliteDS, csv_source, lazy_source
+from .datasources import RCsvDS, RLazyDS, RNTupleDS, RSqliteDS, csv_source, lazy_source
 from .entrywise import per_entry
 from .experimental import Experimental
 from .helpers import Not, PassAsVec
@@ -1795,6 +1795,7 @@ class _RDF:
     RLazyDS = RLazyDS
     RSqliteDS = RSqliteDS
     RCsvDS = RCsvDS
+    RNTupleDS = RNTupleDS
     RTrivialDS = RTrivialDS
     TH1DModel = staticmethod(_model)
     TH2DModel = staticmethod(_model)

@@ -345,3 +345,25 @@ def test_a_size_column_is_named_by_its_shorthand_wherever_a_column_is_named() ->
     # refused is the one the macro wrote
     with pytest.raises(RuntimeError, match=r'Unknown column: "#nothing"'):
         frame.Alias("nothing_here", "#nothing")
+
+
+def test_an_rntuple_is_a_data_source_a_frame_and_a_chain_are_made_of(tmp_path: Any) -> None:
+    """``ROOT.RDF.RNTupleDS(name, files)``: ROOT's own data source over an RNTuple, which
+    ``ROOT.RDataFrame(ds)`` reads and which answers how many files it is a chain of.
+
+    ``datasource_ntuple.cxx`` makes its frames this way - ``ColTypeNames``, ``NFiles`` and
+    ``Chain`` - and a data source is not a function of the frame, so it is exported beside
+    ``RCsvDS`` and ``RTrivialDS`` rather than with ``FromRNTuple``.
+    """
+    path = str(tmp_path / "ds.root")
+    model = ROOT.RNTupleModel.Create()
+    pt = model.MakeField["float"]("pt")
+    with ROOT.RNTupleWriter.Recreate(model, "nt", path) as writer:
+        pt[0] = 1.5
+        writer.Fill()
+        pt[0] = 2.5
+        writer.Fill()
+    source = ROOT.RDF.RNTupleDS("nt", [path])
+    expect((source.GetLabel(), "RNTupleDS"), (list(source.GetColumnNames()), ["pt"]),
+           (source.GetNFiles(), 1),
+           (ROOT.RDataFrame(source).Sum["float"]("pt").GetValue(), 4.0))  # fmt: skip
