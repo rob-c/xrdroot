@@ -270,6 +270,78 @@ def _folded(function: Any, kind: str) -> Any:
     return fold
 
 
+#: A C++ container's name and the type it holds: ``ROOT::VecOps::RVec<int>`` holds an
+#: ``int``, and ``std::vector<std::vector<float>>`` another container.
+CONTAINER_OF = re.compile(r"^(?:[A-Za-z_]\w*::)*(vector|RVec)\s*<(.*)>$")
+
+#: ROOT's ``RVec`` typedefs, which spell no template argument at all.
+RVEC_ALIASES = {"RVecB": "bool", "RVecC": "char", "RVecD": "double", "RVecF": "float",
+                "RVecI": "int", "RVecL": "long", "RVecLL": "long long",
+                "RVecU": "unsigned int", "RVecUL": "unsigned long",
+                "RVecULL": "unsigned long long"}  # fmt: skip
+
+
+def _element_of(kind: str) -> tuple[str, str] | None:
+    """The container a C++ type names and what it holds, or ``None`` for a type of one value.
+
+    ROOT's typedefs of an ``RVec`` (``ROOT::VecOps::RVecI``) hold the numbers themselves,
+    and name their element as the type the numbers are.
+    """
+    found = CONTAINER_OF.match(kind.strip())
+    if found is not None:
+        return found.group(1), found.group(2).strip()
+    alias = RVEC_ALIASES.get(kind.strip().rsplit("::", 1)[-1])
+    return None if alias is None else ("RVec", alias)
+
+
+def _held(container: str, element: Any) -> Any:
+    """The class a container of ``element`` is: ROOT's ``RVec``, or a ``std::vector``."""
+    from ..stl import std
+    from .rvec import RVec
+
+    return RVec[element] if container == "RVec" else std.vector[element]
+
+
+def _leaf_class(leaf: Any) -> Any:
+    """What one value at the bottom of nested rows is: the numpy dtype, or a ``std::string``."""
+    return "string" if getattr(leaf, "kind", "i") in "OUS" else leaf
+
+
+def _is_container(kind: str) -> bool:
+    """Is a C++ type a run of values - a ``std::vector``, an ``RVec``, or a typedef of one?"""
+    return _element_of(kind) is not None
+
+
+def _row_type(kind: str, leaf: Any) -> Any:
+    """The class one row of a ``Take<V>`` is, when ``V`` is a container of containers: the
+    ``RVec<RVecI>`` a ``Take<RVec<RVecI>>`` gives, down to the dtype of the numbers."""
+    named = _element_of(kind)
+    if named is None:
+        return _leaf_class(leaf)
+    container, element = named
+    return _held(container, _row_type(element, leaf))
+
+
+def _as_run(kind: str, value: Any, leaf: Any) -> Any:
+    """``value`` as C++ holds the type ``kind``: a run of numbers in one container, and a run
+    of runs in that container of the ones its elements are, down to the numbers."""
+    named = _element_of(kind)
+    if named is None:
+        return value
+    items = list(value) if isinstance(value, (list, tuple, np.ndarray)) else [value]
+    container, element = named
+    return _held(container, _row_type(element, leaf))(
+        [_as_run(element, item, leaf) for item in items])
+
+
+def _nested_dtype(values: Any) -> Any:
+    """The dtype the numbers at the bottom of one batch of nested rows are."""
+    found = values
+    while isinstance(found, (list, tuple)) and found:
+        found = found[0]
+    return np.asarray(found).dtype
+
+
 def _row_class(kinds: tuple[str, ...], dtype: Any) -> Any:
     """The class one row of a ``Take`` is: ``std::vector<V>``, or the ``RVec<V>`` its
     template argument names.
@@ -307,6 +379,14 @@ def _vector_of(values: Any, kinds: tuple[str, ...] = ()) -> Any:
     if isinstance(values, np.ndarray) and values.ndim == 2 and kinds:
         rows = _row_class(kinds, values.dtype)
         return _container(kinds, std)[rows]([rows(row) for row in values])
+    named = _element_of(kinds[0]) if kinds else None
+    if named is not None and _is_container(named[1]) and isinstance(values, list):
+        # ``Take<RVec<RVecI>>`` of a column of collections of collections: each row is a
+        # container of the containers its elements are, which one level does not give - and
+        # ``row.size()`` and ``row[0].size()`` both answer only then.
+        dtype = _nested_dtype(values)
+        rows = _row_type(kinds[0], dtype)
+        return _container(kinds, std)[rows]([_as_run(kinds[0], row, dtype) for row in values])
     if isinstance(values, np.ndarray) and values.ndim == 1:
         if values.dtype.kind in "biuf":
             return std.vector[values.dtype](values)

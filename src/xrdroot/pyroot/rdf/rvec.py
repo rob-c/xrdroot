@@ -39,7 +39,8 @@ from ..stl import (
 from ..vectorassign import register as _register_vector_assignment
 from ..vectorvalue import register as _register_vector_value
 
-__all__ = ["RVec", "RVecF", "RVecD", "RVecI", "RVecL", "RVecB", "VecOps"]
+__all__ = ["RVec", "RVecB", "RVecC", "RVecD", "RVecF", "RVecI", "RVecL", "RVecLL", "RVecU",
+           "RVecUL", "RVecULL", "VecOps"]  # fmt: skip
 
 
 class _RVec(np.lib.mixins.NDArrayOperatorsMixin, _Vector):  # type: ignore[misc]
@@ -181,6 +182,12 @@ RVecD = RVec["double"]
 RVecI = RVec["int"]
 RVecL = RVec["long"]
 RVecB = RVec["bool"]
+#: The rest of ROOT's ``RVec`` typedefs (``ROOT/RVec.hxx``), each the element type ROOT's is.
+RVecC = RVec["char"]
+RVecLL = RVec["long long"]
+RVecU = RVec["unsigned int"]
+RVecUL = RVec["unsigned long"]
+RVecULL = RVec["unsigned long long"]
 
 
 def _made(values: Any) -> Any:
