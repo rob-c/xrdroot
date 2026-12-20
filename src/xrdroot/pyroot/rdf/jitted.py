@@ -22,8 +22,8 @@ from ... import plugins
 from ...errors import UnsupportedFeatureError
 from ...rdf.asked import asked
 
-__all__ = ["JIT_METHODS", "early", "holds_objects", "jitted", "refused_assignment", "retried",
-           "sampled", "translatable"]  # fmt: skip
+__all__ = ["JIT_METHODS", "early", "expanded", "holds_objects", "jitted",
+           "refused_assignment", "retried", "sampled", "translatable"]  # fmt: skip
 
 #: The frame methods whose string a translation stands in for: where the string is.
 #: ``Vary``'s strings are read where its other arguments are (see :mod:`.vary`).
@@ -35,6 +35,10 @@ NAME = re.compile(r"(?<![\w.>])(?<!::)([A-Za-z_]\w*)")
 #: A name assigned to: ``name = …`` and not the ``name ==``, ``name <=``, ``name +=`` of a
 #: comparison or a compound assignment, neither of which overwrites the name.
 ASSIGNMENT = re.compile(r"(?<![\w.>])(?<!::)([A-Za-z_]\w*)\s*=(?!=)")
+
+#: A name with the members C++ reaches through it: ``alias.fCoordinates.fX``. ROOT expands
+#: one to the branch's own column, which is a column of the frame already.
+MEMBER_PATH = re.compile(r"(?<![\w.>])(?<!::)[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+")
 
 #: ROOT's sentence for an expression its jit cannot compile, which every refusal of one ends
 #: with (``RDFInternal::Jit``, thrown as a ``std::runtime_error``).
@@ -80,14 +84,27 @@ def jitted(frame: Any, text: str) -> tuple[Any, list[str]]:
 
     run_source = plugins.require("interpreter.run_source")
 
-    used = asked(n for n in NAME.findall(text) if frame.HasColumn(n))
-    parameters = ", ".join(f"{frame.GetColumnType(name)} {name}" for name in used)
-    source = f"auto rdf_jitted({parameters}) {{\n{_body(text)}\n}}\n"
+    spelling, renamed = expanded(frame, text)
+    stated = text
+    parameters: list[str] = []
+    used: list[str] = []
+    for at, name in enumerate(asked(n for n in NAME.findall(text) if frame.HasColumn(n))):
+        under = renamed.get(name)
+        if under is None:
+            used.append(name)
+            parameters.append(f"{frame.GetColumnType(name)} {name}")
+            continue
+        # ROOT's compiled function is given the coordinates as `var0`, a name C++ has: a
+        # parameter cannot be spelt `topbranch.fCoordinates.fX`.
+        spelling = re.sub(rf"(?<![\w.]){re.escape(under)}(?![\w])", f"rdfvar{at}", spelling)
+        used.append(under)
+        parameters.append(f"{frame.GetColumnType(under)} rdfvar{at}")
+    source = f"auto rdf_jitted({', '.join(parameters)}) {{\n{_body(spelling)}\n}}\n"
     try:
         made = run_source(source, "<RDataFrame>", call=False, kept=False)
     except Exception as why:
         raise UnsupportedFeatureError(
-            f"the RDataFrame expression {text!r} is not supported: xrdroot's frame could not "
+            f"the RDataFrame expression {stated!r} is not supported: xrdroot's frame could not "
             f"evaluate it a batch at a time, and as a C++ function of its columns it failed "
             f"too - {why}") from why
     function = made["rdf_jitted"]
@@ -162,6 +179,44 @@ def early(name: str, frame: Any, given: list[Any]) -> list[Any]:
     except UnsupportedFeatureError:
         return given
     return _applied(name, given, at, function, used)
+
+
+def expanded(frame: Any, text: str) -> tuple[str, dict[str, str]]:
+    """``text`` with an object's members spelt as the columns ROOT reads them from, and which
+    column each object's own name became.
+
+    A tree holds a ``std::vector<ROOT::Math::XYZTVector>`` as one branch per coordinate, so
+    ``topbranch.fCoordinates.fX`` is a column of its own, and ROOT rewrites a member path of
+    the object - through an ``Alias`` of it too - to that column before it compiles anything
+    (``RDFInterfaceUtils.cxx``'s expansion, ROOT-11207): the compiled function's parameter is
+    the coordinate's ``RVec``, not the vector of vectors. A path that names no column of the
+    frame is left as it is, for the translator or the evaluator to refuse, and so is an object
+    the expression also names whole - one function cannot take both.
+    """
+    from .frame import _source_branch
+
+    bare = set(NAME.findall(MEMBER_PATH.sub(" ", text)))
+    renamed: dict[str, str] = {}
+
+    def spelled(match: re.Match[str]) -> str:
+        parts = match.group(0).split(".")
+        head = parts[0]
+        if head in bare or not frame.HasColumn(head):
+            return match.group(0)
+        node = getattr(frame, "_columns", {}).get(head)
+        if node is None:
+            return match.group(0)
+        base = str(getattr(_source_branch(frame._graph, node), "name", head))
+        # The longest run of members that names a column beside the object: ``.size()``, which
+        # is no member of it, is left after the column the path was spelt as.
+        for cut in range(len(parts) - 1, 0, -1):
+            under = ".".join([base, *parts[1 : 1 + cut]])
+            if frame.HasColumn(under):
+                renamed[head] = under
+                return ".".join([under, *parts[1 + cut :]])
+        return match.group(0)
+
+    return MEMBER_PATH.sub(spelled, text), renamed
 
 
 def refused_assignment(frame: Any, name: str, given: list[Any]) -> None:

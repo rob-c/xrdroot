@@ -415,3 +415,21 @@ def test_a_function_already_called_an_entry_at_a_time_is_not_made_entrywise_agai
     object, whose members are what it hands out, is no object any more."""
     once = entrywise(lambda row: row.size())
     assert entrywise(once) is once
+
+
+def test_a_member_path_of_an_objects_alias_is_spelt_as_the_branchs_own_column():
+    """ROOT expands ``alias.fCoordinates.fX`` to the coordinate's column of its own before it
+    compiles anything (ROOT-11207), so the function takes the ``RVec`` of one coordinate."""
+    from xrdroot.pyroot.core.genvector import XYZTVector
+
+    tree = ROOT.TTree("t", "t")
+    objects = ROOT.std.vector["ROOT::Math::XYZTVector"](
+        [XYZTVector(0.0, 0.0, 0.0, 0.0), XYZTVector(1.0, 1.0, 1.0, 1.0)]
+    )
+    tree.Branch("topbranch", objects)
+    for _ in range(3):
+        tree.Fill()
+    frame = ROOT.RDataFrame(tree)
+    assert frame.HasColumn("topbranch.fCoordinates.fX")
+    aliased = frame.Alias("alias", "topbranch")
+    assert aliased.Filter("alias.fCoordinates.fX.size() == 2").Count().GetValue() == 3
