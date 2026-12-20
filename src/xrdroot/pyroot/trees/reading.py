@@ -513,17 +513,31 @@ class _Reading(_TreeCore):
         return ListOf(TBranch(self, branch) for branch in self._layout())
 
     def GetListOfLeaves(self) -> ListOf:
-        return ListOf(TLeaf(self, leaf) for leaf in self._leaves())
+        return ListOf(self._leaf_of(leaf) for leaf in self._leaves())
 
     def GetLeaf(self, name: str, leafname: str | None = None) -> TLeaf | None:
-        """The leaf ``name`` - or ``leafname`` of the branch ``name`` - or ``None``."""
+        """The leaf ``name`` - or ``leafname`` of the branch ``name`` - or ``None``.
+
+        A leaf is named by its own name, by ``branch.leaf`` and by the path of the branches
+        above it, and every name of one leaf answers the same ``TLeaf``: ROOT has one object
+        per leaf, and ``EXPECT_EQ(t.GetLeaf("a"), t.GetLeaf("c.a"))`` says so.
+        """
         if leafname is not None:
             branch = self.GetBranch(name)
             return None if branch is None else branch.GetLeaf(leafname)
         leaf = self._leaf_info(name.replace("/", "."))
+        if leaf is None:
+            leaf = self._leaf_by_path(str(name).replace("/", "."))
         if leaf is not None:
-            return TLeaf(self, leaf)
+            return self._leaf_of(leaf)
         return self._friend_leaf(name)
+
+    def _leaf_of(self, leaf: Any) -> TLeaf:
+        """The one ``TLeaf`` of a leaf of the tree, made the first time it is asked for."""
+        made = self._leaf_wrappers.get(leaf.column)
+        if made is None:
+            made = self._leaf_wrappers[leaf.column] = TLeaf(self, leaf)
+        return made
 
     def _friend_leaf(self, name: str) -> TLeaf | None:
         """Look up ``name`` (or ``alias.leaf``) in attached friends, guarding cycles."""

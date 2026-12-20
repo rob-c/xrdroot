@@ -132,6 +132,8 @@ class _TreeCore(_TObjectLike):
         #: The key the tree was read from, if whoever read it said: what ``Print`` counts.
         self._tree_key: Any = None
         self._layout_cache: list[BranchInfo] | None = None
+        #: One ``TLeaf`` per leaf, as ROOT has: every name a leaf answers to is the same object.
+        self._leaf_wrappers: dict[str, Any] = {}
         #: The length of the record of a tree being filled into a file, as ``Print`` counts it.
         self._filled_record: int | None = None
         self._addresses: dict[str, Address] = {}  # SetBranchAddress's, which a clone reads through
@@ -518,6 +520,38 @@ class _TreeCore(_TObjectLike):
         """The file's record of this branch - where its baskets are and how long each is."""
         branch = self._reader_branch(name)
         return None if branch is None else branch.record
+
+    def _leaf_by_path(self, name: str) -> Any:
+        """The leaf a dotted name leads to, as ``TTree::SearchBranchWithCompositeName`` finds one.
+
+        ROOT names a leaf of a split object by the branches above it - ``GetLeaf("c.a")`` and
+        ``GetLeaf("a")`` answer the same leaf, which is what ``ColumnWithSimpleStruct`` asks
+        (ROOT-10942) - so a name with a branch's name in front of the leaf's is looked for
+        down every branch of the tree. A branch of a file names its children by their whole
+        path already (``topbranch.fCoordinates.fX``), so the prefix goes in front only where
+        the child does not carry it, and the leaf's own name comes last either way.
+        """
+        for top in self._layout():
+            for branch in top.walk():
+                prefix = _branch_path(branch, top)
+                for leaf in branch.leaves:
+                    if name in (prefix, f"{prefix}.{leaf.name}"):
+                        return leaf
+        return None
+
+
+def _branch_path(branch: Any, top: Any) -> str:
+    """The name a leaf of ``branch`` carries in front of its own: its path in the tree.
+
+    A branch under a split object is named for its own member alone in a tree made here
+    (``a`` under ``c``) and by its whole path in one read from a file (``c.a``), so the top
+    branch's name goes in front of it only where it is not there already.
+    """
+    name = str(branch.name).rstrip(".")
+    above = str(top.name).rstrip(".")
+    if branch is top or not above or name.startswith(f"{above}."):
+        return name
+    return f"{above}.{name}"
 
 
 class TClusterIterator:

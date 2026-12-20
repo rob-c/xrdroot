@@ -236,6 +236,27 @@ def test_a_std_array_branch_is_a_fixed_leaf_as_root_writes_it() -> None:
     assert list(frame.Take["ROOT::RVecI"]("arr").GetValue()[0]) == [11, 22, 33, 44, 55, 66]
     frame.close()
 
+def test_a_leaf_of_a_split_object_is_found_by_its_path_as_root_finds_it() -> None:
+    """`dataframe_interface.ColumnWithSimpleStruct` (ROOT-10942): ROOT names a leaf of a split
+    object by its path, so `t.GetLeaf("a")` and `t.GetLeaf("c.a")` answer **the same** `TLeaf`
+    - one object per leaf, as ROOT has one - while `t.GetLeaf("c.b")` is another. The leaf's own
+    name stays `a`: `GetListOfLeaves` lists `a` and `b`, and `RDataFrame` reads that tree as
+    `["a", "b", "c", "c.a", "c.b"]`.
+    """
+    ROOT.gInterpreter.Declare("struct Path99 { int a; int b; };")
+    held = ROOT.Path99()
+    held.a, held.b = 42, 2
+    tree = ROOT.TTree("paths", "paths")
+    tree.Branch("c", held)
+    tree.Fill()
+    assert tree.GetLeaf("c.a") is not None
+    assert tree.GetLeaf("c.a") is tree.GetLeaf("a")  # one leaf, one object
+    assert tree.GetLeaf("c.b") is tree.GetLeaf("b")
+    assert tree.GetLeaf("c.a") is not tree.GetLeaf("c.b")
+    assert tree.GetLeaf("c.nothing") is None
+    assert [leaf.GetName() for leaf in tree.GetListOfLeaves()] == ["c", "a", "b"]
+
+
 def test_a_leaf_list_of_several_leaves_is_one_branch_of_them() -> None:
     """ROOT writes `Branch("pairb", &s, "first/I:second/I")` as **one** `TBranch` whose single
     basket holds a row per entry, each leaf at its own `fOffset` - the oracle answers
