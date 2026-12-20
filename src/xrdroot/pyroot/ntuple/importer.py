@@ -22,6 +22,7 @@ from ...chain import Chain
 from ...errors import UnsupportedFeatureError
 from ...rntuple.writer import CXX, CollectionSpec, RecordSpec
 from ...wclasses import TYPES
+from . import model
 from .fields import field_type
 from .model import ENTupleColumnType, RException, RField
 from .reading import kInvalidDescriptorId
@@ -475,6 +476,31 @@ ELEMENT_SIZES: dict[str, int] = {
 }  # fmt: skip
 
 
+def _named_as_encoding(which: Any) -> bool:
+    """Whether an argument is an encoding's enumerator rather than a column's id.
+
+    C++ resolves ``GetPageSizeDistribution``'s overloads by the argument's *static type* and
+    Python has the one integer for both readings: a file of six columns makes ``7`` either
+    the id the id overload must refuse or the encoding ``kReal64``, and ``ntuple_inspector``
+    asks for each in consecutive lines. What tells them apart is the model's enumeration
+    giving its members a type of their own - ``model._ColumnType``, a plain ``int`` that is
+    nothing more than a name for ``isinstance`` - which is what this asks for. Until the
+    enumeration carries one, a bare number is neither and the caller's own reading decides.
+    """
+    return isinstance(which, _column_type())
+
+
+def _column_type() -> Any:
+    """``model``'s type for an ``ENTupleColumnType`` member, or ``None`` while its members
+    are still bare integers - in which case no argument can be told from a column's id.
+
+    Asked of the module each time rather than held: this file is imported by the model's own
+    package, so a copy taken at import would be the copy from before the enumeration was
+    given its type.
+    """
+    return getattr(model, "_ColumnType", None)
+
+
 def column_type_name(column_type: Any) -> str:
     """The name ROOT gives an encoding, or the enumeration's spelling of an unknown one."""
     return COLUMN_TYPE_NAMES.get(int(column_type), "Unknown")
@@ -849,12 +875,22 @@ class RNTupleInspector:
             if all(self._is_column(each) for each in values):
                 return values, False
             return values, True
-        value = int(which)
+        return self._one(int(which), which)
+
+    def _one(self, value: int, which: Any) -> tuple[list[int], bool]:
+        """The one number an overload was given, read as a column or as an encoding."""
+        if _column_type() is not None:
+            # The enumeration gives its members a type of their own, so a number that is
+            # not one of them is a column's id - which is how C++ decides, by the
+            # argument's static type, and this is the reading to prefer once it can.
+            return [value], _named_as_encoding(which)
+        return [value], self._names_an_encoding(value)
+
+    def _names_an_encoding(self, value: int) -> bool:
+        """Whether a bare number is only an encoding's: no column of this file has its id."""
         if self._is_column(value):
-            return [value], False
-        if value in COLUMN_TYPE_NAMES:
-            return [value], True
-        return [value], False
+            return False
+        return value in COLUMN_TYPE_NAMES
 
     def _is_column(self, value: int) -> bool:
         return 0 <= int(value) < int(self._descriptor.GetNPhysicalColumns())
@@ -1206,8 +1242,8 @@ def _exported_pages(source: Any, descriptor: Any, cluster: Any, column: int,
                 f"_elems_{page.GetNElements()}_comp_{stored_as}.page")
         path = os.path.join(str(options.fOutputPath), name)
         with open(path, "wb") as out:
-            out.write(_exported_page(source, cluster.GetId(), column, page,
-                                     described.GetBitsOnStorage(), options))  # fmt: skip
+            out.write(_exported_page(source, cluster.GetId(), column, page, held,
+                                    described.GetBitsOnStorage(), options))  # fmt: skip
         written.append(path)
     return written
 
@@ -1219,8 +1255,8 @@ def _exported(kind: Any, filter_: Any) -> bool:
     return int(kind) not in filter_.fSet
 
 
-def _exported_page(source: Any, cluster: Any, column: int, page: Any, bits: Any,
-                   options: Any) -> bytes:  # fmt: skip
+def _exported_page(source: Any, cluster: Any, column: int, page: Any, held: Any,
+                   bits: Any, options: Any) -> bytes:  # fmt: skip
     """One page's bytes as a dump writes them: as stored, or unzipped but not unpacked.
 
     The page is read sealed - the bytes the file holds, compressed and with the checksum
@@ -1230,7 +1266,10 @@ def _exported_page(source: Any, cluster: Any, column: int, page: Any, bits: Any,
     """
     from .views import RNTupleLocalIndex
 
-    index = RNTupleLocalIndex(int(cluster), int(page.GetElementIndex()))
+    # A page source is read at an element's place *in its cluster*, which is where the
+    # merger reads it too; the page's own index counts from the column's first element.
+    at = int(page.GetElementIndex()) - int(held.GetFirstElementIndex())
+    index = RNTupleLocalIndex(int(cluster), at)
     sealed = _sealed_page()
     # The page's size first, as ROOT's own reader asks for it, and then the page itself
     # into a buffer of that size.

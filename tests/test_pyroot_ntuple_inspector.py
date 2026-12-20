@@ -140,3 +140,39 @@ def test_the_field_tree_is_drawn_as_dot_from_the_field_zero_down() -> None:
         "</b>float1<br></br><b>Type: </b>float<br></br><b>ID: </b>0<br></br>>]\n0->2\n2[label=<<b"
         ">Name: </b>int<br></br><b>Type: </b>std::int32_t<br></br><b>ID: </b>1<br></br>>]\n}"
     )
+
+
+def test_a_number_that_names_no_column_of_the_file_is_read_as_the_encoding_it_names():
+    """With one Python integer for both, ``2`` is ``kIndex32`` and also a plausible column id.
+
+    The reading ROOT's own test needs while the enumerators are bare integers is the
+    encoding's: the distribution of a type the file has no column of is an empty histogram.
+    """
+    _ints("one.root", entries=2)  # one column, so the id overload has no column 2
+    inspector = ROOT.Experimental.RNTupleInspector.Create("ntuple", "one.root")
+    assert inspector.GetDescriptor().GetNPhysicalColumns() == 1
+    hist = inspector.GetPageSizeDistribution(ROOT.ENTupleColumnType.kIndex32)
+    assert hist.Integral() == 0
+
+
+def test_an_encoding_given_a_type_of_its_own_is_told_apart_from_a_column_id(monkeypatch):
+    """Once ``model`` gives its members a type, the id overload gets its id back and refuses.
+
+    C++ resolves the two overloads by the argument's static type. ``_ColumnType`` is that
+    type - a plain ``int`` that only ``isinstance`` can tell from a column's id - and with it
+    ``GetPageSizeDistribution(N + 1)`` is the id it says it is.
+    """
+    from xrdroot.pyroot.ntuple import model as ntuple_model
+
+    class _ColumnType(int):
+        pass
+
+    for name, value in list(vars(ROOT.ENTupleColumnType).items()):
+        if name.startswith("k") and isinstance(value, int):
+            monkeypatch.setattr(ROOT.ENTupleColumnType, name, _ColumnType(value))
+    monkeypatch.setattr(ntuple_model, "_ColumnType", _ColumnType, raising=False)
+    _ints("typed.root", entries=2)  # one column, so an id of 2 is no column of the file
+    inspector = ROOT.Experimental.RNTupleInspector.Create("ntuple", "typed.root")
+    with pytest.raises(ROOT.RException):
+        inspector.GetPageSizeDistribution(inspector.GetDescriptor().GetNPhysicalColumns() + 1)
+    assert inspector.GetPageSizeDistribution(ROOT.ENTupleColumnType.kIndex32).Integral() == 0

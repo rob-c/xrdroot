@@ -52,9 +52,9 @@ def _options():
     return ROOT.Experimental.Internal.RNTupleExporter.RPagesOptions()
 
 
-def _pages(path: str, options=None) -> list[str]:
+def _pages(path: str, options=None, name: str = "ntuple") -> list[str]:
     exporter = ROOT.Experimental.Internal.RNTupleExporter
-    source = ROOT.Internal.RPageSource.Create("ntuple", path)
+    source = ROOT.Internal.RPageSource.Create(name, path)
     result = exporter.ExportPages(source) if options is None else \
         exporter.ExportPages(source, options)  # fmt: skip
     return [str(name) for name in result.fExportedFileNames]
@@ -143,3 +143,37 @@ def test_the_pages_go_to_the_directory_the_options_name() -> None:
     names = _pages("p.root", options)
     assert names == ["dumped/cluster_0_int-0_page_0_elems_2_comp_0.page"]
     assert os.path.exists(names[0])
+
+
+def _two_ways(path: str = "two.root") -> None:
+    """A ``float`` written three times, its live representation moved on: 1 and 3 as a
+    ``kReal32`` and 2 as a ``kReal16``, each its own cluster."""
+    model = ROOT.RNTupleModel.Create()
+    field = ROOT.RFieldBase.Create("px", "float").Unwrap()
+    field.SetColumnRepresentatives(
+        [[ROOT.ENTupleColumnType.kReal32], [ROOT.ENTupleColumnType.kReal16]]
+    )
+    model.AddField(field)
+    px = model.GetDefaultEntry().GetPtr["float"]("px")
+    writer = ROOT.RNTupleWriter.Recreate(ROOT.std.move(model), "ntpl", path)
+    for value, live in ((1.0, 0), (2.0, 1), (3.0, 0)):
+        ROOT.Internal.RFieldRepresentationModifier.SetPrimaryColumnRepresentation(
+            writer.GetModel().GetConstField("px"), live
+        )
+        px._value = value
+        writer.Fill()
+        writer.CommitCluster()
+    del writer
+
+
+def test_a_representation_a_cluster_did_not_write_gets_no_page_and_no_file() -> None:
+    """A suppressed column range is another representation's cluster, so there is nothing of
+    it to dump: two of the three pages are the ``kReal32`` column's and one is the
+    ``kReal16`` column's, and the dump is three files rather than six."""
+    _two_ways()
+    names = _pages("two.root", name="ntpl")
+    assert names == [
+        "./cluster_0_px-0_page_0_elems_1_comp_505.page",
+        "./cluster_1_px-0_page_0_elems_1_comp_505.page",
+        "./cluster_2_px-0_page_0_elems_1_comp_505.page",
+    ]
