@@ -130,7 +130,9 @@ def test_a_frame_is_made_from_a_file_empty_entries_and_run_together(tmp_path):
     assert ROOT.RDF.RunGraphs([means, total]) == 2
     assert means.GetValue() == 2.0 and total.GetValue() == 4
     assert df.GetColumnNames() == ["pt"] and df.GetNSlots() >= 1
-    written = df.Snapshot("copy", str(tmp_path / "copy.root"))
+    # ROOT's ``Snapshot`` is an ``RResultPtr<RInterface<RLoopManager>>``: the frame it wrote
+    # is what the pointer is at, and the write has already run by the time it is asked for.
+    written = df.Snapshot("copy", str(tmp_path / "copy.root")).GetValue()
     assert isinstance(written, ROOT.RDataFrame) and written.Count().GetValue() == 5
     lazy = df.Snapshot("again", str(tmp_path / "again.root"), lazy=True)
     assert isinstance(lazy, RResultPtr) and lazy.GetValue().Count().GetValue() == 5
@@ -366,3 +368,50 @@ def test_a_graph_of_columns_of_different_shapes_is_refused_when_the_loop_reads_i
     booked = frame.Graph("xx", "yy")
     with pytest.raises(RuntimeError, match="RDataFrame::Graph: entry 0 holds 1 values"):
         booked.GetValue()
+
+
+def _vector3_tree(path):
+    """A tree of ROOT-9731's: a ``TVector3`` branch of each kind a branch of one can be."""
+    from xrdroot.pyroot.core.vectors import TVector3
+
+    with ROOT.TFile(str(path), "recreate"):
+        tree = ROOT.TTree("t", "t")
+        made = TVector3()
+        tree.Branch("a", made)
+        pointed = TVector3()
+        tree.Branch("b", "TVector3", pointed, 32000, 0)
+        for at in range(10):
+            made.SetX(float(at))
+            pointed.SetX(float(at))
+            tree.Fill()
+        tree.Write()
+    return str(path)
+
+
+def test_a_string_define_of_an_object_column_is_given_the_object_of_each_entry(tmp_path):
+    """ROOT compiles ``a.X()`` with the column's own class, so the function's parameter is a
+    ``TVector3``: the member access is no arithmetic on the members a branch is read as."""
+    frame = ROOT.RDataFrame("t", _vector3_tree(tmp_path / "vector3.root"))
+    assert frame.GetColumnType("a") == "TVector3"
+    for column in ("a", "b"):
+        values = frame.Define(f"{column}val", f"{column}.X()").AsNumpy([f"{column}val"])
+        assert values[f"{column}val"].tolist() == [float(at) for at in range(10)]
+
+
+def test_a_snapshot_writes_a_whole_vector3_branch_and_reads_it_back(tmp_path):
+    """ROOT cannot split a ``TVector3``, so a branch of one is written whole, and the column
+    a frame reads it back as is the object again - ROOT-9731's round trip."""
+    source = _vector3_tree(tmp_path / "vector3.root")
+    written = tmp_path / "snap_vector3.root"
+    out = ROOT.RDataFrame("t", source).Snapshot("t", str(written), ["a", "b"]).GetValue()
+    assert out.GetColumnType("a") == "TVector3" and out.GetColumnType("b") == "TVector3"
+    assert out.Define("aval", "a.X()").Histo1D("aval").GetMean() == 4.5
+    assert out.Define("bval", "b.X()").Histo1D("bval").GetMean() == 4.5
+
+
+def test_a_function_already_called_an_entry_at_a_time_is_not_made_entrywise_again():
+    """``functools.wraps`` keeps a translated function's ``__cint__`` module, so the frame's
+    second making of it would read each entry's values as a column once more - which for an
+    object, whose members are what it hands out, is no object any more."""
+    once = entrywise(lambda row: row.size())
+    assert entrywise(once) is once

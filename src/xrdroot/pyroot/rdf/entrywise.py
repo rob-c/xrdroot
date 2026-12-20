@@ -72,7 +72,16 @@ def is_macros(function: Any) -> bool:
 def entrywise(function: Callable[..., Any], slot: bool = False,
               counted: bool = False) -> Callable[..., Any]:  # fmt: skip
     """``function`` called once per entry of a batch, its answers the batch's column: after the
-    slot, when it takes one; with nothing, when it reads no column but is ``counted`` by one."""
+    slot, when it takes one; with nothing, when it reads no column but is ``counted`` by one.
+
+    One already made entrywise is left as it is: it is handed to the frame at the booking and
+    again when the arguments are made ready, and ``functools.wraps`` keeps a translated
+    function's ``__cint__`` module, so the second making would read each entry's values as a
+    column again - which for an object - a ``TVector3``, say, whose three members are what it
+    hands out - is not the object any more."""
+
+    if getattr(function, "_rdf_by_entry", None) is not None:
+        return function
 
     @functools.wraps(function)
     def batch(*given: Any) -> Any:

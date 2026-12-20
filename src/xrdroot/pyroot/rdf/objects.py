@@ -39,7 +39,11 @@ def kinds(classname: str) -> FourVectors | DeclaredObjects | RecordVectors | Non
         element = classname[7:-1].strip()
         return RecordVectors(classname, element) if _declared_class(element) else None
     cls = _declared_class(classname)
-    return DeclaredObjects(classname, cls) if cls is not None else None
+    if cls is not None:
+        return DeclaredObjects(classname, cls)
+    if classname in SHAPED:
+        return ShapedObjects(classname)
+    return None
 
 
 def _declared_class(classname: str) -> type | None:
@@ -84,6 +88,37 @@ class DeclaredObjects:
         from ..trees.objects import MacroWhole
 
         packer = MacroWhole()
+        return {name: [packer.entry(each) for each in values]}
+
+
+#: The classes ROOT's own reader gives an object of, one for each entry: a branch of a
+#: ``TVector3`` is written whole by ROOT - it cannot be split - and a C++ function of such a
+#: column is given the vector, not the members a whole branch is read as.
+SHAPED = ("TVector3", "TLorentzVector")
+
+
+class ShapedObjects(DeclaredObjects):
+    """One ``TVector3`` or ``TLorentzVector`` each entry, made again from its members.
+
+    A function a macro compiles over such a column takes the object - ``a.X()`` is a member
+    access - so the dict of members one entry is read as is made into the object here, by the
+    same :func:`~xrdroot.pyroot.trees.rebuild.rebuilt` that fills a reader's pointer. The
+    branch written back is ROOT's own: whole, as a class that cannot be split is written.
+    """
+
+    def read(self, rows: Any) -> list[Any]:
+        return [rebuilt(self.classname, row, None) if isinstance(row, dict) else row
+                for row in rows]  # fmt: skip
+
+    def spec(self, name: str) -> Any:
+        from ...wbranch import Whole
+
+        return Whole(self.classname, object=True, split=0)
+
+    def columns(self, name: str, values: Any) -> dict[str, Any]:
+        from ..trees.objects import Histogram
+
+        packer = Histogram()
         return {name: [packer.entry(each) for each in values]}
 
 

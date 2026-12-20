@@ -43,7 +43,7 @@ from .entrywise import per_entry
 from .experimental import Experimental
 from .helpers import Not, PassAsVec
 from .histmodels import MODELLED, is_braces, of_braces, of_histogram, weighted_by_type
-from .jitted import JIT_METHODS, refused_assignment, retried
+from .jitted import JIT_METHODS, early, refused_assignment, retried
 from .readers import UNBOUNDED, RDataSource, RTrivialDS
 from .savegraph import save_graph
 from .snapshot import ESnapshotOutputFormat, RSnapshotOptions
@@ -288,6 +288,38 @@ class OfResults:
     """What compares with a result pointer as one thing at a result does with another, and
     never with the pointer's value: an ``RResultHandle`` (see :mod:`.handles`), which C++
     makes of the pointer before it compares the two."""
+
+
+def _type_name(inner: Any, name: str) -> str:
+    """What ROOT's ``GetColumnType`` answers for a column: the engine's spelling, or - for a
+    branch of objects, whose own answer is the ``std::string`` of an unknown type - the class
+    its record names, which a jitted function of it takes as a parameter's type."""
+    text = _column_named(inner, name)
+    kind = str(inner.GetColumnType(text))
+    if kind != "std::string":
+        return kind
+    branch = _source_branch(inner._graph, inner._columns[text])
+    if isinstance(branch, Group) and branch.record.branches:
+        # A base branch names its enclosing class. Its children name the base.
+        return str(branch.record.branches[0].classname or kind)
+    named = getattr(branch, "record", None)
+    if named is None or not named.classname or named.classname in ("string", "std::string"):
+        return kind  # a ``std::string`` branch's own answer is the type itself
+    return str(named.classname)
+
+
+class _TypedEngine:
+    """The engine's frame, answering ``GetColumnType`` as this layer answers it: a column of a
+    class the engine has lost the type of is a parameter of that class to a jitted function."""
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+
+    def GetColumnType(self, name: str) -> str:
+        return _type_name(self._inner, name)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
 
 
 def _source_branch(graph: Any, column: Any) -> Any:
@@ -826,6 +858,7 @@ class _Method:
             given = _sized(given, frame)
         if self.name in JIT_METHODS:
             refused_assignment(frame, self.name, given)
+            given = early(self.name, _TypedEngine(frame), given)
         if self.name == "Display" and "columnList" not in options and "columns" not in options:
             _display_columns(frame, given)
         _check_script_signature(self.name, frame, given)
@@ -1000,14 +1033,7 @@ class RDataFrame:
     def GetColumnType(self, name: str) -> str:
         """Split objects retain their class even when only the file describes it - and an
         alias is of the type of the column it names, as ROOT answers ``GetColumnType``."""
-        text = _column_named(self._inner, str(name))
-        kind = str(self._inner.GetColumnType(text))
-        if kind == "std::string":
-            branch = _source_branch(self._inner._graph, self._inner._columns[text])
-            if isinstance(branch, Group) and branch.record.branches:
-                # A base branch names its enclosing class. Its children name the base.
-                return str(branch.record.branches[0].classname or kind)
-        return kind
+        return _type_name(self._inner, str(name))
 
     @classmethod
     def _of(cls, inner: Any) -> RDataFrame:

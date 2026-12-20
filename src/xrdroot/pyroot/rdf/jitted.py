@@ -16,12 +16,14 @@ from __future__ import annotations
 import re
 from typing import Any
 
+import numpy as np
+
 from ... import plugins
 from ...errors import UnsupportedFeatureError
 from ...rdf.asked import asked
 
-__all__ = ["JIT_METHODS", "jitted", "refused_assignment", "retried", "sampled",
-           "translatable"]
+__all__ = ["JIT_METHODS", "early", "holds_objects", "jitted", "refused_assignment", "retried",
+           "sampled", "translatable"]  # fmt: skip
 
 #: The frame methods whose string a translation stands in for: where the string is.
 #: ``Vary``'s strings are read where its other arguments are (see :mod:`.vary`).
@@ -109,6 +111,57 @@ def sampled(text: str) -> Any:
             f"of rdfslot_ and rdfsampleinfo_ it could not be translated - {why}"
         ) from why
     return made["rdf_per_sample"]
+
+
+def holds_objects(frame: Any, text: str) -> bool:
+    """Does ``text`` name a column of a class object, which a batch expression cannot compute?
+
+    The batch evaluator computes with numbers, ``std::string``s and collections of them. A
+    column of a class - a ``TVector3`` branch, an object a macro's own class defines - is the
+    compiled function's parameter in ROOT, and ``a.X()`` there is a member access: xrdroot's
+    evaluator meets such a column only when the loop asks it for a batch, so the function is
+    made when the booking is made instead.
+    """
+    from ...cppstd.containers import string as StdString
+    from ..stl import _Container, element_type
+
+    for name in asked(n for n in NAME.findall(text) if frame.HasColumn(n)):
+        kind = str(frame.GetColumnType(name))
+        try:
+            found = element_type(kind)
+        except TypeError:
+            # A collection of a class no container here holds - an ``RVec`` of four-vectors,
+            # which ROOT's reader gives and only a member expression of it can be computed:
+            # that is the member expansion's to answer, not this translation's, so the string
+            # is left to the evaluator, whose refusal names the expression.
+            return False
+        computable = (
+            isinstance(found, np.dtype) or found is bool or found is StdString
+            or (isinstance(found, type) and issubclass(found, _Container))
+        )  # fmt: skip
+        if not computable:
+            return True
+    return False
+
+
+def early(name: str, frame: Any, given: list[Any]) -> list[Any]:
+    """The method's arguments with its string translated now, if it names a column of objects.
+
+    :func:`retried` translates a string the batch evaluator refused *at the booking*; this is
+    the one refusal that comes too late for that, since a Define or Filter of objects runs no
+    loop of its own. A translation that fails leaves the arguments as they were, so the
+    evaluator's own refusal - with both reasons - is still the one a macro hears.
+    """
+    at = JIT_METHODS.get(name)
+    if at is None or at >= len(given) or not isinstance(given[at], str):
+        return given
+    if not holds_objects(frame, given[at]):
+        return given
+    try:
+        function, used = jitted(frame, given[at])
+    except UnsupportedFeatureError:
+        return given
+    return _applied(name, given, at, function, used)
 
 
 def refused_assignment(frame: Any, name: str, given: list[Any]) -> None:
