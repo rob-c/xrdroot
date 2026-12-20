@@ -39,6 +39,7 @@ from .fields import RFieldPtr, needs_meta_name_as_alias, normalised_name
 from .importer import (
     ENTupleInspectorHist,
     ENTupleInspectorPrintFormat,
+    RNTupleExporter,
     RNTupleImporter,
     RNTupleInspector,
     RNTupleMergeOptions,
@@ -250,6 +251,7 @@ INTERNAL: dict[str, Any] = {
 
 #: ``ROOT::Experimental::Internal``'s: what a join and a descriptor builder are kept under.
 EXPERIMENTAL_INTERNAL: dict[str, Any] = {
+    "RNTupleExporter": RNTupleExporter,
     "RNTupleJoinTable": RNTupleJoinTable,
     "Detail": Detail,
     "RNTupleMerger": RNTupleMerger,

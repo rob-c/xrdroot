@@ -13,6 +13,7 @@ a line a field, as ROOT announces it, and the end with the entries written.
 from __future__ import annotations
 
 import os
+import sys
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -26,7 +27,8 @@ from .model import ENTupleColumnType, RException, RField
 from .reading import kInvalidDescriptorId
 from .writing import RNTupleWriteOptions
 
-__all__ = ["RNTupleImporter", "RNTupleInspector", "RNTupleMergeOptions", "RNTupleMerger"]
+__all__ = ["RNTupleExporter", "RNTupleImporter", "RNTupleInspector", "RNTupleMergeOptions",
+           "RNTupleMerger"]  # fmt: skip
 
 #: The type of the projected field a collection's count leaf becomes.
 CARDINALITY = "ROOT::RNTupleCardinality<std::uint32_t>"
@@ -1084,6 +1086,174 @@ class RNTupleMerger:
                         element += max(int(sealed.GetNElements()), 1)
                 sink.CommitCluster(entries.GetNEntries())
         sink.CommitDataset()
+
+
+class _ExportFilterType:
+    """``RNTupleExporter::EFilterType``: whether a filter's set keeps the types it names.
+
+    ``kBlacklist`` exports every column type the set does not name, ``kWhitelist`` only
+    the ones it does - ROOT's own reading of the flag, in the order its enumerators have.
+    """
+
+    kBlacklist = 0
+    kWhitelist = 1
+
+
+class _ExportFilter:
+    """``RNTupleExporter::RFilter<ENTupleColumnType>``: the encodings a dump keeps or drops."""
+
+    def __init__(self) -> None:
+        from ..stl import std
+
+        #: The column types the filter speaks of, as ``std::unordered_set`` holds them.
+        self.fSet: Any = std.unordered_set["ROOT::ENTupleColumnType"]()
+        self.fType: int = _ExportFilterType.kBlacklist
+
+
+class _ExportPagesOptions:
+    """``RNTupleExporter::RPagesOptions``: where the pages go and what of them is kept."""
+
+    kNone = 0x0
+    #: Keep the eight bytes XXH3-64 a page may end with.
+    kIncludeChecksums = 0x1
+    #: Report the progress of the dump, which ROOT writes to stderr.
+    kShowProgressBar = 0x2
+    #: Uncompress each page but do not unpack it, which no checksum can survive.
+    kDecompress = 0x04
+    kDefaults = kShowProgressBar
+
+    def __init__(self) -> None:
+        #: The directory the pages are written to, "." as ROOT's own default.
+        self.fOutputPath: str = "."
+        self.fFlags: int = self.kDefaults
+        #: Which column types are kept: every one of them until a set says otherwise.
+        self.fColumnTypeFilter: _ExportFilter = _ExportFilter()
+
+
+class _ExportPagesResult:
+    """``RNTupleExporter::RPagesResult``: the files a dump wrote, in the order it wrote them."""
+
+    def __init__(self, names: list[str] | None = None) -> None:
+        from ..stl import std
+
+        self.fExportedFileNames: Any = std.vector["std::string"](list(names or []))
+
+
+class RNTupleExporter:
+    """``ROOT::Experimental::Internal::RNTupleExporter``: an RNTuple's pages, a file each.
+
+    A page is written as the file keeps it: its bytes as they lie on disk, with the
+    checksum that ends it when the caller asks for it and without it otherwise. The name
+    of a page's file says everything a reader of the dump needs without the descriptor -
+    its cluster, the field it belongs to, the column, the page's place in the column, how
+    many elements it holds and the compression it was stored with:
+    ``cluster_0_flt-0_page_0_elems_10_comp_0.page``, as ROOT spells it.
+    """
+
+    EFilterType = _ExportFilterType
+    RFilter = _ExportFilter
+    RPagesOptions = _ExportPagesOptions
+    RPagesResult = _ExportPagesResult
+
+    @staticmethod
+    def ExportPages(source: Any, options: Any = None) -> Any:
+        """``ExportPages(source, options)``: every page of a source, a file apiece.
+
+        Decompressing a page and keeping its checksum cannot both be asked: the checksum
+        is the checksum of the bytes on disk, so a page whose bytes are rewritten loses
+        it, and ROOT refuses the pair rather than write a checksum that is not one.
+        """
+        chosen = _ExportPagesOptions() if options is None else options
+        flags = int(chosen.fFlags)
+        include = bool(flags & _ExportPagesOptions.kIncludeChecksums)
+        decompress = bool(flags & _ExportPagesOptions.kDecompress)
+        if include and decompress:
+            raise RException(
+                "RNTupleExporter::ExportPages: a page whose checksum is kept cannot be "
+                "decompressed - the eight bytes after it are the checksum of the bytes "
+                "on disk, and decompressing rewrites those - so ask for one or the other"
+            )
+        source.Attach()
+        descriptor = source.GetSharedDescriptorGuard()
+        columns = _physical_columns(descriptor)
+        names: list[str] = []
+        for cluster in descriptor.GetClusterIterable():
+            for column in columns:
+                if not cluster.ContainsColumn(column):
+                    continue  # a column suppressed here, or one this cluster predates
+                names.extend(_exported_pages(source, descriptor, cluster, column, chosen))
+        if flags & _ExportPagesOptions.kShowProgressBar:
+            sys.stderr.write("Export progress: 100%\n")
+        return _ExportPagesResult(names)
+
+
+def _exported_pages(source: Any, descriptor: Any, cluster: Any, column: int,
+                    options: Any) -> list[str]:  # fmt: skip
+    """One column of one cluster as files, one a page, each named as ROOT names it."""
+    held = cluster.GetColumnRange(column)
+    if held.IsSuppressed():  # a representation another one took this cluster's values for
+        return []
+    described = descriptor.GetColumnDescriptor(column)
+    if not _exported(described.GetType(), options.fColumnTypeFilter):
+        return []
+    field = descriptor.GetQualifiedFieldName(described.GetFieldId())
+    compression = held.GetCompressionSettings()
+    written: list[str] = []
+    pages = cluster.GetPageRange(column).GetPageInfos()
+    for number, page in enumerate(pages):
+        stored_as = 0 if compression is None else compression
+        name = (f"cluster_{cluster.GetId()}_{field}-{described.GetIndex()}_page_{number}"
+                f"_elems_{page.GetNElements()}_comp_{stored_as}.page")
+        path = os.path.join(str(options.fOutputPath), name)
+        with open(path, "wb") as out:
+            out.write(_exported_page(source, cluster.GetId(), column, page,
+                                     described.GetBitsOnStorage(), options))  # fmt: skip
+        written.append(path)
+    return written
+
+
+def _exported(kind: Any, filter_: Any) -> bool:
+    """Whether a column type is one the filter keeps: the set's members, or not its members."""
+    if int(filter_.fType) == _ExportFilterType.kWhitelist:
+        return int(kind) in filter_.fSet
+    return int(kind) not in filter_.fSet
+
+
+def _exported_page(source: Any, cluster: Any, column: int, page: Any, bits: Any,
+                   options: Any) -> bytes:  # fmt: skip
+    """One page's bytes as a dump writes them: as stored, or unzipped but not unpacked.
+
+    The page is read sealed - the bytes the file holds, compressed and with the checksum
+    that ends them - and then either handed over as it stands or unzipped into the size
+    the column's bits on storage give it, which for a truncated float is not four bytes an
+    element but as many as the truncation left of it.
+    """
+    from .views import RNTupleLocalIndex
+
+    index = RNTupleLocalIndex(int(cluster), int(page.GetElementIndex()))
+    sealed = _sealed_page()
+    # The page's size first, as ROOT's own reader asks for it, and then the page itself
+    # into a buffer of that size.
+    source.LoadSealedPage(column, index, sealed)
+    sealed.SetBuffer(np.zeros(int(sealed.GetBufferSize()), np.uint8))
+    source.LoadSealedPage(column, index, sealed)
+    stored = np.asarray(sealed.GetBuffer()).view(np.uint8)[: int(sealed.GetBufferSize())]
+    flags = int(options.fFlags)
+    if flags & _ExportPagesOptions.kDecompress:
+        return _unzipped_page(stored[: int(sealed.GetDataSize())], page, bits)
+    if flags & _ExportPagesOptions.kIncludeChecksums:
+        return bytes(stored)
+    return bytes(stored[: int(sealed.GetDataSize())])
+
+
+def _unzipped_page(stored: Any, page: Any, bits: Any) -> bytes:
+    """A page unzipped into the bytes its elements take packed, and unpacked no further."""
+    from .zip import RNTupleDecompressor
+
+    packed = (int(page.GetNElements()) * int(bits) + 7) // 8
+    target = np.zeros(packed, np.uint8)
+    RNTupleDecompressor.Unzip(stored, len(stored), packed, target)
+    return bytes(target)
 
 
 #: The title a page-size distribution over several column types is given, ROOT's own.

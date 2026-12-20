@@ -633,8 +633,9 @@ class RNTupleDescriptor:
         """The ``index``-th cluster, in the order the groups list them."""
         cluster = self._cluster(int(index))
         return RClusterDescriptor(
-            cluster, _columns(self._ntuple._store.schema), self._ntuple._store.schema
-        )
+            cluster, _columns(self._ntuple._store.schema), self._ntuple._store.schema,
+            int(index),
+        )  # fmt: skip
 
     def GetClusterIterable(self) -> Any:
         """``GetClusterIterable()``: every cluster, in the order the groups list them."""
@@ -643,7 +644,7 @@ class RNTupleDescriptor:
         schema = self._ntuple._store.schema
         names = _columns(schema)
         return _Range(
-            RClusterDescriptor(self._cluster(index), names, schema)
+            RClusterDescriptor(self._cluster(index), names, schema, index)
             for index in range(self.GetNClusters())
         )
 
@@ -755,12 +756,20 @@ class RColumnDescriptor:
 class RClusterDescriptor:
     """``RNTupleDescriptor::RClusterDescriptor``: one cluster's pages, column by column."""
 
-    def __init__(self, cluster: Any, columns: list[str], schema: Any = None) -> None:
+    def __init__(self, cluster: Any, columns: list[str], schema: Any = None,
+                 cluster_id: Any = None) -> None:  # fmt: skip
         self._cluster = cluster
         self._columns = columns
+        #: The cluster's number, which is its place in the page lists - a file records no
+        #: id of its own for one, and ROOT numbers them the way the groups list them.
+        self._id = cluster_id
         #: The schema the cluster's columns belong to, which says which other representation
         #: of a field a suppressed column range takes its window from.
         self._schema = schema
+
+    def GetId(self) -> int:
+        """``GetId()``: the cluster's number, which a page's file name among others says."""
+        return int(self._id or 0)
 
     def GetFirstEntryIndex(self) -> int:
         return int(self._cluster.first_entry)
