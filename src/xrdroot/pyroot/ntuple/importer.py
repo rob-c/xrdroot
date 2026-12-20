@@ -22,7 +22,8 @@ from ...errors import UnsupportedFeatureError
 from ...rntuple.writer import CXX, CollectionSpec, RecordSpec
 from ...wclasses import TYPES
 from .fields import field_type
-from .model import RException, RField
+from .model import ENTupleColumnType, RException, RField
+from .reading import kInvalidDescriptorId
 from .writing import RNTupleWriteOptions
 
 __all__ = ["RNTupleImporter", "RNTupleInspector", "RNTupleMergeOptions", "RNTupleMerger"]
@@ -432,43 +433,558 @@ class RNTupleImporter:
                 "page_size": max(self._options.GetMaxUnzippedPageSize(), 1)}  # fmt: skip
 
 
-class RNTupleInspector:
-    """``ROOT::Experimental::RNTupleInspector``: storage and schema statistics for an RNTuple."""
+class ENTupleInspectorPrintFormat:
+    """``ROOT::Experimental::ENTupleInspectorPrintFormat``: how the column-type table is laid
+    out - as markdown's own table, or as comma-separated values."""
 
-    def __init__(self, name: str, path: str) -> None:
-        from .reading import RNTupleReader
+    kTable = 0
+    kCSV = 1
 
-        self._name, self._path = str(name), str(path)
-        self._reader = RNTupleReader.Open(self._name, self._path)
-        self._compressed = os.path.getsize(self._path) if os.path.exists(self._path) else 0
 
-    @staticmethod
-    def Create(name: Any, path: Any) -> RNTupleInspector:
-        return RNTupleInspector(str(name), str(path))
+class ENTupleInspectorHist:
+    """``ROOT::Experimental::ENTupleInspectorHist``: which number a column type's histogram
+    counts - how many columns it has, how many elements, or the bytes they take on disk or
+    in memory."""
+
+    kCount = 0
+    kNElems = 1
+    kCompressedSize = 2
+    kUncompressedSize = 3
+
+
+#: ``RColumnElementBase::GetColumnTypeName``: an encoding is named by its enumerator without
+#: the ``k``, which is what a table and a histogram's bins read.
+COLUMN_TYPE_NAMES: dict[int, str] = {
+    value: name[1:]
+    for name, value in vars(ENTupleColumnType).items()
+    if name.startswith("k") and isinstance(value, int)
+}
+
+#: ``RColumnElementBase::Generate(type)->GetSize()``: the bytes one element of a column takes
+#: in memory, which is the width of the C++ type ROOT reads that encoding as. It is not the
+#: bits on storage: a bit-packed column spends one bit an element and holds a whole number of
+#: them, and each column of a split representation holds half of its element's bytes.
+ELEMENT_SIZES: dict[str, int] = {
+    "Bit": 1, "Byte": 1, "Char": 1, "Int8": 1, "UInt8": 1,
+    "Int16": 2, "UInt16": 2, "Real16": 4, "Switch": 12,
+    "Index32": 8, "Index64": 8, "Int32": 4, "UInt32": 4,
+    "Real32": 4, "Real32Trunc": 4, "Real32Quant": 4,
+    "Int64": 8, "UInt64": 8, "Real64": 8,
+}  # fmt: skip
+
+
+def column_type_name(column_type: Any) -> str:
+    """The name ROOT gives an encoding, or the enumeration's spelling of an unknown one."""
+    return COLUMN_TYPE_NAMES.get(int(column_type), "Unknown")
+
+
+def element_size(column_type: Any, bits: int = 0) -> int:
+    """How many bytes an element of a column takes in memory, as ROOT's element reports it.
+
+    A split representation keeps the width of the element it splits - a ``kSplitInt64``
+    column's element is a 64-bit integer, even though each of its two columns carries 32
+    bits - and an encoding this library does not know falls back to its bits on disk.
+    """
+    name = column_type_name(column_type)
+    if name in ELEMENT_SIZES:
+        return ELEMENT_SIZES[name]
+    unsplit = name.removeprefix("Split")
+    if unsplit in ELEMENT_SIZES:
+        return ELEMENT_SIZES[unsplit]
+    return max((int(bits) + 7) // 8, 1)
+
+
+class RColumnInspector:
+    """``RNTupleInspector::RColumnInspector``: one column's pages, elements and encoding."""
+
+    def __init__(self, descriptor: Any, page_sizes: list[int], in_memory: int,
+                 elements: int) -> None:  # fmt: skip
+        self._descriptor = descriptor
+        self._page_sizes = page_sizes
+        self._element_size = in_memory
+        self._elements = elements
 
     def GetDescriptor(self) -> Any:
-        return self._reader.GetDescriptor()
+        return self._descriptor
 
-    def GetFieldCount(self) -> int:
-        return len(list(self._reader.GetDescriptor().GetTopLevelFields()))
+    def GetCompressedPageSizes(self) -> list[int]:
+        """``GetCompressedPageSizes()``: the bytes each of the column's pages takes on disk."""
+        return list(self._page_sizes)
 
-    def GetColumnCount(self) -> int:
-        return max(self.GetFieldCount(), 1)
+    def GetNPages(self) -> int:
+        return len(self._page_sizes)
+
+    def GetCompressedSize(self) -> int:
+        return sum(self._page_sizes)
+
+    def GetUncompressedSize(self) -> int:
+        return self._element_size * self._elements
+
+    def GetElementSize(self) -> int:
+        return self._element_size
+
+    def GetNElements(self) -> int:
+        return self._elements
+
+    def GetType(self) -> int:
+        return int(self._descriptor.GetType())
+
+
+class RFieldTreeInspector:
+    """``RNTupleInspector::RFieldTreeInspector``: a field's storage and its subfields'."""
+
+    def __init__(self, descriptor: Any, on_disk: int, in_memory: int) -> None:
+        self._descriptor = descriptor
+        self._compressed = on_disk
+        self._uncompressed = in_memory
+
+    def GetDescriptor(self) -> Any:
+        return self._descriptor
 
     def GetCompressedSize(self) -> int:
         return self._compressed
 
     def GetUncompressedSize(self) -> int:
-        entries = int(self._reader.GetNEntries())
-        return max(self._compressed, entries * max(self.GetFieldCount(), 1) * 8)
+        return self._uncompressed
+
+
+class RNTupleInspector:
+    """``ROOT::Experimental::RNTupleInspector``: storage and schema statistics for an RNTuple.
+
+    What a file costs is counted the way ROOT counts it: every physical column's pages, as
+    the footer lists them, give the bytes on disk, and every page's elements times the size
+    of the element they hold give the bytes in memory. A field's tree adds up the columns of
+    the field and of every subfield, and the compression is the one the page ranges agree
+    on - ``unknown`` for an RNTuple that was written with no cluster at all.
+    """
+
+    def __init__(self, descriptor: Any) -> None:
+        self._descriptor = descriptor
+        self._compression: int | None = None
+        self._compressed = 0
+        self._uncompressed = 0
+        self._columns: dict[int, RColumnInspector] = {}
+        self._fields: dict[int, RFieldTreeInspector] = {}
+        self._collect_columns()
+        for field in descriptor.GetTopLevelFields():
+            self._collect_tree(field.GetId())
+
+    @staticmethod
+    def Create(*args: Any) -> RNTupleInspector:
+        """``Create(ntuple)``, or ``Create(ntupleName, path)``: an inspector of either.
+
+        ROOT makes its inspector over a page source, from an ``RNTuple`` a file handed out
+        or from a name and the location it lies at; both answer the same report, so both
+        are made from the descriptor, which is where this library's storage numbers live.
+        """
+        from .reading import RNTupleReader
+
+        if len(args) == 1 and hasattr(args[0], "GetDescriptor"):
+            return RNTupleInspector(args[0].GetDescriptor())
+        name, path = (str(each) for each in args)
+        return RNTupleInspector(RNTupleReader.Open(name, path).GetDescriptor())
+
+    def GetDescriptor(self) -> Any:
+        return self._descriptor
+
+    def _collect_columns(self) -> None:
+        """Every physical column's pages, elements and compression, as ROOT walks them."""
+        clusters = list(self._descriptor.GetClusterIterable())
+        for column in self._descriptor.GetColumnIterable():
+            if column.IsAliasColumn():
+                continue
+            number = column.GetPhysicalId()
+            in_memory = element_size(column.GetType(), column.GetBitsOnStorage())
+            elements, pages, in_bytes = 0, [], 0
+            for cluster in clusters:
+                if not cluster.ContainsColumn(number):
+                    continue
+                held = cluster.GetColumnRange(number)
+                if held.IsSuppressed():
+                    continue
+                elements += held.GetNElements()
+                self._note_compression(held.GetCompressionSettings(), number)
+                for page in cluster.GetPageRange(number).GetPageInfos():
+                    pages.append(page.GetLocator().GetNBytesOnStorage())
+                    in_bytes += page.GetNElements() * in_memory
+            self._compressed += sum(pages)
+            self._uncompressed += in_bytes
+            self._columns[number] = RColumnInspector(
+                column, pages, in_memory, elements
+            )
+
+    def _note_compression(self, settings: int | None, column: int) -> None:
+        """Keep the compression the file was written with, refusing two that disagree.
+
+        Every cluster and column of a file written here has the same settings, so a second
+        one that differs is a file this reader cannot describe - which is what ROOT raises
+        at the same place, rather than reporting one of the two numbers.
+        """
+        if settings is None:
+            return
+        if self._compression is None:
+            self._compression = int(settings)
+        elif self._compression != int(settings):
+            raise RException(
+                f"compression setting mismatch between column ranges ({self._compression} vs "
+                f"{int(settings)}) for column with physical ID {column}"
+            )
+
+    def _collect_tree(self, field: int) -> RFieldTreeInspector:
+        """A field's storage and its subfields', gathered from the leaves up."""
+        on_disk = in_memory = 0
+        for column in self._descriptor.GetColumnIterable(field):
+            held = self._column_info(column.GetPhysicalId())
+            on_disk += held.GetCompressedSize()
+            in_memory += held.GetUncompressedSize()
+        for subfield in self._descriptor.GetFieldIterable(field):
+            sub = self._collect_tree(subfield.GetId())
+            on_disk += sub.GetCompressedSize()
+            in_memory += sub.GetUncompressedSize()
+        made = RFieldTreeInspector(
+            self._descriptor.GetFieldDescriptor(field), on_disk, in_memory
+        )
+        self._fields[field] = made
+        return made
+
+    def _column_info(self, column: int) -> RColumnInspector:
+        """``GetColumnInspector(id)``, which ROOT refuses for a column it does not hold."""
+        found = self._columns.get(int(column))
+        if found is None:
+            raise RException(f"No column with physical ID {int(column)} present")
+        return found
+
+    def GetCompressionSettings(self) -> int | None:
+        """``GetCompressionSettings()``: the setting, as ROOT's ``std::optional`` holds it.
+
+        The number is ``algorithm * 100 + level``, and it is empty for an RNTuple with no
+        cluster - as ROOT's is, since there is no page range to read it from. A macro reads
+        it through ``*``, which is the number itself here, and ``operator bool`` of an
+        optional nothing holds, which is ``None``.
+        """
+        return self._compression
+
+    def GetCompressionSettingsAsString(self) -> str:
+        """``GetCompressionSettingsAsString()``: ``"LZMA (level 7)"``, or ``"unknown"``."""
+        from ..core.compressions import RCompressionSetting
+
+        if self._compression is None:
+            return "unknown"
+        algorithm, level = divmod(self._compression, 100)
+        named = RCompressionSetting.AlgorithmToString(algorithm)
+        return f"{named} (level {level})"
+
+    def GetCompressedSize(self) -> int:
+        return self._compressed
+
+    def GetUncompressedSize(self) -> int:
+        return self._uncompressed
 
     def GetCompressionFactor(self) -> float:
-        comp = self.GetCompressedSize()
-        return self.GetUncompressedSize() / comp if comp > 0 else 1.0
+        """``GetCompressionFactor()``: the bytes in memory over the bytes on disk."""
+        if not self._compressed:
+            return float("inf") if self._uncompressed else float("nan")
+        return self._uncompressed / self._compressed
 
-    def PrintColumnTypeInfo(self) -> None:
-        print(f"RNTuple '{self._name}': {self.GetFieldCount()} fields, "
-              f"{self._reader.GetNEntries()} entries, {self._compressed} bytes")
+    def GetColumnInspector(self, column: Any) -> RColumnInspector:
+        """``GetColumnInspector(id)``: ROOT refuses a number past the columns it holds."""
+        if int(column) > self._descriptor.GetNPhysicalColumns():
+            raise RException(f"No column with physical ID {int(column)} present")
+        return self._column_info(column)
+
+    def GetColumnCountByType(self, column_type: Any) -> int:
+        return len(self.GetColumnsByType(column_type))
+
+    def GetColumnsByType(self, column_type: Any) -> list[int]:
+        """``GetColumnsByType(type)``: the physical ids of every column of that encoding."""
+        return [
+            number for number, held in self._columns.items()
+            if held.GetType() == int(column_type)
+        ]  # fmt: skip
+
+    def GetAllColumnsOfField(self, field: Any) -> list[int]:
+        """``GetAllColumnsOfField(id)``: the field's columns and its subfields', walked."""
+        found: list[int] = []
+        queue = [int(field)]
+        while queue:
+            here = queue.pop(0)
+            found.extend(
+                column.GetPhysicalId() for column in self._descriptor.GetColumnIterable(here)
+                if not column.IsAliasColumn()
+            )  # fmt: skip
+            queue.extend(each.GetId() for each in self._descriptor.GetFieldIterable(here))
+        return found
+
+    def GetColumnTypes(self) -> list[int]:
+        """``GetColumnTypes()``: every encoding the file uses, each once, in order."""
+        return sorted({held.GetType() for held in self._columns.values()})
+
+    def PrintColumnTypeInfo(self, fmt: Any = ENTupleInspectorPrintFormat.kTable,
+                            output: Any = None) -> None:  # fmt: skip
+        """``PrintColumnTypeInfo([format[, os]])``: a row a column type, as ROOT writes it."""
+        from ...cppstd.streams import cout
+
+        stream = cout if output is None else output
+        counted = self._by_type()
+        if int(fmt) == ENTupleInspectorPrintFormat.kCSV:
+            stream.write("columnType,count,nElements,compressedSize,uncompressedSize,"
+                         "compressionFactor,nPages\n")  # fmt: skip
+            for column_type, held in counted.items():
+                stream.write(f"{column_type_name(column_type)},{held['count']},"
+                             f"{held['elements']},{held['on_disk']},{held['in_memory']},"
+                             f"{_factor(held):.3f},{held['pages']}\n")  # fmt: skip
+            return
+        stream.write(
+            " column type    | count   | # elements  | compressed bytes | uncompressed "
+            "bytes | compression ratio | # pages \n----------------|---------|-----------"
+            "--|------------------|--------------------|-------------------|-------\n"
+        )
+        for column_type, held in counted.items():
+            stream.write(f"{column_type_name(column_type):>15} |{held['count']:>8} |"
+                         f"{held['elements']:>12} |{held['on_disk']:>17} |"
+                         f"{held['in_memory']:>19} |{_factor(held):>18.3f} |"
+                         f"{held['pages']:>6} \n")  # fmt: skip
+
+    def _by_type(self) -> dict[int, dict[str, int]]:
+        """Each encoding's columns, elements, bytes and pages, added up as ROOT adds them."""
+        counted: dict[int, dict[str, int]] = {}
+        for held in self._columns.values():
+            row = counted.setdefault(
+                held.GetType(),
+                {"count": 0, "elements": 0, "on_disk": 0, "in_memory": 0, "pages": 0},
+            )
+            row["count"] += 1
+            row["elements"] += held.GetNElements()
+            row["on_disk"] += held.GetCompressedSize()
+            row["in_memory"] += held.GetUncompressedSize()
+            row["pages"] += held.GetNPages()
+        return counted
+
+    def GetColumnTypeInfoAsHist(self, kind: Any, name: str = "", title: str = "") -> Any:
+        """``GetColumnTypeInfoAsHist(kind[, name[, title]])``: a bin a column type.
+
+        ROOT books the histogram with one bin and adds a labelled bin through
+        ``AddBinContent(GetXaxis()->FindBin(name), value)``, whose ``FindBin`` makes the axis
+        one of categories and doubles it once its labels fill it - so a file of three
+        encodings ends with four bins, as the case that reads this asserts.
+        """
+        from ..core.hists import TH1D
+
+        name = name or _HIST_NAMES[int(kind)][0]
+        title = title or _HIST_NAMES[int(kind)][1]
+        hist = TH1D(name, title, 1, 0, 1)
+        for held in self._columns.values():
+            hist.Fill(column_type_name(held.GetType()), float(_counted(kind, held)))
+        return hist
+
+    def GetPageSizeDistribution(self, which: Any = None, name: str = "", title: str = "",
+                                bins: int = 64) -> Any:  # fmt: skip
+        """``GetPageSizeDistribution(...)``: the pages' sizes, a column at a time.
+
+        ROOT picks one of four overloads by the C++ type it is given, and Python has one
+        number where C++ has two: a column's id and a column type's enumerator are both
+        ``int``. The id is tried first, since that is the one an out-of-range number must
+        be refused as; a number the file has no column of is read as an encoding, and one
+        that names no encoding of this file either is refused as an id.
+
+        A list of numbers is a list of ids, unless it is several numbers that each name an
+        encoding the file has - which is what C++'s ``initializer_list`` of column types
+        spells. One number in a list is always an id, as the case that asks for the size
+        distribution of an empty column by its id reads it.
+        """
+        wanted, as_types = self._wanted(which)
+        kinds = [int(each) for each in wanted]
+        if as_types is None or (as_types and len(kinds) > 1):
+            return self._stacked(kinds if as_types else [], name or "pageSizeHist",
+                                 title or PER_TYPE_TITLE, bins)  # fmt: skip
+        if as_types:
+            return self._of_type(kinds[0], name, title, bins)
+        return self._of_columns(kinds, name or "pageSizeHist",
+                                self._id_title(which, title), bins)  # fmt: skip
+
+    @staticmethod
+    def _id_title(which: Any, title: str) -> str:
+        """The title ROOT gives a one-column histogram: nothing of the caller's, or its own."""
+        if title:
+            return title
+        if isinstance(which, (list, tuple)):
+            return "Page size distribution"
+        return f"Page size distribution for column with ID {int(which)}"
+
+    def _wanted(self, which: Any) -> tuple[list[int], bool | None]:
+        """The columns an overload means, and whether they were named as encodings.
+
+        C++ resolves these overloads by the argument's type, and Python has one integer
+        where C++ has two: a column's id and a column encoding's enumerator are both
+        ``int`` here. A number that is one of this file's columns is read as that column,
+        which is the reading an out-of-range number has to be refused under; a number that
+        names an encoding - a column of that encoding, or any encoding ROOT has, since a
+        case asks for the distribution of one this file does not have - is read as that
+        encoding; and any other number is read as a column id, which the id overload
+        refuses. The one call this cannot tell apart is an id that happens to name an
+        encoding ROOT has no column of, which C++'s type of the argument decides.
+        """
+        if which is None:
+            return [], None
+        if isinstance(which, (list, tuple)):
+            values = [int(each) for each in which]
+            if len(values) == 1:
+                return values, False
+            if all(self._is_column(each) for each in values):
+                return values, False
+            return values, True
+        value = int(which)
+        if self._is_column(value):
+            return [value], False
+        if value in COLUMN_TYPE_NAMES:
+            return [value], True
+        return [value], False
+
+    def _is_column(self, value: int) -> bool:
+        return 0 <= int(value) < int(self._descriptor.GetNPhysicalColumns())
+
+    def _of_type(self, column_type: int, name: str, title: str, bins: int) -> Any:
+        """One encoding's pages as a histogram, ROOT's single-type overload's answer."""
+        from ..core.hists import TH1D
+
+        name = name or "pageSizeHistCol" + column_type_name(column_type)
+        title = title or ("Page size distribution for columns with type "
+                          + column_type_name(column_type))  # fmt: skip
+        sizes = self._pages_of(self.GetColumnsByType(column_type))
+        if not sizes:
+            return TH1D(name, title, 64, 0, 0)
+        hist = _histogram(name, title, *sizes, bins)
+        hist.SetXTitle("Page size (B)")
+        hist.SetYTitle("N_{pages}")
+        return hist
+
+    def _of_columns(self, columns: list[int], name: str, title: str, bins: int) -> Any:
+        """Several columns' pages as one histogram, filled one page at a time."""
+        from ..core.hists import TH1D
+
+        sizes = self._pages_of(columns)
+        if not sizes:
+            hist = TH1D()
+            hist.SetName(name)
+            hist.SetTitle(title)
+            hist.SetXTitle("Page size (B)")
+            hist.SetYTitle("N_{pages}")
+            return hist
+        hist = _histogram(name, title, *sizes, bins)
+        hist.SetXTitle("Page size (B)")
+        hist.SetYTitle("N_{pages}")
+        return hist
+
+    def _stacked(self, kinds: list[int], name: str, title: str, bins: int) -> Any:
+        """A histogram an encoding, over one range that spans every page asked for."""
+        from ..core.hists import TH1D
+        from ..core.stacks import THStack
+
+        stack = THStack(name, title)
+        kept = kinds if kinds else self.GetColumnTypes()
+        spanned: list[tuple[int, list[int]]] = []
+        for column_type in kept:
+            sizes = self._pages_of(self.GetColumnsByType(column_type))
+            if sizes:
+                spanned.append((int(column_type), sizes))
+        if not spanned:
+            return stack
+        low = min(min(sizes) for _kind, sizes in spanned)
+        high = max(max(sizes) for _kind, sizes in spanned)
+        for column_type, sizes in spanned:
+            named = column_type_name(column_type)
+            hist = TH1D(name + named, named, bins, low, high + (high - low) / bins)
+            for size in sizes:
+                hist.Fill(size)
+            stack.Add(hist)
+        return stack
+
+    def _pages_of(self, columns: list[int]) -> list[int]:
+        """Every page size of every column given, in the order the columns come."""
+        sizes: list[int] = []
+        for column in columns:
+            sizes.extend(self._column_info(column).GetCompressedPageSizes())
+        return sizes
+
+    def GetFieldTreeInspector(self, which: Any) -> RFieldTreeInspector:
+        """``GetFieldTreeInspector(id)`` or ``(name)``: ROOT refuses one the file has not."""
+        if isinstance(which, str):
+            field = self._descriptor.FindFieldId(which)
+            if int(field) not in self._fields:
+                raise RException(f"Could not find field `{which}`")
+            return self._fields[int(field)]
+        found = self._fields.get(int(which))
+        if found is None:
+            raise RException(f"No field with ID {int(which)} present")
+        return found
+
+    def GetFieldCountByType(self, pattern: Any, subfields: bool = True) -> int:
+        """``GetFieldCountByType(pattern[, searchInSubfields])``: fields whose type matches.
+
+        The pattern is C++'s ``std::regex`` matched whole, as ROOT matches it; without
+        ``searchInSubfields`` only the fields directly under the field zero are counted.
+        """
+        return len(self._fields_matching(pattern, subfields, by_type=True))
+
+    def GetFieldsByName(self, pattern: Any, subfields: bool = True) -> list[int]:
+        """``GetFieldsByName(pattern[, searchInSubfields])``: ids of fields so named."""
+        return self._fields_matching(pattern, subfields, by_type=False)
+
+    def _fields_matching(self, pattern: Any, subfields: bool, *, by_type: bool) -> list[int]:
+        """Fields of the tree whose type or name the pattern matches whole."""
+        import re
+
+        wanted = re.compile(str(pattern))
+        found: list[int] = []
+        for field, held in self._fields.items():
+            descriptor = held.GetDescriptor()
+            if not subfields and not self._is_top(descriptor):
+                continue
+            text = descriptor.GetTypeName() if by_type else descriptor.GetFieldName()
+            if wanted.fullmatch(str(text)):
+                found.append(field)
+        return found
+
+    @staticmethod
+    def _is_top(descriptor: Any) -> bool:
+        """Whether a field lies directly under the field zero.
+
+        ROOT says so by the field's parent being the zero's id, which this library's
+        descriptor leaves invalid where the file records no field zero; a file's schema
+        marks its top-level fields as their own parent instead.
+        """
+        return int(descriptor.GetParentId()) in (kInvalidDescriptorId, descriptor.GetId())
+
+    def PrintFieldTreeAsDot(self, *args: Any) -> None:
+        """``PrintFieldTreeAsDot([field[, os]])``: the field tree as a graph ROOT draws."""
+        from ...cppstd.streams import cout
+
+        stream, root = cout, self._descriptor.GetFieldZero()
+        for argument in args:
+            if hasattr(argument, "GetId"):
+                root = argument
+            else:
+                stream = argument
+        stream.write(self._dot_of(root))
+
+    def _dot_of(self, root: Any) -> str:
+        """The graph of one field and its children, as ROOT spells it node by node."""
+        lines = ["digraph D {\n", "node[shape=box]\n"]
+        self._dot_node(root, root.GetParentId() == kInvalidDescriptorId, lines)
+        if root.GetParentId() == kInvalidDescriptorId:
+            lines.append("}")
+        return "".join(lines)
+
+    def _dot_node(self, field: Any, zero: bool, lines: list[str]) -> None:
+        """One node of the graph, then each child's link and the child itself."""
+        node = "0" if zero else str(field.GetId() + 1)
+        lines.append(f"{node}[label=<")
+        lines.append(_dot_label(field) if zero else _dot_summary(field))
+        lines.append(">]\n")
+        for child in field.GetLinkIds():
+            below = self._descriptor.GetFieldDescriptor(int(child))
+            lines.append(f"{node}->{below.GetId() + 1}\n")
+            self._dot_node(below, False, lines)
 
 
 class RNTupleMergeOptions:
@@ -554,6 +1070,79 @@ class RNTupleMerger:
                         element += max(int(sealed.GetNElements()), 1)
                 sink.CommitCluster(entries.GetNEntries())
         sink.CommitDataset()
+
+
+#: The title a page-size distribution over several column types is given, ROOT's own.
+PER_TYPE_TITLE = "Per-column type page size distribution"
+
+_HIST_NAMES: dict[int, tuple[str, str]] = {
+    ENTupleInspectorHist.kCount: ("colTypeCountHist", "Column count by type"),
+    ENTupleInspectorHist.kNElems: ("colTypeElemCountHist", "Number of elements by column type"),
+    ENTupleInspectorHist.kCompressedSize: ("colTypeCompSizeHist", "Compressed size by column type"),
+    ENTupleInspectorHist.kUncompressedSize: ("colTypeUncompSizeHist",
+                                             "Uncompressed size by column type"),
+}  # fmt: skip
+
+
+def _counted(kind: Any, held: Any) -> int:
+    """One column's number for a histogram of column types, as ROOT picks it."""
+    return int({
+        ENTupleInspectorHist.kCount: 1,
+        ENTupleInspectorHist.kNElems: held.GetNElements(),
+        ENTupleInspectorHist.kCompressedSize: held.GetCompressedSize(),
+        ENTupleInspectorHist.kUncompressedSize: held.GetUncompressedSize(),
+    }[int(kind)])
+
+
+def _factor(held: dict[str, int]) -> float:
+    """A column type's bytes in memory over its bytes on disk, one for no bytes at all."""
+    if not held["on_disk"]:
+        return 1.0
+    return held["in_memory"] / held["on_disk"]
+
+
+def _histogram(name: str, title: str, *args: Any) -> Any:
+    """``TH1D(name, title, nBins, low, high)`` of pages, then filled with each of them.
+
+    The last two arguments are the bin count and the sizes; the range spans the least page
+    to the greatest, widened by a bin so that the greatest falls inside it, as ROOT makes
+    its ``SetBins`` range and then fills each page into the histogram.
+    """
+    from ..core.hists import TH1D
+
+    bins = int(args[-1])
+    sizes = [int(each) for each in args[:-1]]
+    low, high = min(sizes), max(sizes)
+    hist = TH1D(name, title, bins, low, high + (high - low) / bins)
+    for size in sizes:
+        hist.Fill(size)
+    return hist
+
+
+def _dot_label(field: Any) -> str:
+    """The field zero's own label, which names nothing."""
+    del field
+    return "<b>RFieldZero</b>"
+
+
+#: What HTML makes of the characters a field's name or type could carry into a graph.
+_ESCAPES = {"&": "&amp;", "<": "&lt;", ">": "&gt;", '\"': "&quot;", "'": "&#39;"}
+
+
+def _dot_summary(field: Any) -> str:
+    """A field's label: its name, its type, the number ROOT gave it, and any notes."""
+    text = (f"<b>Name: </b>{_escaped(field.GetFieldName())}<br></br>"
+            f"<b>Type: </b>{_escaped(field.GetTypeName())}<br></br>"
+            f"<b>ID: </b>{field.GetId()}<br></br>")  # fmt: skip
+    if field.GetFieldDescription():
+        text += f"<b>Description: </b>{_escaped(field.GetFieldDescription())}<br></br>"
+    if field.GetFieldVersion():
+        text += f"<b>Version: </b>{field.GetFieldVersion()}<br></br>"
+    return text
+
+
+def _escaped(text: Any) -> str:
+    return "".join(_ESCAPES.get(letter, letter) for letter in str(text))
 
 
 def _is_page_sink(place: Any) -> bool:

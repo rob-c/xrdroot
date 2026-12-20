@@ -36,7 +36,14 @@ from .descriptor import (
     RNTupleLocatorObject64,
 )
 from .fields import RFieldPtr, needs_meta_name_as_alias, normalised_name
-from .importer import RNTupleImporter, RNTupleInspector, RNTupleMergeOptions, RNTupleMerger
+from .importer import (
+    ENTupleInspectorHist,
+    ENTupleInspectorPrintFormat,
+    RNTupleImporter,
+    RNTupleInspector,
+    RNTupleMergeOptions,
+    RNTupleMerger,
+)
 from .join import RNTupleJoinTable
 from .metrics import Detail
 from .model import (
@@ -201,6 +208,8 @@ EXPERIMENTAL: dict[str, Any] = {
     "RNTupleAttrSetWriter": RNTupleAttrSetWriter,
     "RNTupleImporter": RNTupleImporter,
     "RNTupleInspector": RNTupleInspector,
+    "ENTupleInspectorPrintFormat": ENTupleInspectorPrintFormat,
+    "ENTupleInspectorHist": ENTupleInspectorHist,
     "RNTupleMerger": RNTupleMerger,
     "RNTupleMergeOptions": RNTupleMergeOptions,
 }

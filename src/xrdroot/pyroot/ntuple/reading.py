@@ -235,6 +235,41 @@ class RFieldDescriptor:
         return [int(field) for field in getattr(self._field, "children", ())]
 
 
+class _FieldZero:
+    """The field a schema is walked from: the field zero a file records, or the one it lacks.
+
+    ROOT's descriptor holds a field whose name is empty and whose parent is no field, and
+    every top-level field is its child. A file written here records no such field, so the
+    descriptor answers this stand-in instead: it names no place of its own, and the fields
+    it links to are the top-level ones, in schema order.
+    """
+
+    def __init__(self, children: list[int]) -> None:
+        self._children = list(children)
+
+    def GetId(self) -> int:
+        return kInvalidDescriptorId
+
+    def GetParentId(self) -> int:
+        """From the file's own point of view a field zero is the field that has no parent."""
+        return kInvalidDescriptorId
+
+    def GetFieldName(self) -> str:
+        return ""
+
+    def GetTypeName(self) -> str:
+        return ""
+
+    def GetFieldDescription(self) -> str:
+        return ""
+
+    def GetFieldVersion(self) -> int:
+        return 0
+
+    def GetLinkIds(self) -> list[int]:
+        return list(self._children)
+
+
 class RNTupleDescriptor:
     """``RNTupleDescriptor``: the RNTuple's name, description and size, as its header says."""
 
@@ -297,6 +332,23 @@ class RNTupleDescriptor:
 
     def GetNClusters(self) -> int:
         return int(self._ntuple.num_clusters)
+
+    def GetNElements(self, column: Any) -> int:
+        """``GetNElements(id)``: how many elements a physical column holds, all clusters in.
+
+        A column suppressed in a cluster is one another representation of its field took,
+        so it holds nothing there; a column that starts partway through the file is counted
+        only from where it starts.
+        """
+        wanted = int(column)
+        total = 0
+        for cluster in self.GetClusterIterable():
+            if not cluster.ContainsColumn(wanted):
+                continue
+            held = cluster.GetColumnRange(wanted)
+            if not held.IsSuppressed():
+                total += held.GetNElements()
+        return total
 
     def GetNActiveClusters(self) -> int:
         """``GetNActiveClusters()``: the clusters no later cluster group supersedes.
@@ -580,6 +632,26 @@ class RNTupleDescriptor:
         cluster = self._cluster(int(index))
         return RClusterDescriptor(cluster, _columns(self._ntuple._store.schema))
 
+    def GetClusterIterable(self) -> Any:
+        """``GetClusterIterable()``: every cluster, in the order the groups list them."""
+        from .descriptor import _Range
+
+        names = _columns(self._ntuple._store.schema)
+        return _Range(
+            RClusterDescriptor(self._cluster(index), names)
+            for index in range(self.GetNClusters())
+        )
+
+    def GetFieldZero(self) -> Any:
+        """``GetFieldZero()``: the field whose children are the top-level ones.
+
+        A file may record a field zero of its own - a field with no name whose parent is no
+        field - and this library's schema does not: a top-level field is its own parent
+        there. What a descriptor still owes is the node a field tree is walked from and the
+        graph a field tree is drawn as, so the field zero is answered here as that node.
+        """
+        return _FieldZero([field.GetId() for field in self.GetTopLevelFields()])
+
     def _cluster(self, index: int) -> Any:
         """One cluster by its place in the page lists, reading the groups as it goes."""
         store = self._ntuple._store
@@ -658,6 +730,15 @@ class RColumnDescriptor:
         """Whether the column starts partway through the file, its first elements zero."""
         return bool(int(getattr(self._column, "flags", 0)) & 0x01)
 
+    def IsAliasColumn(self) -> bool:
+        """Whether this column is a projected field's name for another field's pages.
+
+        A descriptor of a file lists the columns it stores; an alias column is the one a
+        projected field reads through, and the file keeps it in the footer's list of
+        projections rather than among its columns - so no column walked here is an alias.
+        """
+        return False
+
     def IsSuppressed(self) -> bool:
         """A column is never suppressed here: every page written holds its values."""
         return False
@@ -686,6 +767,16 @@ class RClusterDescriptor:
             for pages in self._cluster.columns
             for size in getattr(pages, "sizes", ())
         )
+
+    def ContainsColumn(self, column: Any) -> bool:
+        """``ContainsColumn(id)``: whether the cluster holds any pages of that column.
+
+        A cluster holds a page list for every column of the schema, so a column the file
+        gained after this cluster was written has a list of no pages here - and a column
+        suppressed in this cluster is one whose pages another representation took.
+        """
+        index = self._column_id(column)
+        return 0 <= index < len(self._cluster.columns) and bool(self._cluster.columns[index].counts)
 
     def GetColumnRange(self, column: int | str) -> RColumnRange:
         index = self._column_id(column)
