@@ -313,9 +313,7 @@ def _plain_traits(kind: Any) -> int:
 
 def _array_traits(kind: Any) -> int:
     """``std::array<T,N>``: its item's traits with mappability taken away, since the array
-    is not the memory its items are laid out in."""
-    if kind.item is None:
-        return 0
+    is not the memory its items are laid out in. Every array type here has an item type."""
     return _traits_of(kind.item) & ~RFieldBase.kTraitMappable
 
 
