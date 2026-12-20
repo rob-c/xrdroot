@@ -587,6 +587,20 @@ class RNTupleInspector:
     def GetDescriptor(self) -> Any:
         return self._descriptor
 
+    def GetFieldCount(self) -> int:
+        """The fields the RNTuple holds, every subfield counted, the field zero not.
+
+        ROOT counts fields of a type or a class (:meth:`GetFieldCountByType`), which is not
+        what a first look at a file wants; this is the whole schema's count, and it is the
+        number :meth:`GetColumnCount` is read beside.
+        """
+        return len(self._fields)
+
+    def GetColumnCount(self) -> int:
+        """The columns the file stores, as ``GetDescriptor().GetNPhysicalColumns()`` counts."""
+        return len(self._columns)
+
+
     def _collect_columns(self) -> None:
         """Every physical column's pages, elements and compression, as ROOT walks them."""
         clusters = list(self._descriptor.GetClusterIterable())
