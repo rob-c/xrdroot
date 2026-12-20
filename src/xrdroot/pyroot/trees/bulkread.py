@@ -198,7 +198,10 @@ def frombuf(target: Any, element: Any) -> None:
     """
     del target  # the cursor C++ advances; nothing here moves through a slice
     dtype = getattr(element, "dtype", None)
-    if dtype is not None and not dtype.isnative:
+    if dtype is not None and (dtype.itemsize == 1 or not dtype.isnative):
+        # A value of one byte has no byte order to convert, and a buffer whose own order is
+        # not this machine's was read through the order it says - so the number an element
+        # of either is, is the number the file wrote.
         return
     view = np.asarray(element)
     width = view.dtype
