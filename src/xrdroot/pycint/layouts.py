@@ -18,6 +18,10 @@ __all__ = ["LAYOUTS"]
 LAYOUTS: dict[str, tuple[int, int, int | None, bool]] = {
     # ROOT's stand-in for a column type a future ROOT writes: one ``std::uint32_t``.
     "ROOT::Internal::RTestFutureColumn": (4, 4, 4, False),
+    # <ROOT/RNTupleTypes.hxx>'s two column payloads: an in-memory index's ``uint64_t``, and
+    # a switch column's index and its ``uint32_t`` tag - sixteen bytes with its tail padding.
+    "ROOT::Internal::RColumnIndex": (8, 8, 8, False),
+    "ROOT::Internal::RColumnSwitch": (16, 8, 12, False),
     "RooAbsAnaConvPdf": (1712, 8, 1712, True),
     "RooAbsArg": (688, 8, 688, True),
     "RooAbsBinning": (72, 8, 72, True),

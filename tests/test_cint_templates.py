@@ -622,3 +622,19 @@ def test_a_specialisation_of_root_s_own_future_column_translates_whole() -> None
     made = translate(source, "t.C")
     assert "class RColumnElement__ROOT_Internal_RTestFutureColumn_2147483646" in made
     assert "kSize = 4" in made
+
+
+def test_the_column_payloads_root_declares_in_an_angle_bracket_header_are_sized() -> None:
+    """<ROOT/RNTupleTypes.hxx>'s ``RColumnIndex`` and ``RColumnSwitch`` are what a column of
+    indices and a switch column hold in memory, and ``RColumnElement.hxx`` asks their size to
+    size the element that copies them. Eight bytes and sixteen, as ROOT 6.40.04 lays them out
+    on this platform, with twelve for the derived class the switch's tag leaves."""
+    source = """
+    void t() {
+       printf("%lu %lu %lu\\n", (unsigned long)sizeof(ROOT::Internal::RColumnIndex),
+              (unsigned long)sizeof(ROOT::Internal::RColumnSwitch),
+              (unsigned long)alignof(ROOT::Internal::RColumnSwitch));
+    }
+    """
+    made = translate(source, "t.C")
+    assert "printf('%lu %lu %lu\\n', 8, 16, 8)" in made
