@@ -1235,6 +1235,12 @@ class RNTupleReader(Guarded):
         self._model.Freeze()
         self._model._bulk_source = self
         self._columns: dict[str, Any] = {}
+        #: The plan an entry of the model is loaded by: the fields' types, the types the file
+        #: keeps them as, and what each of them converts a value with - properties of the file
+        #: and the model, which a walk of a million entries asked of every one of them.
+        self._plan: list[tuple[Any, ...]] | None = None
+        self._plan_for: Any = None
+        self._plan_len = -1
         self._metrics = ReaderMetrics(ntuple._store)
         #: What this reader's entry tokens pin, which outlives the reader itself.
         self._active_entries = _ActiveEntriesControlBlock(self._metrics)
@@ -1398,14 +1404,41 @@ class RNTupleReader(Guarded):
         # page source counts is this entry's pages and not a view's whole column.
         for name in target.values():
             self._metrics.attach(name)
-        for name, held in target.values().items():
-            value = self.column(name)[int(entry)]
-            kind = target.kind(name)
-            _load(held, value, kind, _disk_type(self, name, kind))
-            self._evolve(name, kind, value, held)
-            for callback in self._model.GetField(name)._callbacks:
+        number = int(entry)
+        for name, held, kind, disk, same, callbacks, evolving in self._loading(target):
+            value = self.column(name)[number]
+            if same is None:
+                _load(held, value, kind, disk)
+            else:
+                held.value = same(value)
+            if evolving:
+                self._evolve(name, kind, value, held)
+            for callback in callbacks:
                 callback(held)
-        self._metrics.load_entry(int(entry), list(target.values()))
+        self._metrics.load_entry(number, list(target.values()))
+
+    def _loading(self, target: Any) -> list[tuple[Any, ...]]:
+        """How each of ``target``'s fields is loaded, worked out once for the entry's model.
+
+        A field's type, the type the file keeps it as, and the conversion between the two are
+        properties of the file and of the model rather than of the entry: ``_disk_type``
+        parses the file's spelling of a type, which a walk of a million entries of a field
+        would otherwise parse a million times to be told the same type. A field the file
+        keeps as the model holds it needs no conversion at all, which is the common fill of
+        a reader - the same test :meth:`_cast` makes for every value, made once here.
+        """
+        values = target.values()
+        if self._plan is not None and self._plan_for is target and self._plan_len == len(values):
+            return self._plan
+        plan: list[tuple[Any, ...]] = []
+        for name, held in values.items():
+            kind = target.kind(name)
+            disk = _disk_type(self, name, kind)
+            plan.append((name, held, kind, disk, _same_type(held, kind, disk),
+                         self._model.GetField(name)._callbacks,
+                         kind is not None and kind.record))  # fmt: skip
+        self._plan, self._plan_for, self._plan_len = plan, target, len(values)
+        return plan
 
     def _evolve(self, name: str, kind: FieldType | None, value: Any, held: Any) -> None:
         """Match dictionary rules against the stored class version before running assignments."""
@@ -2112,6 +2145,29 @@ def _is_void(kind: Any) -> bool:
     if kind is None:
         return False
     return isinstance(kind, str) and kind in VOID_TYPES
+
+
+def _same_type(held: Any, kind: FieldType | None, disk: FieldType | None) -> Any:
+    """The conversion of a value the file keeps as the model holds it, or ``None``.
+
+    A number of the field's own type has nothing to be converted from: what ``_cast`` does to
+    one is ``dtype.type(value).item()``, its range check passing by construction and a real
+    number's class being the class it already has. Any other kind keeps the whole of
+    :meth:`_cast`, which refuses what ROOT refuses.
+    """
+    if not isinstance(held, RFieldPtr) or kind is None or disk is None:
+        return None
+    mine = held.kind
+    if (mine.cxx != disk.cxx or kind.dtype is None or kind.dtype != mine.dtype
+            or kind.vector or kind.item is not None or kind.members is not None
+            or kind.product or disk.dtype is None):  # fmt: skip
+        return None
+    dtype = kind.dtype
+
+    def same(value: Any) -> Any:
+        return dtype.type(value).item()
+
+    return same
 
 
 def _disk_type(reader: RNTupleReader, name: str, kind: Any) -> FieldType | None:

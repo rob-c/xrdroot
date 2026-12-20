@@ -9,6 +9,7 @@ import pytest
 import xrdroot
 import xrdroot.pyroot as ROOT
 from pyrootsupport import fresh
+from xrdroot.pyroot.ntuple import reading as reading_module
 from xrdroot.pyroot.ntuple.printing import json_text
 from xrdroot.pyroot.ntuple.reading import _held_as
 
@@ -372,3 +373,29 @@ def test_a_view_read_while_the_counters_are_on_counts_the_pages_it_unseals() -> 
     before = unsealed.GetValueAsInt()
     assert view(1) == 2
     assert unsealed.GetValueAsInt() > before
+
+
+def test_an_entry_is_loaded_by_a_plan_whose_disk_types_are_asked_once() -> None:
+    """What the file keeps each field as is a property of the file, so a reader asks it when
+    the entry it loads is first planned and not at every entry of a walk.
+
+    ``_disk_type`` parses the file's spelling of a type - through the pycxx standard library's
+    own spelling rules - which is what a ``LoadEntry`` of one field of a million entries
+    would otherwise ask a million times to be told the same type.
+    """
+    _write()
+    reader = ROOT.RNTupleReader.Open("events", "r.root")
+    asked: list[str] = []
+    known = reading_module._disk_type
+
+    def counted(reader_: object, name: str, kind: object) -> object:
+        asked.append(name)
+        return known(reader_, name, kind)
+
+    reading_module._disk_type = counted
+    try:
+        for entry in reader.GetEntryRange():
+            reader.LoadEntry(entry)
+    finally:
+        reading_module._disk_type = known
+    assert sorted(asked) == ["n", "ok", "pt", "s", "x"]
