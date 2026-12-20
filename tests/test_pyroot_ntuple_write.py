@@ -791,3 +791,30 @@ def test_an_rntuple_in_an_open_tfile_is_on_disk_when_its_writer_is_let_go() -> N
     assert held.value == 1.5
     f.Close()
     assert _read("held.root") == {"x": [1.5]}
+
+
+def test_a_vector_of_bitsets_is_written_the_bits_each_item_holds() -> None:
+    """``rfield_vector``'s ``VectorOfBitset``: a ``std::vector<std::bitset<3>>`` is a
+    collection over a bitset column, so each item is written as its own bits - a bitset
+    that a snapshot made into an array would lose, since an array of one has no shape."""
+    model = ROOT.RNTupleModel.Create()
+    vector = model.MakeField["std::vector<std::bitset<3>>"]("f")
+    writer = ROOT.RNTupleWriter.Recreate(model, "ntpl", "bitsets.root")
+    vector.emplace_back("101")
+    vector.emplace_back("010")
+    writer.Fill()
+    writer.CommitCluster()
+    vector.clear()
+    vector.emplace_back("111")
+    writer.Fill()
+    writer.reset()
+
+    with xrdroot.open_root("bitsets.root") as f:
+        written = f["ntpl"].arrays()["f"]
+    # The collection's sizes first, then each item's three bits, the lowest first.
+    assert [len(entry) for entry in written] == [2, 1]
+    assert [[int(bit) for bit in item] for entry in written for item in entry] == [
+        [1, 0, 1],
+        [0, 1, 0],
+        [1, 1, 1],
+    ]

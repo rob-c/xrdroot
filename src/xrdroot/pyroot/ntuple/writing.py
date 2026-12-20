@@ -175,6 +175,10 @@ def _snapshot(held: Any, kind: FieldType | None = None) -> Any:
         return _pointed_value(held)
     if isinstance(held, (Cell, AttrRef, ItemRef)):
         return _snapshot(held.value, kind)
+    if kind is not None and kind.bits:
+        # A bitset is written from the bitset itself, as a member of a record is: an array of
+        # one has no shape, and a bitset field is given a number per entry, not an array.
+        return held
     return _aggregate(held, kind)
 
 
