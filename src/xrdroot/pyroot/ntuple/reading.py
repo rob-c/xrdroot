@@ -33,6 +33,7 @@ from .model import (
     _fill,
     _location,
     _put_members,
+    ensure_matching_on_disk,
 )
 from .printing import field_tree, info_text, json_text
 
@@ -151,10 +152,20 @@ class RFieldDescriptor:
         return int(getattr(self._field, "checksum", 0))
 
     def GetStructure(self) -> int:
-        """``GetStructure()``: what the field's value is made of, as the file records it."""
+        """``GetStructure()``: what the field's value is made of, as ``ENTupleStructure`` names it.
+
+        A file numbers the roles from plain as zero - ``RNTupleSerializer::
+        SerializeFieldStructure`` writes ``kPlain`` as ``0x00`` - while ROOT's enumeration
+        counts from ``kInvalid``, so a plain field is ``kPlain`` and one past the file's
+        number. A program compares what it is given here against ``ENTupleStructure``, so
+        the file's number is what this converts.
+        """
         from .descriptor import ENTupleStructure
 
-        return int(getattr(self._field, "role", ENTupleStructure.kPlain))
+        on_disk = int(getattr(self._field, "role", 0))
+        return (
+            on_disk + 1 if on_disk + 1 <= ENTupleStructure.kStreamer else ENTupleStructure.kUnknown
+        )
 
     def GetLogicalId(self) -> int:
         return int(self._field.id)
@@ -569,8 +580,9 @@ class RNTupleDescriptor:
                 return int(field.id)
         return kInvalidDescriptorId
 
-    def FindPhysicalColumnId(self, fieldId: Any, representationIndex: Any = 0,
-                             index: Any = 0) -> int:
+    def FindPhysicalColumnId(
+        self, fieldId: Any, representationIndex: Any = 0, index: Any = 0
+    ) -> int:
         """``FindPhysicalColumnId(fieldId, rep, index)``: which column of the descriptor
         holds the ``index``-th column of a field's ``rep``-th representation.
 
@@ -787,9 +799,7 @@ class RClusterDescriptor:
     def GetNBytesOnStorage(self) -> int:
         """``GetNBytesOnStorage()``: the bytes every page of the cluster takes on disk."""
         return sum(
-            int(size)
-            for pages in self._cluster.columns
-            for size in getattr(pages, "sizes", ())
+            int(size) for pages in self._cluster.columns for size in getattr(pages, "sizes", ())
         )
 
     def ContainsColumn(self, column: Any) -> bool:
@@ -910,9 +920,11 @@ class RPageRange:
         from ..stl import std
 
         pages = self._pages
-        found = [] if pages is None or pages.suppressed else [
-            RPageInfo(pages, index) for index in range(len(pages.counts))
-        ]
+        found = (
+            []
+            if pages is None or pages.suppressed
+            else [RPageInfo(pages, index) for index in range(len(pages.counts))]
+        )
         return std.vector["ROOT::RNTupleDescriptor::RPageRange::RPageInfo"](found)
 
 
@@ -1107,9 +1119,7 @@ def _by_name(sources: dict[str, str]) -> Any:
 
 def _is_projection(field: Any) -> bool:
     """Whether a field's record says it is a projection, as ``RFieldDescriptor`` reads it."""
-    return bool(int(getattr(field, "flags", 0)) & 0x02) and int(
-        getattr(field, "source", -1)
-    ) >= 0
+    return bool(int(getattr(field, "flags", 0)) & 0x02) and int(getattr(field, "source", -1)) >= 0
 
 
 def _fields_by_id(schema: Any) -> dict[int, Any]:
@@ -1212,8 +1222,14 @@ def _representations(ntuple: Any, name: str) -> list[list[int]]:
         return []
     columns = ntuple._store.schema.columns
     return [
-        [getattr(ENTupleColumnType, "k" + ENCODINGS[columns[index].type].name,
-                 ENTupleColumnType.kUnknown) for index in rep]
+        [
+            getattr(
+                ENTupleColumnType,
+                "k" + ENCODINGS[columns[index].type].name,
+                ENTupleColumnType.kUnknown,
+            )
+            for index in rep
+        ]
         for rep in ntuple[name].node.reps
     ]
 
@@ -1253,8 +1269,7 @@ def _load(held: Any, value: Any, kind: FieldType | None = None,
 
         _put_product(held, kind.value(value))
     elif isinstance(held, RFieldPtr):
-        held.value = _cast(held.kind, value, disk) if kind is not None else \
-            held.kind.value(value)
+        held.value = _cast(held.kind, value, disk) if kind is not None else held.kind.value(value)
     elif isinstance(held, (AttrRef, Cell, ItemRef)):
         held.value = value
     elif kind is not None and kind.members is not None:
@@ -1278,6 +1293,7 @@ def _check_model_castable(model: RNTupleModel, ntuple: Any) -> None:
     every value of it is a value of the wider type, and an integer is read as an integer of
     any width, with each value's range checked as it is read.
     """
+    ensure_matching_on_disk(model, RNTupleDescriptor(ntuple))
     for name, made in model.fields().items():
         mine = made.kind()
         theirs = _file_kind(ntuple, name)
@@ -1350,9 +1366,7 @@ class RProjectedFields:
         for projection in self._model.projected().values():
             if projection.field is target:
                 return self._model.GetField(projection.sources[target.GetQualifiedFieldName()])
-        raise RException(
-            f"{target.GetQualifiedFieldName()} is not a projected field of this model"
-        )
+        raise RException(f"{target.GetQualifiedFieldName()} is not a projected field of this model")
 
 
 def GetProjectedFieldsOfModel(model: RNTupleModel) -> RProjectedFields:
@@ -1381,6 +1395,9 @@ class RNTupleReader(Guarded):
             )
         if model is not None:
             _check_model_castable(model, ntuple)
+        #: Whether the model has been reconciled with the file's own fields, which ROOT does
+        #: when the model is handed out rather than when the reader is made.
+        self._reconciled = model is not None
         self._model = _model_of(ntuple) if model is None else model._handed_over()
         self._model.Freeze()
         self._model._bulk_source = self
@@ -1420,6 +1437,15 @@ class RNTupleReader(Guarded):
         return len(self._ntuple)
 
     def GetModel(self) -> RNTupleModel:
+        """``GetModel()``: the model this reader holds, reconciled with the file's fields.
+
+        ROOT builds a model from the descriptor and connects it to the page source when it
+        is asked for, so a class whose dictionary describes other members than the file's
+        record holds is refused there and not when the reader was made.
+        """
+        if not self._reconciled:
+            ensure_matching_on_disk(self._model, self.GetDescriptor())
+            self._reconciled = True
         return self._model
 
     def CreateEntry(self) -> REntry:
@@ -2048,8 +2074,8 @@ class RNTupleView:
         reader._metrics.attach(name)
         self._void = type_name is not None or _is_void(kind)
         self._disk = _disk_type(reader, name, None)
-        self._kind = target if target is not None else (
-            None if self._void else _held_as(reader, name, kind)
+        self._kind = (
+            target if target is not None else (None if self._void else _held_as(reader, name, kind))
         )
         #: The name a view is asked for by, which a cast may differ from the file's.
         self._cast_name = type_name
@@ -2231,8 +2257,7 @@ class RNTupleView:
         """
         if _is_empty(self._reader._ntuple, self._name):
             raise RException(
-                "field iteration over empty fields is unsupported: "
-                f"{self._name.rpartition('.')[2]}"
+                f"field iteration over empty fields is unsupported: {self._name.rpartition('.')[2]}"
             )
         if "._0" not in self._name:
             count = self._reader.GetNEntries()
@@ -2254,8 +2279,7 @@ class RNTupleView:
         numbers: list[Any] = []
         for number, _, _, start, count in RNTupleCollectionView(self._reader, head)._items():
             numbers.extend(
-                RNTupleLocalIndex(number, at) if self._local else start + at
-                for at in range(count)
+                RNTupleLocalIndex(number, at) if self._local else start + at for at in range(count)
             )
         if not numbers:
             raise RException(
@@ -2410,6 +2434,7 @@ def _class_name(value: float) -> str:
     if np.isinf(value):
         return "an infinity"
     return "finite"
+
 
 def _collection_like(kind: FieldType) -> bool:
     """Whether a type holds items a column is read for: a vector, a set or a map."""
