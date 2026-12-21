@@ -20,6 +20,8 @@ import struct
 from typing import Any
 
 import numpy as np
+from pycxx.runtime.objects import held as held
+from pycxx.std.objects import DTYPES as _DTYPES
 from pycxx.std.containers import std as _std
 
 from ...rntuple.checksum import checksum as _checksum
@@ -2035,10 +2037,19 @@ class EDescriptorDeserializeMode:
 
 
 def _swapped(width: int) -> Any:
-    """``RByteSwap<N>::bswap``: a number of that width with its bytes the other way round."""
+    """``RByteSwap<N>::bswap``: a number of that width with its bytes the other way round.
 
-    def swap(value: Any) -> int:
-        return int.from_bytes(int(value).to_bytes(width, "little"), "big")
+    What is swapped is the memory a variable holds, so the type it was declared with decides
+    how the value is read: a ``double``'s bytes are its sign, exponent and mantissa, and
+    ``ByteSwapIfNecessary<T>`` swaps them through ``*reinterpret_cast<T *>(&value)``. A value
+    handed as a cell is the value the cell holds, which is what ``held`` reads.
+    """
+
+    def swap(value: Any) -> Any:
+        kind = _DTYPES.get(getattr(value, "ctype", "") or "")
+        dtype = np.dtype(kind) if kind is not None else np.dtype(f"u{width}")
+        raw = np.array([held(value)], dtype=dtype).tobytes()
+        return np.frombuffer(raw[::-1], dtype=dtype)[0].item()
 
     return swap
 

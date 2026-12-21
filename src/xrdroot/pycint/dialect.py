@@ -491,6 +491,32 @@ def _dnn_members(name: str, args: list[CType]) -> dict[str, CType] | None:
     return None
 
 
+#: ``ROOT::Internal::RByteSwap<N>::value_type``: the ``N``-byte unsigned integer a page of that
+#: width is read as before it is swapped. ``Byteswap.hxx`` has one for each of these widths and
+#: no other, and ``RColumnElement.hxx`` names it through the template's own parameter to read a
+#: page's bytes as the words they are.
+SWAPPED_WORDS = {1: "unsigned char", 2: "unsigned short", 4: "unsigned int",
+                 8: "unsigned long long"}  # fmt: skip
+
+
+def _rntuple_members(name: str, args: list[CType]) -> dict[str, CType] | None:
+    """The aliases of RNTuple's page-level classes, each the C++ type it stands for as a
+    function of the arguments of the template instance the class is."""
+    if name.rsplit("::", 1)[-1] != "RByteSwap":
+        return None
+    width = _written_number(args[0]) if args else None
+    word = SWAPPED_WORDS.get(width) if width is not None else None
+    return {"value_type": CType(word)} if word is not None else None
+
+
+def _written_number(argument: Any) -> int | None:
+    """The number a template argument already stands for - ``RByteSwap<4>``'s - or ``None``
+    where it is a value parameter of the template the name is written in, which is not a width
+    the translator can pick a type for until the instantiation gives it one."""
+    value = getattr(argument, "value", argument)
+    return value if isinstance(value, int) else None
+
+
 def _deep_net_members(args: list[CType]) -> dict[str, CType]:
     """``TDeepNet<Architecture_t, Layer_t>``'s aliases: its architecture's, and its layers'."""
     architecture = args[0] if args and isinstance(args[0], CType) else CType("TCpu")
@@ -625,7 +651,7 @@ ROOT = Dialect(
     # ``TObject``'s, which say whose message it is - ``Info in <MySelector::Begin>`` - where
     # the functions of the same names in ``TError.h`` say what they are given.
     member_functions=frozenset({"Info", "Warning", "Error"}),
-    member_types=_dnn_members,
+    member_types=lambda name, args: _rntuple_members(name, args) or _dnn_members(name, args),
     # ``std::string_view(p, n)`` and ``std::string(p, n)`` are the ``n`` characters at a
     # pointer - a page of bytes read back as text - which the runtime's ``text_of`` takes.
     calls={
