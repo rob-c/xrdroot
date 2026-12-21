@@ -53,3 +53,23 @@ def test_a_byte_swap_of_a_value_read_through_a_cell_is_the_swap_of_that_value() 
     assert _swapped(2)(Cell(0x0102)) == 0x0201
     assert _swapped(4)(0x00010203) == 0x03020100
     assert int(_swapped(4)(np.uint32(0x00010203))) == 0x03020100
+
+
+#: Widths ``Byteswap.hxx`` has no word for, and a width only the instantiation can give.
+WIDTHS_WITH_NO_TYPE = r"""
+void a(void *p) { RByteSwap<3>::value_type *q = reinterpret_cast<RByteSwap<3>::value_type *>(p); (void)q; }
+template <std::size_t N> void b(void *p)
+{
+   RByteSwap<N>::value_type *q = reinterpret_cast<RByteSwap<N>::value_type *>(p);
+   (void)q;
+}
+"""
+
+
+def test_a_width_byteswap_has_no_word_for_stays_a_name_the_translator_cannot_place() -> None:
+    """``RByteSwap`` has a word for 1, 2, 4 and 8 bytes and no other, and a width that is a
+    template's own parameter cannot be one until the instantiation gives it a number: both
+    stay the name the program wrote rather than a width nobody's type could be."""
+    python = translate(WIDTHS_WITH_NO_TYPE, "widths.C")
+    assert "q = p" in python  # no view: neither width names a word here
+    assert "reinterpreted" not in python
