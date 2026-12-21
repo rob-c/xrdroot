@@ -25,6 +25,7 @@ from ...rntuple.writer import (
     RecordSpec,
     StreamerSpec,
     VariantSpec,
+    WrapperSpec,
 )
 from ..stl import _spelled, _split_arguments, element_type, std, string
 
@@ -80,6 +81,8 @@ class FieldType:
         self.stamp: tuple[int, int] | None = None
         #: An opaque ROOT record takes the place of the individual member columns.
         self.streamed = False
+        #: Atomic fields keep a scalar value in their sole child.
+        self.atomic = cxx.startswith("std::atomic<")
 
     @property
     def collection(self) -> bool:
@@ -134,6 +137,10 @@ class FieldType:
         return self._leaf_value(data)
 
     def _leaf_value(self, data: Any) -> Any:
+        if self.atomic:
+            held = self.holder()
+            held.store(_scalar_value(self, data))
+            return held
         if self.vector:
             return _vector_value(self, data)
         if self.bits:
@@ -413,6 +420,9 @@ def _field_spec(kind: FieldType) -> Any:
 
 
 def _leaf_spec(kind: FieldType) -> Any:
+    if kind.atomic:
+        assert kind.leaf is not None
+        return WrapperSpec(kind.cxx, kind.leaf.spec)
     if kind.leaf is not None and kind.leaf.precision is not None:
         return [kind.leaf.precision]
     return kind.cxx if (kind.bits or kind.dtype is not None) else str
@@ -468,6 +478,8 @@ def _field_holder(kind: FieldType) -> Any:
             if kind.array_size
             else _container_class(kind.cxx)()
         )
+    if kind.atomic:
+        return std.atomic[CPP_ITEMS[str(kind.dtype)]]()
     if kind.vector:
         return _vector_storage(CPP_ITEMS[str(kind.dtype)])()
     return RFieldPtr(kind)
@@ -535,6 +547,14 @@ def field_type(cxx: Any, seen: frozenset[str] = frozenset()) -> FieldType:
 
 
 def _structured_type(text: str, cxx: str, seen: frozenset[str]) -> FieldType:
+    if text.startswith("atomic<") and text.endswith(">"):
+        dtype = _number(text[7:-1], cxx)
+        if dtype is None:
+            raise _refusal(cxx)
+        scalar = CXX[dtype.name]
+        kind = FieldType(f"std::atomic<{scalar}>", dtype, False)
+        kind.leaf = FieldType(scalar, dtype, False)
+        return kind
     if text.startswith(("pair<", "tuple<")) and text.endswith(">"):
         return _product(text, seen)
     found = _collection(text)

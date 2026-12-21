@@ -63,7 +63,17 @@ def _objstring(obj: Any, writer: Any) -> dict[str, Any]:
 
 
 def _held(obj: Any, writer: Any) -> list[Any]:
-    return [recorded(item, writer) for item in obj]
+    from ...buffer import Listed
+
+    # TObjArray iteration skips vacant slots, which are part of its on-file layout.
+    memo: dict[int, Any] = {}
+    for item in obj._items:
+        if id(item) not in memo:
+            memo[id(item)] = recorded(item, writer)
+    items = [memo[id(item)] for item in obj._items]
+    if hasattr(obj, "option_of"):
+        return Listed(items, [obj.option_of(item) for item in obj])
+    return items
 
 
 def _tref(obj: Any, writer: Any) -> dict[str, Any]:
@@ -133,7 +143,7 @@ def recorded(obj: Any, writer: Any = None) -> Any:
     members = MEMBERS.get(classname)
     if members is None or (writer is None and classname in PROCESSED):
         return obj
-    name = obj.GetName() if classname in NAMED_COLLECTIONS else ""
+    name = obj._name if classname in NAMED_COLLECTIONS else ""
     return Record(classname, members(obj, writer), obj.GetTitle(), name)
 
 
@@ -216,8 +226,16 @@ def _list_from(cls: Any) -> Any:
     def made(items: Any) -> Any:
         held = cls()
         named = getattr(items, "classes", None) or [""] * len(items)
-        for item, classname in zip(items, named, strict=True):
-            held.Add(_entry(item, classname))
+        options = getattr(items, "options", None) or [""] * len(items)
+        memo: dict[int, Any] = {}
+        for item, classname, option in zip(items, named, options, strict=True):
+            if id(item) not in memo:
+                memo[id(item)] = _entry(item, classname)
+            entry = memo[id(item)]
+            if option:
+                held.link(entry, option)
+            else:
+                held.Add(entry)
         return held
 
     return made

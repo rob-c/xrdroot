@@ -155,6 +155,8 @@ def _pointed_value(held: RFieldPtr) -> Any:
 
 def _snapshot(held: Any, kind: FieldType | None = None) -> Any:
     """A holder's value as it is now, copied so that refilling the holder leaves it be."""
+    if kind is not None and kind.atomic:
+        return held.load()
     if kind is not None and (kind.choices or kind.nullable):
         return _selected_value(held, kind)
     if isinstance(held, RFieldPtr):

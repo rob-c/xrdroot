@@ -1274,20 +1274,40 @@ def _reached(seed: str, arrays: bool, branched: frozenset[str]) -> list[str]:
     found: dict[str, None] = {}
     queue = [(seed, arrays)]
     while queue:
-        owner, under = queue.pop(0)
+        owner, under = queue.pop()
         if owner in found:
             continue
         found[owner] = None
         info = layout_of(owner)
         if info is None:
             continue  # a class this file carries no description of: carried, or nobody's
-        for kind, name, _t, stype, _s, _a, _d, _m, typename, _x in info[2]:
+        for kind, name, _t, stype, _s, _a, _d, _m, typename, _x in reversed(info[2]):
             held = _held(kind, name, stype, typename)
             if held is None or held in found:
                 continue
             if _described(owner, held, stype, under):
                 queue.append((held, under))
-    return list(found)
+    # TString members stream inline. ROOT builds their description after their owners.
+    return sorted(found, key=lambda name: name == "TString")
+
+
+#: The classes the directory has already initialised when TFileMerger reads a dictionary.
+DIRECTORY_CLASSES = ("TNamed", "TObject", "THashList", "TList", "TSeqCollection", "TCollection")
+#: TVirtualStreamerInfo::kBuildOldUsed marks a layout built from an input dictionary.
+BUILT_OLD = 1 << 17
+
+
+def _dictionary_order(
+    described: list[str], carried: Mapping[tuple[str, int], bytes] | None
+) -> tuple[list[str], set[str]]:
+    """Keep input dictionary order after the collection classes the directory uses."""
+    sources = dict.fromkeys(name for name, _ in carried or ())
+    imported = set(sources).difference(DIRECTORY_CLASSES)
+    if not imported:
+        return described, imported
+    order = dict.fromkeys((*DIRECTORY_CLASSES, *sources, *described))
+    available = set(described)
+    return [name for name in order if name in available], imported
 
 
 def _streamers(
@@ -1310,6 +1330,7 @@ def _streamers(
     #: The classes it has a description of: a name no layout describes is a program's, and
     #: its description is the one carried from the declaration, not one written here.
     described = [name for name in names if layout_of(name) is not None]
+    described, imported = _dictionary_order(described, carried)
     extra = carried_entries(names, carried)
     rules = carried_rules(described)
     buf = WBuffer(keylen)
@@ -1321,7 +1342,7 @@ def _streamers(
     for name in described:
         info = layout_of(name)
         assert info is not None  # by construction, just above
-        _entry_into(buf, name, *info)
+        _entry_into(buf, name, *info, imported=name in imported)
     buf.raw(b"".join(extra))
     if rules:
         _rules_into(buf, rules)
@@ -1336,12 +1357,12 @@ def carried_rules(names: list[str]) -> tuple[str, ...]:
     return tuple(rule for name in names for rule in RULES.get(name, ()))
 
 
-def _named_referenced(buf: WBuffer, name: str) -> None:
+def _named_referenced(buf: WBuffer, name: str, imported: bool) -> None:
     """A ``TNamed`` whose bit word is the one ROOT marks a description with."""
     index = buf.start(1)
     buf.u16(1)  # TObject's own version
     buf.u32(0)  # fUniqueID
-    buf.u32(DESCRIBED_BITS)  # fBits
+    buf.u32(DESCRIBED_BITS | (BUILT_OLD if imported else 0))  # fBits
     buf.string(name)
     buf.string("")
     buf.end(index)
@@ -1414,7 +1435,13 @@ def info_entry(name: str, checksum: int, version: int, elements: tuple[Element, 
 
 
 def _entry_into(
-    buf: WBuffer, name: str, checksum: int, version: int, elements: tuple[Element, ...]
+    buf: WBuffer,
+    name: str,
+    checksum: int,
+    version: int,
+    elements: tuple[Element, ...],
+    *,
+    imported: bool = False,
 ) -> None:
     """One list entry written into ``buf``, which may be holding the entries before it.
 
@@ -1424,7 +1451,7 @@ def _entry_into(
     """
     tag = buf.tag("TStreamerInfo")
     info = buf.start(10)
-    _named_referenced(buf, name)
+    _named_referenced(buf, name, imported)
     buf.u32(checksum)
     buf.i32(version)
     held = buf.tag("TObjArray")
@@ -1694,6 +1721,7 @@ def _record_payload(value: Record, origin: int = 0) -> tuple[str, bytes, tuple[s
     if value.classname == "TObject":  # TObject::Streamer: no byte count round it
         _write_tobject(buf, value.members)
     elif value.classname in LISTS:
+        buf.backrefs = True
         _list(buf, value.classname, value.members, used, name=value.name)
     else:
         _record(buf, value.classname, value.members, used)
@@ -1992,6 +2020,8 @@ def _text_payload(value: Any, origin: int) -> tuple[str, bytes, tuple[str, ...]]
 
 def _origin(obj: Any, name: str, title: str) -> int:
     """How long the key is that goes in front of ``obj``, where it may refer back into itself."""
+    if isinstance(obj, Histogram):
+        return _keylen(obj.classname, name, title)
     if isinstance(obj, Record) or _is_text(obj):
         return _keylen(_tarray_name(obj), name, title)
     return 0
@@ -2044,7 +2074,7 @@ def _payload(obj: Any, origin: int = 0) -> tuple[str, bytes, tuple[str, ...]]:
     if isinstance(obj, (array.array, np.ndarray)):
         return _array_payload(obj)
     if isinstance(obj, WRITABLE):
-        return _object_payload(obj)
+        return _object_payload(obj, origin)
     if Histogram.recognises(obj):
         return _object_payload(Histogram.of(obj))
     raise UnsupportedFeatureError(
@@ -2116,6 +2146,7 @@ def embedded_payload(obj: Any) -> tuple[str, bytes, tuple[str, ...]]:
 
 def _object_payload(
     value: Histogram | Graph | Efficiency | Function | MultiGraph | Stack | NDHistogram,
+    origin: int = 0,
 ) -> tuple[str, bytes, tuple[str, ...]]:
     classname = value.classname
     if classname not in INFOS:
@@ -2124,7 +2155,9 @@ def _object_payload(
             f"a {classname} is not a class this writer carries a layout for; "
             f"the ones it does are {writable}"
         )
-    buf = WBuffer()
+    buf = WBuffer(origin)
+    buf.own(value)
+    buf.backrefs = bool(origin)
     used: dict[str, None] = {}
     _record(buf, classname, _row(value), used)
     return classname, bytes(buf.data), tuple(used)

@@ -385,6 +385,10 @@ class _TreeCore(_TObjectLike):
     def GetNotify(self) -> Any:
         return self._notify
 
+    def GetChainEntryNumber(self, entry: int) -> int:
+        """Convert an entry local to the current tree to its position in the chain."""
+        return self._in_chain(int(entry))
+
     def _in_chain(self, entry: int) -> int:
         """An entry of the tree being read by its number in all there is: the same, here."""
         return entry

@@ -512,7 +512,9 @@ class TDirectoryFile(TDirectory):
         if self._write_container(writer, obj, called):
             return 1
         known = len(writer._file._processes())
-        made = recorded(obj, writer)
+        from ..graphics.padfile import _boxed
+
+        made = _boxed(obj, recorded(obj, writer), {})
         writer.write(called, made, title=obj.GetTitle())
         key = self._note_key(called, obj.GetTitle(), obj.ClassName())
         key._key = _WrittenObject(made)

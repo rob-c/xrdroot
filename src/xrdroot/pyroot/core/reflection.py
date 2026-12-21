@@ -1784,6 +1784,8 @@ class TClass(TNamed):
         head = self._name.removeprefix("std::").split("<", 1)[0]
         if head in _STL_CLASS_SIZES:
             return _STL_CLASS_SIZES[head]
+        if _synthetic_pair(self._name):
+            return _pair_shape(self._name)[0]
         size = getattr(self._declared(), "_cxx_size_", None)
         return int(size) if size is not None else 8 * max(1, len(self._fields()))
 
@@ -2690,15 +2692,11 @@ def _member_offsets(owner: Any) -> dict[str, int] | None:
     them - or ``None`` when this kit does not work that class's layout out.
 
     The numbers are the translation's own, written on the class it emitted (``_cxx_offsets_``, from
-    :func:`xrdroot.pycxx.sizes.member_offsets`) - one authority shared with
-    ``cppstd.cells.byte_offset``, so a macro is never told one offset and handed another. A pair's
-    two members are where the :class:`~xrdroot.cppstd.objects.Pair` class lays them out, which is
-    the same table ``byte_offset`` steps a pair value by.
+    :func:`xrdroot.pycxx.sizes.member_offsets`). A pair needs the actual template arguments
+    to tell where the first member ends and the second begins.
     """
     if _synthetic_pair(owner._name):
-        from ...cppstd.objects import Pair
-
-        return dict(Pair._cxx_offsets_)
+        return {"first": 0, "second": _pair_shape(owner._name)[2]}
     if owner._cxx_fields() is None:
         return None
     cls = owner._declared()
@@ -2885,6 +2883,31 @@ def _size_align(spelled: str, seen: tuple[str, ...] = ()) -> tuple[int, int]:
     return _class_size(TClass(parsed.name), seen)
 
 
+def _pair_member(spelling: str) -> tuple[int, int]:
+    """Use the active standard library sizes for the objects stored inline in a pair."""
+    head = spelling.removeprefix("std::").partition("<")[0]
+    if head == "pair":
+        size, alignment, _ = _pair_shape(spelling)
+        return size, alignment
+    if head in _STL_CLASS_SIZES:
+        return _STL_CLASS_SIZES[head], 8
+    size, alignment = _size_align(spelling)
+    # For an emulated class ROOT reserves a pointer and a word of bookkeeping.
+    return (size, alignment) if size else (16, 8)
+
+
+def _pair_shape(name: str) -> tuple[int, int, int]:
+    """The complete object includes trailing padding to align the next pair in a vector."""
+    fields = _pair_fields(name)
+    if fields is None:
+        return 0, 1, 0
+    first, left = _pair_member(fields[0][1])
+    second, right = _pair_member(fields[1][1])
+    offset = _aligned(first, right)
+    alignment = max(left, right)
+    return _aligned(offset + second, alignment), alignment, offset
+
+
 def _class_size(cls: TClass, seen: tuple[str, ...] = ()) -> tuple[int, int]:
     """The bytes an object of ``cls`` takes and what it is aligned to: each base's and then
     each own member's place, every one of them aligned to what it holds."""
@@ -3041,14 +3064,33 @@ class TStreamerInfo(TNamed):
         self._versioned = versioned
         self._from_file = from_file
         self._as_read = False
+        for element, offset in zip(self._elements, self._offsets(), strict=True):
+            element._offset = offset
 
     def as_read(self) -> TStreamerInfo:
         """This layout as a file's record holds it, which nobody has laid out."""
         self._as_read = True
+        for element in self._elements:
+            element._offset = 0
         return self
 
     def GetClass(self) -> TClass:
         return TClass(self._name)
+
+    def GetNumber(self) -> int:
+        """Give this version a stable slot in the session's streamer list."""
+        from .troot import gROOT
+
+        infos = gROOT.GetListOfStreamerInfo()
+        for index, held in enumerate(infos):
+            if held is self:
+                return index
+        infos.Add(self)
+        return int(infos.GetSize()) - 1
+
+    def GetSize(self) -> int:
+        """Size in memory includes alignment padding absent from the file."""
+        return self.GetClass().Size()
 
     def GetClassVersion(self) -> int:
         return self._version
@@ -3186,6 +3228,8 @@ class TStreamerInfo(TNamed):
             frozen = FROZEN_OFFSETS.get((self._name, self._checksum))
             if frozen is not None and len(frozen) == len(self._elements):
                 return list(frozen)
+        if _synthetic_pair(self._name) and self._name not in FILE_INFOS:
+            return [0, _pair_shape(self._name)[2]]
         return list(_accumulated(self._elements))
 
     def ls(self, option: str = "") -> None:
@@ -3242,6 +3286,8 @@ class TStreamerElement(TNamed):
     #: Whether it was read from a file, whose elements carry the bits that say how what is
     #: read is to be kept - ``kDoNotDelete``, which a listing shows.
     _on_file = False
+    #: The containing streamer assigns a position when it lays out the class.
+    _offset = 0
 
     def __init__(self, element: Element | None = None) -> None:
         _kind, name, title, stype, size, alen, adim, maxidx, typename, extras = (
@@ -3273,7 +3319,7 @@ class TStreamerElement(TNamed):
         return self._maxidx[index] if 0 <= index < len(self._maxidx) else 0
 
     def GetOffset(self) -> int:
-        return 0
+        return self._offset
 
     def IsBase(self) -> bool:
         return False

@@ -199,6 +199,10 @@ class Booked:
         self._xrd = xrd
         self._directory = None
         self._axis_cache = {}
+        if getattr(xrd, "functions", None):
+            from ..graphics.padfile import restore_stats
+
+            restore_stats(self, xrd.functions)
 
     def _replace(self, xrd: Any) -> None:
         """Stand for a new xrdroot histogram from now on - what an in-place ``Rebin`` makes."""

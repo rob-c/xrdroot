@@ -459,6 +459,9 @@ def _children(kind: FieldType) -> list[tuple[str, FieldType]]:
     """The fields right under a field of ``kind``: a record's members, a set's or a map's
     item, or a vector's items - whose type the vector keeps from then on, so that what
     they are told is what the vector is written with."""
+    if kind.atomic:
+        assert kind.leaf is not None
+        return [("_0", kind.leaf)]
     if kind.choices:
         return [(f"_{index}", choice) for index, choice in enumerate(kind.choices)]
     if kind.members is not None:
@@ -653,7 +656,9 @@ class REntry:
         ``shared_ptr<T>`` of another type is in cppyy.
         """
         held, field = self._held(name), self._field(self._name(name))
-        if field.kind().product:
+        if field.kind().atomic:
+            held.store(value)
+        elif field.kind().product:
             _put_product(held, field.kind().value(value))
         elif field.kind().record:
             _put_members(held, field.kind(), _stored(field, value))

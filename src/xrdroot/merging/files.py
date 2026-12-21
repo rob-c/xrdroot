@@ -39,7 +39,7 @@ from ..writer import WritableFile, create
 from ..wupdate import AS_FILED, _setting, update
 from .baskets import Moved
 from .infos import carry
-from .objects import mergeable
+from .objects import list_record, mergeable
 from .records import copy_record
 from .trees import TreeMerge, normal_codes
 
@@ -251,7 +251,10 @@ class _Merger:
         if newest.classname == NTUPLE:
             self._take_ntuple(directory, path, newest, label)
             return
-        value = directory._read(newest) if newest.classname in INFOS else None
+        if newest.classname in ("TList", "THashList"):
+            value: Any = list_record(newest, directory._source, directory._read(newest))
+        else:
+            value = directory._read(newest) if newest.classname in INFOS else None
         merger = mergeable(value)
         if merger is None:
             self._carry(directory, path, keys, in_place)

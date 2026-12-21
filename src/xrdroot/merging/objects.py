@@ -26,11 +26,13 @@ from ..buffer import Listed
 from ..efficiency import Efficiency
 from ..graph import Graph, _core
 from ..hist import Histogram
+from ..kinds import dress
 from ..ndhist import NDHistogram
 from ..stacks import MultiGraph, Stack
 from ..winfo import INFOS
+from ..writer import Record
 
-__all__ = ["MERGERS", "mergeable"]
+__all__ = ["MERGERS", "list_record", "mergeable"]
 
 
 def merge_histograms(first: Histogram, other: Histogram) -> Histogram:
@@ -162,8 +164,54 @@ def _add_sums(engine: NDHistogram, theirs: NDHistogram, c: float, errors: bool) 
     engine.entries += c * theirs.entries
 
 
+class _ListRecord(Record):
+    """A sequential collection keeps its own name independently of its file key."""
+
+
+def list_record(key: Any, source: Any, items: Listed) -> Record:
+    """Turn raw list entries into the same objects a merge sees at the top level."""
+    buf = key.buffer(source)
+    buf.header()
+    buf.tobject()
+    name = buf.string()
+    return _ListRecord(key.classname, _entries(items, {}), key.title, name)
+
+
+def _entries(items: Listed, memo: dict[int, Any]) -> Listed:
+    """A reference to an earlier member has no class tag of its own."""
+    held = Listed(options=items.options)
+    for item, name in zip(items, items.classes, strict=True):
+        if id(item) not in memo:
+            memo[id(item)] = _as_object(item, name, memo)
+        held.append(memo[id(item)])
+    return held
+
+
+def _as_object(item: Any, name: str, memo: dict[int, Any]) -> Any:
+    if isinstance(item, Listed):
+        return _ListRecord(name, _entries(item, memo))
+    made = dress(name, item)
+    return Record(name, item) if isinstance(made, dict) else made
+
+
+def _merge_lists(first: _ListRecord, other: _ListRecord) -> _ListRecord:
+    """TSeqCollection pairs positions and appends copies of entries without Merge."""
+    items, incoming = first.members, other.members
+    for i, (left, right) in enumerate(zip(list(items), incoming, strict=False)):
+        combine = mergeable(left)
+        if combine is None:
+            items.append(right)
+            items.options.append(incoming.options[i])
+        elif left.classname != right.classname:
+            raise ValueError(f"list member {i} is a {left.classname} and a {right.classname}")
+        else:
+            items[i] = combine(left, right)
+    return first
+
+
 #: How each kind of object is merged with the next, by the class it comes back as.
 MERGERS: dict[type, Any] = {
+    _ListRecord: _merge_lists,
     Histogram: merge_histograms,
     Efficiency: merge_efficiencies,
     Graph: merge_graphs,

@@ -194,6 +194,7 @@ def _each_entry(name: str, arguments: list[Any], frame: Any) -> list[Any]:
         return _made_entrywise(name, given, at, slot)
     if is_scripts(given[at]):
         named = _named_columns(given, at, slot)
+        _bind_callback(frame, named, at, slot)
         named[at] = _arrays_given(named[at])
         return _made_entrywise(name, named, at, slot)
     return arguments

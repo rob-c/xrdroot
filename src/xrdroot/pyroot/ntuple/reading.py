@@ -445,7 +445,9 @@ def _load_array(held: Any, value: Any, item: FieldType) -> None:
 def _load(held: Any, value: Any, kind: FieldType | None = None) -> None:
     """Put one entry's value in its holder: a number or string, a vector's items, or - for a
     record, whose field type ``kind`` names its members - each member's value."""
-    if kind is not None and kind.product:
+    if kind is not None and kind.atomic:
+        held.store(value)
+    elif kind is not None and kind.product:
         from .model import _put_product
 
         _put_product(held, kind.value(value))
@@ -455,13 +457,18 @@ def _load(held: Any, value: Any, kind: FieldType | None = None) -> None:
         held.value = value
     elif kind is not None and kind.members is not None:
         _load_record(held, value, kind)
-    elif kind is not None and kind.item is not None:
-        if kind.array_size:
-            _load_array(held, value, kind.item)
-        else:
-            _fill(held, RField("", kind), value)
     else:
+        _load_items(held, value, kind)
+
+
+def _load_items(held: Any, value: Any, kind: FieldType | None) -> None:
+    """Keep the bound container alive while replacing the items of the previous entry."""
+    if kind is None or kind.item is None:
         held.assign(value)
+    elif kind.array_size:
+        _load_array(held, value, kind.item)
+    else:
+        _fill(held, RField("", kind), value)
 
 
 class RNTupleReader(Guarded):
@@ -809,4 +816,4 @@ def _plain_type(kind: FieldType | None) -> Any:
     hand back unchanged, but for ``item()`` - or ``None`` for every other kind."""
     if kind is None or kind.dtype is None or kind.vector or kind.bits:
         return None
-    return None if kind.record or kind.collection else kind.dtype.type
+    return None if kind.record or kind.collection or kind.atomic else kind.dtype.type

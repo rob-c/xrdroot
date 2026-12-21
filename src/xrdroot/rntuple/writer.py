@@ -138,6 +138,9 @@ from pyrootfile.rntuple.writer import (
     VariantSpec as VariantSpec,
 )
 from pyrootfile.rntuple.writer import (
+    WrapperSpec as WrapperSpec,
+)
+from pyrootfile.rntuple.writer import (
     WritableRNTuple as WritableRNTuple,
 )
 from pyrootfile.rntuple.writer import (
@@ -349,6 +352,7 @@ __all__ = [
     "RecordSpec",
     "StreamerSpec",
     "VariantSpec",
+    "WrapperSpec",
     "SPLIT",
     "Schema",
     "TRUNCATED_BITS",

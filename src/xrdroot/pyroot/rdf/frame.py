@@ -146,7 +146,7 @@ def _typed_rows(values: Any, cxx: str) -> Any:
     if isinstance(values, list):
         from ..ntuple.fields import field_type
 
-        if values and not isinstance(values[0], (list, dict, np.ndarray, str, StdString)):
+        if values and not isinstance(values[0], (list, dict, np.ndarray, str, StdString, bytes)):
             return values
         kind = field_type(cxx)
         return std.vector[kind.cxx]([kind.value(row) for row in values])

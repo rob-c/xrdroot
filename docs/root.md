@@ -2152,7 +2152,15 @@ with `#pragma link C++ options = rntupleStreamerMode(true) class Hit+;`.
 The RNTuple footer carries the streamer layouts, including dynamic classes
 reached through owning pointers. On read, load the current class dictionary
 before opening the file. The reader uses the stored member order and applies
-the dictionary’s schema evolution rules.
+the dictionary’s schema evolution rules. After loading the dictionary,
+`ROOT.RDF.FromRNTuple("events", "events.root").Take["Hit"]("hit")` also
+reconstructs the declared class. An entry callback taking `const auto &`
+uses the stored class name to find that dictionary.
+
+For an atomic scalar, `count = model.MakeField["std::atomic<int>"]("count")`
+returns a mutable object. Use `count.store(3)` before `writer.Fill()` and
+`reader.GetView("count")(0).load()` to read the first value. Loading a new
+entry also updates an existing pointer to the field.
 
 An RNTuple model accepts `std::pair` and `std::tuple` fields, including
 nested products and vectors of pairs. Assign Python tuples in field order
@@ -4948,8 +4956,16 @@ how many entries were read and written the slow way.
 | `TGraph`, `TGraphErrors`, `TGraphAsymmErrors` | the points of each after the last's, error bars of the first graph's kind | `TGraph::Merge` |
 | `TMultiGraph` | the graphs of each after the last's | `TMultiGraph::Merge` |
 | `TTree`, `TNtuple` | every input's entries one after another; baskets copied as they are where they can be | `TTree::Merge` with `"fast"` |
-| `ROOT::RNTuple` | every input's entries one after another, read and written again | `RNTupleMerger` |
+| `TList`, `THashList` | matching histograms and nested lists combined by position, other entries appended with their link options | `TSeqCollection::Merge` |
+| `ROOT::RNTuple` | successive batches with their nested record layouts, streamer dictionaries, variant tags and projected columns | `RNTupleMerger` |
 | anything else — `TF1`, `TObjString`, a string, a class of your own | carried over from every input as it was, a cycle each, with a `MergeWarning` saying so once | the pass-through for a class with no `Merge` |
+
+RNTuple copies and merges use the stored field declarations, including when
+the first input is empty. Member names, class versions and checksums must
+agree across inputs. A wrapped scalar such as `std::atomic<int>` retains
+its outer C++ type and its child column. After `chain.LoadTree(i)`,
+`chain.GetChainEntryNumber(local)` converts a local entry in the current
+tree back to its index in the chain.
 
 Two histograms binned differently are refused by name rather than added bin
 by bin into the wrong bins — ROOT's extendable and labelled axes are not

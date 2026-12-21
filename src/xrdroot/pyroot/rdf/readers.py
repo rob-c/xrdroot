@@ -294,7 +294,8 @@ def ntuple_callback(frame: Any, function: Any, columns: Any, slot: bool) -> Any:
         return function
     parameters = getattr(function, "__cpp_parameters__", ())[int(slot):]
     conversions = []
-    for index, (name, (kind, _)) in enumerate(zip(columns, parameters, strict=False)):
+    for index, name in enumerate(columns):
+        kind = parameters[index][0] if index < len(parameters) else "auto"
         stored = source.cxx_type(name)
         if stored:
             convert = _conversion(name, kind, stored)
@@ -322,7 +323,9 @@ def _conversion(name: str, requested: str, stored: str) -> Any:
     if scalar and np.dtype(scalar).kind in "iu":
         return _checked_integer(name, np.iinfo(scalar))
     if requested == "auto":
-        return None
+        from .objects import _declared_class
+
+        return field_type(stored).value if _declared_class(stored) is not None else None
     if stored.startswith(("std::vector<", "ROOT::VecOps::RVec<")):
         return _collection_argument(name, requested, stored)
     if requested == stored and requested not in ("std::string", "float", "double", "bool"):

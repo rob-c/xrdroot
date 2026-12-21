@@ -600,6 +600,12 @@ class TList(TSeqCollection):
         del checkObjValidity
         self._capacity = max(int(newCapacity), len(self._items))
 
+    def Add(self, obj: Any, opt: str = "") -> None:
+        """Keep the link option for streaming, including when it names the object."""
+        super().Add(obj, opt if type(obj) is TNamed else "")
+        if opt:
+            self.__dict__.setdefault("_options", {})[id(obj)] = opt
+
     def link(self, obj: Any, option: str) -> None:
         """``obj`` at the end, its link keeping ``option`` - what ROOT's ``TObjOptLink`` keeps
         for whatever draws the list, as a pad's primitives are each drawn with one."""

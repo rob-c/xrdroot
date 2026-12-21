@@ -420,6 +420,7 @@ class _Column:
         "tot_bytes",
         "zip_bytes",
         "compress",
+        "moved",
         "part",
     )
 
@@ -456,6 +457,7 @@ class _Column:
         self.zip_bytes = 0
         #: ``TBranch::SetCompressionSettings``: how this column's baskets are
         #: compressed, as ROOT spells it; ``None`` for however the file is.
+        self.moved = False
         self.compress: int | None = None
 
     def _leaf_class(self) -> tuple[str, str, int, bool]:
@@ -563,6 +565,7 @@ class _Column:
 
     def keep(self, raw: bytes, sizes: np.ndarray[Any, Any] | None) -> None:
         """Take in entries already packed, which nothing can refuse any more."""
+        self.moved = False
         self.note(raw, sizes)
         self.buffer += raw
         self.pending += len(raw) // self.size if sizes is None else len(sizes)
@@ -1169,7 +1172,8 @@ def _branch(
         place.append(_leaf(buf, part, count, offset))
         offset += part.size
     buf.end(leaves)
-    slots = 0 if isinstance(buf, Measuring) and not buf.held else written + 1
+    # A fast clone has no in-memory baskets, including no current filling basket.
+    slots = 0 if column.moved or (isinstance(buf, Measuring) and not buf.held) else written + 1
     baskets = _objarray(buf, slots)  # fBaskets: all on file, none in here
     basket_slots(buf, column, slots)
     buf.end(baskets)
@@ -1870,7 +1874,9 @@ class WritableTree:
         the start of the key rather than the start of the record. A varying
         column's leaf points at its counter's the same way.
         """
-        return self._streamed(WBuffer(), origin)
+        buf = WBuffer(origin)
+        buf.backrefs = True
+        return self._streamed(buf, origin)
 
     def _streamed(self, buf: WBuffer, origin: int) -> bytes:
         wrapper = TREE_KINDS[self.classname]
