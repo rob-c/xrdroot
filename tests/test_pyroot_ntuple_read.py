@@ -10,7 +10,7 @@ import xrdroot
 import xrdroot.pyroot as ROOT
 from pyrootsupport import fresh
 from xrdroot.pyroot.ntuple import reading as reading_module
-from xrdroot.pyroot.ntuple.printing import json_text
+from xrdroot.pyroot.ntuple.printing import Field, field_tree, json_text
 from xrdroot.pyroot.ntuple.reading import _held_as
 
 DATA = pathlib.Path(__file__).parent / "data" / "rntuple"
@@ -149,6 +149,96 @@ def test_an_entry_in_json_takes_the_streams_format_for_its_numbers() -> None:
     stream = ROOT.std.ostringstream()
     stream << ROOT.std.fixed << ROOT.std.setprecision(2)
     assert json_text({"x": -0.1535}, stream) == '{\n  "x": -0.15\n}\n'
+
+
+def test_an_entry_in_json_writes_a_bitset_as_root_writes_its_bit_string() -> None:
+    """ROOT's visitor hands a ``std::bitset`` over as its text, highest bit first, while a
+    reader hands the bits over lowest first, the way the column stores them - so a
+    ``std::bitset<4>`` of ``1000`` reads back as four flags whose last is set."""
+    model = ROOT.RNTupleModel.Create()
+    bits = model.MakeField["std::bitset<4>"]("bs")
+    writer = ROOT.RNTupleWriter.Recreate(ROOT.std.move(model), "ntpl", "b.root")
+    bits.value = ROOT.std.bitset[4]("1000")
+    writer.Fill()
+    bits.value = ROOT.std.bitset[4]("0101")
+    writer.Fill()
+    del writer
+    with ROOT.RNTupleReader.Open("ntpl", "b.root") as reader:
+        assert reader._read("bs")[0].tolist() == [False, False, False, True]
+        reader.Show(0)
+        out = ROOT.std.ostringstream()
+        reader.Show(1, out)
+        assert out.str() == '{\n  "bs": "0101"\n}\n'
+    assert json_text({"bs": [False, False, False, True]}, None,
+                     {"bs": Field("bs", "std::bitset<4>")}) == (
+        '{\n  "bs": "1000"\n}\n')  # fmt: skip
+
+
+def test_an_entry_in_json_writes_a_byte_in_hex_and_an_empty_pointer_as_null() -> None:
+    """A ``std::byte`` is the number it holds to a reader but hexadecimal to ROOT's JSON -
+    ``0x89`` - and a ``std::unique_ptr`` that holds nothing is JSON's ``null``."""
+    model = ROOT.RNTupleModel.Create()
+    byte = model.MakeField["std::byte"]("byte")
+    held = model.MakeField["std::unique_ptr<std::string>"]("pstring")
+    writer = ROOT.RNTupleWriter.Recreate(ROOT.std.move(model), "ntpl", "y.root")
+    byte.value = 137
+    writer.Fill()
+    byte.value = 42
+    held.value = "abc"
+    writer.Fill()
+    del writer
+    with ROOT.RNTupleReader.Open("ntpl", "y.root") as reader:
+        out = ROOT.std.ostringstream()
+        reader.Show(0, out)
+        assert out.str() == '{\n  "byte": 0x89,\n  "pstring": null\n}\n'
+        assert reader._read("byte")[0] == 137
+        tree = field_tree(reader._ntuple)
+    assert json_text({"byte": 137, "pstring": None}, None, tree) == (
+        '{\n  "byte": 0x89,\n  "pstring": null\n}\n')  # fmt: skip
+
+
+def test_an_entry_in_json_names_a_member_as_the_descriptors_field_tree_does() -> None:
+    """``Show`` walks the descriptor's tree, so a base class's record is named ``:_0`` - as
+    ROOT's field tree names it - and a ``std::byte`` member of a record is hexadecimal
+    like one outside a record; the reader finds the base's record under the class's name."""
+    inner = [Field("a", "float"), Field("b", "std::byte")]
+    members = [Field(":_0", "CustomStruct", inner), Field("a_v", "std::vector<float>"),
+               Field("laid_out_elsewhere", "float")]  # a member the reader gave no value for
+    tree = {"DerivedA": Field("DerivedA", "DerivedA", members)}
+    value = {"CustomStruct": {"a": 4.1, "b": 0}, "a_v": []}
+    assert json_text({"DerivedA": value}, None, tree) == (
+        '{\n  "DerivedA": {\n    ":_0": {\n      "a": 4.1,\n      "b": 0x00\n    },\n'
+        '    "a_v": []\n  }\n}\n')  # fmt: skip
+
+
+def test_an_entry_in_json_writes_a_record_of_an_untyped_field_from_its_values_alone() -> None:
+    """A record the file keeps no type name for - a collection made by hand - has no type
+    here to read a member's name or format from, and is written as the values come."""
+    untyped = Field("_0", "")
+    assert untyped.kind is None
+    assert json_text({"c": [{"a": 1, "b": [2]}]}, None, {"c": Field("c", "")}) == (
+        '{\n  "c": [{"a": 1, "b": [2]}]\n}\n')  # fmt: skip
+    pair = Field("p", "std::pair<float,std::string>")
+    assert json_text({"p": {"_0": 1.5, "_1": "x"}}, None, {"p": pair}) == (
+        '{\n  "p": {\n    "_0": 1.5,\n    "_1": "x"\n  }\n}\n')  # fmt: skip
+
+
+def test_an_entry_in_json_writes_a_map_as_the_pairs_the_file_stores_it_as() -> None:
+    """A map is a collection of ``std::pair`` records, which ROOT shows as its pairs in key
+    order - ``[{"_0": "bar", "_1": 2.72}, …]`` - and not as the object a reader hands
+    over."""
+    tree = {"mapF": Field("mapF", "std::map<std::string,float>")}
+    assert json_text({"mapF": {"foo": 3.14, "bar": 2.72}}, None, tree) == (
+        '{\n  "mapF": [{"_0": "bar", "_1": 2.72}, {"_0": "foo", "_1": 3.14}]\n}\n')  # fmt: skip
+
+
+def test_loading_an_entry_past_the_end_is_refused_in_roots_words() -> None:
+    """ROOT's ``RPageSource::LoadEntry`` refuses an entry the source has not got before it
+    reads a column of it, and ROOT's own test matches on its words."""
+    _write()
+    reader = ROOT.RNTupleReader.Open("events", "r.root")
+    with pytest.raises(Exception, match="entry with index 2 out of bounds"):
+        reader.LoadEntry(2)
 
 
 def test_a_reader_is_a_context_manager_that_lets_its_file_go() -> None:

@@ -33,8 +33,9 @@ from .model import (
     _fill,
     _location,
     _put_members,
+    ensure_matching_on_disk,
 )
-from .printing import info_text, json_text
+from .printing import field_tree, info_text, json_text
 
 __all__ = ["RNTupleReader", "RNTupleView", "ENTupleInfo", "RNTupleDescriptor", "RActiveEntryToken",
            "GetProjectedFieldsOfModel", "RProjectedFields",
@@ -1271,6 +1272,7 @@ def _check_model_castable(model: RNTupleModel, ntuple: Any) -> None:
     every value of it is a value of the wider type, and an integer is read as an integer of
     any width, with each value's range checked as it is read.
     """
+    ensure_matching_on_disk(model, RNTupleDescriptor(ntuple))
     for name, made in model.fields().items():
         mine = made.kind()
         theirs = _file_kind(ntuple, name)
@@ -1374,6 +1376,9 @@ class RNTupleReader(Guarded):
             )
         if model is not None:
             _check_model_castable(model, ntuple)
+        #: Whether the model has been reconciled with the file's own fields, which ROOT does
+        #: when the model is handed out rather than when the reader is made.
+        self._reconciled = model is not None
         self._model = _model_of(ntuple) if model is None else model._handed_over()
         self._model.Freeze()
         self._model._bulk_source = self
@@ -1413,6 +1418,15 @@ class RNTupleReader(Guarded):
         return len(self._ntuple)
 
     def GetModel(self) -> RNTupleModel:
+        """``GetModel()``: the model this reader holds, reconciled with the file's fields.
+
+        ROOT builds a model from the descriptor and connects it to the page source when it
+        is asked for, so a class whose dictionary describes other members than the file's
+        record holds is refused there and not when the reader was made.
+        """
+        if not self._reconciled:
+            ensure_matching_on_disk(self._model, self.GetDescriptor())
+            self._reconciled = True
         return self._model
 
     def CreateEntry(self) -> REntry:
@@ -1541,13 +1555,17 @@ class RNTupleReader(Guarded):
 
     def LoadEntry(self, entry: Any, into: Any = None) -> None:
         """``LoadEntry(i)``: entry ``i``'s values put in the default entry, or in ``into``."""
+        number = int(entry)
+        if not 0 <= number < self.GetNEntries():
+            #: ROOT's ``RPageSource::LoadEntry`` refuses an entry the source has not got,
+            #: in these words, before it reads any column of it.
+            raise RException(f"entry with index {number} out of bounds")
         target = self._model.GetDefaultEntry() if into is None else into
         self._model._check_entry(target)
         # The fields this entry loads are the source's active columns, so that what the
         # page source counts is this entry's pages and not a view's whole column.
         for name in target.values():
             self._metrics.attach(name)
-        number = int(entry)
         for name, held, kind, disk, same, callbacks, evolving in self._loading(target):
             value = self.column(name)[number]
             if same is None:
@@ -1698,9 +1716,8 @@ class RNTupleReader(Guarded):
         among them, whichever the reader's model reads. ROOT shows an entry through a
         reader of its own, so what it reads is not counted by this one's metrics."""
         stream = cout if output is None else output
-        kinds = _readable(self._ntuple)
-        values = {name: self._read(name)[int(entry)] for name in kinds}
-        stream.write(json_text(values, stream, kinds))
+        values = {name: self._read(name)[int(entry)] for name in _readable(self._ntuple)}
+        stream.write(json_text(values, stream, field_tree(self._ntuple)))
 
 
 class RPageSourceFile:
