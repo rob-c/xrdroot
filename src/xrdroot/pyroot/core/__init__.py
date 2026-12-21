@@ -72,6 +72,7 @@ FAMILIES = (
     "environ",
     "uuids",
     "directories",
+    "objecttable",
     "troot",
     "randoms",
     "randomgen",

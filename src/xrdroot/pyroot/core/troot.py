@@ -33,6 +33,7 @@ from .collections import THashList, TList
 from .directories import TDirectory, current_directory, set_current
 from .messages import Error, message
 from .objects import TNamed, TObject
+from .objecttable import TObjectTable
 from .paths import ETC, expanded, tutorials
 from .strings import TString
 
@@ -41,9 +42,10 @@ __all__ = ["TROOT", "gROOT", "gDebug", "gCling", "gInterpreter", "gObjectTable",
            "TListOfEnums", "class_enums", "TListOfEnumsWithLock", "find_enum", "note_enum",
            "TGlobal"]
 
-#: ``gObjectTable``: ROOT's count of objects by class - which is not kept here, so it is null,
-#: and a macro testing it skips it.
-gObjectTable = None
+#: ``gObjectTable``: ROOT's table of the objects its own start-up made and holds -
+#: printed by a macro that asks for it before leaving (``formula1``), counted by a
+#: leak belt that wants to see that nothing of its own stayed behind.
+gObjectTable = TObjectTable()
 
 #: ``gDebug``: ROOT's debug level, which a macro sets to have ROOT print more of what it does.
 #: Nothing here prints more for it, but the name is set and read back, which is all a macro
