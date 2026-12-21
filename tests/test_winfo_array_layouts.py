@@ -27,6 +27,7 @@ COUNTED = {
     "TArrayC": ("[fN] Array of fN chars", 41, 1, "char*"),
     "TArrayS": ("[fN] Array of fN shorts", 42, 2, "short*"),
     "TArrayI": ("[fN] Array of fN 32 bit integers", 43, 4, "int*"),
+    "TArrayL64": ("[fN] Array of fN long64s", 56, 8, "Long64_t*"),
     "TArrayF": ("[fN] Array of fN floats", 45, 4, "float*"),
     "TArrayD": ("[fN] Array of fN doubles", 48, 8, "double*"),
 }
@@ -40,6 +41,7 @@ SUMS = {
     "TArrayC": (0xAE879936, 1),
     "TArrayS": (0x035C9314, 1),
     "TArrayI": (0xD9D571C7, 1),
+    "TArrayL64": (0x18E70794, 1),
     "TArrayF": (0x5A0BF6F1, 1),
     "TArrayD": (0x7139EF34, 1),
 }
