@@ -1138,18 +1138,23 @@ class RNTupleMerger:
         mode = int(getattr(options, "fMergingMode", ENTupleMergingMode.kFilter))
         sources[0].Attach()
         prototype = sources[0].GetSharedDescriptorGuard()
+        # The schemas are compared before the destination model is built from the first one,
+        # as ROOT compares them before it copies a page: a source that cannot be merged is
+        # refused for what it is, rather than for whatever the writer makes of the model
+        # first - a std::string field of the prototype is one this writer cannot declare.
+        for source in sources[1:]:
+            source.Attach()
+            refused = _schema_refusal(source.GetSharedDescriptorGuard(), prototype, mode)
+            if refused is not None:
+                return RResult(error=refused)
         sink.Init(prototype.CreateModel())
         # The destination is the prototype model's, so a source whose fields are kept in
         # another order - or numbered differently - has its pages written where its fields
         # are, not where its columns were: ROOT's merger sorts them out by name too.
         placed = _destination_columns(prototype)
         for source in sources:
-            source.Attach()
-            described = source.GetSharedDescriptorGuard()
-            refused = _schema_refusal(described, placed, mode, source is sources[0])
-            if refused is not None:
-                return RResult(error=refused)
-            _copied_clusters(source, described, sink, sealer, keeps, placed)
+            _copied_clusters(source, source.GetSharedDescriptorGuard(), sink, sealer, keeps,
+                             placed)  # fmt: skip
         sink.CommitDataset()
         return RResult(None)
 
@@ -1175,27 +1180,97 @@ def _column_field_name(descriptor: Any, column: int) -> str:
     return str(descriptor.GetQualifiedFieldName(described.GetFieldId()))
 
 
-def _schema_refusal(descriptor: Any, placed: dict[tuple[str, int], int], mode: int,
-                    first: bool) -> str | None:  # fmt: skip
+def _column_field_type(descriptor: Any, column: int) -> str:
+    """The C++ type name of the field a column belongs to."""
+    described = descriptor.GetColumnDescriptor(column)
+    return str(descriptor.GetFieldDescriptor(described.GetFieldId()).GetTypeName())
+
+
+def _field_types(descriptor: Any) -> dict[str, str]:
+    """The C++ type name of every field of a schema, by its qualified name."""
+    return {_column_field_name(descriptor, column): _column_field_type(descriptor, column)
+            for column in _physical_columns(descriptor)}  # fmt: skip
+
+
+def _schema_refusal(descriptor: Any, prototype: Any, mode: int) -> str | None:
     """Why a merge of this source into the prototype model is refused, as ROOT refuses it.
 
-    ``kFilter`` keeps the prototype model and refuses a source that does not have every
-    field of it; ``kStrict`` refuses any source but the first whose schema is not that
-    model exactly, since its columns cannot be mapped onto it at all.
+    A field of the prototype model this source does not have is refused in both ``kFilter``
+    and ``kStrict``; a source field the model does not have is refused in ``kStrict``
+    alone, since ``kUnion`` widens the model instead. A shared field of another C++ type is
+    refused whatever the mode, its pages not being the model's to read, and so is a column
+    of another type - but the split and unsplit versions of one number are the same values
+    packed differently, and ROOT merges those. The words and the order the checks fall in
+    are ROOT's own, because a test reads them.
     """
-    if first or mode not in (ENTupleMergingMode.kFilter, ENTupleMergingMode.kStrict):
+    model = _field_types(prototype)
+    theirs = _field_types(descriptor)
+    incompatible = [name for name, kind in model.items()
+                    if name in theirs and theirs[name] != kind]  # fmt: skip
+    if incompatible:
+        name = incompatible[0]
+        return (f"Field `{name}` has a type incompatible with a previously-seen field with "
+                f"the same name: (old: {model[name]}, new: {theirs[name]})")
+    column = _column_refusal(prototype, descriptor)
+    if column is not None:
+        return column
+    if mode == ENTupleMergingMode.kUnion:
         return None
-    here = {(_column_field_name(descriptor, column),
-             int(descriptor.GetColumnDescriptor(column).GetRepresentationIndex()))
-            for column in _physical_columns(descriptor)}  # fmt: skip
-    wanted = set(placed)
-    if mode == ENTupleMergingMode.kStrict and here != wanted:
-        return ("In strict merging mode, the schema of the RNTuples must be exactly the "
-                "same, including the column order.")
-    if mode == ENTupleMergingMode.kFilter and not wanted <= here:
-        return ("In filter merging mode, all fields of the first RNTuple must be present "
-                "in all subsequent RNTuples.")
+    missing = {name: kind for name, kind in model.items() if name not in theirs}
+    if missing:
+        return _listed("Source RNTuple is missing the following fields:", missing)
+    if mode == ENTupleMergingMode.kStrict:
+        extra = {name: kind for name, kind in theirs.items() if name not in model}
+        if extra:
+            return _listed("Source RNTuple has extra fields that the destination RNTuple "
+                           "doesn't have:", extra)
     return None
+
+
+#: A number's column type spelled with and without a split: the same values, packed.
+UNSPLIT = {"SplitInt16": "Int16", "SplitInt32": "Int32", "SplitInt64": "Int64",
+           "SplitUInt16": "UInt16", "SplitUInt32": "UInt32", "SplitUInt64": "UInt64",
+           "SplitIndex32": "Index32", "SplitIndex64": "Index64",
+           "SplitReal32": "Real32", "SplitReal64": "Real64"}  # fmt: skip
+
+
+def _split_or_unsplit(one: Any, other: Any) -> bool:
+    """Whether two column types are the same number's, split and unsplit."""
+    return UNSPLIT.get(str(one)) == str(other) or UNSPLIT.get(str(other)) == str(one)
+
+
+def _column_refusal(prototype: Any, descriptor: Any) -> str | None:
+    """The first shared field whose columns are of another type, in ROOT's words.
+
+    ROOT refuses one: a column's type says how its elements are packed, and a page of one
+    cannot be read as the other unless they are the split and unsplit versions of the same
+    number, which carry the same values.
+    """
+    for name, mine in _field_columns(prototype).items():
+        theirs = _field_columns(descriptor).get(name)
+        if theirs is None:
+            continue
+        for number, (one, other) in enumerate(zip(mine, theirs, strict=False)):
+            if str(one) == str(other) or _split_or_unsplit(one, other):
+                continue
+            return (f"{number}-th column of field `{name.split('.')[-1]}` has a different "
+                    f"column type of the same column on the previously-seen field with the "
+                    f"same name (old: {one}, new: {other})")
+    return None
+
+
+def _field_columns(descriptor: Any) -> dict[str, list[str]]:
+    """Each field's column types, by the qualified name of the field."""
+    held: dict[str, list[str]] = {}
+    for column in _physical_columns(descriptor):
+        described = descriptor.GetColumnDescriptor(column)
+        held.setdefault(_column_field_name(descriptor, column), []).append(described.GetType())
+    return held
+
+
+def _listed(heading: str, fields: dict[str, str]) -> str:
+    """A heading and then each field as ROOT lists it: its name, then its type."""
+    return heading + "".join(f"\n  {name} : {kind}" for name, kind in fields.items())
 
 
 def _copied_clusters(source: Any, descriptor: Any, sink: Any, sealer: Any,

@@ -17,7 +17,27 @@ from typing import Any
 
 from ...merging.files import merge as _merge
 
-__all__ = ["TFileMerger", "TFileMergerOutput"]
+__all__ = ["DEFAULT_COMPRESSION", "TFileMerger", "TFileMergerOutput"]
+
+
+#: The compression a merged file keeps when nothing says which to write: ROOT's
+#: compiled-in default, which for this build is zstd at level 5 - the ``505`` a
+#: ``DefaultCompression`` merge option names, as ROOT's own enum spells it.
+DEFAULT_COMPRESSION = 505
+
+#: The RNTuple merging modes ROOT's options may name, as ROOT spells them.
+MERGING_MODES = ("Filter", "Strict", "Union")
+
+
+def _merging_mode(name: str) -> str:
+    """ROOT's name for an RNTuple merging mode, or a refusal for one it does not have."""
+    wanted = name.strip().lower()
+    for mode in MERGING_MODES:
+        if mode.lower() == wanted:
+            return mode
+    raise ValueError(
+        f"the RNTuple merging mode {name!r} is not one ROOT has: give Filter, Strict or Union"
+    )
 
 
 class TFileMergerOutput:
@@ -74,6 +94,12 @@ class TFileMerger:
         self._staged: list[str] = []
         self._names: list[str] = []
         self._output: str | None = None
+        #: The compression a merged file is written at, or ``None`` for the first
+        #: input's, which is what ``hadd`` does when no ``-f`` flag says otherwise.
+        self._compression: int | None = None
+        #: How RNTuples whose models differ are reconciled, as ROOT's own merge
+        #: options say; anything but ``kUnion`` refuses them as before.
+        self._rntuple_mode = "Filter"
         self._fast = True
         self._notrees = False
         self._max_opened = 500
@@ -84,8 +110,19 @@ class TFileMerger:
     def OutputFile(
         self, name: Any, xrootd: Any = False, compression: Any = None
     ) -> bool:
-        """``OutputFile``: where the merged file goes (2- or 3-argument ROOT overloads)."""
+        """``OutputFile``: where the merged file goes, and at what compression.
+
+        ROOT has two overloads - ``OutputFile(name, xrootd, compression)`` and
+        ``OutputFile(name, mode, compression)`` - and the second argument is a
+        mode rather than a flag when it is a name such as ``"RECREATE"``, which
+        this library opens the file itself by and so has nothing to do with.
+        The compression is kept for the merge to write at, since a file merged
+        into another compression has its pages re-encoded; left out it is the
+        first input's, which is what ``hadd`` without a ``-f`` flag does.
+        """
         self._output = str(name)
+        if compression is not None:
+            self._compression = int(compression)
         return True
 
     def GetOutputFile(self) -> TFileMergerOutput | None:
@@ -169,9 +206,31 @@ class TFileMerger:
     def SetMsgPrefix(self, prefix: Any = "TFileMerger") -> None:
         """``SetMsgPrefix``: the name ROOT's merger's own messages carry - it says none."""
 
-    def SetMergeOptions(self, options: int) -> None:
-        """``SetMergeOptions``: the flags a later ``PartialMerge`` merges with."""
+    def SetMergeOptions(self, options: Any) -> None:
+        """``SetMergeOptions``: what a later ``PartialMerge`` merges with.
+
+        ROOT takes either the ``EPartialMergeType`` flags as a number or ROOT's own
+        configuration words as a string: ``DefaultCompression`` writes the merged
+        file at ROOT's compiled-in default rather than at its first input's, and
+        ``rntuple.MergingMode=Filter|Strict|Union`` says how RNTuples whose models
+        differ are reconciled. A word this library has no use for is kept and
+        changes nothing, as ROOT's configuration system keeps it.
+        """
+        if isinstance(options, (str, bytes)) or hasattr(options, "Data"):
+            self._named_options(str(options))
+            return
         self._options = int(options)
+
+    def _named_options(self, words: str) -> None:
+        """One word list of options, each read as ROOT's configuration words are."""
+        for word in words.split():
+            lowered = word.lower()
+            if lowered == "defaultcompression":
+                self._compression = DEFAULT_COMPRESSION
+            elif lowered == "notrees":
+                self._notrees = True
+            elif lowered.startswith("rntuple.mergingmode="):
+                self._rntuple_mode = _merging_mode(word.split("=", 1)[1])
 
     def GetMergeOptions(self) -> int:
         return self._options
@@ -192,7 +251,7 @@ class TFileMerger:
         only = self._names if flags & TFileMerger.kOnlyListed else None
         skip = self._names if flags & TFileMerger.kSkipListed else None
         _merge(self._output, list(self._inputs), append=True, trees=trees,
-               only_keys=only, skip_keys=skip)
+               only_keys=only, skip_keys=skip, compression=self._compression)
         return True
 
     def Merge(self) -> bool:
