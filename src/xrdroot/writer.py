@@ -186,18 +186,6 @@ OBJECTS = (*HISTOGRAMS, *PROFILES, *EFFICIENCIES, *GRAPHS, *FUNCTIONS, "TMultiGr
 
 #: Additional ROOT 6.40 streamer layouts for 64-bit integer histograms, entry/event lists,
 #: and polygon histograms (kept beside ``pyrootfile.winfo`` so the writer lays them out too).
-_EXTRA_ARRAY_LAYOUTS: dict[str, tuple[int, int, tuple[Element, ...]]] = {
-    "TArrayL64": (
-        417793940,
-        1,
-        (
-            ("TStreamerBase", "TArray", "Abstract array base class", 0, 16, 0, 0,
-             (0, 7348658, 0, 0, 0), "BASE", (1,)),
-            ("TStreamerBasicPointer", "fArray", "[fN] Array of fN long64s", 56, 8, 0, 0,
-             (0, 0, 0, 0, 0), "Long64_t*", (1, "fN", "TArray")),
-        ),
-    ),
-}
 _EXTRA_INFOS: dict[str, tuple[int, int, tuple[Element, ...]]] = {
     "TH1L": (
         3881929081,
@@ -345,8 +333,6 @@ _EXTRA_INFOS: dict[str, tuple[int, int, tuple[Element, ...]]] = {
         ),
     ),
 }
-for _name, _layout in _EXTRA_ARRAY_LAYOUTS.items():
-    ARRAY_LAYOUTS.setdefault(_name, _layout)
 for _name, _layout in _EXTRA_INFOS.items():
     INFOS.setdefault(_name, _layout)
 

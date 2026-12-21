@@ -47,6 +47,15 @@ SUMS = {
 }
 
 
+def test_the_histogram_writer_keeps_its_extra_array_layout_local():
+    from pyrootfile import winfo
+
+    assert ARRAY_LAYOUTS is not winfo.ARRAY_LAYOUTS
+    assert set(ARRAY_LAYOUTS) - set(winfo.ARRAY_LAYOUTS) == {"TArrayL64"}
+    assert "TArrayL64" in _closure({"TH1L": None}, frozenset({"TH1L"}))
+    assert "TArrayL64" not in _closure({"TH1L": None})
+
+
 def test_no_array_class_is_in_the_table_of_what_a_file_written_here_describes():
     assert [name for name in SUMS if name in INFOS] == []
 
