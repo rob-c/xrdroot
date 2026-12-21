@@ -1138,12 +1138,21 @@ class RNTupleMerger:
         mode = int(getattr(options, "fMergingMode", ENTupleMergingMode.kFilter))
         sources[0].Attach()
         prototype = sources[0].GetSharedDescriptorGuard()
-        # The schemas are compared before the destination model is built from the first one,
-        # as ROOT compares them before it copies a page: a source that cannot be merged is
-        # refused for what it is, rather than for whatever the writer makes of the model
-        # first - a std::string field of the prototype is one this writer cannot declare.
+        # Later sources are attached and compared before the destination model is built from
+        # the first one, as ROOT compares a source's schema before it copies a page of it:
+        # a source whose fields cannot be merged is refused for what it is, rather than for
+        # whatever the writer makes of the prototype's model first - a std::string field of
+        # the prototype is one this writer cannot declare. A source that will not open is
+        # not that refusal: ROOT meets an unopenable later source only at its own turn, with
+        # the earlier sources' pages already copied, so its error is kept and raised where
+        # that turn comes.
+        deferred: list[tuple[Any, BaseException]] = []
         for source in sources[1:]:
-            source.Attach()
+            try:
+                source.Attach()
+            except Exception as why:
+                deferred.append((source, why))
+                continue
             refused = _schema_refusal(source.GetSharedDescriptorGuard(), prototype, mode)
             if refused is not None:
                 return RResult(error=refused)
@@ -1153,6 +1162,8 @@ class RNTupleMerger:
         # are, not where its columns were: ROOT's merger sorts them out by name too.
         placed = _destination_columns(prototype)
         for source in sources:
+            if deferred and deferred[0][0] is source:
+                raise deferred.pop(0)[1]
             _copied_clusters(source, source.GetSharedDescriptorGuard(), sink, sealer, keeps,
                              placed)  # fmt: skip
         sink.CommitDataset()
