@@ -236,9 +236,9 @@ INTERNAL: dict[str, Any] = {
     "RPrintSchemaVisitor": RPrintSchemaVisitor,
     "RPageSinkFile": RPageSinkFile,
     "RPagePersistentSink": RPagePersistentSink,
-    # ``ROOT::Internal::RPageSourceFile`` is the one a program names in full - whose
-    # ``SetEntryRange`` refuses an invalid range in ROOT's words - and not the page-level
-    # engine class the pages module hands out, which a source is made of internally.
+    # ``ROOT::Internal::RPageSourceFile`` is the merged one - the reader's entry ranges
+    # and sealed pages, on the page machinery a cluster pool reads through - which a
+    # program that names the class in full is answered by, as ROOT's one class answers.
     "RPageSourceFile": RPageSourceFile,
     "GetRenormalizedTypeName": normalised_name,
     "GetTypeTraceReport": type_trace_report,

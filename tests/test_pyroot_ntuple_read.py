@@ -493,10 +493,9 @@ def test_an_entry_is_loaded_by_a_plan_whose_disk_types_are_asked_once() -> None:
 
 
 def test_a_page_source_named_in_full_refuses_an_invalid_entry_range() -> None:
-    """``ROOT::Internal::RPageSourceFile`` is the class a program names in full, whose
-    ``SetEntryRange`` throws for a range past the entries there are - not the page-level
-    engine class the same name reaches through the pages module, which a source is made
-    of internally and checks nothing."""
+    """``ROOT::Internal::RPageSourceFile`` is the page-level engine class a program names
+    in full, and its ``SetEntryRange`` refuses a range past the entries there are - in
+    ROOT's words, as ROOT's own RPageSource::SetEntryRange throws."""
     _write()
     source = ROOT.Internal.RPageSourceFile("events", "r.root", ROOT.RNTupleReadOptions())
     source.Attach()

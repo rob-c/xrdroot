@@ -19,6 +19,7 @@ import numpy as np
 from ...cppstd.cells import AttrRef, Cell, ItemRef
 from ...cppstd.streams import cout, ostream
 from ...errors import FormatError, UnsupportedFeatureError
+from ...rntuple import pages as _engine_pages
 from ..core.objects import typed
 from .context import Guarded
 from .details import print_details
@@ -1739,16 +1740,27 @@ class RNTupleReader(Guarded):
         stream.write(json_text(values, stream, field_tree(self._ntuple)))
 
 
-class RPageSourceFile:
-    """Access a file's descriptor and restrict reads to an entry range."""
+class RPageSourceFile(_engine_pages.RPageSourceFile):
+    """Access a file's descriptor and restrict reads to an entry range.
+
+    ROOT's one class is both halves: a source a program asks for entries by range and
+    sealed pages of - the reader's view here - and the page-level machinery a cluster
+    pool reads clusters through, which the engine's own class is. This is the engine's
+    class with the reader's view laid over it, so a translated program that names
+    ``ROOT::Internal::RPageSourceFile`` in full is answered by the one object ROOT's
+    name stands for: ``SetEntryRange`` refuses a range past the dataset's end in ROOT's
+    words, and ``LoadClusters`` reads the clusters the file's pages make.
+    """
 
     def __init__(self, name: str, path: str, options: Any = None) -> None:
+        super().__init__(str(name), str(path), options)
         self._name, self._path = name, path
         self._reader: RNTupleReader | None = None
         self._range = range(0)
 
     def Attach(self) -> None:
         if self._reader is None:
+            super().Attach()
             self._reader = RNTupleReader.Open(self._name, self._path)
             self._range = self._reader.GetEntryRange()
 
