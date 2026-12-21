@@ -29,8 +29,10 @@ from .interop import (
     Backend,
     CPyCppyy,
     _NamespaceModule,
+    apply_api_hooks,
     dispatch_overload,
     enable_cross_inheritance,
+    from_memory_hook,
     install_namespace_finder,
     is_python_subclass,
     multi,
@@ -108,7 +110,8 @@ class _Global(ModuleType):
             raise AttributeError(f"<namespace cppyy.gbl> has no attribute '{name}'") from None
         from ..pyroot.pythonizing import looked_up
 
-        return py.pythonized(looked_up(found, name), name)
+        result = py.pythonized(looked_up(found, name), name)
+        return apply_api_hooks(from_memory_hook(result))
 
     def __setattr__(self, name: str, value: Any) -> None:
         if isinstance(value, _NamespaceModule):

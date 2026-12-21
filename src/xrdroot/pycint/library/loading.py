@@ -38,7 +38,7 @@ import sys
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from ...pycxx.apart import as_written
 from ...pycxx.execute import MODULE, label, placed
@@ -440,25 +440,80 @@ def _dictionaried(loaded: Loaded) -> None:
     note_generated_dictionary(";".join(classes), loaded.library.name)
 
 
+class _GlobalVar:
+    """Live descriptor on a namespace's class exposing a C++ namespace-scope variable."""
+
+    def __init__(self, module: dict[str, Any], key: str) -> None:
+        self._module = module
+        self._key = key
+
+    def __get__(self, obj: Any, owner: Any = None) -> Any:
+        del obj, owner
+        return self._module[self._key]
+
+    def __set__(self, obj: Any, value: Any) -> None:
+        del obj
+        self._module[self._key] = value
+
+
+def _make_namespace(name: str, qualified: str) -> CxxNamespace:
+    """Create a ``CxxNamespace`` with its own per-namespace class for global descriptors."""
+    cls = type(name, (CxxNamespace,), {"__module__": __name__})
+    return cast(CxxNamespace, cls(name, qualified))
+
+
 def _namespace(
-    existing: Any, name: str, members: dict[str, Any], module: dict[str, Any], outer: str = ""
+    existing: Any,
+    name: str,
+    members: dict[str, Any],
+    module: dict[str, Any],
+    outer: str = "",
+    fallback: dict[str, Any] | None = None,
 ) -> Any:
     """The namespace ``name`` with ``members`` - added to one already declared, if there is."""
     qualified = f"{outer}::{name}" if outer else name
-    space = existing if isinstance(existing, CxxNamespace) else CxxNamespace(name, qualified)
-    _fill(space, members, module, qualified)
+    space = existing if isinstance(existing, CxxNamespace) else _make_namespace(name, qualified)
+    _fill(space, members, module, qualified, fallback)
     return space
 
 
-def _fill(space: Any, members: dict[str, Any], module: dict[str, Any], qualified: str) -> None:
+def _is_global_var(value: Any) -> bool:
+    """Whether ``value`` is a namespace-scope data variable rather than a type or function."""
+    return not isinstance(value, (type, CxxNamespace)) and not callable(value)
+
+
+def _bind_member(
+    space: Any,
+    member: str,
+    key: str,
+    module: dict[str, Any],
+    fallback: dict[str, Any] | None,
+) -> None:
+    """Bind one non-namespace member onto ``space`` (or its class for live globals)."""
+    owner = module if key in module else fallback
+    if owner is None or key not in owner:  # two namespaces' names are kept apart in it
+        return
+    raw = owner[key]
+    if isinstance(space, CxxNamespace) and _is_global_var(raw):
+        setattr(type(space), member, _GlobalVar(owner, key))
+    else:
+        setattr(space, member, Overloaded.extend(vars(space).get(member), raw))
+
+
+def _fill(
+    space: Any,
+    members: dict[str, Any],
+    module: dict[str, Any],
+    qualified: str,
+    fallback: dict[str, Any] | None = None,
+) -> None:
     """What a block declares, put in the namespace ``space`` that it opens."""
     for member, inner in members.items():
         if isinstance(inner, dict):
             within = vars(space).get(member)
-            setattr(space, member, _namespace(within, member, inner, module, qualified))
-        elif (inner or member) in module:  # two namespaces' names are kept apart in it
-            value = Overloaded.extend(vars(space).get(member), module[inner or member])
-            setattr(space, member, value)
+            setattr(space, member, _namespace(within, member, inner, module, qualified, fallback))
+        else:
+            _bind_member(space, member, inner or member, module, fallback)
 
 
 #: Names a program's ``namespace`` block may add to but never makes an object of its own.
@@ -471,7 +526,7 @@ ROOT_NAMESPACES = frozenset({"RooFit", "RooStats", "TMVA", "TMath"})
 
 
 def declare_namespaces(
-    source: str, before: dict[str, Any]
+    source: str, before: dict[str, Any], *, module: dict[str, Any] | None = None
 ) -> tuple[dict[str, CxxNamespace], set[str]]:
     """The namespaces ``source`` - a ``Declare``, a line - declares, as objects of what they
     hold, kept where later code finds them as a library's are: ``ROOT.NS.A``, ``NS::A``; and
@@ -483,17 +538,19 @@ def declare_namespaces(
     from .translate import declared_in
 
     found = declared_in(source)
+    primary = DECLARED if module is None else module
+    backup = None if module is None else DECLARED
     made: dict[str, CxxNamespace] = {}
     for name, members in found.namespaces.items():
         if name in ROOT_NAMESPACES:
             from ... import pyroot
 
-            _fill(getattr(pyroot, name), members, DECLARED, name)
+            _fill(getattr(pyroot, name), members, primary, name, backup)
             continue
         existing = DECLARED.get(name)
         if name in OPEN_NAMESPACES or not isinstance(existing, (CxxNamespace, type(None))):
             continue
-        DECLARED[name] = made[name] = _namespace(existing, name, members, DECLARED)
+        DECLARED[name] = made[name] = _namespace(existing, name, members, primary, "", backup)
     hidden = _members(found.namespaces) - set(found.top)
     DECLARED.update({name: before[name] for name in hidden if name in before})
     return made, hidden

@@ -331,7 +331,8 @@ def run_source(
         )
     if before is None:
         return done
-    spaces, hidden = libraries.declare_namespaces(source, before)
+    source_module = done if isinstance(done, dict) else None
+    spaces, hidden = libraries.declare_namespaces(source, before, module=source_module)
     if call:
         return done
     return {**{name: value for name, value in done.items() if name not in hidden}, **spaces}

@@ -562,18 +562,34 @@ def _attach_rules(
         _append_unique_rules(library, xml_io_rules(sel_text))
 
 
+def _write_dict_source(library: Library, files: Sequence[Path], target: Path) -> None:
+    """Write rootcling's ``$clingAutoload$`` forward-declaration stub to ``target``."""
+    header = files[0].name if files else ""
+    classes = library.selected or library.classes
+    lines = [
+        f'class __attribute__((annotate("$clingAutoload${header}")))  {cls};'
+        for cls in classes
+    ]
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+
+
 def _write_dictionary_files(
     library: Library,
     place: Path,
     *,
+    files: Sequence[Path] = (),
     genreflex: bool,
     rootmap: bool,
     rootmap_file: Path | None,
+    dict_source: Path | None = None,
 ) -> Path:
     """Write ``.xrdlib`` plus any explicit or default genreflex ``.rootmap`` / ``.cxx``."""
     written = write(library, place)
     if rootmap_file is not None:
         write_rootmap(library, rootmap_file)
+    if dict_source is not None:
+        _write_dict_source(library, files, dict_source)
     if genreflex:
         _emit_reflex_artifacts(library, place, rootmap, rootmap_file)
     return written
@@ -589,6 +605,7 @@ def _finish_dictionary(
     selection: Path | None,
     rootmap: bool,
     rootmap_file: Path | None,
+    dict_source: Path | None = None,
     verbose: bool = False,
     debug: bool = False,
 ) -> Path:
@@ -607,9 +624,11 @@ def _finish_dictionary(
     return _write_dictionary_files(
         library,
         place,
+        files=files,
         genreflex=selection is not None and linkdef is None,
         rootmap=rootmap,
         rootmap_file=rootmap_file,
+        dict_source=dict_source,
     )
 
 
@@ -624,6 +643,15 @@ def _dictionary_warnings(
     return warnings + checks.private_nested(files, asked) if genreflex else warnings
 
 
+def _resolve_selection(
+    linkdef: Path | None, selection: Path | None
+) -> tuple[Path | None, Path | None, bool]:
+    """Promote an XML LinkDef argument to a genreflex selection file."""
+    if selection is None and linkdef is not None and linkdef.suffix.lower() == ".xml":
+        selection, linkdef = linkdef, None
+    return linkdef, selection, selection is not None and linkdef is None
+
+
 def build_dictionary(
     name: str,
     files: Sequence[Path],
@@ -634,6 +662,7 @@ def build_dictionary(
     out: Path | None = None,
     rootmap: bool = True,
     rootmap_file: Path | None = None,
+    dict_source: Path | None = None,
     libraries: Sequence[str] = (),
     strict: Strictness | None = None,
     verbose: bool = False,
@@ -644,7 +673,7 @@ def build_dictionary(
     What the generator would refuse is refused first, as it refuses it (:mod:`.checks`);
     ``strict`` asks for what only a generator run by hand does."""
     strict = strict or Strictness()
-    genreflex = selection is not None and linkdef is None
+    linkdef, selection, genreflex = _resolve_selection(linkdef, selection)
     _missing([*files, *(p for p in (linkdef, selection) if p is not None)],
              "genreflex" if genreflex else "rootcling")  # fmt: skip
     if strict.selection_required:
@@ -659,7 +688,8 @@ def build_dictionary(
     library.libraries = _joined(existing, libraries)
     return _finish_dictionary(
         library, place, files=inputs, found=found, linkdef=linkdef, selection=selection,
-        rootmap=rootmap, rootmap_file=rootmap_file, verbose=verbose, debug=debug,
+        rootmap=rootmap, rootmap_file=rootmap_file, dict_source=dict_source,
+        verbose=verbose, debug=debug,
     )
 
 

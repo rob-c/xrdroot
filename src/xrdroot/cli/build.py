@@ -66,6 +66,9 @@ def add_parser(subparsers: Any) -> None:
                             help="no rootmap: found only once loaded by name")  # fmt: skip
     dictionary.add_argument("--rootmap-file", type=Path, default=None, metavar="FILE",
                             help="also write a ROOT .rootmap file describing the dictionary")
+    dictionary.add_argument("--dict-source", type=Path, default=None, metavar="FILE",
+                            help="also write a rootcling dictionary source stub with autoload "
+                            "forward declarations")
     dictionary.add_argument("--fail-on-warnings", action="store_true",
                             help="fail on a warning, as genreflex --fail_on_warnings")  # fmt: skip
     dictionary.add_argument("--selection-required", action="store_true",
@@ -112,6 +115,7 @@ def _dictionary(args: argparse.Namespace) -> Path | None:
     return build_dictionary(args.name, args.files, linkdef=args.linkdef,
                             selection=args.selection, includes=args.includes, out=args.out,
                             rootmap=args.rootmap, rootmap_file=args.rootmap_file,
+                            dict_source=args.dict_source,
                             libraries=args.libraries, strict=strict,
                             verbose=args.verbose, debug=args.debug)  # fmt: skip
 

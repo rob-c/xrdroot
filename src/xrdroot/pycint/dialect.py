@@ -501,19 +501,57 @@ def _precision_types(fields: list[Any], templates: set[str]) -> None:
             kind.written = f"{kind.name}<{', '.join(names)}>"
 
 
-def _templates(declarations: list[Any]) -> list[dict[str, Any]]:
-    """Keep base spellings before PyCXX turns each template into concrete classes."""
-    from ..pycxx.nodes import ClassDecl, Namespace
+def _scoped_name(name: str, scope: tuple[str, ...], local: set[str]) -> str:
+    """Qualify ``name`` with ``scope`` when it names a sibling template in that namespace."""
+    if scope and "::" not in name and name in local:
+        return f"{'::'.join(scope)}::{name}"
+    return name
+
+
+def _qualify_default(ctype: Any, scope: tuple[str, ...], local: set[str]) -> str | None:
+    """Spell a default template argument with its enclosing namespace qualified."""
+    if ctype is None:
+        return None
     from ..pycxx.typeids import spelled
 
+    name = getattr(ctype, "name", "")
+    if not name:
+        return spelled(ctype, {}) or None
+    qualified = _scoped_name(name, scope, local)
+    args = getattr(ctype, "args", ())
+    if args:
+        inner = ",".join(_qualify_default(arg, scope, local) or str(arg) for arg in args)
+        return f"{qualified}<{inner}>"
+    return f"{qualified}<>" if getattr(ctype, "written", "").endswith("<>") else qualified
+
+
+def _template_note(
+    decl: Any, scope: tuple[str, ...], local: set[str]
+) -> dict[str, Any]:
+    """Build the manifest note for one primary class template declaration."""
+    from ..pycxx.typeids import spelled
+
+    bases = [spelled(base.ctype, {}) or base.ctype.name for base in decl.bases]
+    name = "::".join((*(scope or decl.namespace), decl.name))
+    defaults = [_qualify_default(d, scope, local) for d in getattr(decl, "defaults", ())]
+    note: dict[str, Any] = {"template": name, "parameters": decl.template, "bases": bases}
+    if any(defaults):
+        note["defaults"] = defaults
+    return note
+
+
+def _templates(declarations: list[Any], scope: tuple[str, ...] = ()) -> list[dict[str, Any]]:
+    """Keep base spellings and default parameters before PyCXX instantiates templates."""
+    from ..pycxx.nodes import ClassDecl, Namespace
+
+    local = {d.name for d in declarations if isinstance(d, ClassDecl)}
     notes: list[dict[str, Any]] = []
     for decl in declarations:
         if isinstance(decl, Namespace):
-            notes.extend(_templates(decl.body))
+            next_scope = (*scope, decl.name) if decl.name else scope
+            notes.extend(_templates(decl.body, next_scope))
         elif isinstance(decl, ClassDecl) and decl.template and decl.specialises is None:
-            bases = [spelled(base.ctype, {}) or base.ctype.name for base in decl.bases]
-            name = "::".join((*decl.namespace, decl.name))
-            notes.append({"template": name, "parameters": decl.template, "bases": bases})
+            notes.append(_template_note(decl, scope, local))
     return notes
 
 
@@ -523,7 +561,7 @@ def _noted(notes: Any) -> None:
     The title of an enumeration a line or a macro declares is empty, where a dictionary's is
     the name of the namespace that declares it.
     """
-    from ..pyroot.core.reflection import CLASS_TEMPLATES, SELECTIONS
+    from ..pyroot.core.reflection import CLASS_TEMPLATE_DEFAULTS, CLASS_TEMPLATES, SELECTIONS
     from ..pyroot.core.troot import note_enum
     from .library.translate import EnumNote
 
@@ -533,6 +571,8 @@ def _noted(notes: Any) -> None:
             continue
         if "template" in stored:
             CLASS_TEMPLATES[stored["template"]] = stored["parameters"], stored["bases"]
+            if "defaults" in stored:
+                CLASS_TEMPLATE_DEFAULTS[stored["template"]] = stored["defaults"]
             continue
         note = EnumNote.of_stored(stored)
         note_enum(note.qualified, note.items, "", note.underlying, note.scoped)

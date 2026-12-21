@@ -77,7 +77,7 @@ def note_class_attributes(attributes: dict[str, dict[str, str]]) -> None:
         if not mapping:
             continue
         if classname.startswith("__member__:"):
-            _, cls_name, field_name = classname.split(":", 2)
+            cls_name, field_name = classname.removeprefix("__member__:").rsplit(":", 1)
             target = MEMBER_ATTRIBUTES.setdefault((cls_name, field_name), TDictAttributeMap())
         elif classname.startswith("__"):
             continue

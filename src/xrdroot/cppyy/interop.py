@@ -25,10 +25,157 @@ __all__ = [
     "enable_cross_inheritance",
     "is_python_subclass",
     "dispatch_overload",
+    "apply_api_hooks",
+    "from_memory_hook",
 ]
 
 #: Prefixes that resolve as C++ namespaces under ``cppyy.gbl``.
 _GBL_PREFIXES = ("cppyy.gbl.", "xrdroot.cppyy.gbl.")
+
+#: Standard containers that are not random-access Python sequences under ``Sequence_Check``.
+_NON_SEQUENCE_STL = frozenset({
+    "list", "forward_list", "set", "multiset", "unordered_set", "unordered_multiset",
+    "map", "multimap", "unordered_map", "unordered_multimap",
+})
+
+#: Registered custom converters and executors by C++ type spelling.
+_CONVERTERS: dict[str, Callable[[Any], Any]] = {}
+_EXECUTORS: dict[str, Callable[[Any], Any]] = {}
+
+
+class _VoidPtr(int):
+    """Integer address stand-in carrying the live Python object for C++ ``void*`` casts."""
+
+    _target: Any
+
+    def __new__(cls, obj: Any) -> _VoidPtr:
+        addr = 0 if obj is None else int(addressof(obj))
+        inst = super().__new__(cls, addr)
+        inst._target = obj
+        return inst
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._target, name)
+
+
+class _ParamValue:
+    """``CPyCppyy::Parameter::Value`` union stand-in holding converted argument slots."""
+
+    def __init__(self) -> None:
+        self.fVoidp: Any = None
+
+
+class Parameter:
+    """``CPyCppyy::Parameter`` stand-in passed to custom ``Converter::SetArg`` hooks."""
+
+    def __init__(self) -> None:
+        self.fValue = _ParamValue()
+        self.fTypeCode: int | str = 0
+
+
+class CallContext:
+    """``CPyCppyy::CallContext`` stand-in carrying arguments for custom executors."""
+
+    def __init__(self, args: tuple[Any, ...] = ()) -> None:
+        self.args = args
+
+
+class Converter:
+    """Base class for C++ ``CPyCppyy::Converter`` subclasses."""
+
+    def SetArg(self, pyobject: Any, para: Any, ctxt: Any = None) -> bool:
+        del pyobject, para, ctxt
+        return False
+
+    def FromMemory(self, address: Any) -> Any:
+        return address
+
+    def ToMemory(self, value: Any, address: Any) -> bool:
+        del value, address
+        return False
+
+
+class Executor:
+    """Base class for C++ ``CPyCppyy::Executor`` subclasses."""
+
+    def Execute(self, meth: Any, obj: Any, ctxt: Any) -> Any:
+        return CallVoidP(meth, obj, ctxt)
+
+
+def CallVoidP(meth: Any, obj: Any, ctxt: Any) -> _VoidPtr:
+    """Invoke ``meth`` with ``ctxt.args`` and return a ``void*`` handle to its result."""
+    args = ctxt.args if ctxt is not None else ()
+    result = meth(*args) if obj is None else meth(obj, *args)
+    return _VoidPtr(result)
+
+
+def _norm_type(name: Any) -> str:
+    """Compact C++ type spelling for converter/executor lookup."""
+    return " ".join(str(name).strip().split()).replace(" *", "*").replace(" &", "&")
+
+
+def _cpp_type_name(obj: Any) -> str:
+    """C++ class name of ``obj`` if bound from C++, else empty string."""
+    cls = type(obj)
+    if "__cpp_name__" in cls.__dict__:
+        return str(cls.__cpp_name__)
+    layout = cls.__dict__.get("_cxx_layout_")
+    return str(layout[0]) if layout else ""
+
+
+def from_memory_hook(value: Any) -> Any:
+    """Run any registered ``Converter::FromMemory`` hook for a C++ global object."""
+    if not _CONVERTERS or isinstance(value, type) or callable(value):
+        return value
+    cpp_name = _cpp_type_name(value)
+    factory = _CONVERTERS.get(_norm_type(cpp_name)) if cpp_name else None
+    if factory is None:
+        return value
+    return factory(None).FromMemory(value)
+
+
+def _param_types(func: Any) -> list[str]:
+    """C++ parameter type spellings recorded on ``func.__cpp_signature__``."""
+    sig = getattr(func, "__cpp_signature__", None)
+    proto = getattr(sig, "prototype", "") if sig is not None else ""
+    if not proto:
+        return []
+    return [_norm_type(part) for part in proto.split(",") if part.strip()]
+
+
+def _convert_arg(arg: Any, ptype: str, ctxt: CallContext) -> Any:
+    """Pass ``arg`` through a registered ``Converter::SetArg`` hook if one matches ``ptype``."""
+    factory = _CONVERTERS.get(ptype) or _CONVERTERS.get(ptype.removeprefix("const "))
+    if factory is None:
+        return arg
+    para = Parameter()
+    factory(None).SetArg(arg, para, ctxt)
+    val = para.fValue.fVoidp
+    return val._target if isinstance(val, _VoidPtr) else (arg if val is None else val)
+
+
+def apply_api_hooks(func: Any) -> Any:
+    """Wrap a C++ callable to dispatch registered custom converters and executors."""
+    if not (_CONVERTERS or _EXECUTORS) or isinstance(func, type) or not callable(func):
+        return func
+    ptypes = _param_types(func)
+    rtype = _norm_type(getattr(func, "__cpp_return__", ""))
+    if not (any(p in _CONVERTERS for p in ptypes) or (rtype and rtype in _EXECUTORS)):
+        return func
+
+    def wrapped(*args: Any, **kwargs: Any) -> Any:
+        ctxt = CallContext(args)
+        converted = tuple(
+            _convert_arg(arg, ptypes[i], ctxt) if i < len(ptypes) else arg
+            for i, arg in enumerate(args)
+        )
+        ctxt.args = converted
+        exec_factory = _EXECUTORS.get(rtype) if rtype else None
+        if exec_factory is not None:
+            return exec_factory(None).Execute(func, None, ctxt)
+        return func(*converted, **kwargs)
+
+    return wrapped
 
 
 class _NamespaceModule(types.ModuleType):
@@ -152,15 +299,50 @@ def multi(*bases: type) -> type:
 class CPyCppyy:
     """Python-level stand-in for cppyy's ``CPyCppyy`` C-API inspection namespace."""
 
+    Converter = Converter
+    Executor = Executor
+    Parameter = Parameter
+    CallContext = CallContext
+    cdims_t = object
+    ConverterFactory_t = object
+    ExecutorFactory_t = object
+    CallVoidP = staticmethod(CallVoidP)
+
+    @staticmethod
+    def RegisterConverter(name: Any, factory: Callable[[Any], Any]) -> bool:
+        """``CPyCppyy::RegisterConverter(name, factory)``: install a custom type converter."""
+        _CONVERTERS[_norm_type(name)] = factory
+        return True
+
+    @staticmethod
+    def UnregisterConverter(name: Any) -> bool:
+        """``CPyCppyy::UnregisterConverter(name)``: remove a registered custom converter."""
+        return _CONVERTERS.pop(_norm_type(name), None) is not None
+
+    @staticmethod
+    def RegisterExecutor(name: Any, factory: Callable[[Any], Any]) -> bool:
+        """``CPyCppyy::RegisterExecutor(name, factory)``: install a custom return executor."""
+        _EXECUTORS[_norm_type(name)] = factory
+        return True
+
+    @staticmethod
+    def UnregisterExecutor(name: Any) -> bool:
+        """``CPyCppyy::UnregisterExecutor(name)``: remove a registered custom executor."""
+        return _EXECUTORS.pop(_norm_type(name), None) is not None
+
     @staticmethod
     def Instance_Check(obj: Any) -> bool:
         """Whether ``obj`` is an instance of a C++-bound class (not a bare builtin)."""
-        return not isinstance(obj, type) and hasattr(type(obj), "__cpp_name__")
+        cls = type(obj)
+        return not isinstance(obj, type) and (
+            hasattr(cls, "__cpp_name__") or hasattr(cls, "_cxx_layout_")
+        )
 
     @staticmethod
     def Instance_CheckExact(obj: Any) -> bool:
-        """Whether ``obj``'s exact class is a C++-bound class."""
-        return not isinstance(obj, type) and "__cpp_name__" in type(obj).__dict__
+        """Whether ``obj`` is a bare ``CPPInstance`` rather than a concrete C++ class."""
+        del obj
+        return False
 
     @staticmethod
     def Scope_Check(obj: Any) -> bool:
@@ -169,19 +351,35 @@ class CPyCppyy:
 
     @staticmethod
     def Scope_CheckExact(obj: Any) -> bool:
-        """Whether ``obj`` is directly a C++-bound class or namespace scope."""
-        if isinstance(obj, _NamespaceModule):
-            return True
+        """Whether ``obj`` is directly a C++ namespace scope (not a concrete C++ class)."""
         if isinstance(obj, type):
-            return "__cpp_name__" in obj.__dict__
-        return hasattr(obj, "__cpp_name__") and not isinstance(obj, types.ModuleType)
+            return False
+        return isinstance(obj, _NamespaceModule) or (
+            hasattr(obj, "__cpp_name__") and not isinstance(obj, types.ModuleType)
+        )
+
+    @staticmethod
+    def Overload_Check(obj: Any) -> bool:
+        """Whether ``obj`` is a C++ method or overload proxy."""
+        return (
+            isinstance(obj, (types.MethodType, types.FunctionType))
+            or hasattr(obj, "__overload__")
+        )
+
+    @staticmethod
+    def Overload_CheckExact(obj: Any) -> bool:
+        """Whether ``obj`` is directly a C++ overload proxy."""
+        return CPyCppyy.Overload_Check(obj)
 
     @staticmethod
     def Sequence_Check(obj: Any) -> bool:
-        """Whether ``obj`` supports Python sequence indexing (excluding mappings/sets)."""
-        if isinstance(obj, (dict, set, frozenset)):
+        """Whether ``obj`` is a Python sequence (excluding mappings, sets and ``std::list``)."""
+        if obj is None or isinstance(obj, (dict, set, frozenset)):
             return False
-        return hasattr(obj, "__getitem__") and hasattr(obj, "__len__")
+        cpp = str(getattr(type(obj), "__cpp_name__", "")).split("<", 1)[0].removeprefix("std::")
+        if cpp in _NON_SEQUENCE_STL:
+            return False
+        return hasattr(obj, "__getitem__")
 
     @staticmethod
     def Callable_Check(obj: Any) -> bool:
@@ -226,13 +424,25 @@ class CPyCppyy:
 
     @staticmethod
     def Instance_AsVoidPtr(obj: Any) -> int:
-        """Integer address standing for ``obj`` while it stays alive."""
-        return int(addressof(obj))
+        """Integer address standing for ``obj`` while carrying its live reference."""
+        return _VoidPtr(obj)
 
     @staticmethod
-    def Instance_FromVoidPtr(address: int, classname: Any) -> Any:
+    def Instance_FromVoidPtr(
+        address: Any, classname: Any, python_owns: bool = False
+    ) -> Any:
         """Recover or bind the object at ``address`` as ``classname``."""
-        return bind_object(address, classname)
+        if isinstance(address, _VoidPtr):
+            found = address._target
+        elif not isinstance(address, int):
+            found = address
+        else:
+            found = bind_object(address, classname)
+        if python_owns and found is not None:
+            from ..pyroot.core.objects import SetOwnership
+
+            SetOwnership(found, True)
+        return found
 
     @staticmethod
     def GetCppName(obj: Any) -> str:

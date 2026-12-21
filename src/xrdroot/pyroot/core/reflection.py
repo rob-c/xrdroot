@@ -221,6 +221,8 @@ INTERPRETED: set[str] = set()
 
 #: The class templates the interpreter has seen, with their parameters and written bases.
 CLASS_TEMPLATES: dict[str, tuple[list[str], list[str]]] = {}
+#: Default template arguments declared on C++ class templates, by qualified template name.
+CLASS_TEMPLATE_DEFAULTS: dict[str, list[str | None]] = {}
 #: Template argument counts and defaults declared by ROOT::Meta::Selection.
 SELECTIONS: dict[str, tuple[int, list[str | None]]] = {}
 #: The original C++ names known for each class once its dictionary has been requested.
@@ -446,7 +448,34 @@ def _known_as(name: str) -> str:
     text = normal_name(name)
     if _DEFAULT_COORD_TAG in text:
         text = normal_name(text.replace(_DEFAULT_COORD_TAG, ">"))
+    if CLASS_TEMPLATE_DEFAULTS and "<" in text:
+        text = _expand_template_defaults(text)
     return text
+
+
+def _append_template_defaults(head: str, args: list[str], defaults: list[str | None]) -> None:
+    """Append substituted default arguments for omitted template parameters of ``head``."""
+    params = CLASS_TEMPLATES.get(head, ([], []))[0]
+    for default in defaults[len(args) :]:
+        if not default:
+            break
+        bound = _substituted(default, dict(zip(params, args, strict=False)))
+        needs_brackets = bound in CLASS_TEMPLATE_DEFAULTS and "<" not in bound
+        args.append(f"{bound}<>" if needs_brackets else bound)
+
+
+def _expand_template_defaults(text: str, depth: int = 0) -> str:
+    """Expand omitted C++ default template arguments recursively (up to depth 8)."""
+    head = text.partition("<")[0]
+    defaults = CLASS_TEMPLATE_DEFAULTS.get(head) if depth < 8 else None
+    if defaults is None:
+        return text
+    from ...cppstd.typenames import parse
+
+    args = [str(arg) for arg in parse(text).arguments if str(arg)]
+    _append_template_defaults(head, args, defaults)
+    expanded = [_expand_template_defaults(arg, depth + 1) for arg in args]
+    return normal_name(f"{head}<{','.join(expanded)}>") if expanded else text
 
 
 def forget_dictionaries() -> None:
@@ -458,6 +487,7 @@ def forget_dictionaries() -> None:
     LOADED_CLASSES.clear()
     INTERPRETED.clear()
     CLASS_TEMPLATES.clear()
+    CLASS_TEMPLATE_DEFAULTS.clear()
     SELECTIONS.clear()
     _ALTERNATIVES.clear()
     PROVIDERS.clear()

@@ -112,6 +112,17 @@ def _linkdef(files: list[str]) -> tuple[str, list[str]]:
     return "", files
 
 
+def _rootcling_extra(
+    words: Sequence[str], found: dict[str, list[str]], linkdef: str, output: str
+) -> list[str]:
+    """Selection and dictionary-source flags for a ``rootcling`` command line."""
+    module = any(word.startswith("-cxxmodule") for word in words)
+    extra = ["--linkdef", linkdef] if linkdef else [] if module else ["--selection-required"]
+    if output and linkdef and found.get("rootmap"):
+        extra += ["--dict-source", output]
+    return extra
+
+
 def _rootcling(words: Sequence[str]) -> list[str]:
     found = _parsed(words, _ROOTCLING)
     files = found["files"]
@@ -119,10 +130,9 @@ def _rootcling(words: Sequence[str]) -> list[str]:
         found["out"], files = files[:1], files[1:]
     linkdef, headers = _linkdef(files)
     library = (found.get("library") or found.get("rootmap-lib") or [""])[0]
-    name = _stem(library or found.get("out", ["dict"])[0])
-    module = any(word.startswith("-cxxmodule") for word in words)
-    extra = ["--linkdef", linkdef] if linkdef else [] if module else ["--selection-required"]
-    return _build(name, found, headers, extra)
+    output = found.get("out", [""])[0]
+    name = _stem(library or output or "dict")
+    return _build(name, found, headers, _rootcling_extra(words, found, linkdef, output))
 
 
 def dictionary_words(tool: str, words: Sequence[str]) -> list[str]:

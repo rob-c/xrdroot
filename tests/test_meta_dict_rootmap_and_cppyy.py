@@ -332,7 +332,8 @@ def test_cpycppyy_type_and_scope_checks() -> None:
     def _identity(arg: Any, *_: Any) -> Any:
         return arg
 
-    assert api.Scope_CheckExact(_CppBound) is True
+    assert api.Scope_Check(_CppBound) is True
+    assert api.Scope_CheckExact(_CppBound) is False
     assert api.Scope_CheckExact(_Sub) is False
     assert api.Scope_CheckExact(_ScopeObj()) is True
     assert api.Scope_CheckExact(types.ModuleType("plain_mod")) is False
