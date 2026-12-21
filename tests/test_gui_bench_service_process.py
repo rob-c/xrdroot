@@ -330,9 +330,17 @@ def test_a_child_the_pipe_has_not_noticed_dying_is_still_replaced() -> None:
     service = ProcessService()
     try:
         _until(service, 0, READY)
-        lost = service.send("", "paging")
-        service._process = _Zombie()
-        refused = _until(service, lost, REFUSED)
+        # Reap the real child before simulating a dead one. A live child can answer
+        # between send() and events(), leaving no outstanding ticket to refuse.
+        service._here.send(None)
+        service._ending()
+        here, there = multiprocessing.Pipe()
+        with here, there:
+            service._here = here
+            service._process = _Zombie()
+            lost = service.send("", "paging")
+            assert there.poll() and there.recv().ticket == lost
+            refused = _until(service, lost, REFUSED)
         assert "stopped answering" in refused.payload
         back = _until(service, 0, READY)
         assert isinstance(back.payload, Snapshot)
