@@ -236,6 +236,10 @@ INTERNAL: dict[str, Any] = {
     "RPrintSchemaVisitor": RPrintSchemaVisitor,
     "RPageSinkFile": RPageSinkFile,
     "RPagePersistentSink": RPagePersistentSink,
+    # ``ROOT::Internal::RPageSourceFile`` is the one a program names in full - whose
+    # ``SetEntryRange`` refuses an invalid range in ROOT's words - and not the page-level
+    # engine class the pages module hands out, which a source is made of internally.
+    "RPageSourceFile": RPageSourceFile,
     "GetRenormalizedTypeName": normalised_name,
     "GetTypeTraceReport": type_trace_report,
     "NeedsMetaNameAsAlias": needs_meta_name_as_alias,

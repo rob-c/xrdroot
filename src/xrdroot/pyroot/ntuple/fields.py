@@ -1124,7 +1124,13 @@ def _declared(cxx: str) -> bool:
 
 class RFieldPtr:
     """``std::shared_ptr<T>`` to a number, a string or a variant an entry holds: ``*p`` is
-    ``p.value``, and ``p->name`` asks the object pointed at."""
+    ``p.value``, and ``p->name`` asks the object pointed at.
+
+    A ``char *`` taken over the value - ``reinterpret_cast<char *>(&val)[b]``, which is how
+    a split column is packed and an unsplit one read back byte by byte - walks the memory
+    the number is stored in, so this answers the C++ type the field was declared with,
+    which the cell contract names ``ctype``.
+    """
 
     #: What tells the macro runtime's ``deref`` that ``*p`` is this holder's value.
     _cint_cell = True
@@ -1132,6 +1138,11 @@ class RFieldPtr:
     def __init__(self, kind: FieldType) -> None:
         self.kind = kind
         self._value: Any = kind.zero()
+
+    @property
+    def ctype(self) -> str:
+        """``Cell.ctype``: the C++ spelling the field was declared with."""
+        return self.kind.cxx
 
     @property
     def value(self) -> Any:

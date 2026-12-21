@@ -490,3 +490,25 @@ def test_an_entry_is_loaded_by_a_plan_whose_disk_types_are_asked_once() -> None:
     finally:
         reading_module._disk_type = known
     assert sorted(asked) == ["n", "ok", "pt", "s", "x"]
+
+
+def test_a_page_source_named_in_full_refuses_an_invalid_entry_range() -> None:
+    """``ROOT::Internal::RPageSourceFile`` is the class a program names in full, whose
+    ``SetEntryRange`` throws for a range past the entries there are - not the page-level
+    engine class the same name reaches through the pages module, which a source is made
+    of internally and checks nothing."""
+    _write()
+    source = ROOT.Internal.RPageSourceFile("events", "r.root", ROOT.RNTupleReadOptions())
+    source.Attach()
+    with pytest.raises(Exception, match="invalid entry range"):
+        source.SetEntryRange([0, source.GetNEntries() + 1])
+    source.SetEntryRange([0, source.GetNEntries()])
+
+
+def test_a_fields_shared_ptr_answers_the_cxx_type_the_field_was_declared_with() -> None:
+    """A ``char *`` taken over a field's value - ``reinterpret_cast<char *>(&val)[b]``,
+    which is how a split column is packed - walks the memory the number is stored in, so
+    the holder tells the byte machinery the C++ spelling it was declared with."""
+    model = ROOT.RNTupleModel.Create()
+    held = model.MakeField["std::int16_t"]("n")
+    assert held.ctype == "std::int16_t"
