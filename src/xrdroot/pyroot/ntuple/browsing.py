@@ -25,6 +25,14 @@ class RNTuple:
 
     classname = "ROOT::RNTuple"
 
+    @classmethod
+    def Class(cls) -> Any:
+        """``RNTuple::Class()``: the ``TClass`` describing ``ROOT::RNTuple``, whose
+        streamer info a footer's streamer-info record files the class under."""
+        from ..core.reflection import TClass
+
+        return TClass.GetClass("ROOT::RNTuple")
+
     def __init__(self, ntuple: Any) -> None:
         self._ntuple = ntuple
 

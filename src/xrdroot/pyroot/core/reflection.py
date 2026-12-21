@@ -3180,6 +3180,12 @@ class TStreamerInfo(TNamed):
     def GetClassVersion(self) -> int:
         return self._version
 
+    def GetNumber(self) -> int:
+        """``GetNumber()``: the slot this layout occupies in its class's array of them -
+        the version it lays out, which is the number a footer's streamer-info record
+        files it under."""
+        return self._version
+
     def GetCheckSum(self, code: int = 0) -> int:
         return self._checksum
 

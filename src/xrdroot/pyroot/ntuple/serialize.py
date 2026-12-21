@@ -20,6 +20,7 @@ import struct
 from typing import Any
 
 import numpy as np
+from pycxx.std.containers import std as _std
 
 from ...rntuple.checksum import checksum as _checksum
 from .model import ENTupleColumnType, _RValueError
@@ -170,9 +171,7 @@ class _Memory:
             self._raw = _packed(where)
             self.buf = memoryview(self._raw)
         else:
-            raise _refusal(
-                f"a {type(where).__name__} is not memory a serialiser can write into"
-            )
+            raise _refusal(f"a {type(where).__name__} is not memory a serialiser can write into")
 
     def read(self, offset: int, size: int, bufsize: int | None = None) -> bytes:
         """``size`` bytes at ``offset``, refusing to step past ``bufsize`` when one is given."""
@@ -624,8 +623,8 @@ def _locator(locator: Any, out: _Out) -> int:
         if not isinstance(inside, RNTupleLocatorObject64):
             raise _refusal("a DAOS locator's position is an object, not a number")
         wide = int(locator.GetNBytesOnStorage()) > 2**32 - 1
-        payload = out.u64(locator.GetNBytesOnStorage()) if wide else out.u32(
-            locator.GetNBytesOnStorage()
+        payload = (
+            out.u64(locator.GetNBytesOnStorage()) if wide else out.u32(locator.GetNBytesOnStorage())
         )
         payload += out.u64(inside.GetLocation())
     head = 4 + payload
@@ -1006,8 +1005,10 @@ def _field_list(desc: Any, field_list: Any, first_on_disk: int, context: RContex
     on_disk = first_on_disk
     for field_id in field_list:
         field = desc.GetFieldDescriptor(field_id)
-        parent = on_disk if int(field.GetParentId()) == int(zero) else (
-            context.GetOnDiskFieldId(field.GetParentId())
+        parent = (
+            on_disk
+            if int(field.GetParentId()) == int(zero)
+            else (context.GetOnDiskFieldId(field.GetParentId()))
         )
         source = context.GetOnDiskFieldId(field.GetProjectionSourceId()) if (
             field.IsProjectedField()
@@ -1121,7 +1122,7 @@ def _schema_description(desc: Any, context: RContext, out: _Out,
         extra = [desc.GetColumnDescriptor(each)
                  for each in extension.GetExtendedColumnRepresentations()]  # fmt: skip
     start = out.pos
-    fields = context.GetOnDiskFieldList()[counts[3]:counts[3] + counts[0]]
+    fields = context.GetOnDiskFieldList()[counts[3] : counts[3] + counts[0]]
     mark = out.frame_list(counts[0])
     _field_list(desc, fields, counts[3], context, out)
     out.close(mark, listed=True)
@@ -1152,16 +1153,27 @@ def _schema_counts(desc: Any, for_header_extension: bool) -> tuple[int, int, int
             return 0, 0, 0, 0
         fields = extension.GetNFields()
         stored = extension.GetNPhysicalColumns()
-        return (fields, stored, extension.GetNLogicalColumns() - stored,
-                desc.GetNFields() - fields - 1)
+        return (
+            fields,
+            stored,
+            extension.GetNLogicalColumns() - stored,
+            desc.GetNFields() - fields - 1,
+        )
     if extension is None:
-        return (desc.GetNFields() - 1, desc.GetNPhysicalColumns(),
-                desc.GetNLogicalColumns() - desc.GetNPhysicalColumns(), 0)
-    return (desc.GetNFields() - extension.GetNFields() - 1,
-            desc.GetNPhysicalColumns() - extension.GetNPhysicalColumns(),
-            desc.GetNLogicalColumns() - desc.GetNPhysicalColumns() - (
-                extension.GetNLogicalColumns() - extension.GetNPhysicalColumns()
-            ), 0)
+        return (
+            desc.GetNFields() - 1,
+            desc.GetNPhysicalColumns(),
+            desc.GetNLogicalColumns() - desc.GetNPhysicalColumns(),
+            0,
+        )
+    return (
+        desc.GetNFields() - extension.GetNFields() - 1,
+        desc.GetNPhysicalColumns() - extension.GetNPhysicalColumns(),
+        desc.GetNLogicalColumns()
+        - desc.GetNPhysicalColumns()
+        - (extension.GetNLogicalColumns() - extension.GetNPhysicalColumns()),
+        0,
+    )
 
 
 def SerializeSchemaDescription(buffer: Any, desc: Any, context: Any) -> Any:
@@ -1226,7 +1238,6 @@ def _feature_flags(flags: Any, out: _Out) -> None:
         if flag & (1 << 63):
             raise _refusal("feature flag out of bounds")
         out.u64(flag if at == len(held) - 1 else flag | (1 << 63))
-
 
 
 # --- reading a header, a footer and a page list ---------------------------------------
@@ -2049,6 +2060,93 @@ class RByteSwap:
     bswap = _Bswap()
 
 
+#: ``RNTupleSerializer::StreamerInfoMap_t``: ``ROOT::RNTuple``'s
+#: ``std::map<UInt_t, TStreamerInfo*>`` - the layouts a footer's streamer-info record
+#: describes, by the version number each one lays out, which is the map's own sorted order.
+StreamerInfoMap_t = _std.map["unsigned int", "TStreamerInfo*"]
+
+
+def SerializeStreamerInfos(infos: Any) -> bytes:
+    """``SerializeStreamerInfos(infos)``: the layouts as ``TBufferFile`` writes a ``TList``
+    of them - the content a footer's streamer-info extra type info holds, which is how a
+    file says what the classes of the fields it wrote looked like.
+
+    Each layout is the list's one entry: its length ahead of it, its class named the
+    first time it is met and counted after that, and its checksum, version and elements
+    in between. An empty map is the empty list, which is what ROOT writes for classes
+    that need no description; the map's own order is the numbers', as a ``std::map``
+    keeps it, so the same map always gives the same bytes.
+    """
+    from ...writer import WBuffer, _entry_into
+
+    held = infos.items() if hasattr(infos, "items") else list(infos)
+    #: the length, tag and class name the list is read by - fourteen bytes, which a
+    #: reference back into the list is counted from, as ``WriteObject`` counts every
+    #: reference from the head of the buffer it writes: the body's own positions
+    #: would leave a class's second spelling pointing before the first one.
+    head = 4 + 4 + 6
+    buf = WBuffer(head)
+    buf.backrefs = True
+    index = buf.start(5)
+    buf.tobject()
+    buf.string("")
+    buf.i32(len(held))
+    for _number, info in held:
+        layout = getattr(info, "_layout", None)
+        if layout is None:
+            raise _refusal(
+                f"the streamer info of {info.GetName()} is not written: it lays no class out, "
+                "and a footer that said nothing about the class it was given would be worse"
+            )
+        _entry_into(buf, info.GetName(), *layout)
+    buf.end(index)
+    inner = bytes(buf.data)
+    #: the tag and the name a list is read by, then the list itself: the number the
+    #: leading word says is every byte after that word, as ``WriteObject`` counts it.
+    count = 4 + 6 + len(inner)
+    return struct.pack(">I", 0x40000000 | count) + b"\xff\xff\xff\xffTList\x00" + inner
+
+
+def DeserializeStreamerInfos(content: Any) -> Any:
+    """``DeserializeStreamerInfos(content)``: the layouts the content holds, handed back
+    as an ``RResult`` - a ``TList`` of streamer infos, each read whole and kept by the
+    number of the version it lays out, which is what a footer's record is read into.
+
+    Each layout is checked against the class it names, as ROOT's reader checks it, and
+    the class's own layout of that version is kept - the one the file read gave it if
+    it had none - so that asking a class for its layout after this finds the file's.
+    """
+    from pyrootfile.streamers import FULL
+
+    from ...buffer import Buffer
+    from ..core.reflection import TClass, TStreamerInfo
+    from .model import RResult
+
+    buf = Buffer(content)
+    word = buf.u32()
+    if not word & 0x40000000:
+        raise _refusal("the streamer infos are not an object stream: no length is said ahead")
+    if buf.u32() != 0xFFFFFFFF:
+        raise _refusal("the streamer infos are not an object stream: no class is named")
+    if buf.cstring() != "TList":
+        raise _refusal("the streamer infos are not held in a TList")
+    listed = buf.tlist(FULL)
+    infos = StreamerInfoMap_t()
+    for kind, each in zip(listed.classes, listed, strict=True):
+        if kind != "TStreamerInfo":
+            raise _refusal(
+                f"a streamer info list holding a {kind} is not read: the record "
+                "names one layout of one class per entry"
+            )
+        cls, layout = each
+        info = TStreamerInfo(cls, layout)
+        info.BuildCheck()
+        kept = TClass.GetClass(cls, load=False, silent=True)
+        held = kept.GetStreamerInfo(info.GetClassVersion()) if kept is not None else None
+        infos[info.GetClassVersion()] = held if held is not None else info
+    return RResult(infos)
+
+
 class RNTupleSerializer:
     """``ROOT::Internal::RNTupleSerializer``: the pieces of the RNTuple format, one at a time.
 
@@ -2061,6 +2159,9 @@ class RNTupleSerializer:
     RClusterSummary = RClusterSummary
     RClusterGroup = RClusterGroup
     EDescriptorDeserializeMode = EDescriptorDeserializeMode
+    StreamerInfoMap_t = StreamerInfoMap_t
+    SerializeStreamerInfos = staticmethod(SerializeStreamerInfos)
+    DeserializeStreamerInfos = staticmethod(DeserializeStreamerInfos)
 
     SerializeInt16 = staticmethod(SerializeInt16)
     DeserializeInt16 = staticmethod(DeserializeInt16)
