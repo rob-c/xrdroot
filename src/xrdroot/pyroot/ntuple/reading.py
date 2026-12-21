@@ -168,10 +168,10 @@ class RFieldDescriptor:
         return int(self._field.parent)
 
     def GetNRepetitions(self) -> int:
-        """``GetNRepetitions()``: how many times the field's columns repeat under it, and
-        zero for a field that holds one value of its own - which is every field ROOT writes
-        without ``kFlagRepetitiveField``, the flag the file adds only where the count is
-        kept."""
+        """``GetNRepetitions()``: how many values of the field one entry holds, which a
+        file records under ``kFlagRepetitiveField`` for a fixed-size array and leaves out
+        for every other field - ROOT's model answers one for those, and its descriptor
+        answers what the flag has, which is nothing."""
         return int(getattr(self._field, "repetitions", 0))
 
     def IsProjectedField(self) -> bool:
