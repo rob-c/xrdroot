@@ -49,7 +49,7 @@ def wrap(obj: Any) -> Any:
     if obj is None or hasattr(obj, "_xrd"):
         return obj
     held = _MADE.get(id(obj))
-    if held is not None and held._xrd is obj:
+    if held is not None and getattr(held, "_xrd", None) is obj:
         return held
     factory = _factory(obj)
     if factory is None:

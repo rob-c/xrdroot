@@ -130,9 +130,10 @@ ELEMENT = re.compile(
     r'(?:"[^"]*"|\'[^\']*\'))*)\s*/?>'
 )
 
-#: Broader genreflex element matcher including ``<function>``, ``<variable>`` and ``<field>``.
+#: Broader genreflex element matcher including ``<function>``, ``<variable>``, ``<field>``
+#: and ``<member>``.
 _GENREFLEX_TAG = re.compile(
-    r"<(?P<tag>class|struct|union|namespace|enum|typedef|function|variable|field)\b"
+    r"<(?P<tag>class|struct|union|namespace|enum|typedef|function|variable|field|member)\b"
     r'(?P<attributes>(?:\s+[\w:-]+\s*=\s*(?:"[^"]*"|\'[^\']*\'))*)\s*/?>'
 )
 
@@ -146,9 +147,9 @@ _CLASS_BLOCK = re.compile(
     re.S,
 )
 
-#: Nested ``<field ...>`` inside a genreflex ``<class>`` block.
+#: Nested ``<field ...>`` or ``<member ...>`` inside a genreflex ``<class>`` block.
 _FIELD_TAG = re.compile(
-    r"<field\b(?P<attributes>(?:\s+[\w:-]+\s*=\s*"
+    r"<(?:field|member)\b(?P<attributes>(?:\s+[\w:-]+\s*=\s*"
     r'(?:"[^"]*"|\'[^\']*\'))*)\s*/?>'
 )
 
@@ -177,6 +178,19 @@ def _collect_genreflex_tags(chunk: str) -> list[dict[str, Any]]:
     return entries
 
 
+def _is_transient_member(entry: dict[str, Any]) -> bool:
+    """Whether a parsed genreflex ``<field>``/``<member>`` entry marks its member transient."""
+    if entry["tag"] not in ("field", "member"):
+        return False
+    attrs = entry["attributes"]
+    if "name" not in attrs:
+        return False
+    return bool(
+        attrs.get("transient", "").lower() == "true"
+        or attrs.get("persistent", "").lower() == "false"
+    )
+
+
 def parse_selection_xml(text: str) -> dict[str, Any]:
     """Parse a genreflex ``selection.xml`` into ``selected``, ``excluded``, and ``transient``."""
     no_comments = re.sub(r"<!--.*?-->", "", text, flags=re.S)
@@ -188,9 +202,7 @@ def parse_selection_xml(text: str) -> dict[str, Any]:
     transient = [
         entry["attributes"]["name"]
         for entry in selected_entries
-        if entry["tag"] == "field"
-        and entry["attributes"].get("transient", "").lower() == "true"
-        and "name" in entry["attributes"]
+        if _is_transient_member(entry)
     ]
     return {"selected": selected_entries, "excluded": excluded, "transient": transient}
 

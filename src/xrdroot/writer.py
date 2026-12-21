@@ -184,6 +184,172 @@ STL_VERSION = 9
 WRITABLE = (Histogram, Graph, Efficiency, Function, MultiGraph, Stack, NDHistogram)
 OBJECTS = (*HISTOGRAMS, *PROFILES, *EFFICIENCIES, *GRAPHS, *FUNCTIONS, "TMultiGraph", "THStack")
 
+#: Additional ROOT 6.40 streamer layouts for 64-bit integer histograms, entry/event lists,
+#: and polygon histograms (kept beside ``pyrootfile.winfo`` so the writer lays them out too).
+_EXTRA_ARRAY_LAYOUTS: dict[str, tuple[int, int, tuple[Element, ...]]] = {
+    "TArrayL64": (
+        417793940,
+        1,
+        (
+            ("TStreamerBase", "TArray", "Abstract array base class", 0, 16, 0, 0,
+             (0, 7348658, 0, 0, 0), "BASE", (1,)),
+            ("TStreamerBasicPointer", "fArray", "[fN] Array of fN long64s", 56, 8, 0, 0,
+             (0, 0, 0, 0, 0), "Long64_t*", (1, "fN", "TArray")),
+        ),
+    ),
+}
+_EXTRA_INFOS: dict[str, tuple[int, int, tuple[Element, ...]]] = {
+    "TH1L": (
+        3881929081,
+        0,
+        (
+            ("TStreamerBase", "TH1", "1-Dim histogram base class", 0, 976, 0, 0,
+             (0, 473383108, 0, 0, 0), "BASE", (8,)),
+            ("TStreamerBase", "TArrayL64", "Array of long64s", 0, 24, 0, 0,
+             (0, 417793940, 0, 0, 0), "BASE", (1,)),
+        ),
+    ),
+    "TH2L": (
+        2645825618,
+        0,
+        (
+            ("TStreamerBase", "TH2", "2-Dim histogram base class", 0, 1008, 0, 0,
+             (0, 25310335, 0, 0, 0), "BASE", (5,)),
+            ("TStreamerBase", "TArrayL64", "Array of long64s", 0, 24, 0, 0,
+             (0, 417793940, 0, 0, 0), "BASE", (1,)),
+        ),
+    ),
+    "TH3L": (
+        2863626648,
+        0,
+        (
+            ("TStreamerBase", "TH3", "3-Dim histogram base class", 0, 1040, 0, 0,
+             (0, 1121076319, 0, 0, 0), "BASE", (6,)),
+            ("TStreamerBase", "TArrayL64", "Array of long64s", 0, 24, 0, 0,
+             (0, 417793940, 0, 0, 0), "BASE", (1,)),
+        ),
+    ),
+    "TEventList": (
+        2528352891,
+        4,
+        (
+            ("TStreamerBase", "TNamed", "The basis for a named object (name, title)", 67, 64, 0, 0,
+             (0, -541636036, 0, 0, 0), "BASE", (1,)),
+            ("TStreamerBasicType", "fN", "Number of elements in the list", 6, 4, 0, 0,
+             (0, 0, 0, 0, 0), "int", ()),
+            ("TStreamerBasicType", "fSize", "Size of array", 3, 4, 0, 0,
+             (0, 0, 0, 0, 0), "int", ()),
+            ("TStreamerBasicType", "fDelta", "Increment size", 3, 4, 0, 0,
+             (0, 0, 0, 0, 0), "int", ()),
+            ("TStreamerBasicType", "fReapply",
+             "If true, TTree::Draw will 'reapply' the original cut", 18, 1, 0, 0,
+             (0, 0, 0, 0, 0), "bool", ()),
+            ("TStreamerBasicPointer", "fList", "[fN]Array of elements", 56, 8, 0, 0,
+             (0, 0, 0, 0, 0), "Long64_t*", (4, "fN", "TEventList")),
+        ),
+    ),
+    "TH2Poly": (
+        3159779688,
+        3,
+        (
+            ("TStreamerBase", "TH2", "2-Dim histogram base class", 0, 1008, 0, 0,
+             (0, 25310335, 0, 0, 0), "BASE", (5,)),
+            ("TStreamerBasicType", "fOverflow", "Overflow bins", 28, 72, 9, 1,
+             (9, 0, 0, 0, 0), "double", ()),
+            ("TStreamerBasicType", "fCellX",
+             "Number of partition cells in the x-direction of the histogram", 3, 4, 0, 0,
+             (0, 0, 0, 0, 0), "int", ()),
+            ("TStreamerBasicType", "fCellY",
+             "Number of partition cells in the y-direction of the histogram", 3, 4, 0, 0,
+             (0, 0, 0, 0, 0), "int", ()),
+            ("TStreamerBasicType", "fNCells",
+             "Number of partition cells: fCellX*fCellY", 6, 4, 0, 0,
+             (0, 0, 0, 0, 0), "int", ()),
+            ("TStreamerLoop", "fCells",
+             "[fNCells] The array of TLists that store the bins that intersect with each cell.",
+             501, 8, 0, 0, (0, 0, 0, 0, 0), "TList*", (3, "fNCells", "TH2Poly")),
+            ("TStreamerBasicType", "fStepX", "Dimensions of a partition cell", 8, 8, 0, 0,
+             (0, 0, 0, 0, 0), "double", ()),
+            ("TStreamerBasicType", "fStepY", "Dimensions of a partition cell", 8, 8, 0, 0,
+             (0, 0, 0, 0, 0), "double", ()),
+            ("TStreamerBasicPointer", "fIsEmpty",
+             "[fNCells] Empty flag per partition cell", 58, 8, 0, 0,
+             (0, 0, 0, 0, 0), "bool*", (3, "fNCells", "TH2Poly")),
+            ("TStreamerBasicPointer", "fCompletelyInside",
+             "[fNCells] Completely-inside flag per partition cell", 58, 8, 0, 0,
+             (0, 0, 0, 0, 0), "bool*", (3, "fNCells", "TH2Poly")),
+            ("TStreamerBasicType", "fFloat",
+             "When set to kTRUE, allows the histogram to expand.", 18, 1, 0, 0,
+             (0, 0, 0, 0, 0), "bool", ()),
+            ("TStreamerObjectPointer", "fBins",
+             "List of bins. The list owns the contained objects", 64, 8, 0, 0,
+             (0, 0, 0, 0, 0), "TList*", ()),
+        ),
+    ),
+    "TH2PolyBin": (
+        2410929788,
+        1,
+        (
+            ("TStreamerBase", "TObject", "Basic ROOT object", 66, 16, 0, 0,
+             (0, -1877229523, 0, 0, 0), "BASE", (1,)),
+            ("TStreamerBasicType", "fChanged", "For the 3D Painter", 18, 1, 0, 0,
+             (0, 0, 0, 0, 0), "bool", ()),
+            ("TStreamerBasicType", "fNumber", "Bin number of the bin in TH2Poly", 3, 4, 0, 0,
+             (0, 0, 0, 0, 0), "int", ()),
+            ("TStreamerObjectPointer", "fPoly", "Object holding the polygon definition",
+             64, 8, 0, 0, (0, 0, 0, 0, 0), "TObject*", ()),
+            ("TStreamerBasicType", "fArea", "Bin area", 8, 8, 0, 0,
+             (0, 0, 0, 0, 0), "double", ()),
+            ("TStreamerBasicType", "fContent", "Bin content", 8, 8, 0, 0,
+             (0, 0, 0, 0, 0), "double", ()),
+            ("TStreamerBasicType", "fXmin", "X minimum value", 8, 8, 0, 0,
+             (0, 0, 0, 0, 0), "double", ()),
+            ("TStreamerBasicType", "fYmin", "Y minimum value", 8, 8, 0, 0,
+             (0, 0, 0, 0, 0), "double", ()),
+            ("TStreamerBasicType", "fXmax", "X maximum value", 8, 8, 0, 0,
+             (0, 0, 0, 0, 0), "double", ()),
+            ("TStreamerBasicType", "fYmax", "Y maximum value", 8, 8, 0, 0,
+             (0, 0, 0, 0, 0), "double", ()),
+        ),
+    ),
+    "TProfile2Poly": (
+        1619070015,
+        2,
+        (
+            ("TStreamerBase", "TH2Poly", "2-Dim histogram with polygon bins", 0, 1152, 0, 0,
+             (0, -1135187608, 0, 0, 0), "BASE", (3,)),
+            ("TStreamerObject", "fOverflowBins", "", 81, 1224, 9, 1,
+             (9, 0, 0, 0, 0), "TProfile2PolyBin", ()),
+            ("TStreamerBasicType", "fErrorMode", "", 3, 4, 0, 0,
+             (0, 0, 0, 0, 0), "EErrorType", ()),
+            ("TStreamerBasicType", "fTsumwz", "", 8, 8, 0, 0,
+             (0, 0, 0, 0, 0), "double", ()),
+            ("TStreamerBasicType", "fTsumwz2", "", 8, 8, 0, 0,
+             (0, 0, 0, 0, 0), "double", ()),
+        ),
+    ),
+    "TProfile2PolyBin": (
+        1942983703,
+        1,
+        (
+            ("TStreamerBase", "TH2PolyBin", "2-Dim polygon bins", 0, 80, 0, 0,
+             (0, -1884037508, 0, 0, 0), "BASE", (1,)),
+            ("TStreamerBasicType", "fSumw", "", 8, 8, 0, 0, (0, 0, 0, 0, 0), "double", ()),
+            ("TStreamerBasicType", "fSumvw", "", 8, 8, 0, 0, (0, 0, 0, 0, 0), "double", ()),
+            ("TStreamerBasicType", "fSumw2", "", 8, 8, 0, 0, (0, 0, 0, 0, 0), "double", ()),
+            ("TStreamerBasicType", "fSumwv2", "", 8, 8, 0, 0, (0, 0, 0, 0, 0), "double", ()),
+            ("TStreamerBasicType", "fAverage", "", 8, 8, 0, 0, (0, 0, 0, 0, 0), "double", ()),
+            ("TStreamerBasicType", "fError", "", 8, 8, 0, 0, (0, 0, 0, 0, 0), "double", ()),
+            ("TStreamerBasicType", "fErrorMode", "", 3, 4, 0, 0,
+             (0, 0, 0, 0, 0), "EErrorType", ()),
+        ),
+    ),
+}
+for _name, _layout in _EXTRA_ARRAY_LAYOUTS.items():
+    ARRAY_LAYOUTS.setdefault(_name, _layout)
+for _name, _layout in _EXTRA_INFOS.items():
+    INFOS.setdefault(_name, _layout)
+
 
 def packed_now() -> int:
     """The moment, in ROOT's packed date word - the inverse of ``as_datetime``."""
@@ -629,6 +795,8 @@ def _record(buf: WBuffer, classname: str, row: Any, used: dict[str, None]) -> No
         )
     used[classname] = None
     index = buf.start(info[1])
+    if info[1] == 0 and info[2]:
+        buf.u32(info[0])
     for kind, element in _steps_of(classname, info):
         _written_element(buf, kind, element, row, used, classname)
     buf.end(index)
@@ -637,6 +805,10 @@ def _record(buf: WBuffer, classname: str, row: Any, used: dict[str, None]) -> No
 #: An array another member counts - ROOT's ``kStreamLoop`` - of pointers on a ``T**`` member,
 #: ``TFoamCell **fCells``, and of the objects themselves on a ``T*`` one, ``TSplinePoly3 *fPoly``.
 OBJECT_ARRAY_STYPE = 501
+
+#: Fixed-size C arrays of objects held by value (``kOffsetL + kObject`` / ``kObjectp``),
+#: such as ``TProfile2PolyBin fOverflowBins[9]``.
+FIXED_OBJECT_ARRAY_STYPES = frozenset({OFFSET_L + 61, OFFSET_L + 62})
 
 #: A basic array whose length another member holds: ``double *fAlpha`` with ``[fDim]``.
 COUNTED_ARRAY_STYPE = 48
@@ -743,7 +915,7 @@ def _kind_of(element: Element) -> str:
         return "base"
     if name == "fFunctions":
         return "list"  # a histogram's, which ROOT locks - or an object when it is not one
-    if stype == OBJECT_ARRAY_STYPE:
+    if stype == OBJECT_ARRAY_STYPE or stype in FIXED_OBJECT_ARRAY_STYPES:
         return "object_array"
     if stype in OBJECT_STYPES:
         return "object"
@@ -798,8 +970,8 @@ def _written_element(
 
 def _array_element(stype: int, classname: str, value: Any) -> bool:
     """Whether this element is an array written apart from the numbers: a loop over objects,
-    or a counted array that is not there."""
-    if stype == OBJECT_ARRAY_STYPE:
+    a fixed-size array of objects, or a counted array that is not there."""
+    if stype == OBJECT_ARRAY_STYPE or stype in FIXED_OBJECT_ARRAY_STYPES:
         return True
     return value is None and stype == COUNTED_ARRAY_STYPE and classname in NULLABLE_ARRAYS
 
@@ -808,9 +980,12 @@ def _array_written(
     buf: WBuffer, stype: int, element: Element, row: dict[str, Any], value: Any,
     used: dict[str, None],
 ) -> None:
-    """The array element's write: a loop's record, or ROOT's mark of an array that is null."""
+    """The array element's write: a loop's record, a fixed array of objects, or a null marker."""
     if stype == OBJECT_ARRAY_STYPE:
         _counted_array(buf, element, row, value, used)
+    elif stype in FIXED_OBJECT_ARRAY_STYPES:
+        for each in list(value or ())[: element[5]]:
+            _held_object(buf, str(element[8]), each, used)
     else:
         buf.u8(0)
 

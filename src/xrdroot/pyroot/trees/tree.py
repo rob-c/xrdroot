@@ -619,6 +619,13 @@ class TTree(_Player):
 
         return copy_entries(self, tree, int(nentries), str(option))
 
+    def Clone(self, newname: str = "") -> TTree:
+        """``Clone([newname])``: a copy of this tree in the current directory, renamed if asked."""
+        made = self.CloneTree()
+        if newname:
+            made.SetName(str(newname))
+        return made
+
     def CloneTree(self, nentries: int = -1, option: str = "") -> TTree:
         """A tree of the same branches, reading this one's, with its first ``nentries`` entries."""
         total = self.GetEntries()

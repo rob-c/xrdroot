@@ -22,7 +22,7 @@ from collections.abc import Callable
 from typing import Any
 
 from ...writer import Record
-from .wrapping import from_members, register_members, unwrap, wrap
+from .wrapping import from_members, register, register_members, unwrap, wrap
 
 __all__ = ["process_index", "recorded", "tobject_members"]
 
@@ -112,6 +112,38 @@ def _macro(obj: Any, writer: Any) -> dict[str, Any]:
     }
 
 
+def _entrylist(obj: Any, writer: Any) -> dict[str, Any]:
+    return dict(obj._members(_named(obj, writer), tobject_members(obj, writer)))
+
+
+def _eventlist(obj: Any, writer: Any) -> dict[str, Any]:
+    return dict(obj._members(_named(obj, writer)))
+
+
+def _poly(obj: Any, writer: Any) -> dict[str, Any]:
+    from ..polyrecords import poly_members
+
+    return poly_members(obj, tobject_members(obj, writer))
+
+
+def _polybin(obj: Any, writer: Any) -> dict[str, Any]:
+    from ..polyrecords import polybin_members
+
+    return polybin_members(obj, tobject_members(obj, writer))
+
+
+def _profile_poly(obj: Any, writer: Any) -> dict[str, Any]:
+    from ..polyrecords import profile_members
+
+    return profile_members(obj, tobject_members(obj, writer))
+
+
+def _profile_polybin(obj: Any, writer: Any) -> dict[str, Any]:
+    from ..polyrecords import profilebin_members
+
+    return profilebin_members(obj, tobject_members(obj, writer))
+
+
 #: How each class is made into members, by the name ROOT gives it.
 MEMBERS: dict[str, Callable[[Any, Any], Any]] = {
     "TObject": tobject_members,
@@ -124,6 +156,12 @@ MEMBERS: dict[str, Callable[[Any, Any], Any]] = {
     "TRefArray": _trefarray,
     "TBits": _tbits,
     "TMacro": _macro,
+    "TEntryList": _entrylist,
+    "TEventList": _eventlist,
+    "TH2Poly": _poly,
+    "TH2PolyBin": _polybin,
+    "TProfile2Poly": _profile_poly,
+    "TProfile2PolyBin": _profile_polybin,
 }
 #: The classes that, written, need a file to say which of its processes they name.
 PROCESSED = ("TRef", "TRefArray", "TFoam")
@@ -255,6 +293,30 @@ def _profile_poly_from(members: Any) -> Any:
     return profile_from(members)
 
 
+def _polybin_from(members: Any) -> Any:
+    from ..polyrecords import polybin_from
+
+    return polybin_from(members)
+
+
+def _profile_polybin_from(members: Any) -> Any:
+    from ..polyrecords import profilebin_from
+
+    return profilebin_from(members)
+
+
+def _entrylist_from(source: Any) -> Any:
+    from ..trees.entrylist import TEntryList
+
+    return _identity(TEntryList._from_engine(source), source.members.get("TNamed", {}))
+
+
+def _eventlist_from(source: Any) -> Any:
+    from ..trees.entrylist import TEventList
+
+    return _identity(TEventList._from_engine(source), source.members.get("TNamed", {}))
+
+
 def _geometry_from(members: Any) -> Any:
     """A ``TGeoManager`` record, made into the geometry it describes, as ROOT reads one: by
     the geometry part of the kit, loaded only when a file holds a geometry."""
@@ -268,7 +330,11 @@ def _register() -> None:
 
     register_members("TGeoManager", _geometry_from)
     register_members("TH2Poly", _poly_from)
+    register_members("TH2PolyBin", _polybin_from)
     register_members("TProfile2Poly", _profile_poly_from)
+    register_members("TProfile2PolyBin", _profile_polybin_from)
+    register("TEntryList", factory=_entrylist_from)
+    register("TEventList", factory=_eventlist_from)
     register_members("TNamed", _named_from)
     register_members("TObjString", _objstring_from)
     register_members("TObject", _tobject_from)

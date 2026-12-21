@@ -1741,6 +1741,18 @@ class TClass(TNamed):
             return True
         return any(base.InheritsFrom(wanted) for base in self._base_classes())
 
+    def _xml_class_version(self) -> int | None:
+        """``ClassVersion`` specified in a genreflex XML ``<class>`` element, if any."""
+        from .interpmeta import class_attributes
+
+        attrs = class_attributes(self._name)
+        if attrs is None or not attrs.HasKey("ClassVersion"):
+            return None
+        try:
+            return int(attrs.GetPropertyAsString("ClassVersion"))
+        except ValueError:
+            return None
+
     def GetClassVersion(self) -> int:
         """``GetClassVersion``: ``ClassDef``'s - -1 for a class declared without one, whose
         layouts are told apart by checksum - and ROOT's own as the donors say.
@@ -1751,6 +1763,9 @@ class TClass(TNamed):
         for its ``ClassDef``, and ROOT answers with the file's - ``0`` for a class whose
         file says so - where the class in memory would be no answer at all.
         """
+        xml_ver = self._xml_class_version()
+        if xml_ver is not None:
+            return xml_ver
         info = self._layout() or self._file_layout()
         if info is not None:
             return -1 if self.IsForeign() and info[1] <= 1 else info[1]
@@ -2746,8 +2761,25 @@ class TDataMember(TNamed):
 
         return normalised(self._spelled)
 
+    def _xml_transient(self) -> bool:
+        """Whether genreflex XML marked this member transient or non-persistent."""
+        attrs = self.GetAttributeMap()
+        if attrs is None:
+            return False
+        if attrs.HasKey("transient") and attrs.GetPropertyAsString("transient").lower() == "true":
+            return True
+        return bool(
+            attrs.HasKey("persistent")
+            and attrs.GetPropertyAsString("persistent").lower() == "false"
+        )
+
+    def GetTitle(self) -> str:
+        if not self._title and self._xml_transient():
+            return "!"
+        return super().GetTitle()
+
     def IsPersistent(self) -> bool:
-        return not self._title.startswith("!")
+        return not self._title.startswith("!") and not self._xml_transient()
 
     def IsaPointer(self) -> bool:
         return self._spelled.endswith("*")
