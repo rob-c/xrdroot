@@ -3159,3 +3159,236 @@ class RFieldRepresentationModifier:
                 f"a {type(field).__name__}"
             )
         field.SetPrimaryColumnRepresentation(index)
+
+
+#: ``ROOT::ENTupleStructure`` as ROOT spells it in a diagnostic: ``RNTupleTypes.hxx``'s own
+#: table, which a refusal of a field kept in another way quotes.
+_STRUCTURE_NAMES = ("Invalid", "Plain", "Collection", "Record", "Variant", "Streamer", "Unknown")
+
+#: ``ROOT::ENTupleStructure::kRecord``, which a class field's members are reconciled against.
+_RECORD_ROLE = _STRUCTURE_NAMES.index("Record")
+
+
+def _structure_name(role: Any) -> str:
+    """ROOT's spelling of a structural role, as ``operator<<(ENTupleStructure)`` makes it."""
+    number = int(role)
+    return _STRUCTURE_NAMES[number] if 0 <= number < len(_STRUCTURE_NAMES) else "(invalid)"
+
+
+def _describes_members(kind: FieldType) -> bool:
+    """Whether a field's type is a class a dictionary describes member by member.
+
+    Only such a field is reconciled name by name: a number, a string and a container are
+    their own type name's story, and a class whose dictionary declared nothing has no
+    member to compare - an empty struct is written as the field alone.
+    """
+    return bool(kind.record) and bool(kind.members)
+
+
+def ensure_matching_on_disk(model: Any, descriptor: Any) -> None:
+    """ROOT's refusal of a model that the file's own fields cannot be read into.
+
+    A reader connects each field of its model to the field the file records of that name,
+    and ROOT refuses the two where they disagree in a way no automatic evolution covers -
+    ``RFieldBase::ReconcileOnDiskField``, and the class fields' own
+    ``BeforeConnectPageSource``. A model made *from* the file is held to the same rules when
+    it is handed out: a class whose dictionary no longer describes the record the file was
+    written with has members of other types, or other base classes, than it had then, and
+    the file cannot be read into it however the classes are named.
+
+    A class field is held to its structure - a record is not read as a collection - while
+    its type name and its type version are left out, which is ROOT's own relaxation for a
+    class: I/O rules and a renamed class change those, and the record's members are what
+    says whether it may be read at all. A member the class declares that the file keeps
+    nowhere is the model's own, which a reader fills and no column answers.
+    """
+    #: The file's top-level fields by name, which a descriptor hands out once: asking it for
+    #: each of a hundred thousand fields by number is a walk of all of them every time.
+    tops = {str(field.GetFieldName()): field for field in descriptor.GetTopLevelFields()}
+    for name, field in model.fields().items():
+        described = tops.get(str(field.GetFieldName()))
+        if described is None:
+            continue
+        _refuse_a_different_field(field, described, str(name))
+        if _describes_members(field.kind()) and int(described.GetStructure()) == _RECORD_ROLE:
+            _matching_record(field.kind(), described, descriptor, str(name))
+
+
+def _refuse_a_different_field(field: Any, described: Any, qualified: str) -> None:
+    """ROOT's ``EnsureMatchingOnDiskField``: the ways a field differs from the file's own.
+
+    The structure, the type name and the number of repetitions are what a reader cannot
+    work around, and ROOT words the differences together, one clause each, in the order its
+    own comparison reports them.
+
+    What a reader cannot read is a class where the file keeps a field of another shape, or
+    the other way round - a record read as a collection has no member of it anywhere in the
+    file. The rest of a role is the field's own type's: this layer answers a vector a plain
+    field where ROOT answers a collection, and every file of a vector is read all the same.
+    """
+    kind = field.kind()
+    class_field = bool(kind.record)
+    theirs = int(described.GetStructure())
+    reasons: list[str] = []
+    if class_field != (theirs == _RECORD_ROLE):
+        reasons.append(
+            f" structural role {_structure_name(field.GetStructure())} vs. "
+            f"{_structure_name(theirs)};"
+        )
+    if not class_field and not _castable(kind, str(described.GetTypeName())):
+        reasons.append(f" incompatible on-disk type name {described.GetTypeName()};")
+    repetitions = int(kind.array_size or 0)
+    if repetitions and repetitions != _recorded_repetitions(described):
+        reasons.append(f" repetition count {repetitions} vs. {_recorded_repetitions(described)};")
+    if not reasons:
+        return
+    raise RException(
+        f"in-memory field {qualified} of type {field.GetTypeName()} is incompatible with "
+        f"on-disk field {described.GetFieldName()}:" + "".join(reasons)
+    )
+
+
+def _recorded_repetitions(described: Any) -> int:
+    """The repetitions the file records of a field, which a ``std::array``'s length sets."""
+    return int(described.GetNRepetitions())
+
+
+def _matching_record(kind: FieldType, described: Any, descriptor: Any, qualified: str) -> None:
+    """A class field's members and base classes reconciled with the record the file keeps.
+
+    ROOT reads a record by its members' names, so a member the class declares that the file
+    keeps as another type than the class declares it is a record that cannot be read into
+    the class at all - which is what it refuses, where a member added since the file was
+    written is simply not filled. Base classes are matched by their names in the file, and
+    ROOT does not support changing how many of them there are, except from or to none.
+    """
+    recorded = [descriptor.GetFieldDescriptor(found) for found in described.GetLinkIds()]
+    _refuse_other_bases(_bases_of(kind), _bases_of_record(recorded), kind, qualified)
+    by_name = {str(field.GetFieldName()): field for field in recorded}
+    for name, member in kind.members or ():
+        found = by_name.get(name)
+        if found is not None:
+            _matching_member(name, member, found, descriptor)
+
+
+def _bases_of(kind: FieldType) -> list[Any]:
+    """The base classes a class's dictionary declares, each a record of the class."""
+    return [member for name, member in kind.members or () if is_base(name)]
+
+
+def _bases_of_record(recorded: list[Any]) -> list[Any]:
+    """The base classes the file keeps of a record: ROOT names those ``:_0``, ``:_1``."""
+    return [field for field in recorded if str(field.GetFieldName()).startswith(":")]
+
+
+def _matching_member(name: str, member: FieldType, found: Any, descriptor: Any) -> None:
+    """One member the class declares, held to the field the file keeps of that name.
+
+    An I/O rule reads the file's type into the class's, so a member a rule maps is left to
+    it; every other member must be of the type the class declares, and a member of a class
+    is reconciled by its own members.
+    """
+    if _ruled(member, found):
+        return
+    _refuse_another_member_type(name, member, found)
+    if bool(member.record) and int(found.GetStructure()) == _RECORD_ROLE:
+        _matching_record(member, found, descriptor, name)
+
+
+def _refuse_other_bases(
+    made: list[Any], recorded: list[Any], kind: FieldType, qualified: str
+) -> None:
+    """ROOT's refusal to read a class whose number of base classes changed.
+
+    A class that gained its first base, or lost its only one, reads: the members of each are
+    the members of the record either way. Any other change of how many bases there are makes
+    two records of one name that no rule maps onto each other.
+    """
+    if not made or not recorded or len(made) == len(recorded):
+        return
+    raise RException(
+        f"incompatible number of base classes for field {qualified}: {kind.cxx}, "
+        f"{len(made)} base classes in memory vs. {len(recorded)} base classes on-disk"
+    )
+
+
+def _ruled(member: FieldType, recorded: Any) -> bool:
+    """Whether an I/O rule maps the file's type of a member onto the one the class declares.
+
+    ROOT reads a member through the rules a dictionary registered for the type the file
+    keeps it as - a class renamed or given other members - and only where there are none
+    does the type name have to be the same in both.
+    """
+    if not bool(member.record):
+        return False
+    from ..core.schemarules import rules_for
+
+    rules = rules_for(str(member.cxx), create=False)
+    if rules is None:
+        return False
+    version = int(recorded.GetTypeVersion()) if hasattr(recorded, "GetTypeVersion") else 0
+    return bool(rules.FindRules(str(recorded.GetTypeName()), version))
+
+
+def _refuse_another_member_type(name: str, member: FieldType, recorded: Any) -> None:
+    """ROOT's refusal of a member whose type the file keeps as another type.
+
+    A record of that type is refused here too: a class renamed without a rule is a record
+    no reader knows how to lay out, however similar its members look.
+    """
+    if _castable(member, str(recorded.GetTypeName())):
+        return
+    raise RException(
+        f"incompatible type name for field {name}: {member.cxx} vs. {recorded.GetTypeName()}"
+    )
+
+
+#: The NumPy kinds of an integer: a bool and every signed and unsigned width are one family,
+#: which a macro's ``char``, ``bool`` and ``int16_t`` are all read across - ROOT's own
+#: ``RFieldBase`` accepts the cast, and ``ntuple_cast`` is what holds it to it.
+_INTEGERS = frozenset("iub")
+
+
+def _castable(kind: FieldType, kept_as: str) -> bool:
+    """Whether ROOT reads a field kept as ``kept_as`` into a field of ``kind``.
+
+    A number is read as another number of its family - a ``bool`` column into an ``int``
+    field, an ``int`` into a ``float`` - and a collection of numbers as a collection of
+    other numbers; a class is never read as another class here, since a renamed class is
+    a record no member of which need be the same. A type name this layer cannot read is no
+    cast it knows of.
+    """
+    try:
+        theirs = field_type(kept_as)
+    except (UnsupportedFeatureError, RException, ValueError):
+        return False
+    return _same_shape(kind, theirs)
+
+
+def _same_shape(mine: FieldType, theirs: FieldType) -> bool:
+    """Whether two types are the same but for the numbers in them."""
+    if len(mine.choices) != len(theirs.choices):
+        return False
+    if mine.choices:
+        return all(
+            _same_shape(one, other) for one, other in zip(mine.choices, theirs.choices, strict=True)
+        )
+    return _same_container_shape(mine, theirs)
+
+
+def _same_container_shape(mine: FieldType, theirs: FieldType) -> bool:
+    """Whether two containers or two leaves are of one shape, their numbers aside."""
+    if bool(mine.record) != bool(theirs.record) or bool(mine.vector) != bool(theirs.vector):
+        return False
+    if (mine.item is None) != (theirs.item is None):
+        return False
+    if mine.item is not None and theirs.item is not None:
+        return _same_shape(mine.item, theirs.item)
+    return _same_number_shape(mine, theirs)
+
+
+def _same_number_shape(mine: FieldType, theirs: FieldType) -> bool:
+    """Whether two leaves hold castable numbers - or the same type, having none."""
+    if mine.dtype is None or theirs.dtype is None:
+        return str(mine.cxx) == str(theirs.cxx)
+    return mine.dtype.kind == theirs.dtype.kind or {mine.dtype.kind, theirs.dtype.kind} <= _INTEGERS
