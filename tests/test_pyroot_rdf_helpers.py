@@ -318,7 +318,8 @@ def test_a_columns_type_is_read_off_the_value_a_translation_builds() -> None:
 
 
 def test_a_carried_type_is_spelt_as_root_demangles_it() -> None:
-    """``dataframe_interface.GetColumnType``: a ``Define`` of ``[]() { return std::vector<int>{}; }``
+    """``dataframe_interface.GetColumnType``: a ``Define`` of
+    ``[]() { return std::vector<int>{}; }``
     is ``vector<int>`` to ROOT, not the ``std::vector<int>`` the source wrote, because ROOT names
     a jitted column's type with ``TClassEdit::ShortType`` - ``std::`` dropped and a standard
     template's defaults gone, measured on the 6.40 oracle: ``vector<string>``, ``array<int,6>``,

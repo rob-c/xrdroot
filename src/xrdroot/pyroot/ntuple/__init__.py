@@ -39,6 +39,7 @@ from .fields import RFieldPtr, needs_meta_name_as_alias, normalised_name
 from .importer import (
     ENTupleInspectorHist,
     ENTupleInspectorPrintFormat,
+    ENTupleMergingMode,
     RNTupleExporter,
     RNTupleImporter,
     RNTupleInspector,
@@ -121,6 +122,7 @@ from .writing import (
 )
 from .zip import (
     MakeUninitArray,
+    R__getCompressionAlgorithm,
     RNTupleCompressor,
     RNTupleDecompressor,
     kMAXZIPBUF,
@@ -178,6 +180,7 @@ __all__ = [
     "RNTupleJoinTable",
     "RNTupleInspector",
     "RNTupleMerger",
+    "R__getCompressionAlgorithm",
     "RNTupleMergeOptions",
     "ENTupleInfo",
     "RNTupleOpenSpec",
@@ -257,6 +260,7 @@ EXPERIMENTAL_INTERNAL: dict[str, Any] = {
     "RNTupleMerger": RNTupleMerger,
     "RNTupleMergeOptions": RNTupleMergeOptions,
     "RNTupleAttrSetDescriptorBuilder": RNTupleAttrSetDescriptorBuilder,
+    "ENTupleMergingMode": ENTupleMergingMode,
 }
 
 

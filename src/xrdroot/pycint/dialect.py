@@ -615,7 +615,12 @@ ROOT = Dialect(
     library_constant=_library_constant,
     functions={"R__ASSERT": "cassert"},
     # SOFIE's code calls it on a vector of the namespace's own structures.
-    associated={"OrganizeMemory": "TMVA::Experimental::SOFIE::OrganizeMemory"},
+    associated={"OrganizeMemory": "TMVA::Experimental::SOFIE::OrganizeMemory",
+                "RColumnElementBase": "ROOT::Internal::RColumnElementBase",
+                "RColumnElement": "ROOT::Internal::RColumnElement",
+                "RPageSink": "ROOT::Internal::RPageSink",
+                "RPageSource": "ROOT::Internal::RPageSource",
+                "RByteSwap": "ROOT::Internal::RByteSwap"},
     member_pattern=re.compile(r"^f[A-Z]\w*$"),
     # ``TObject``'s, which say whose message it is - ``Info in <MySelector::Begin>`` - where
     # the functions of the same names in ``TError.h`` say what they are given.

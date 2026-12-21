@@ -97,6 +97,19 @@ class _RKeyError(RException, KeyError):
         return str(self.args[0]) if self.args else ""
 
 
+class _ColumnType(int):
+    """An encoding's enumerator, which is as much an int as a column's id.
+
+    ROOT tells a column's id from a column type by the static type of the argument it is
+    given, and Python has the one integer for both: a file of six columns makes ``7`` either
+    the id that must be refused or the encoding ``kReal64``, and ``ntuple_inspector`` asks
+    for each in two consecutive lines. A member of the enumeration is therefore an ``int``
+    that says which it is, which keeps every comparison, dictionary key and arithmetic of it
+    as it was - an ``int`` subclass hashes and prints as itself - and gives ``isinstance``
+    something to answer.
+    """
+
+
 class _EnumClass(type):
     """The class of an ``enum class`` here: ``ENTupleColumnType(kInt32)`` is its enumerator.
 
@@ -104,6 +117,11 @@ class _EnumClass(type):
     enumeration as ``ENTupleColumnType{x}``; a macro's brace-init arrives here as a call, so
     the class answers the value it is given rather than making an object of itself.
     """
+
+    def __getattribute__(cls, name: str) -> Any:
+        """``cls.kReal64``: the enumerator, carrying the type C++ reads off the argument."""
+        found = type.__getattribute__(cls, name)
+        return _ColumnType(found) if name.startswith("k") else found
 
     def __call__(cls, value: Any = None) -> Any:
         return value if value is not None else 0

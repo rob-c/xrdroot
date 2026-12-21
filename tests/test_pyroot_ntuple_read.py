@@ -297,10 +297,11 @@ def test_the_index_of_a_schemas_fields_is_built_once_for_all_of_them() -> None:
 
     class _Schema:
         fields = _CountingFields(_Field(index) for index in range(50))
-        columns = [_Column(index) for index in range(50)]
 
     class _Store:
         schema = _Schema()
+
+    _Store.schema.columns = [_Column(index) for index in range(50)]
 
     class _Ntuple:
         _store = _Store()
