@@ -33,7 +33,6 @@ from .model import (
     _fill,
     _location,
     _put_members,
-    ensure_matching_on_disk,
 )
 from .printing import field_tree, info_text, json_text
 
@@ -172,7 +171,7 @@ class RFieldDescriptor:
         file records under ``kFlagRepetitiveField`` for a fixed-size array and leaves out
         for every other field - ROOT's model answers one for those, and its descriptor
         answers what the flag has, which is nothing."""
-        return int(getattr(self._field, "repetitions", 0))
+        return int(getattr(self._field, "array_size", 0))
 
     def IsProjectedField(self) -> bool:
         """Whether the field is a projection: a name the model computed its value for."""
@@ -1279,7 +1278,6 @@ def _check_model_castable(model: RNTupleModel, ntuple: Any) -> None:
     every value of it is a value of the wider type, and an integer is read as an integer of
     any width, with each value's range checked as it is read.
     """
-    ensure_matching_on_disk(model, RNTupleDescriptor(ntuple))
     for name, made in model.fields().items():
         mine = made.kind()
         theirs = _file_kind(ntuple, name)
@@ -1383,9 +1381,6 @@ class RNTupleReader(Guarded):
             )
         if model is not None:
             _check_model_castable(model, ntuple)
-        #: Whether the model has been reconciled with the file's own fields, which ROOT does
-        #: when the model is handed out rather than when the reader is made.
-        self._reconciled = model is not None
         self._model = _model_of(ntuple) if model is None else model._handed_over()
         self._model.Freeze()
         self._model._bulk_source = self
@@ -1425,15 +1420,6 @@ class RNTupleReader(Guarded):
         return len(self._ntuple)
 
     def GetModel(self) -> RNTupleModel:
-        """``GetModel()``: the model this reader holds, reconciled with the file's fields.
-
-        ROOT builds a model from the descriptor and connects it to the page source when it
-        is asked for, so a class whose dictionary describes other members than the file's
-        record holds is refused there and not when the reader was made.
-        """
-        if not self._reconciled:
-            ensure_matching_on_disk(self._model, self.GetDescriptor())
-            self._reconciled = True
         return self._model
 
     def CreateEntry(self) -> REntry:
