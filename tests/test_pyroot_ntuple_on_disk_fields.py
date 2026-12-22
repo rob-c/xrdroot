@@ -361,3 +361,22 @@ def test_a_view_of_an_array_the_file_repeats_otherwise_is_worded_as_root_words_i
     )
     assert sentence.startswith("in-memory field f of type std::array<char,3>")
     assert "repetition count 3 vs. 2;" in sentence
+
+
+def test_a_view_of_a_field_the_file_keeps_nothing_of_keeps_this_layers_wording():
+    """A reader that holds no descriptor of the field has no repetition to compare, and the
+    refusal says which view would have read the field."""
+    from xrdroot.pyroot.ntuple import reading
+
+    sentence = reading._incompatible("f", "R2OnDisk", "std::vector<int>", "array<number>", None)
+    assert "which is not what a view of R2OnDisk reads" in sentence
+
+
+def test_a_type_nothing_here_knows_repeats_no_values_this_layer_can_count():
+    """``std::fancy_string`` is a type only the class that wrote it names, so no repetition
+    count of this layer's is the file's to compare."""
+    from xrdroot.pyroot.ntuple import reading
+
+    assert reading._repetitions_of("std::fancy_string") is None
+    assert reading._repetitions_of("std::array<char,3>") == 3
+    assert reading._repetitions_of("std::string") is None

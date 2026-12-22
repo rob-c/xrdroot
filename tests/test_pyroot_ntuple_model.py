@@ -728,3 +728,35 @@ def test_a_simple_field_made_by_its_class_names_the_type_its_argument_gives() ->
     field = RSimpleField["ROOT::Internal::RColumnSwitch"]("switch")
     assert field.GetTypeName() == "ROOT::Internal::RColumnSwitch"
     assert field.kind().record
+
+
+def test_a_field_class_deriving_from_the_base_itself_keeps_the_name_its_class_declared() -> None:
+    """``ntuple_evolution_type``'s ``RNewStringField`` derives from ``ROOT::RFieldBase``
+    itself, not from ``RField<T>``: it constructs its value and answers its size, and the
+    base keeps the name and the type name a file records - the declared spelling, which the
+    type's own normalisation is not - and asks the class for the versions."""
+    from xrdroot.errors import UnsupportedFeatureError
+
+    class RNewStringField(ROOT.RFieldBase):
+        def __init__(self, name):
+            ROOT.RFieldBase.__init__(
+                self, name, "std::fancy_string", ROOT.ENTupleStructure.kPlain, False
+            )
+
+        def CloneImpl(self, new_name):
+            return RNewStringField(new_name)
+
+        def GetFieldVersion(self):
+            return 137
+
+        def GetTypeVersion(self):
+            return 138
+
+    field = RNewStringField("f1")
+    assert field.GetFieldName() == "f1"
+    assert field.GetQualifiedFieldName() == "f1"
+    assert field.GetTypeName() == "std::fancy_string"
+    assert field.GetFieldVersion() == 137 and field.GetTypeVersion() == 138
+    assert field.Clone("f2").GetTypeName() == "std::fancy_string"
+    with pytest.raises(UnsupportedFeatureError, match="makes no copy of itself"):
+        RFieldBase("f3", "std::string").Clone("f4")

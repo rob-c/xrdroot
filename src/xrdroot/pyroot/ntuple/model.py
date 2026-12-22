@@ -1524,14 +1524,10 @@ class RSimpleField(RField, metaclass=_FieldClass):
     """
 
     def __init__(self, name: Any, type_name: Any = None) -> None:
-        self._walked: list[RField] | None = None
-        self._callbacks: list[Any] = []
-        self._alias = ""
-        self._name = str(name)
-        self._description = ""
-        self._parent = ""
+        from .descriptor import ENTupleStructure
+
         written = self.kind_name if type_name is None else str(type_name)
-        self._type = field_type(written)
+        RFieldBase.__init__(self, name, written, ENTupleStructure.kPlain, True)
 
     #: The C++ type an ``RSimpleField<T>`` made by ``RSimpleField[T]`` is of.
     kind_name = "double"
