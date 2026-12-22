@@ -287,15 +287,21 @@ def memset(memory: _typing.Any, value: int = 0, count: int = 1) -> _typing.Any:
 
 def _standard(name: str) -> _typing.Any:
     """What ``std`` calls by that name, which cppyy finds in C++'s global scope too:
-    ``ROOT.istringstream`` is ``ROOT.std.istringstream``. Only a class, a template, a stream or
-    a namespace is found so - ROOT has no ``ROOT.endl`` and no ``ROOT.sort``, which are
-    functions and need their arguments to be one at all."""
-    from types import FunctionType
-
+    ``ROOT.istringstream`` is ``ROOT.std.istringstream``, and the C library's unqualified
+    spellings - ``labs``, ``div`` - are the functions ``std`` itself holds.  A manipulator
+    is not found so - ROOT has no ``ROOT.endl`` - and the algorithm names are the
+    translator's own rewrites, not functions ``std`` holds, which is why ``ROOT.sort``
+    answers nothing."""
     from ..cppstd.streams import Manipulator
 
     found = getattr(globals()["std"], name, None)
-    return None if isinstance(found, (FunctionType, Manipulator)) else found
+    if found is None:
+        # ``using namespace std::chrono;`` brings its members in unqualified, which the
+        # resolution of a bare ``duration_cast`` looks for in the runtime's own chrono.
+        from pycxx.std.chrono import chrono as _chrono
+
+        found = getattr(_chrono, name, None)
+    return None if isinstance(found, Manipulator) else found
 
 
 def _searched(name: str) -> _typing.Any:

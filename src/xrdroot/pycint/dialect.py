@@ -420,6 +420,7 @@ VIEWS = ("Row", "Column", "Diag", "Sub", "Flat", "Row_const", "Column_const", "D
 #: the angles of that rotation.
 ASSIGNED = re.compile(
     rf"^(?:TRef|TMatrix.*(?:{'|'.join(VIEWS)})|TMatrix[DFS](?:Sym)?|RooRealVar|RooCategory"
+    r"|optional|variant"
     r"|Rotation(?:3D|X|Y|Z|ZYX)|EulerAngles|AxisAngle|Quaternion|LorentzRotation|Boost[XYZ]?"
     r"|(?:Transform|Translation|Plane)3D)$",
     re.S,
@@ -650,7 +651,13 @@ ROOT = Dialect(
     runtime_names=frozenset(RUNTIME_NAMES),
     host_object=HOST,
     constants={"kTRUE": "True", "kFALSE": "False", "kNPOS": "npos"},
-    functions={"R__ASSERT": "cassert"},
+    functions={"R__ASSERT": "cassert",
+               # The C library's <cstdlib> pair, whose unqualified spellings the ROOT
+               # host answers in std: the division helper the runtime itself keeps is
+               # not what a program's ``div(17, 5)`` asks for.
+               "labs": "ROOT.std.labs", "llabs": "ROOT.std.llabs",
+               "div": "ROOT.std.div", "ldiv": "ROOT.std.ldiv",
+               "lldiv": "ROOT.std.lldiv"},
     # SOFIE's code calls it on a vector of the namespace's own structures.
     associated={"OrganizeMemory": "TMVA::Experimental::SOFIE::OrganizeMemory"},
     member_pattern=re.compile(r"^f[A-Z]\w*$"),
@@ -678,7 +685,9 @@ ROOT = Dialect(
     buffer_methods=frozenset(
         # ``Recv``, ``RecvRaw`` and ``ReadString`` write into the ``char`` array a macro hands
         # them, which is memory to fill rather than text: ``char str[32]`` is a buffer here.
-        {"Branch", "SetBranchAddress", "DecodeNameCycle", "Recv", "RecvRaw", "ReadString"}
+        # ``getline`` is the stream's own writer into one, which the engine's runtime fills.
+        {"Branch", "SetBranchAddress", "DecodeNameCycle", "Recv", "RecvRaw", "ReadString",
+         "getline"}
     ),
     buffer_functions=frozenset({"memset", "memcpy", "copy"}),
     string_methods={"Data": _data},
