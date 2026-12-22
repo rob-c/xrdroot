@@ -85,6 +85,33 @@ __all__ = [
 DescriptorId_t = int
 
 
+class _ElementMaker:
+    """``RColumnElementBase::Generate``, which a translated ``Generate<T>`` subscripts.
+
+    C++ gives the in-memory type as a template argument, and the encoding the program
+    passes is what ROOT's table is read by: the translation subscripts this with the
+    type's name - ``Generate['double'](kReal16)`` - and the answer is the element of the
+    encoding, whose own in-memory type is the one the encoding is held in. A bare
+    ``Generate(columnType)`` is the same question with the type left out.
+    """
+
+    def __getitem__(self, kind: Any) -> _ElementMaker:
+        """``Generate<T>``: the same maker, the template argument being no question of it."""
+        return self
+
+    def __call__(self, column_type: Any) -> RColumnElementBase:
+        """``Generate(columnType)``: the element a column of this encoding is stored as.
+
+        ROOT's ``Generate<void>`` is a table of one pair per encoding - the C++ type a
+        program holds such a column in, and the column type itself - and this is that
+        table: ``kReal16`` is a ``float`` kept in two bytes, ``kSplitInt32`` an
+        ``std::int32_t`` stored split and zigzagged, and ``kIndex32`` a collection's
+        offset held as a 64-bit number on disk as four bytes. An encoding with no pair is
+        refused rather than guessed at, as ROOT's own ``R__ASSERT`` stops there.
+        """
+        return _generated(int(column_type))
+
+
 class RColumnElementBase:
     """``ROOT::Internal::RColumnElementBase``: one column's elements, as they are stored.
 
@@ -180,18 +207,11 @@ class RColumnElementBase:
             "internal error: the base column element is no column of its own"
         )
 
-    @staticmethod
-    def Generate(column_type: Any) -> RColumnElementBase:
-        """``Generate(columnType)``: the element a column of this encoding is stored as.
-
-        ROOT's ``Generate<void>`` is a table of one pair per encoding - the C++ type a
-        program holds such a column in, and the column type itself - and this is that
-        table: ``kReal16`` is a ``float`` kept in two bytes, ``kSplitInt32`` an
-        ``std::int32_t`` stored split and zigzagged, and ``kIndex32`` a collection's
-        offset held as a 64-bit number on disk as four bytes. An encoding with no pair is
-        refused rather than guessed at, as ROOT's own ``R__ASSERT`` stops there.
-        """
-        return _generated(int(column_type))
+    #: ``Generate<T>(columnType)``: the element a column of this encoding is stored as, in
+    #: the C++ type ``T`` a program holds it in - which the encoding alone decides here, so
+    #: the type is a template argument of no consequence: ``Generate<float>(kReal16)`` and
+    #: ``Generate<void>(kReal16)`` are the one element a ``kReal16`` column is.
+    Generate = _ElementMaker()
 
     @staticmethod
     def GetValidBitRange(column_type: Any) -> Any:
@@ -201,6 +221,8 @@ class RColumnElementBase:
         floats - the ones that keep some of the bits of a ``float`` - are the ones with a
         range, which is what their ``SetBitsOnStorage`` allows.
         """
+        if not _ELEMENTS:
+            _ELEMENTS.update(_element_table())
         found = _ELEMENTS.get(int(column_type))
         if found is None:
             raise RException(

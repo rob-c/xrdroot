@@ -326,6 +326,17 @@ def test_an_encoding_root_has_no_element_for_is_refused_rather_than_guessed() ->
         pages.RColumnElementBase.Generate(999)
 
 
+def test_a_translated_generate_names_its_template_and_is_the_element_asked_for() -> None:
+    """``Generate<T>(columnType)`` arrives subscripted with ``T``, which ROOT's table is not
+    read by: the encoding alone decides the element, so ``Generate<float>`` is ``Generate``."""
+    from xrdroot.pyroot.ntuple.model import ENTupleColumnType
+
+    maker = pages.RColumnElementBase.Generate
+    assert maker["double"] is maker
+    assert maker["ROOT::Internal::RColumnSwitch"] is maker
+    assert maker["float"](ENTupleColumnType.kReal16).GetSize() == 4
+
+
 def test_the_widths_a_low_precision_column_may_keep_are_roots_own() -> None:
     from xrdroot.pyroot.ntuple.model import ENTupleColumnType
 
@@ -335,6 +346,22 @@ def test_the_widths_a_low_precision_column_may_keep_are_roots_own() -> None:
     assert pages.RColumnElementBase.GetValidBitRange(ENTupleColumnType.kSwitch) == (96, 96)
     with pytest.raises(RException, match="no column element"):
         pages.RColumnElementBase.GetValidBitRange(999)
+
+
+def test_a_width_asked_for_before_any_element_is_generated_is_still_answered() -> None:
+    """A program asks the widths of a low-precision column before it generates any element -
+    ``RColumnElementTrunc::SetBitsOnStorage`` does, to check the width it is given - so the
+    table has to be there for the question, not only for the element it is read by."""
+    from xrdroot.pyroot.ntuple.model import ENTupleColumnType
+
+    pages._ELEMENTS.clear()
+    try:
+        assert pages.RColumnElementBase.GetValidBitRange(ENTupleColumnType.kReal32Trunc) == (
+            10,
+            31,
+        )
+    finally:
+        pages._ELEMENTS.clear()
 
 
 #: The bytes ROOT 6.40.04's own elements make of a page of three values, dumped through
