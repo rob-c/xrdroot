@@ -43,6 +43,7 @@ from .fields import (
 )
 
 __all__ = [
+    "RError",
     "RException",
     "ENTupleColumnType",
     "RField",
@@ -85,6 +86,14 @@ class RException(RuntimeError):
 
     def what(self) -> str:
         return str(self)
+
+    def GetError(self) -> RError:
+        """``GetError()``: the error a macro reads the report of - ``ex.GetError().GetReport()``.
+
+        The report is the message this exception was raised with, which is the sentence
+        ROOT's own caller would have printed.
+        """
+        return RError(str(self))
 
 
 class _RValueError(RException, ValueError):
@@ -305,7 +314,13 @@ def _traits_of(kind: Any) -> int:
     mappability; a variant narrows its tag's traits by every alternative's; a record - a
     pair, a tuple, a class's, an untyped one - narrows the trivial type by its members'
     and an untyped record adds extensibility; a collection of anything is none of these.
+
+    A type nothing here declared, which a file's own description of a record or a
+    collection rebuilt, is one ROOT emulated: its field class starts from no trait at all
+    - there is no class to construct or to free - and says so with ``kTraitEmulatedField``.
     """
+    if _emulated(kind):
+        return _emulated_traits(kind) | RFieldBase.kTraitEmulatedField
     if kind.choices:
         # ROOT's variant makes its own tag, so it is never trivially made; freeing one is
         # trivial, and each alternative narrows that by what it allows.
@@ -320,6 +335,30 @@ def _traits_of(kind: Any) -> int:
     if kind.collection:
         return 0
     return _plain_traits(kind)
+
+
+def _emulated_traits(kind: Any) -> int:
+    """What an emulated field's class allows: its members' traits narrowed from nothing.
+
+    ROOT's ``RRecordField`` and ``RVectorField`` made from a file's description start with
+    no trait of their own - the class they stand in for has no constructor the dictionary
+    could vouch for - and narrow that by each item's, so an emulated record of trivial
+    members is trivially made and one of a ``std::string`` is not.
+    """
+    if kind.members is None:
+        return 0
+    return _narrowed(0, [one for _name, one in kind.members])
+
+
+def _emulated(kind: Any) -> bool:
+    """Whether a file's own description of a field rebuilt this type, ROOT's emulation.
+
+    A class nothing here declared has no members to lay out and no checksum to keep, so a
+    model reconstructs it from the file's field tree instead and marks the type as made
+    that way - which is what ``kTraitEmulatedField`` reports of the field, and what a
+    writer refuses a model of.
+    """
+    return bool(getattr(kind, "emulated", False))
 
 
 def _plain_traits(kind: Any) -> int:
@@ -902,6 +941,7 @@ class RFieldBase:
         as ROOT keeps the name its class declared.
         """
         self._walked: list[RField] | None = None
+        self._children_of: list[RField] | None = None
         self._callbacks: list[Any] = []
         self._alias = ""
         self._name = str(name)
@@ -1230,6 +1270,7 @@ class RField(RFieldBase, metaclass=_FieldClass):
         alias: str = "",
     ) -> None:
         self._walked: list[RField] | None = None
+        self._children_of: list[RField] | None = None
         self._callbacks: list[Any] = []
         #: The spelling a macro wrote where normalising it changed what it names.
         self._alias = str(alias)
@@ -1418,28 +1459,45 @@ class RField(RFieldBase, metaclass=_FieldClass):
         for child in made:
             child._principals = self._principals
         return made
-    def _subfields(self) -> list[RField]:
-        """Every field under this one, depth first: ``for (auto &field : *parent)``.
 
-        ROOT's walk visits a class's members and what is under each - a vector's
-        items, ``_0``, among them - so that one of them can be told to be stored
-        another way; each field found here shares its type with the parent's, so
-        what it is told changes how the parent is written.
+    def _own_children(self) -> list[RField]:
+        """The fields right under this one, made once, as ROOT holds them.
+
+        A field made from a type name spells its children out of that type, so making them
+        a second time would hand out a second set: a program that tells one of them how it
+        is stored and then reads the field again reads the one it told.
+        """
+        if self._children_of is None:
+            self._children_of = self._child_fields()
+        return self._children_of
+
+    def _subfields(self) -> list[RField]:
+        """Every field under this one, depth first: ROOT's ``RConstSchemaIterator``.
+
+        ROOT's schema iterator walks a field's whole subtree in depth-first search order -
+        the members of a class and what is under each, a vector's items among them - while
+        ``GetConstSubfields`` hands out a field's own members and no more, which is what a
+        program asks for a member by name through.
         """
         if self._walked is None:
             self._walked = []
-            for child in self._child_fields():
+            for child in self._own_children():
                 self._walked += [child, *child._subfields()]
         return self._walked
 
     def GetMutableSubfields(self) -> list[RField]:
         """``GetMutableSubfields()``: the fields under this one, to be told how they are
-        written."""
-        return self._subfields()
+        written - ROOT's direct members, a vector's items ``_0`` among them."""
+        return self._own_children()
 
     def GetConstSubfields(self) -> list[RField]:
-        """``GetConstSubfields()``: the fields under this one, as a walk reports them."""
-        return self._subfields()
+        """``GetConstSubfields()``: the fields right under this one.
+
+        ROOT hands out a field's own members and nothing deeper - a record of a record's
+        members answers one field per member - which is what a program walks to find a
+        member by its name in the file's tree.
+        """
+        return self._own_children()
 
     def AcceptVisitor(self, visitor: Any) -> None:
         """``AcceptVisitor(v)``: hand this field to the method the visitor has for its kind."""
@@ -1451,7 +1509,6 @@ class RField(RFieldBase, metaclass=_FieldClass):
         """The ``Visit*Field`` method of ROOT's field visitor this field's kind is visited by."""
         return _visitor_method(self._type)
 
-
     def __len__(self) -> int:
         return len(self._subfields())
 
@@ -1460,7 +1517,6 @@ class RField(RFieldBase, metaclass=_FieldClass):
 
     def __iter__(self) -> Iterator[RField]:
         return iter(self._subfields())
-
 
     def _low_precision(self, precision: LowPrecisionSpec) -> None:
         """Store this field in fewer bits than its type holds, as ROOT's columns do.
@@ -1782,8 +1838,9 @@ class REntry:
     """
 
     def __init__(self, fields: dict[str, RField], schema: int = 0, *, bare: bool = False) -> None:
-        self._values = {name: None if bare else _field_holder(field)
-                        for name, field in fields.items()}
+        self._values = {
+            name: None if bare else _field_holder(field) for name, field in fields.items()
+        }
         self._model_id = self._schema_id = schema
         self._fields = fields
         self._registered: dict[str, RField] = {}
@@ -1993,9 +2050,7 @@ def _fill(held: Any, field: RField, value: Any) -> None:
     assert kind.item is not None
     where = f"the RNTuple field {field.GetFieldName()!r} is a {field.GetTypeName()}"
     if not isinstance(value, Iterable) or isinstance(value, (str, bytes)):
-        raise TypeError(
-            f"{where}, so it holds the items of a list, not a {type(value).__name__}"
-        )
+        raise TypeError(f"{where}, so it holds the items of a list, not a {type(value).__name__}")
     pairs = value.items() if isinstance(value, Mapping) else value
     held.clear()
     for item in pairs:
@@ -2034,6 +2089,7 @@ class RRawPtrWriteEntry(REntry):
     entry is filled - the value a cell or a member reference holds then, or the object
     itself. Until a field is bound it holds its type's zero.
     """
+
 
 class RValue:
     """One of an entry's values, as iterating the entry gives it: the field, and its holder."""
@@ -2148,11 +2204,12 @@ def _field_holder(field: Any) -> Any:
     A field the program composed out of fields - a record of them, a vector of such a
     record - has no class name for the stand-ins to build, so its holder is what the items
     it is made of hold: a record of fields is a mapping by member name, and a collection of
-    an item with no type name at all is a list - the shape cppstd has no stand-in for, so
-    it is the list that answers the calls a macro makes of a vector of them.
+    an item with no type name at all, or of one a file's description rebuilt because no
+    dictionary declared it, is a list - the shape cppstd has no stand-in for, so it is the
+    list that answers the calls a macro makes of a vector of them.
     """
     kind = field.kind()
-    if kind.item is not None and not kind.item.cxx:
+    if kind.item is not None and (not kind.item.cxx or _emulated(kind.item)):
         return _ListHolder()
     return kind.holder()
 
@@ -2212,18 +2269,14 @@ def _check_projection(model: Any, where: str, source: str, wanted: FieldType) ->
     """ROOT's refusals for a mapping: a field that is not there, one that is a projection
     already, the projected field itself, and one whose type or structure does not fit."""
     if source == where:
-        raise RException(
-            f"projection of itself: the field {where} is projected onto {source}"
-        )
+        raise RException(f"projection of itself: the field {where} is projected onto {source}")
     if source in model._projected:
         raise RException(
             f"projection of an already projected field: {source} is a projection, and a "
             "projection reads a field the model holds"
         )
     if not model._has_field(source):
-        raise RException(
-            f"no such field: {source}, which the projection of {where} reads from"
-        )
+        raise RException(f"no such field: {source}, which the projection of {where} reads from")
     _check_projection_types(where, source, wanted, model.GetField(source).kind())
 
 
@@ -2828,6 +2881,10 @@ class RFieldZero(RFieldBase):
     def GetSubFields(self) -> list[Any]:
         return list(self._children.values())
 
+    def _child_fields(self) -> list[Any]:
+        """The top-level fields: what a schema walk of the field zero hands out."""
+        return self.GetSubFields()
+
     def GetMutableSubfields(self) -> list[Any]:
         """``GetMutableSubfields()``: the top-level fields, to be told how they are written."""
         return self.GetSubFields()
@@ -3036,9 +3093,7 @@ class RArrayAsRVecField(RFieldBase):
         self._item = _check_single_subfield(item)
         self._array_length = int(array_length)
         inner = self._item.kind()
-        self._type = FieldType(
-            f"ROOT::VecOps::RVec<{inner.cxx}>", inner.dtype, True, item=inner
-        )
+        self._type = FieldType(f"ROOT::VecOps::RVec<{inner.cxx}>", inner.dtype, True, item=inner)
 
     def GetFieldName(self) -> str:
         return self._name

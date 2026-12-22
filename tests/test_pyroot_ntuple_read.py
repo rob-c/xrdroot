@@ -21,6 +21,13 @@ def _fresh(tmp_path):
     yield from fresh(tmp_path)
 
 
+def _emulating() -> ROOT.RNTupleDescriptor.RCreateModelOptions:
+    """The options a model of a class nothing declares is rebuilt with, ROOT's emulation."""
+    options = ROOT.RNTupleDescriptor.RCreateModelOptions()
+    options.SetEmulateUnknownTypes(True)
+    return options
+
+
 def _write(path: str = "r.root", name: str = "events") -> None:
     with xrdroot.create(path) as f:
         ntuple = f.rntuple(name, {"n": "std::int32_t", "pt": "std::vector<float>", "s": str,
@@ -55,8 +62,15 @@ def test_a_reader_with_no_model_has_every_field_it_can_hold() -> None:
     assert reader.GetModel().GetDefaultEntry().GetPtr("s").value == "c\\d"
     path = DATA / "test_nested_structs_rntuple_v1-0-0-0.root"
     nested = ROOT.RNTupleReader.Open("ntuple", str(path))
-    assert nested.GetModel().GetFieldNames() == []
+    # ROOT's model of this file holds its struct only when something declares the class,
+    # so asking for the model is the refusal ROOT throws - the members are still read by
+    # the views, which do not go through a model.
+    with pytest.raises(ROOT.RException) as refused:
+        nested.GetModel()
+    assert "unknown type: TopStruct" in refused.value.GetError().GetReport()
     assert nested.GetView["int"]("my_struct.i")(2) == 2
+    emulated = ROOT.RNTupleReader.Open(_emulating(), "ntuple", str(path))
+    assert emulated.GetModel().GetFieldNames() == ["my_struct"]
 
 
 def test_a_view_of_a_record_field_hands_out_an_object_of_its_class() -> None:

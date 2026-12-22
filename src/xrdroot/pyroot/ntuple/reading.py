@@ -53,16 +53,27 @@ class ENTupleInfo:
     kMetrics = 2
 
 
-def _opened(args: tuple[Any, ...]) -> tuple[RNTupleModel | None, Any, Any]:
-    """The model, the RNTuple's name and where it is, from ``Open``'s arguments."""
-    model = args[0] if args and isinstance(args[0], RNTupleModel) else None
-    rest = args[1:] if model is not None else args
+def _opened(
+    args: tuple[Any, ...],
+) -> tuple[RNTupleModel | None, Any, Any, Any]:
+    """The model, the options, the RNTuple's name and where it is, from ``Open``'s arguments.
+
+    ROOT overloads ``Open`` on what a reader is given: a model to read into, the options a
+    model of the file is to be made with, or neither, and then the RNTuple either by name
+    and place or as the one a file handed out.
+    """
+    rest = list(args)
+    made = RNTupleDescriptor.RCreateModelOptions
+    options = rest.pop(0) if rest and isinstance(rest[0], made) else None
+    model = rest[0] if rest and isinstance(rest[0], RNTupleModel) else None
+    if model is not None:
+        rest = rest[1:]
     if rest and hasattr(rest[0], "num_entries"):  # file->Get<ROOT::RNTuple>(name)
-        return model, rest[0], None
+        return model, options, rest[0], None
     if len(rest) < 2:
         raise TypeError("RNTupleReader::Open takes a model or not, then the RNTuple's name and "
                         "the file it is in - or an RNTuple a file gave")  # fmt: skip
-    return model, rest[0], rest[1]
+    return model, options, rest[0], rest[1]
 
 
 def _ntuple(name: Any, place: Any) -> tuple[Any, Any]:
@@ -311,16 +322,22 @@ class RNTupleDescriptor:
         return len(self._ntuple)
 
     class RCreateModelOptions:
-        """What a reconstructed schema holds: a default entry, and the file's projections.
+        """What a reconstructed schema holds: a default entry, the projections, and emulation.
 
         ROOT's ``CreateModel`` makes a model of the fields a file holds as it finds them,
         and a projected field is one of them: it is a field the file has a record of, so a
         model asked to reconstruct projections holds it as a projection again, mapped onto
         the field it reads - which is what makes a reader of it a reader of that field.
+
+        A field of a class no dictionary declares cannot be a field of its class, and ROOT
+        refuses the model rather than making a partial one; with emulation on, the field is
+        rebuilt from the file's own description of it instead - a record of its members, or
+        a collection of them - and marked ``kTraitEmulatedField``, which a writer refuses.
         """
 
         bare = False
         reconstruct_projections = False
+        emulate_unknown_types = False
 
         def SetCreateBare(self, bare: bool) -> None:
             self.bare = bool(bare)
@@ -334,11 +351,26 @@ class RNTupleDescriptor:
         def GetReconstructProjections(self) -> bool:
             return self.reconstruct_projections
 
+        def SetEmulateUnknownTypes(self, emulate: bool) -> None:
+            self.emulate_unknown_types = bool(emulate)
+
+        def GetEmulateUnknownTypes(self) -> bool:
+            return self.emulate_unknown_types
+
     def CreateModel(self, options: RCreateModelOptions | None = None) -> RNTupleModel:
+        """``CreateModel([options])``: a model of the file's fields, as its schema holds them.
+
+        This is the one place a model of a file is refused: ROOT's reader builds its model
+        when the model is asked for, and this layer when the reader is made, so the refusal
+        of a class nothing declared is the descriptor's own here and the reader's there.
+        """
+        made = RNTupleDescriptor.RCreateModelOptions() if options is None else options
         model = _model_of(
             self._ntuple,
-            bare=options is not None and options.bare,
-            projections=options is not None and options.reconstruct_projections,
+            bare=made.GetCreateBare(),
+            projections=made.GetReconstructProjections(),
+            emulate=made.GetEmulateUnknownTypes(),
+            strict=True,
         )
         model.Freeze()
         return model
@@ -1240,15 +1272,24 @@ def _top_field(ntuple: Any, name: str) -> Any:
     return None
 
 
-def _model_of(ntuple: Any, *, bare: bool = False, projections: bool = False) -> RNTupleModel:
+def _model_of(
+    ntuple: Any, *, bare: bool = False, projections: bool = False,
+    emulate: bool = False, strict: bool = False,
+) -> RNTupleModel:  # fmt: skip
     """A model of every field this layer can hold an entry's value of.
 
     A class type is held as an object of the class a macro or a script declared, as
     ROOT's own model of the file holds it - ``ntpl017_shared_reader`` loads its
-    ``Point2D`` entry by entry. A class nothing here declares with those members has
-    no object to load into, and is left to the views of its members. With
-    ``projections``, the fields the file records as projections are added as
-    projections of the ones they read, which is ROOT's ``RCreateModelOptions``.
+    ``Point2D`` entry by entry. With ``projections``, the fields the file records as
+    projections are added as projections of the ones they read, which is ROOT's
+    ``RCreateModelOptions``.
+
+    A class nothing here declared has no members to lay out and no object to load a value
+    into, which is what ROOT's field emulation stands in for: emulating, the model holds
+    the record or the collection the file's own description of the field spells out.
+    Without it ROOT refuses the model outright rather than making a partial one, so
+    ``strict`` raises the descriptor's refusal and a reader - which ROOT makes its model of
+    only when the model is asked for - leaves the field out and refuses in ``GetModel``.
     """
     model = RNTupleModel(bare=bare)
     #: The file's projected fields, which a model asked for them holds as projections; one
@@ -1260,8 +1301,13 @@ def _model_of(ntuple: Any, *, bare: bool = False, projections: bool = False) -> 
     for name, kind in _readable(ntuple).items():
         if name in projected:
             continue
-        if _undeclared(kind) or (kind.item is not None and _undeclared(kind.item)):
-            continue
+        if _needs_emulation(kind):
+            if not emulate:
+                if strict:
+                    raise RException(_unknown_type(kind))
+                continue
+            top = _top_field(ntuple, name)
+            kind = _emulated_from_disk(ntuple, int(top.id))
         field = RField(name, kind)
         field._column_reps = _representations(ntuple, name)
         field._principals = principals
@@ -1422,6 +1468,89 @@ def _undeclared(kind: FieldType) -> bool:
     return kind.record and isinstance(kind.holder(), dict)
 
 
+def _needs_emulation(kind: FieldType) -> bool:
+    """Whether any part of a field's type is a class nothing here declared.
+
+    ROOT refuses a field whose type needs a class it has no dictionary for, at whichever
+    depth that class sits - a vector of it, a record holding it - and rebuilds the whole
+    field from the file's description when it is told to emulate it.
+    """
+    if _undeclared(kind):
+        return True
+    if kind.item is not None and _needs_emulation(kind.item):
+        return True
+    return any(_needs_emulation(member) for _name, member in kind.members or ())
+
+
+def _undeclared_name(kind: FieldType) -> str | None:
+    """The first class of a type that nothing here declared, whichever depth it sits at."""
+    if _undeclared(kind):
+        return str(kind.cxx)
+    parts = [kind.item, *(member for _name, member in kind.members or ())]
+    for part in parts:
+        if part is not None and (found := _undeclared_name(part)) is not None:
+            return found
+    return None
+
+
+def _unknown_type(kind: FieldType) -> str:
+    """What ROOT reports of a field whose type holds a class it has no dictionary for."""
+    return f"unknown type: {_undeclared_name(kind)}"
+
+
+def _unknown_types(ntuple: Any) -> list[str]:
+    """What ROOT reports of each top field whose type holds a class nothing declared."""
+    return [
+        _unknown_type(kind)
+        for kind in _readable(ntuple).values()
+        if _needs_emulation(kind)
+    ]  # fmt: skip
+
+
+def _emulated_from_disk(ntuple: Any, ident: int) -> FieldType:
+    """One field of a file's own description, rebuilt as the type it says it is.
+
+    ROOT's ``RFieldBase::Create`` builds a field of its type name first and, where the
+    class behind the name has no dictionary, rebuilds the field from the descriptor: a
+    record as its members' fields, a collection - a class with a collection proxy, whose
+    type name is no container's - as the items the file keeps under it. What comes back is
+    marked emulated, which is the trait a writer refuses a model of.
+
+    A record is its members' fields, each read from the file's tree again; a container
+    keeps the type its name spells and takes the item the file keeps under it; and a leaf's
+    name is one this layer reads whole, so nothing is left to emulate there.
+    """
+    from .descriptor import ENTupleStructure
+
+    schema = ntuple._store.schema
+    fields = _fields_by_id(schema)
+    node = fields[int(ident)]
+    try:
+        kind: FieldType | None = field_type(str(node.type))
+    except UnsupportedFeatureError:
+        kind = None
+    if kind is not None and not _needs_emulation(kind):
+        return kind
+    described = RFieldDescriptor(node, schema.columns)
+    links = [int(child) for child in described.GetLinkIds()]
+    if kind is not None and kind.item is not None and links:
+        kind.item = _emulated_from_disk(ntuple, links[0])
+        return kind
+    if described.GetStructure() == ENTupleStructure.kRecord:
+        members = [(str(fields[child].name), _emulated_from_disk(ntuple, child)) for child in links]
+        return _emulated(FieldType(str(node.type), None, False, members))
+    if described.GetStructure() == ENTupleStructure.kCollection and links:
+        item = _emulated_from_disk(ntuple, links[0])
+        return _emulated(FieldType(str(node.type), None, False, item=item))
+    raise RException(f"unknown type: {node.type}")
+
+
+def _emulated(kind: FieldType) -> FieldType:
+    """The type of a field ROOT emulated, which ``GetTraits`` reports of the field."""
+    kind.emulated = True
+    return kind
+
+
 def _load_record(held: Any, value: Any, kind: FieldType) -> None:
     """Populate a record holder, skipping fields absent from an older file (schema evolution)."""
     members = {
@@ -1567,8 +1696,13 @@ class RNTupleReader(Guarded):
 
     CONTEXT_NAME = "RNTupleReader"
 
-    def __init__(self, ntuple: Any, model: RNTupleModel | None, file: Any = None) -> None:
+    def __init__(self, ntuple: Any, model: RNTupleModel | None, file: Any = None,
+                 options: Any = None) -> None:  # fmt: skip
         self._ntuple, self._file = ntuple, file
+        #: ROOT's ``fCreateModelOptions``: what a model of the file is made with, which
+        #: decides whether a class nothing here declared is emulated from the file's own
+        #: description of it or refused.
+        self._options = RNTupleDescriptor.RCreateModelOptions() if options is None else options
         if model is not None and model.projected():
             raise RException(
                 "a model has projected fields, so this reader cannot be made of it: a "
@@ -1581,7 +1715,11 @@ class RNTupleReader(Guarded):
         #: Whether the model has been reconciled with the file's own fields, which ROOT does
         #: when the model is handed out rather than when the reader is made.
         self._reconciled = model is not None
-        self._model = _model_of(ntuple) if model is None else model._handed_over()
+        self._model = model._handed_over() if model is not None else _model_of(
+            ntuple,
+            projections=self._options.GetReconstructProjections(),
+            emulate=self._options.GetEmulateUnknownTypes(),
+        )  # fmt: skip
         self._model.Freeze()
         self._model._bulk_source = self
         self._columns: dict[str, Any] = {}
@@ -1602,10 +1740,10 @@ class RNTupleReader(Guarded):
 
     @staticmethod
     def Open(*args: Any) -> RNTupleReader:
-        """``Open([model,] name, path)``, or ``Open([model,] ntuple)`` of one a file gave."""
-        model, name, place = _opened(args)
+        """``Open([options][, model,] name, path)``, or ``Open(...[,] ntuple)`` of a file's."""
+        model, options, name, place = _opened(args)
         ntuple, file = _ntuple(name, place)
-        return RNTupleReader(ntuple, model, file)
+        return RNTupleReader(ntuple, model, file, options)
 
     def __repr__(self) -> str:
         return f"<RNTupleReader of {self._ntuple.name!r}, {len(self._ntuple)} entries>"
@@ -1624,9 +1762,14 @@ class RNTupleReader(Guarded):
 
         ROOT builds a model from the descriptor and connects it to the page source when it
         is asked for, so a class whose dictionary describes other members than the file's
-        record holds is refused there and not when the reader was made.
+        record holds is refused there and not when the reader was made - and so is a class
+        no dictionary here declares, which a model is made of only when the reader was
+        given the options that emulate it.
         """
         if not self._reconciled:
+            unknown = _unknown_types(self._ntuple)
+            if unknown and not self._options.GetEmulateUnknownTypes():
+                raise RException(unknown[0])
             ensure_matching_on_disk(self._model, self.GetDescriptor())
             self._reconciled = True
         return self._model
@@ -1863,8 +2006,10 @@ class RNTupleReader(Guarded):
             return
         theirs = _shape_of(found)
         if _shape(field_type(kind)) != theirs:
-            raise RException(_product_subfields_mismatch(wanted, found, described)
-                             or _incompatible(name, wanted, found, theirs, described))
+            raise RException(
+                _product_subfields_mismatch(wanted, found, described)
+                or _incompatible(name, wanted, found, theirs, described)
+            )
 
     def _field_descriptor(self, name: str) -> Any:
         """The file's own record of a field by name, and nothing where it keeps none."""
