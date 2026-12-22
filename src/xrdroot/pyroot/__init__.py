@@ -285,6 +285,41 @@ def memset(memory: _typing.Any, value: int = 0, count: int = 1) -> _typing.Any:
     return written.split("\\0")[0]
 
 
+def XXH3_64bits(source: _typing.Any, length: _typing.Any) -> int:
+    """``XXH3_64bits(ptr, len)``: the 64-bit XXH3 hash of the bytes a pointer names.
+
+    ROOT's unit tests recompute the checksum of a file section to make a file that a newer
+    version of ROOT would have written - ``XXH3_64bits(buf, sectionLen)`` over the bytes
+    they have just patched - and RNTuple's own checksums are the same function's, which
+    :func:`xrdroot.pyntuple.checksum.xxh3_64` already computes. The pointer is whatever a
+    translated program has for one: memory from ``new char[n]`` or ``MakeUninitArray``, a
+    ``Cell`` a macro handed out by address, or a ``str``.
+    """
+    from ..errors import UnsupportedFeatureError
+    from ..pyntuple.checksum import xxh3_64
+
+    count = int(length)
+    memory = getattr(source, "value", source)  # a Cell's value is the number it holds
+    if isinstance(memory, str):
+        return xxh3_64(memory.encode("latin-1")[:count])
+    try:
+        raw = _as_bytes(memory)
+    except (TypeError, ValueError):
+        raise UnsupportedFeatureError(
+            f"XXH3_64bits was given a {type(source).__name__}, which is no memory this "
+            "namespace can read bytes from; give the array, the Cell or the str a C "
+            "pointer would name"
+        ) from None
+    return xxh3_64(raw[:count])
+
+
+def _as_bytes(memory: _typing.Any) -> bytes:
+    """The bytes of memory a pointer names, element by element as its dtype lays them out."""
+    import numpy as np
+
+    return np.asarray(memory).view(np.uint8).tobytes()
+
+
 def _standard(name: str) -> _typing.Any:
     """What ``std`` calls by that name, which cppyy finds in C++'s global scope too:
     ``ROOT.istringstream`` is ``ROOT.std.istringstream``. Only a class, a template, a stream or

@@ -29,6 +29,8 @@ import sys
 from dataclasses import dataclass
 from typing import Any, TextIO
 
+from pycxx.std import containers
+
 from ...errors import ROOTError, UnsupportedFeatureError
 from ...pycxx.runtime import gtest
 from ...pycxx.runtime.gtest import Namespace
@@ -322,6 +324,25 @@ TestSupport = Namespace(
     "ROOT::TestSupport",
     {"CheckDiagsRAII": CheckDiagsRAII, "FilterDiagsRAII": FilterDiagsRAII, "FileRaii": FileRaii},
 )
+
+
+def _test_support_type(name: str) -> Any:
+    """A class of the unit tests' namespace, as a container of one names it.
+
+    ROOT's own tests keep their scratch files in a ``std::vector<ROOT::TestSupport::FileRaii>``
+    and read the guard back out of it - ``auto &guard = guards.emplace_back(path)`` - so the
+    vector has to build a ``FileRaii`` from the path it is given. The class is the
+    interpreter's, not the library's: ``xrdroot.pyroot`` has no such name, so its resolver for
+    a container's element type cannot find it and this one, asked first, answers it.
+    """
+    prefix = f"{TestSupport._name}::"
+    if not name.startswith(prefix):
+        return None
+    found = getattr(TestSupport, name[len(prefix):].partition("::")[0], None)
+    return found if isinstance(found, type) else None
+
+
+containers.extend_type_resolver(_test_support_type)
 
 
 def _adopted() -> None:

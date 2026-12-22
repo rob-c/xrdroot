@@ -45,6 +45,7 @@ from .importer import (
     RNTupleInspector,
     RNTupleMergeOptions,
     RNTupleMerger,
+    ToString,
 )
 from .join import RNTupleJoinTable
 from .metrics import Detail
@@ -192,6 +193,7 @@ __all__ = [
     "RNTupleMerger",
     "R__getCompressionAlgorithm",
     "RNTupleMergeOptions",
+    "ToString",
     "ENTupleInfo",
     "RNTupleOpenSpec",
     "RNTupleProcessor",

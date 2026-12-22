@@ -1070,6 +1070,17 @@ class ENTupleMergingMode:
         return ("Filter", "Strict", "Union")[int(mode)]
 
 
+def ToString(mode: Any) -> str:
+    """``ToString(mode)``: the name of an RNTuple merging mode, as ROOT's header spells it.
+
+    ``ROOT::Experimental::Internal``'s own free function - a translation unit says
+    ``using namespace ROOT::Experimental;`` and calls it unqualified, and the translation
+    reaches it as a name of the ROOT namespace - so it is a function and not a member of
+    the enumeration, as :meth:`ENTupleMergingMode.ToString` is.
+    """
+    return ENTupleMergingMode.ToString(mode)
+
+
 class RNTupleMergeOptions:
     """``ROOT::Internal::RNTupleMergeOptions``: configuration for :class:`RNTupleMerger`."""
 
@@ -1449,6 +1460,11 @@ def _per_entry(schema: Any, field_id: Any, column: Any) -> int | None:
         if above.role in _ITEM_ROLES:
             return None
         count *= max(int(above.array_size), 1)
+        if int(above.parent) == parent:
+            # The top of the chain, a field that is its own parent: the walk is over, and
+            # the count it has is the elements one entry adds - the product of the fixed
+            # sizes of the arrays the field is nested in, each counted once.
+            break
         parent = int(above.parent)
     return count
 

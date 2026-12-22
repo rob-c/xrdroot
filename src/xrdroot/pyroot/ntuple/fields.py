@@ -400,6 +400,20 @@ def _member_holder(name: str, member: FieldType, made: Any) -> Any:
     return value  # a vector, a set or a map: the object's own, which a fill reads
 
 
+def _resolved_type(spelled: str) -> Any:
+    """A collection's element type as the object a fill holds: an ``std::array<T, N>`` is the
+    ``array<T, N>`` this library makes of it, not the ``vector<T>`` a standard library's own
+    table of templates would make of a name it never learned.
+    """
+    from ..stl import _resolve_root_type
+
+    try:
+        found = _resolve_root_type(spelled)
+    except Exception:
+        return spelled
+    return spelled if found is None else found
+
+
 def _container_class(cxx: str) -> Any:
     """The cppstd class an entry of a collection field holds its items in.
 
@@ -409,7 +423,7 @@ def _container_class(cxx: str) -> Any:
     head, _sep, rest = cxx.partition("<")
     name = "vector" if "RVec" in head else head.rpartition("::")[2]
     template = getattr(std, HOLDERS[name])
-    arguments = _split_arguments(rest[:-1])
+    arguments = [_resolved_type(one) for one in _split_arguments(rest[:-1])]
     return template[arguments[0]] if len(arguments) == 1 else template[tuple(arguments)]
 
 
@@ -709,8 +723,27 @@ def _field_holder(kind: FieldType) -> Any:
             return _ListHolder()
         return _container_class(kind.cxx)()
     if kind.vector:
+        rvec = _rvec_class_of(kind.cxx)
+        if rvec is not None:
+            return rvec()
         return _vector_storage(CPP_ITEMS[str(kind.dtype)])()
     return RFieldPtr(kind)
+
+
+def _rvec_class_of(cxx: str) -> Any:
+    """ROOT's ``RVec`` class of a field declared as one, or ``None`` for a plain vector.
+
+    A field of ``ROOT::VecOps::RVec<T>`` keeps its items in an ``RVec``, as C++ holds one:
+    ``*v == ROOT::RVec<int>{1, 2, 3}`` answers an element for each element, where a
+    ``std::vector``'s ``==`` answers one ``bool`` for the whole of it - and ``All`` of a
+    single ``bool`` is not the mask a macro computes. A ``std::vector<T>`` field keeps them
+    in a vector, as it did before.
+    """
+    if "RVec" not in cxx.partition("<")[0]:
+        return None
+    from ..stl import _resolve_root_type
+
+    return _resolve_root_type(cxx)
 
 
 def _record_holder(kind: FieldType) -> Any:
@@ -1318,12 +1351,40 @@ class RFieldPtr:
 
         A ``std::variant`` is stored into in place - the holder stays the one variant, as
         the object C++ writes through does - so the alternative is the value's type's, and
-        a copy that throws leaves the variant valueless.
+        a copy that throws leaves the variant valueless. A ``std::byte`` keeps the number
+        its column holds: C++ stores the byte object the macro assigned, and the
+        one-byte column under it is the value - which is what a reader hands back and
+        what ROOT's own ``to_integer`` reads from it.
         """
+        if self.kind.cxx == "std::byte" and value is not None:
+            self._value = int(value)
+            return
         if self.kind.choices:
             _store_variant(self.kind, self._value, value)
             return
         self._value = value
+
+    def clear(self) -> None:
+        """``p->clear()`` of a field of ``std::string``: the text emptied, in place.
+
+        C++'s pointer to a string points at the string itself, which ``clear`` empties
+        without making another one; an entry here holds the text, so emptying it is
+        storing the empty text into the value the writer reads next.
+        """
+        self._text_only("clear")
+        self._value = ""
+
+    def empty(self) -> bool:
+        """``p->empty()`` of a field of ``std::string``: whether the text it holds is none."""
+        self._text_only("empty")
+        return not self._value
+
+    def _text_only(self, name: str) -> None:
+        """The refusal C++ makes: ``empty`` and ``clear`` are the string's own members."""
+        if self.kind.dtype is not None:
+            raise AttributeError(
+                f"`{name}` is a std::string's, and this pointer holds a {self.kind.cxx}"
+            )
 
     def reset(self, value: Any = None) -> None:
         """``p->reset()``, or ``p->reset(q)``: ``unique_ptr::reset`` of a field's pointer.

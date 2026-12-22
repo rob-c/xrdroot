@@ -33,7 +33,7 @@ class RNTuple:
 
         return TClass.GetClass("ROOT::RNTuple")
 
-    def __init__(self, ntuple: Any) -> None:
+    def __init__(self, ntuple: Any = None) -> None:
         self._ntuple = ntuple
 
     def __repr__(self) -> str:

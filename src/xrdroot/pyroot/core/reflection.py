@@ -1900,7 +1900,11 @@ class TClass(TNamed):
         info = self._layout() or self._file_layout()
         if info is not None:
             return -1 if self.IsForeign() and info[1] <= 1 else info[1]
-        version = getattr(self._class(), "Class_Version", None)
+        made = self._class()
+        #: A ``ClassDef`` gives the class a *static* ``Class_Version`` of its own, which is
+        #: called as it stands; a class that inherits ``TObjectBase``'s takes an instance, so
+        #: it is asked of the class's own ``__dict__`` and a class without one is version 1.
+        version = None if made is None else made.__dict__.get("Class_Version")
         return int(version()) if callable(version) else 1
 
     def GetCheckSum(self, code: int = 0) -> int:

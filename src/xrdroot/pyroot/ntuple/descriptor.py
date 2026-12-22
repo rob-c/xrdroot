@@ -415,6 +415,7 @@ class RFieldDescriptorBuilder:
         inner.description = str(field.GetDescription())
         inner.type = str(field.GetTypeName())
         inner.alias = str(field.GetTypeAlias())
+        inner.structure = int(field.GetStructure())
         return made
 
     def FieldId(self, field_id: Any) -> RFieldDescriptorBuilder:

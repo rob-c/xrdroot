@@ -481,6 +481,28 @@ class TObject(TObjectBase):
     def SetUniqueID(self, uid: int) -> None:
         self._unique_id = int(uid)
 
+    @property
+    def fUniqueID(self) -> int:
+        """``TObject::fUniqueID``, the public member ``GetUniqueID`` answers.
+
+        A file keeps an object as its members, ``fUniqueID`` among them, so a record of the
+        class is written and read through the member's name and not through the accessor.
+        """
+        return self._unique_id
+
+    @fUniqueID.setter
+    def fUniqueID(self, uid: int) -> None:
+        self._unique_id = int(uid)
+
+    @property
+    def fBits(self) -> int:
+        """``TObject::fBits``, the public member ``TestBits`` and ``SetBit`` work on."""
+        return self._bitword()
+
+    @fBits.setter
+    def fBits(self, bits: int) -> None:
+        self._store_bits(int(bits))
+
     # -- copies -----------------------------------------------------------------
 
     def Copy(self, obj: Any) -> None:
