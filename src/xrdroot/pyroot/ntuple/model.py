@@ -2073,9 +2073,16 @@ class _Projection:
 
     def source_of_top(self) -> str:
         """The source the writer records for the projected field itself: for a vector,
-        the items under its source, which is what the file's field is made from."""
+        the items under its source, which is what the file's field is made from.
+
+        A vector is asked about by its type's name rather than by the kind's own ``vector``
+        flag: a vector of numbers *is* a field of them, but a vector of anything else - a
+        class, a string, another collection - is a collection over its items, and the
+        writer makes the projection from the items either way. ROOT's own model maps the
+        projected field onto its source's items for both.
+        """
         name = self.field.GetQualifiedFieldName()
-        if self.field.kind().vector:
+        if is_vector(self.field.kind().cxx):
             return self.sources[f"{name}._0"]
         return self.sources[name]
 
