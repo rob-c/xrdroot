@@ -162,3 +162,31 @@ def test_a_numbers_holder_is_the_pointer_a_macro_stores_through() -> None:
     assert holder.get() is holder
     holder.value = 42
     assert holder.get() is holder and holder.value == 42
+
+
+def test_an_array_spelled_the_way_cpp_spells_it_is_the_std_array_of_its_items() -> None:
+    """``float[2]`` and ``int[2][3]`` are the ``std::array`` the items make, outermost
+    first: a macro asks for a field by the spelling it gave the type."""
+    assert field_type("float[2]").cxx == "std::array<float,2>"
+    assert field_type("unsigned char[4]").cxx == "std::array<std::uint8_t,4>"
+    assert field_type("int[2][3]").cxx == "std::array<std::array<std::int32_t,3>,2>"
+
+
+#: A class with array members, as ``StructWithArrays`` in ntuple_types declares them.
+WITH_ARRAYS = """
+struct WithArrays {
+   unsigned char c[4];
+   int i[2][1];
+};
+"""
+
+
+def test_an_array_member_is_a_field_of_every_one_of_its_items() -> None:
+    """A member declared ``unsigned char c[4]`` holds four columns' worth of items, not the
+    single number its bare type names - and the record is as large as C++ lays it out."""
+    ROOT.gInterpreter.Declare(WITH_ARRAYS)
+    record = field_type("WithArrays")
+    members = dict(record.members or ())
+    assert members["c"].cxx == "std::array<std::uint8_t,4>"
+    assert members["i"].cxx == "std::array<std::array<std::int32_t,1>,2>"
+    assert record.value_size == 4 + 8

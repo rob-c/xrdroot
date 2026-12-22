@@ -918,11 +918,17 @@ def _rvec_spelling(text: str) -> str | None:
 def field_type(cxx: Any, seen: frozenset[str] = frozenset()) -> FieldType:
     """The field type a C++ type name declares: ``int`` is ROOT's ``std::int32_t``.
 
+    An array written as C++ writes it - ``float[2]``, ``int[2][3]`` - is the
+    ``std::array`` its items make of it, as the normalised name of the same type is:
+    a macro asks for a field of it by the spelling it gave the type, and the file
+    keeps the one the items make.
+
     ``seen`` is the classes already being laid out, so that a class holding one of
     itself by value - which no RNTuple record can be written from - is refused
     rather than descended into for ever.
     """
-    text = _spelled(str(cxx))
+    text = _written_array(str(cxx))
+    text = _spelled(text)
     spelled = _rvec_spelling(text)
     if spelled is not None:
         return field_type(spelled, seen)
@@ -939,6 +945,16 @@ def field_type(cxx: Any, seen: frozenset[str] = frozenset()) -> FieldType:
     if fixed is not None:
         return _array_type(fixed, seen)
     return _structured_type(text, str(cxx), seen)
+
+
+def _written_array(cxx: str) -> str:
+    """The type an array suffix names, in the ``std::array`` form the file keeps.
+
+    A macro writes ``float[2]`` and ``int[2][3]``; the normalised name of either is
+    the ``std::array`` of what the items make, outermost first, which is what a field
+    of that type is called.
+    """
+    return normalised_name(cxx) if "[" in cxx else cxx
 
 
 def _cardinality_type(text: str, seen: frozenset[str]) -> FieldType:
@@ -1234,10 +1250,20 @@ def _members(cxx: str, seen: frozenset[str]) -> list[tuple[str, FieldType]]:
     declared, bases = _class_members(cxx)
     inner = seen | {cxx}
     return [(f":_{at}", _record(base, inner)) for at, base in enumerate(bases)] + [
-        (str(name), field_type(spelled, inner))
-        for name, spelled, comment, _dims in declared
+        (str(name), field_type(_dimensioned(spelled, dims), inner))
+        for name, spelled, comment, dims in declared
         if not _transient(comment)
     ]
+
+
+def _dimensioned(spelled: str, dims: tuple[Any, ...]) -> str:
+    """A member's type with the extents its declaration gave it: ``char[4]``, ``int[2][1]``.
+
+    The dictionary lists them outermost first, as the declaration writes them, so
+    ``int i[2][1]`` is two of one - which is the ``std::array<std::array<int,1>,2>``
+    the member's field is laid out from, not the single number the bare type names.
+    """
+    return spelled + "".join(f"[{extent}]" for extent in dims)
 
 
 def _transient(comment: Any) -> bool:
