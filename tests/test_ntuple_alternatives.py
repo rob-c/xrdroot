@@ -240,8 +240,10 @@ def test_an_optional_can_hold_a_tagged_choice():
     writer.CommitDataset()
     with ROOT.RNTupleReader.Open("events", "choices.root") as reader:
         choice = reader.GetView["optional<variant<int,float>>"]("choice")
-        assert choice(0) is None
-        assert (choice(1).index(), choice(1).held) == (1, 0.5)
+        #: ROOT's view of a nullable field hands out the ``std::optional`` itself, so an
+        #: entry that kept nothing is an empty optional and not ``None``.
+        assert not choice(0).has_value()
+        assert (choice(1).value().index(), choice(1).value().held) == (1, 0.5)
 
 
 def test_a_field_modifier_leaves_imported_record_layouts_intact():

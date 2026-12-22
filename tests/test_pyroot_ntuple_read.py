@@ -114,6 +114,24 @@ def test_a_view_of_a_type_xrdroot_cannot_hold_hands_the_column_out_as_it_is() ->
     assert _held_as(reader, "nothing", None) is None
 
 
+def test_a_view_of_a_nullable_field_hands_out_the_optional_it_holds() -> None:
+    """``GetView<std::optional<float>>(name)(i)`` is a ``std::optional``, empty where the
+    entry kept nothing - a field added to a model after entries were written has no value
+    for them - so ``has_value()`` and ``value()`` are asked of it, as ROOT's view answers."""
+    model = ROOT.RNTupleModel.Create()
+    model.MakeField["std::optional<float>"]("A")
+    writer = ROOT.RNTupleWriter.Recreate(ROOT.std.move(model), "events", "opt.root")
+    ptr = writer.GetModel().GetDefaultEntry().GetPtr["std::optional<float>"]("A")
+    ptr.value = 1.0
+    writer.Fill()
+    ptr.reset()
+    writer.Fill()
+    del writer
+    view = ROOT.RNTupleReader.Open("events", "opt.root").GetView["std::optional<float>"]("A")
+    assert view(0).has_value() and view(0).value() == 1.0
+    assert not view(1).has_value()
+
+
 def test_a_reader_prints_its_fields_in_roots_box_and_an_entry_in_json(capsys) -> None:
     _write()
     reader = ROOT.RNTupleReader.Open("events", "r.root")

@@ -21,6 +21,7 @@ from ...cppstd.streams import cout, ostream
 from ...errors import FormatError, UnsupportedFeatureError
 from ...rntuple import pages as _engine_pages
 from ..core.objects import typed
+from ..stl import std
 from .context import Guarded
 from .details import print_details
 from .fields import CXX, FieldType, RFieldPtr, data_key, field_type, normalised_name
@@ -1150,7 +1151,9 @@ def _product_subfields_mismatch(wanted: str, found: str, described: Any) -> str 
     on_disk = len(described.GetLinkIds()) if described is not None else 0
     if _product_of(wanted) == "std::pair":
         # ``RPairField`` is always two values, so only the file's count can be wrong.
-        return None if on_disk == 2 else f"invalid number of on-disk subfields for std::pair {on_disk}"
+        if on_disk == 2:
+            return None
+        return f"invalid number of on-disk subfields for std::pair {on_disk}"
     count = _product_count(wanted)
     return (
         None
@@ -2381,7 +2384,20 @@ class RNTupleView:
         return column[entry]
 
     def _converted(self, found: Any) -> Any:
-        """The file's value as this view's type, refusing what the type cannot hold."""
+        """The file's value as this view's type, refusing what the type cannot hold.
+
+        A view of a nullable field hands out the ``std::optional`` C++ holds its memory
+        in - the value it kept, or an empty one - which is what a program asks
+        ``has_value()`` and ``value()`` of. Every other type is the value itself.
+        """
+        value = self._converted_value(found)
+        kind = self._kind
+        if kind is None or not kind.nullable:
+            return value
+        return std.optional() if value is None else std.optional(value)
+
+    def _converted_value(self, found: Any) -> Any:
+        """The file's value as the view's type, before a nullable one is wrapped again."""
         kind = self._kind
         if kind is None:
             return _plain(found)
