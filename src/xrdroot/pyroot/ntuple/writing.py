@@ -30,10 +30,10 @@ from ...cppstd.cells import AttrRef, Cell, ItemRef
 from ...errors import UnsupportedFeatureError
 from ..stl import _Container, _Map, string
 from .context import Guarded
-from .fields import FieldType, RFieldPtr, is_vector, part
+from .fields import FieldType, RFieldPtr, part
 from .metrics import RNTupleMetrics, WriterMetrics
-from .zip import RNTupleDecompressor
 from .model import REntry, RException, RNTupleModel, _location, _RValueError, _valid_name
+from .zip import RNTupleDecompressor
 
 __all__ = ["RNTupleWriteOptions", "RNTupleWriter", "RNTupleParallelWriter", "RNTupleFillContext",
            "RNTupleFillStatus", "RNTupleFileWriter", "RNTupleWriteOptionsManip", "RMiniFileReader",
@@ -53,6 +53,12 @@ MINIFILE_VERSION = (1, 0, 2, 0)
 
 #: A ``RTFString`` costs a length byte, and a length of 255 has a long form this never needs.
 LONG_STRING = 255
+
+#: ``ROOT::RNTuple``'s class version, which the anchor's streamed record begins with.
+ANCHOR_CLASS_VERSION = 2
+
+#: The anchor's fields as it records them: four versions of two bytes, seven sizes of eight.
+ANCHOR_FIELDS = struct.Struct(">4H7Q")
 
 
 class RNTupleWriteOptions:
@@ -1187,7 +1193,7 @@ def _sealed_bytes(sealedPage: Any) -> bytes:
         )
     if isinstance(buffer, (bytes, bytearray, memoryview)):
         return bytes(buffer)[: sealedPage.GetBufferSize()]  # a page a sink sealed itself
-    return np.asarray(buffer).astype(np.uint8).tobytes()[: sealedPage.GetBufferSize()]
+    return bytes(np.asarray(buffer).astype(np.uint8).tobytes()[: sealedPage.GetBufferSize()])
 
 
 class RNTupleFillContext(_Filling):
@@ -1427,6 +1433,15 @@ class _MiniResult:
         return f"<RResult {self._value!r}>" if self._error is None else f"<RResult {self._error!r}>"
 
 
+class _Place:
+    """Where a block of an RNTuple is, and how big it is either way: an envelope's link."""
+
+    __slots__ = ("offset", "size", "length")
+
+    def __init__(self, offset: Any, size: Any, length: Any) -> None:
+        self.offset, self.size, self.length = int(offset), int(size), int(length)
+
+
 class RNTupleAnchor:
     """``ROOT::RNTuple`` as a file keeps it: where the header and the footer lie.
 
@@ -1446,26 +1461,23 @@ class RNTupleAnchor:
     @classmethod
     def parse(cls, payload: bytes, name: str) -> RNTupleAnchor:
         """Read one out of a key's payload: a counted record, then its checksum."""
-        from ...rntuple.envelope import ANCHOR_FIELDS, ANCHOR_VERSION, Link
-        from ...rntuple.checksum import checksum
-
         if len(payload) < 6 + ANCHOR_FIELDS.size + 8:
             raise RException(f"{name!r} is too short to be an RNTuple anchor")
         count = int.from_bytes(payload[:4], "big")
         version = int.from_bytes(payload[4:6], "big")
         end = 4 + (count & ~0x40000000)
-        if version != ANCHOR_VERSION or end + 8 > len(payload):
+        if version != ANCHOR_CLASS_VERSION or end + 8 > len(payload):
             raise RException(
                 f"{name!r} is an RNTuple anchor of class version {version} and {end - 6} "
-                f"bytes, where version {ANCHOR_VERSION} of {ANCHOR_FIELDS.size} is what "
-                f"this reads"
+                f"bytes, where version {ANCHOR_CLASS_VERSION} of {ANCHOR_FIELDS.size} is "
+                f"what this reads"
             )
         fields = ANCHOR_FIELDS.unpack_from(payload, 6)
         stored = int.from_bytes(payload[end : end + 8], "big")
-        if checksum(payload[6:end]) != stored:
+        if _checksum(payload[6:end]) != stored:
             raise RException(f"{name!r} is an RNTuple anchor that does not match its checksum")
-        header = Link(fields[4], fields[5], fields[6])
-        footer = Link(fields[7], fields[8], fields[9])
+        header = _Place(fields[4], fields[5], fields[6])
+        footer = _Place(fields[7], fields[8], fields[9])
         return cls(fields[:4], header, footer, fields[10])
 
     def GetVersionEpoch(self) -> int:
@@ -1518,14 +1530,16 @@ def _buffer_bytes(held: Any, nbytes: int) -> bytes:
     """
     if isinstance(held, Cell):
         return bytes([int(held.value) & 0xFF]) * nbytes if nbytes == 1 else bytes(nbytes)
-    if isinstance(held, RFieldPtr):
-        return _buffer_bytes(held.value, nbytes)
     if isinstance(held, (bytes, bytearray, memoryview)):
         return bytes(held[:nbytes])
     whole = getattr(held, "tobytes", None)
     if whole is not None:
-        return whole()[:nbytes]
-    return memoryview(held)[:nbytes].tobytes()
+        return bytes(whole())[:nbytes]
+    try:
+        return memoryview(held)[:nbytes].tobytes()
+    except TypeError:
+        # A list of numbers a program built: the bytes its values stand for, as C reads them.
+        return bytes(int(value) & 0xFF for value in list(held)[:nbytes])
 
 
 def _buffer_filled(held: Any, data: bytes) -> None:
@@ -1533,9 +1547,6 @@ def _buffer_filled(held: Any, data: bytes) -> None:
     if isinstance(held, Cell):
         if data:
             held.value = int(data[0])
-        return
-    if isinstance(held, RFieldPtr):
-        _buffer_filled(held.value, data)
         return
     if isinstance(held, (bytearray, memoryview)):
         held[: len(data)] = data
@@ -1560,27 +1571,24 @@ def _rtf(buffer: bytearray, text: str) -> None:
     buffer += encoded
 
 
-def _anchor_checksum(record: bytes) -> int:
-    """The XXH3 a file's anchor carries, over everything but its count and class version."""
-    from ...rntuple.checksum import checksum
+def _checksum(data: bytes) -> int:
+    """The XXH3 a key's payload carries, as ROOT's files hold one."""
+    from pyntuple.checksum import checksum
 
-    return checksum(record[6:])
+    return int(checksum(data))
 
 
 def _anchor_record(
     version: Any, header: tuple[int, int, int], footer: tuple[int, int, int], max_key_size: int
 ) -> bytes:
     """An anchor as ROOT's own streamed record holds it: big-endian, then its checksum."""
-    from ...rntuple.envelope import ANCHOR_FIELDS, ANCHOR_VERSION
-    from ...rntuple.checksum import checksum
-
     fields = ANCHOR_FIELDS.pack(*version, *header, *footer, int(max_key_size))
     record = (
         int(0x40000000 | (len(fields) + 2)).to_bytes(4, "big")
-        + int(ANCHOR_VERSION).to_bytes(2, "big")
+        + int(ANCHOR_CLASS_VERSION).to_bytes(2, "big")
         + fields
     )
-    return record + checksum(fields).to_bytes(8, "big")
+    return record + _checksum(fields).to_bytes(8, "big")
 
 
 def _chunk_count(nbytes: int, max_key: int) -> int:
@@ -1724,7 +1732,7 @@ class RNTupleFileWriter:
         seek, taken = self._out._put(
             "RBlob", "", "", bytes(count), 1, listed=False, packed=False
         )
-        return seek + taken - count
+        return int(seek) + int(taken) - count
 
     def WriteIntoReservedBlob(self, buffer: Any, nbytes: Any, offset: Any) -> None:
         """``WriteIntoReservedBlob``: bytes for room ``ReserveBlob`` set aside."""
@@ -1822,7 +1830,7 @@ class RNTupleFileWriter:
         head = (
             b"rntuple"
             + int(ROOT_VERSION).to_bytes(4, "big")
-            + int(1).to_bytes(4, "big")
+            + (1).to_bytes(4, "big")
             + int(options.GetCompression()).to_bytes(4, "big")
             + bytes(RNTupleAnchor.SIZE)
         )
@@ -2090,10 +2098,15 @@ class RMiniFileReader:
         self._max_key = int(size)
 
     def ReadBuffer(self, buffer: Any, nbytes: Any, offset: Any) -> None:
-        """``ReadBuffer``: ``nbytes`` from ``offset``, following chunks when it was split."""
+        """``ReadBuffer``: ``nbytes`` from ``offset``, following chunks when it was split.
+
+        A short read is a damaged file or an offset past its end, and ROOT throws rather than
+        leave the buffer part filled - which is what a macro's next line reads.
+        """
         count = int(nbytes)
         if self._max_key == 0 or count <= self._max_key:
-            self._raw.ReadAt(buffer, count, offset)
+            if self._raw.ReadAt(buffer, count, offset) != count:
+                raise RException(f"invalid read (expected bytes: {count}, read: fewer)")
             return
         got = self._chunked(count, int(offset))
         _buffer_filled(buffer, got)
@@ -2178,15 +2191,15 @@ class RMiniFileReader:
 
     def _walk(self, source: Any, seek: int, nbytes: int, tail: str, leaf: str) -> _MiniResult:
         """``tail`` of directories down from the top, then the RNTuple called ``leaf``."""
-        for part in [each for each in tail.split("/") if each]:
-            key = self._find(source, seek, nbytes, part, DIRECTORY_CLASSES)
+        for directory in [each for each in tail.split("/") if each]:
+            key = self._find(source, seek, nbytes, directory, DIRECTORY_CLASSES)
             if key is None:
                 return _MiniResult(error=(
-                    f"no directory named '{part}' in file '{self._raw.GetUrl()}'"))
+                    f"no directory named '{directory}' in file '{self._raw.GetUrl()}'"))
             record = _directory_record(source, key.seek_key + key.keylen)
             if record is None:
                 return _MiniResult(error=(
-                    f"the directory '{part}' in file '{self._raw.GetUrl()}' has no keys"))
+                    f"the directory '{directory}' in file '{self._raw.GetUrl()}' has no keys"))
             seek, nbytes = record
         key = self._find(source, seek, nbytes, leaf, ("ROOT::RNTuple",))
         if key is None:
@@ -2213,7 +2226,9 @@ class RMiniFileReader:
             RNTupleDecompressor.Unzip(raw, comp_size, uncomp_len, filled)
             whole = bytes(filled)
         if len(whole) < RNTupleAnchor.SIZE + 8:
-            return _MiniResult(error=f"invalid anchor size: {uncomp_len} < {RNTupleAnchor.SIZE + 8}")
+            return _MiniResult(
+                error=f"invalid anchor size: {uncomp_len} < {RNTupleAnchor.SIZE + 8}"
+            )
         anchor = RNTupleAnchor.parse(whole, "RNTuple")
         self._max_key = anchor.GetMaxKeySize()
         return _MiniResult(anchor)
