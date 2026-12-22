@@ -306,6 +306,17 @@ class _FieldZero:
 class RNTupleDescriptor:
     """``RNTupleDescriptor``: the RNTuple's name, description and size, as its header says."""
 
+    #: ``kFeatureFlag_NestedDeferredColumns``: a deferred column of a collection was extended
+    #: past what the header held, which happens when two RNTuples whose collection columns are
+    #: encoded differently are merged. Added in 1.1.0.0 of the format.
+    kFeatureFlag_NestedDeferredColumns = 0
+    #: ``kFeatureFlag_COUNT``: how many flags the format defines, which is where a new one
+    #: joins and what a reader compares a file's flags against.
+    kFeatureFlag_COUNT = 1
+    #: ``kFeatureFlag_Test``: the flag a test writes to say a file needs what this reader has
+    #: not, which is how ROOT's forward-compatibility tests are written.
+    kFeatureFlag_Test = 137
+
     def __init__(self, ntuple: Any = None, reader: Any = None) -> None:
         self._ntuple = ntuple
         #: The reader the descriptor came from: it owns the file the pages are read from,
