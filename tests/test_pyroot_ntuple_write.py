@@ -276,6 +276,9 @@ def test_the_options_say_how_the_file_is_compressed(monkeypatch: pytest.MonkeyPa
     assert options.GetCompression() == 103
     assert options.file_options() == {"compression": "zlib", "level": 3}
     options.SetApproxZippedClusterSize(1000)
+    # ROOT refuses a page larger than the cluster it is in and smaller than the page it
+    # grows from, so the initial page size is brought down before the largest one is.
+    options.SetInitialUnzippedPageSize(64)
     options.SetMaxUnzippedPageSize(64)
     options.SetUseBufferedWrite(False)
     options.SetEnablePageChecksums(True)

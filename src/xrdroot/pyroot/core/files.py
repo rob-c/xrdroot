@@ -136,9 +136,57 @@ class TKey(TNamed):
 
     def __init__(self, name: Any = "", title: Any = "", classname: str = "", cycle: int = 1,
                  directory: Any = None, key: Any = None) -> None:  # fmt: skip
+        if isinstance(name, int):
+            # ``TKey(Long64_t offset, Int_t size, TDirectory *dir)``: the key of the record at
+            # ``offset`` of a buffer a program holds, filled in by ``ReadKeyBuffer`` - ROOT's
+            # own way of walking a file record by record without reading the objects.
+            super().__init__("", "")
+            self._classname, self._cycle = "", 1
+            self._directory, self._key = classname, None
+            self._offset = int(name)
+            return
         super().__init__(name, title)
         self._classname, self._cycle = str(classname), int(cycle)
         self._directory, self._key = directory, key
+
+    def ReadKeyBuffer(self, buffer: Any) -> None:
+        """``ReadKeyBuffer``: this key read out of the bytes at the front of ``buffer``.
+
+        The bytes are a file's own, held by the program: the key's fixed part, then its
+        class, name and title as three counted strings, and then, past ``GetKeylen()``
+        bytes, the record it introduces. Both key layouts are read - the small one of a
+        file under two gigabytes and the wide one past that - because a file being walked
+        may hold either.
+        """
+        import struct
+        from types import SimpleNamespace
+
+        raw = _buffered_bytes(buffer)
+        if len(raw) < 26:
+            raise ValueError(
+                f"a TKey needs 26 bytes to read, and the buffer holds {len(raw)}: there is "
+                f"no key here"
+            )
+        nbytes, version, objlen = struct.unpack_from(">ihi", raw, 0)
+        keylen, cycle = struct.unpack_from(">hh", raw, 14)
+        wide = version > 1000
+        seek_key, seek_pdir = struct.unpack_from(">qq" if wide else ">ii", raw, 18)
+        at = 34 if wide else 26
+        names = []
+        for _ in range(3):
+            length = raw[at]
+            names.append(raw[at + 1 : at + 1 + length].decode("utf-8", "surrogateescape"))
+            at += 1 + length
+        self._classname, self._cycle = names[0], int(cycle)
+        self._name, self._title = names[1], names[2]
+        self._key = SimpleNamespace(
+            nbytes=int(nbytes), objlen=int(objlen), keylen=int(keylen),
+            seek_key=int(seek_key), seek_pdir=int(seek_pdir),
+        )  # fmt: skip
+
+    def GetSeekPdir(self) -> int:
+        """``GetSeekPdir``: where the key of the directory this record is in begins."""
+        return int(getattr(self._key, "seek_pdir", 0))
 
     def GetClassName(self) -> str:
         return self._classname
@@ -220,6 +268,16 @@ class TKey(TNamed):
         if isinstance(current, bool):
             line += " [current cycle]" if current else " [backup cycle]"
         print(line)
+
+
+def _buffered_bytes(buffer: Any) -> bytes:
+    """The bytes of a C buffer a program holds: an array, a view, or bytes already."""
+    whole = getattr(buffer, "tobytes", None)
+    if whole is not None:
+        return bytes(whole())
+    if isinstance(buffer, (bytes, bytearray, memoryview)):
+        return bytes(buffer)
+    return bytes(bytearray(int(value) & 0xFF for value in buffer))
 
 
 def _listing_marks(keys: list[TKey]) -> list[Any]:
