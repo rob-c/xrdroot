@@ -20,12 +20,13 @@ import numpy as np
 
 from ...chain import Chain
 from ...errors import UnsupportedFeatureError
-from ...rntuple.writer import CXX, CollectionSpec, RecordSpec
+from ...rntuple.writer import CXX, ENCODINGS, CollectionSpec, RecordSpec
 from ...wclasses import TYPES
+from ..core.messages import message
 from . import model
 from .fields import field_type
 from .model import ENTupleColumnType, RException, RField, RResult
-from .reading import kInvalidDescriptorId
+from .reading import RNTupleDescriptor, kInvalidDescriptorId
 from .writing import RNTupleWriteOptions
 
 __all__ = ["RNTupleExporter", "RNTupleImporter", "RNTupleInspector", "RNTupleMergeOptions",
@@ -1138,51 +1139,326 @@ class RNTupleMerger:
         mode = int(getattr(options, "fMergingMode", ENTupleMergingMode.kFilter))
         sources[0].Attach()
         prototype = sources[0].GetSharedDescriptorGuard()
-        # Later sources are attached and compared before the destination model is built from
-        # the first one, as ROOT compares a source's schema before it copies a page of it:
-        # a source whose fields cannot be merged is refused for what it is, rather than for
-        # whatever the writer makes of the prototype's model first - a std::string field of
-        # the prototype is one this writer cannot declare. A source that will not open is
-        # not that refusal: ROOT meets an unopenable later source only at its own turn, with
-        # the earlier sources' pages already copied, so its error is kept and raised where
-        # that turn comes.
-        deferred: list[tuple[Any, BaseException]] = []
-        for source in sources[1:]:
-            try:
-                source.Attach()
-            except Exception as why:
-                deferred.append((source, why))
-                continue
-            refused = _schema_refusal(source.GetSharedDescriptorGuard(), prototype, mode)
-            if refused is not None:
-                return RResult(error=refused)
-        sink.Init(prototype.CreateModel())
-        # The destination is the prototype model's, so a source whose fields are kept in
-        # another order - or numbered differently - has its pages written where its fields
-        # are, not where its columns were: ROOT's merger sorts them out by name too.
-        placed = _destination_columns(prototype)
-        for source in sources:
-            if deferred and deferred[0][0] is source:
-                raise deferred.pop(0)[1]
-            _copied_clusters(source, source.GetSharedDescriptorGuard(), sink, sealer, keeps,
-                             placed)  # fmt: skip
+        deferred, refused = _compared_sources(sources, prototype, mode)
+        if refused is not None:
+            return RResult(error=refused)
+        # The destination's schema is the first source's, projections and all: a projected
+        # field is a name for another field's pages, and a merge into a model that lost it
+        # would write those values twice under the two names.
+        wanted = RNTupleDescriptor.RCreateModelOptions()
+        wanted.SetReconstructProjections(True)
+        sink.Init(prototype.CreateModel(wanted))
+        if not _merged_sources(sources, prototype, mode, sink, sealer, keeps, deferred):
+            # ROOT says so of a merge that wrote no entry, and a test reads the words.
+            message("Warning", "ROOT.NTuple.Merge",
+                    f"Output RNTuple '{prototype.GetName()}' has no entries.")  # fmt: skip
         sink.CommitDataset()
         return RResult(None)
 
 
-def _destination_columns(prototype: Any) -> dict[tuple[str, int], int]:
-    """Where each of the prototype model's columns is written, by the field it belongs to.
+def _compared_sources(sources: list[Any], prototype: Any,
+                      mode: int) -> tuple[list[tuple[Any, BaseException]], str | None]:  # fmt: skip
+    """Later sources attached and compared with the prototype, or ``None`` where one refuses.
+
+    ROOT compares a source's schema before it copies a page of it, and before the
+    destination model is built from the first one: a source whose fields cannot be merged is
+    refused for what it is, rather than for whatever the writer makes of the prototype's
+    model first - a ``std::string`` field of the prototype is one this writer cannot
+    declare. A source that will not open is not that refusal: ROOT meets an unopenable
+    later source only at its own turn, with the earlier sources' pages already copied, so
+    its error is kept here and raised where that turn comes.
+    """
+    deferred: list[tuple[Any, BaseException]] = []
+    for source in sources[1:]:
+        try:
+            source.Attach()
+        except Exception as why:
+            deferred.append((source, why))
+            continue
+        refused = _schema_refusal(source.GetSharedDescriptorGuard(), prototype, mode)
+        if refused is not None:
+            return deferred, refused
+    return deferred, None
+
+
+def _merged_sources(sources: list[Any], prototype: Any, mode: int, sink: Any,
+                    sealer: Any, keeps: int | None,
+                    deferred: list[tuple[Any, BaseException]]) -> int:  # fmt: skip
+    """Every source's clusters into the destination, and how many entries were written.
+
+    The destination is the prototype model's, so a source whose fields are kept in another
+    order - or numbered differently - has its pages written where its fields are, not where
+    its columns were: ROOT's merger sorts them out by name too. A union merge grows the
+    model with each source's own fields before that source's clusters are copied, so where
+    a column is written is asked again for each source.
+    """
+    names = _top_level_names(prototype)
+    copied = 0
+    for source in sources:
+        if deferred and deferred[0][0] is source:
+            _source, why = deferred.pop(0)
+            raise why
+        guarded = source.GetSharedDescriptorGuard()
+        if mode == ENTupleMergingMode.kUnion and source is not sources[0]:
+            names = _widened(sink, guarded, names)
+        copied += _copied_clusters(source, guarded, sink, sealer, keeps, _written(sink, prototype))
+    return copied
+
+
+def _top_level_names(descriptor: Any) -> set[str]:
+    """The names of a schema's top-level fields."""
+    return {str(field.GetFieldName()) for field in descriptor.GetTopLevelFields()}
+
+
+def _widened(sink: Any, descriptor: Any, names: set[str]) -> set[str]:
+    """The destination model grown by the fields only this source has, and every name it now
+    holds.
+
+    ROOT's union merge takes a source's own fields into the destination before it copies
+    that source's clusters, so the columns they bring hold that source's values from the
+    entry it begins at and read as their type's default for the entries before it - a late
+    model extension, which the sink's writer is the one to make. A projected field is one
+    the source computed from another field's values, and joining one is ROOT's own separate
+    step, which this merge does not make: the field is kept out of the destination.
+    """
+    extra = [
+        (str(field.GetFieldName()), str(field.GetTypeName()))
+        for field in descriptor.GetTopLevelFields()
+        if str(field.GetFieldName()) not in names and not field.IsProjectedField()
+    ]
+    for name, kind in extra:
+        _added_field(sink, name, kind)
+    return names | {name for name, _kind in extra}
+
+
+def _added_field(sink: Any, name: str, kind: str) -> None:
+    """One field joined to the destination after its schema was written: the writer's own
+    late model extension, which is what ROOT's merger calls its sink's ``UpdateSchema`` for."""
+    from .model import RFieldBase
+    from .modelext import RNTupleModelUpdater
+
+    writer = getattr(sink, "_writer", None)
+    if writer is None:
+        raise UnsupportedFeatureError(
+            "a union merge adds the fields only a later source has to the destination's "
+            "schema, which needs the writer behind the destination's page sink: merge "
+            "into an RPageSinkFile rather than into a sink that writes no file of its own"
+        )
+    field = RFieldBase.Create(name, kind).Unwrap()
+    updater = RNTupleModelUpdater(writer)
+    updater.BeginUpdate()
+    updater.AddField(field)
+    updater.CommitUpdate()
+
+
+#: The largest page a run of a column's default value is written in, in bytes as the
+#: elements are stored: ROOT's merger writes those pages no larger than its own
+#: ``kPageSizeLimit``.
+ZERO_PAGE_LIMIT = 256 * 1024
+
+
+class _DefaultPage:
+    """A page holding one run of a column's default value, as a sink seals one.
+
+    ROOT's merger asks its page allocator for a zeroed page so that a field a source has no
+    column of reads as its type's default value - zero - for that source's entries, and
+    zero is what every column's default is. This is that page: the elements' own width of
+    zeros, and how many elements they are.
+    """
+
+    def __init__(self, n_bytes: int, n_elements: int) -> None:
+        self._zeros = np.zeros(n_bytes, np.uint8)
+        self._n_elements = int(n_elements)
+
+    def GetBuffer(self) -> Any:
+        return self._zeros
+
+    def GetNBytes(self) -> int:
+        return int(self._zeros.size)
+
+    def GetNElements(self) -> int:
+        return self._n_elements
+
+
+def _default_pages(sealer: Any, column_type: Any, n_elements: int) -> list[Any]:
+    """``n_elements`` of a column's default value, sealed into pages at the destination's own
+    compression and checksum: ROOT's ``GenerateZeroPagesForColumns``, page by page."""
+    from .pages import RColumnElementBase
+
+    element = RColumnElementBase.Generate(column_type)
+    width = max(int(element.GetSize()), 1)
+    per_page = max(ZERO_PAGE_LIMIT // width, 1)
+    return [
+        sealer.SealPage(_DefaultPage(min(per_page, int(n_elements) - start) * width,
+                                     min(per_page, int(n_elements) - start)), element)
+        for start in range(0, int(n_elements), per_page)
+    ]  # fmt: skip
+
+
+class _Written:
+    """One of the destination's columns, and how many elements an entry adds to it."""
+
+    __slots__ = ("column", "per_entry", "type")
+
+    def __init__(self, column: int, per_entry: int | None, kind: Any) -> None:
+        #: The column's number in the file being written.
+        self.column = int(column)
+        #: The elements one entry adds to it, or ``None`` where ROOT writes no default value
+        #: in it - a field's auxiliary column, which holds one element per item of a
+        #: collection rather than per entry.
+        self.per_entry = per_entry
+        #: The column type its elements are stored as, as ``ENTupleColumnType`` numbers it.
+        self.type = kind
+
+
+def _written(sink: Any, prototype: Any = None) -> dict[tuple[str, int, int], _Written]:
+    """Where each of the destination's columns lies, by the field it belongs to.
 
     C++ numbers a column by its place in the model, and two files that hold the same fields
-    in another order number them differently; ROOT's merger follows the field - and the
-    representation of it, since a field may be stored more than one way - which is what the
-    prototype model's own source says here.
+    in another order number them differently; ROOT's merger follows the field - the
+    representation of it, since a field may be stored more than one way, and the column's
+    own place in that representation, since one representation may be several columns - and
+    so does this, reading the schema the destination is writing rather than a source's.
+    A sink that writes no file of its own - a page sink a program defines, which only takes
+    the pages - was initialised from the prototype's model, so its columns are the
+    prototype's: the file it never writes cannot be asked.
     """
+    try:
+        schema = _destination_schema(sink)
+    except UnsupportedFeatureError:
+        if prototype is None:
+            raise
+        schema = _schema_of(prototype)
     return {
-        (_column_field_name(prototype, column),
-         int(prototype.GetColumnDescriptor(column).GetRepresentationIndex())): column
-        for column in _physical_columns(prototype)
+        key: _Written(column, _per_entry(schema, field.id, column),
+                      _root_column_type(schema, column))
+        for field in schema.fields
+        for key, column in _field_column_keys(schema, field)
     }  # fmt: skip
+
+
+def _schema_of(descriptor: Any) -> Any:
+    """The schema a source's descriptor describes, as the reader keeps it.
+
+    A descriptor is the reader's own view of one file, and a merge reads the fields and
+    columns under it - the qualified names, the representations and the role of each field -
+    which is where the reader's schema keeps them.
+    """
+    return descriptor._ntuple._store.schema
+
+
+def _destination_schema(sink: Any) -> Any:
+    """The schema of the file the destination is writing, as its writer holds it.
+
+    A merge asks the destination which columns it has now, because a union merge grows them
+    as it goes; the sink's writer is the only place that answer lives, and both of the page
+    sinks that take part in a merge keep theirs there.
+    """
+    writer = getattr(sink, "_writer", None)
+    layer = getattr(writer if writer is not None else sink, "_sink", None)
+    if layer is None or not hasattr(layer, "ntuple"):
+        raise UnsupportedFeatureError(
+            "a merge reads the schema of the file it writes, which this page sink holds no "
+            "writer for: merge into an RPageSinkFile or an RPagePersistentSink"
+        )
+    return layer.ntuple._schema
+
+
+def _root_column_type(schema: Any, column: Any) -> int:
+    """ROOT's number for one of the writer's columns, as ``ENTupleColumnType`` gives it.
+
+    The number a file keeps for an encoding is not the number the C++ enumeration gives it,
+    and the writer numbers its own encodings from zero, so a column's number is looked up by
+    name - as the reader's column descriptor answers ``GetType`` too.
+    """
+    found = ENCODINGS.get(int(schema.columns[int(column)].type))
+    if found is None:
+        return ENTupleColumnType.kUnknown
+    return int(getattr(ENTupleColumnType, "k" + found.name, ENTupleColumnType.kUnknown))
+
+
+def _field_column_keys(schema: Any, field: Any) -> list[tuple[tuple[str, int, int], Any]]:
+    """A field's own columns, each with the name ROOT's merger matches it by: the field's
+    qualified name, the representation it belongs to, and its place in it.
+
+    A projected field has no column of its own - it names another field's pages - so it
+    names none here: the values it reads are copied once, into the field that holds them.
+    """
+    if int(field.id) in {int(owner) for _column, owner in schema.aliases}:
+        return []
+    name = _qualified_name(schema, field.id)
+    return [
+        ((name, rep, index), int(column))
+        for rep, group in enumerate(field.columns)
+        for index, column in enumerate(group)
+    ]
+
+
+def _qualified_name(schema: Any, field_id: Any) -> str:
+    """A field's name with its ancestors' before it, as ROOT's qualified name spells it.
+
+    A top-level field is its own parent in this library's schema, which is where the walk
+    up the tree ends.
+    """
+    names: list[str] = []
+    seen = int(field_id)
+    while True:
+        field = schema.fields[seen]
+        names.append(str(field.name))
+        parent = int(field.parent)
+        if parent == seen:
+            return ".".join(reversed(names))
+        seen = parent
+
+
+#: The structural roles whose columns hold one element per *item* rather than per entry: a
+#: collection's and a variant's, which a run of entries that hold no item has none of. The
+#: file numbers the roles from plain as zero, so these are its numbers.
+_ITEM_ROLES = (1, 3)
+
+
+def _per_entry(schema: Any, field_id: Any, column: Any) -> int | None:
+    """How many elements one entry of a cluster adds to a column, or ``None`` for a column
+    ROOT writes no default value in.
+
+    Only a field's first column holds one element per entry: the columns after it are read
+    through that one - a string's characters through its lengths, a collection's items
+    through its offsets - so a run of entries with no value has none of theirs either. A
+    field *inside* a collection or a variant holds one element per item, and a cluster of no
+    items holds none of them. A later representation of a field is no column of this kind
+    either, which ROOT refuses to merge at all.
+    """
+    field = schema.fields[int(field_id)]
+    if not field.columns or int(field.columns[0][0]) != int(column):
+        return None
+    count = max(int(field.array_size), 1)
+    parent = int(field.parent)
+    while parent != int(field.id):
+        above = schema.fields[parent]
+        if above.role in _ITEM_ROLES:
+            return None
+        count *= max(int(above.array_size), 1)
+        parent = int(above.parent)
+    return count
+
+
+def _held_by_cluster(entries: Any, column: int) -> bool | None:
+    """Whether a cluster holds a column's own pages, ``False`` where another representation
+    of the field holds the cluster's values instead, and ``None`` where the column has no
+    page list in the cluster at all - it was added to the schema after the cluster was
+    written, which is where a deferred column's values begin."""
+    columns = entries._cluster.columns
+    if not 0 <= int(column) < len(columns):
+        return None
+    return not columns[int(column)].suppressed
+
+
+def _committed_defaults(sink: Any, sealer: Any, written: _Written, n_elements: int) -> None:
+    """A destination column's default value, ``n_elements`` of it, sealed into the sink."""
+    if n_elements <= 0:
+        return
+    for page in _default_pages(sealer, written.type, n_elements):
+        sink.CommitSealedPage(written.column, page)
 
 
 def _column_field_name(descriptor: Any, column: int) -> str:
@@ -1198,9 +1474,53 @@ def _column_field_type(descriptor: Any, column: int) -> str:
 
 
 def _field_types(descriptor: Any) -> dict[str, str]:
-    """The C++ type name of every field of a schema, by its qualified name."""
-    return {_column_field_name(descriptor, column): _column_field_type(descriptor, column)
-            for column in _physical_columns(descriptor)}  # fmt: skip
+    """The C++ type name of each of a schema's top-level fields, by the field's name.
+
+    ROOT's comparison of two schemas is a walk of their *fields*, one level of the tree at a
+    time, so the fields it reports a source missing are the top-level ones - a projected
+    field among them, which holds no column of its own and is no column's name here.
+    """
+    return {str(field.GetFieldName()): str(field.GetTypeName())
+            for field in descriptor.GetTopLevelFields()}  # fmt: skip
+
+
+def _field_refusal(descriptor: Any, prototype: Any) -> str | None:
+    """Why a field the two schemas share is not the model's, in ROOT's words, or ``None``.
+
+    ROOT compares the fields of two schemas one level of the tree at a time: a shared top
+    level field is the same field when its type name is the model's and each of its
+    children is, in the order the two files link them. An *untyped* record - a record field
+    whose type name is empty, holding children a program chose - is compared by those
+    children, which is the only thing that tells two of them apart.
+    """
+    source = {str(field.GetFieldName()): field for field in descriptor.GetTopLevelFields()}
+    for mine in prototype.GetTopLevelFields():
+        other = source.get(str(mine.GetFieldName()))
+        if other is None:
+            continue
+        why = _compared_field(mine, other, prototype, descriptor)
+        if why is not None:
+            return why
+    return None
+
+
+def _compared_field(mine: Any, other: Any, prototype: Any, descriptor: Any) -> str | None:
+    """Why one field of the model and the field of the same place in a source differ."""
+    if str(mine.GetTypeName()) != str(other.GetTypeName()):
+        return (f"Field `{other.GetFieldName()}` has a type incompatible with a "
+                f"previously-seen field with the same name: (old: {mine.GetTypeName()}, "
+                f"new: {other.GetTypeName()})")
+    under = other.GetLinkIds()
+    if len(mine.GetLinkIds()) != len(under):
+        return (f"Field `{other.GetFieldName()}` has a different number of children than "
+                f"previously-seen field with the same name (old: {len(mine.GetLinkIds())}, "
+                f"new: {len(under)})")
+    for ours, their_id in zip(mine.GetLinkIds(), under, strict=True):
+        why = _compared_field(prototype.GetFieldDescriptor(ours),
+                              descriptor.GetFieldDescriptor(their_id), prototype, descriptor)
+        if why is not None:
+            return why
+    return None
 
 
 def _schema_refusal(descriptor: Any, prototype: Any, mode: int) -> str | None:
@@ -1214,28 +1534,37 @@ def _schema_refusal(descriptor: Any, prototype: Any, mode: int) -> str | None:
     packed differently, and ROOT merges those. The words and the order the checks fall in
     are ROOT's own, because a test reads them.
     """
-    model = _field_types(prototype)
-    theirs = _field_types(descriptor)
-    incompatible = [name for name, kind in model.items()
-                    if name in theirs and theirs[name] != kind]  # fmt: skip
-    if incompatible:
-        name = incompatible[0]
-        return (f"Field `{name}` has a type incompatible with a previously-seen field with "
-                f"the same name: (old: {model[name]}, new: {theirs[name]})")
-    column = _column_refusal(prototype, descriptor)
-    if column is not None:
-        return column
+    for why in (_field_refusal(descriptor, prototype),
+                _column_refusal(prototype, descriptor)):  # fmt: skip
+        if why is not None:
+            return why
+    return _mode_refusal(descriptor, prototype, mode)
+
+
+def _mode_refusal(descriptor: Any, prototype: Any, mode: int) -> str | None:
+    """Why the merge *mode* will not take this source, in ROOT's words, or ``None``.
+
+    A mode of ``kUnion`` passes over both differences: it widens the model to the source's
+    fields and fills the model's own with their default values. Otherwise a field of the
+    model the source does not have is refused, and ``kStrict`` refuses one the model does
+    not have as well. ``kFilter`` drops those, so it has nothing to say about them.
+    """
     if mode == ENTupleMergingMode.kUnion:
         return None
-    missing = {name: kind for name, kind in model.items() if name not in theirs}
+    missing = _fields_only_in(prototype, descriptor)
     if missing:
         return _listed("Source RNTuple is missing the following fields:", missing)
-    if mode == ENTupleMergingMode.kStrict:
-        extra = {name: kind for name, kind in theirs.items() if name not in model}
-        if extra:
-            return _listed("Source RNTuple has extra fields that the destination RNTuple "
-                           "doesn't have:", extra)
-    return None
+    extra = _fields_only_in(descriptor, prototype)
+    if mode != ENTupleMergingMode.kStrict or not extra:
+        return None
+    return _listed("Source RNTuple has extra fields that the destination RNTuple doesn't "
+                   "have:", extra)  # fmt: skip
+
+
+def _fields_only_in(one: Any, other: Any) -> dict[str, str]:
+    """The fields of one schema the other has not, by name and C++ type."""
+    theirs = _field_types(other)
+    return {name: kind for name, kind in _field_types(one).items() if name not in theirs}
 
 
 #: A number's column type spelled with and without a split: the same values, packed.
@@ -1246,8 +1575,15 @@ UNSPLIT = {"SplitInt16": "Int16", "SplitInt32": "Int32", "SplitInt64": "Int64",
 
 
 def _split_or_unsplit(one: Any, other: Any) -> bool:
-    """Whether two column types are the same number's, split and unsplit."""
-    return UNSPLIT.get(str(one)) == str(other) or UNSPLIT.get(str(other)) == str(one)
+    """Whether two column types are the same number's, split and unsplit.
+
+    A column type is told by its ROOT name rather than by the number the enumeration
+    gives it, because the numbers of a split type and of the type it splits are two
+    names of one number's packing: ``Real32`` and ``SplitReal32`` are the same values,
+    which ROOT merges, while ``Real32`` and ``Real64`` are not.
+    """
+    mine, theirs = column_type_name(one), column_type_name(other)
+    return UNSPLIT.get(mine) == theirs or UNSPLIT.get(theirs) == mine
 
 
 def _column_refusal(prototype: Any, descriptor: Any) -> str | None:
@@ -1266,7 +1602,8 @@ def _column_refusal(prototype: Any, descriptor: Any) -> str | None:
                 continue
             return (f"{number}-th column of field `{name.split('.')[-1]}` has a different "
                     f"column type of the same column on the previously-seen field with the "
-                    f"same name (old: {one}, new: {other})")
+                    f"same name (old: {column_type_name(one)}, new: "
+                    f"{column_type_name(other)})")
     return None
 
 
@@ -1285,41 +1622,100 @@ def _listed(heading: str, fields: dict[str, str]) -> str:
 
 
 def _copied_clusters(source: Any, descriptor: Any, sink: Any, sealer: Any,
-                     keeps: int | None, placed: dict[tuple[str, int], int]) -> None:  # fmt: skip
-    """Every cluster of one source, its columns' pages one at a time into the sink.
+                     keeps: int | None,
+                     placed: dict[tuple[str, int, int], _Written]) -> int:  # fmt: skip
+    """Every cluster of one source, its columns' pages one at a time into the sink, and how
+    many entries were written.
 
-    A source column the prototype model does not have is dropped, which is what ``kFilter``
-    means: the destination holds the prototype's fields and nothing else.
+    A source column the destination model does not have is dropped, which is what the
+    filtering merge means: the destination holds the model's fields and nothing else. A
+    schema of no fields at all contributes no entry: ROOT's own walk of a source's clusters
+    begins at the first cluster the *first column* holds an element of, and a file of no
+    columns holds none.
     """
+    if not _schema_of(descriptor).columns:
+        return 0
+    here = _source_columns(descriptor)
+    entries_copied = 0
     for cluster in range(int(descriptor.GetNClusters())):
         entries = descriptor.GetClusterDescriptor(cluster)
-        for column in _physical_columns(descriptor):
-            where = placed.get((_column_field_name(descriptor, column),
-                                int(descriptor.GetColumnDescriptor(column).GetRepresentationIndex())))
-            if where is None:
-                continue
-            _copied_column(source, descriptor, entries, cluster, column, where, sink,
-                           sealer, keeps)  # fmt: skip
+        _copied_cluster(source, descriptor, entries, cluster, sink, sealer, keeps, placed, here)
         sink.CommitCluster(entries.GetNEntries())
+        entries_copied += int(entries.GetNEntries())
+    return entries_copied
+
+
+def _source_columns(descriptor: Any) -> dict[tuple[str, int, int], int]:
+    """A source's columns, each by the name the destination's columns are matched by."""
+    schema = _schema_of(descriptor)
+    return {
+        key: column for field in schema.fields for key, column in _field_column_keys(schema, field)
+    }  # fmt: skip
+
+
+def _copied_cluster(source: Any, descriptor: Any, entries: Any, cluster: int, sink: Any,
+                    sealer: Any, keeps: int | None,
+                    placed: dict[tuple[str, int, int], _Written],
+                    here: dict[tuple[str, int, int], int]) -> None:  # fmt: skip
+    """One cluster of a source: each destination column's pages, or the default value where
+    the source holds none of it.
+
+    A destination column this source has no column of at all is one a field of another
+    source brought, and every entry of the cluster is that type's default. A column whose
+    page list this cluster has not is a field added after the cluster was written, whose
+    values begin at the first entry after it. A column the cluster holds values of from a
+    later element on is a deferred one, and the entries before its first element are the
+    default too - ROOT relies on the file's own deferred-column rule for the first source
+    and writes the run of zeros for every later one, while this library's writer records
+    the elements it is given rather than the entries a column covers, so the run is written
+    either way. A column another representation of its field took the cluster's values for
+    is left as it is, with no page of its own.
+    """
+    for key, written in placed.items():
+        mine = here.get(key)
+        holds = None if mine is None else _held_by_cluster(entries, mine)
+        if holds is None:
+            _committed_defaults(sink, sealer, written,
+                                int(entries.GetNEntries()) * (written.per_entry or 0))  # fmt: skip
+            continue
+        if not holds:
+            continue
+        # The entries before the column's own first element are the default value: a
+        # cluster's column may begin partway through it, a field having been added then.
+        hole = int(entries.GetColumnRange(mine).GetFirstElementIndex()) - int(
+            entries.GetFirstEntryIndex()
+        )
+        _committed_defaults(sink, sealer, written, max(hole, 0) * (written.per_entry or 0))
+        _copied_column(source, descriptor, entries, cluster, mine, written, sink, sealer, keeps)
 
 
 def _copied_column(source: Any, descriptor: Any, entries: Any, cluster: int, column: int,
-                   where: int, sink: Any, sealer: Any, keeps: int | None) -> None:  # fmt: skip
+                   written: _Written, sink: Any, sealer: Any,
+                   keeps: int | None) -> None:  # fmt: skip
     """One column's pages in one cluster, into the destination's column, resealed where its
-    compression differs."""
+    compression or its encoding is not the destination's.
+
+    Two files may hold one number packed differently - the plain column a merge into an
+    uncompressed file keeps, and the split one a compressed file writes - and a page of one
+    is no page of the other: it is unsealed into the memory of the type the field holds and
+    sealed again as the destination stores it, which is ROOT's slowest merging level.
+    """
     from .pages import RColumnElementBase
     from .views import RNTupleLocalIndex
 
+    mine = descriptor.GetColumnDescriptor(column).GetType()
+    stored_as = entries.GetColumnRange(column).GetCompressionSettings()
+    reseal = sealer is not None and (
+        _resealing(stored_as, keeps) or column_type_name(mine) != column_type_name(written.type)
+    )
+    elements = (RColumnElementBase.Generate(mine), RColumnElementBase.Generate(written.type))
     held = entries.GetColumnRange(column).GetNElements()
-    element = RColumnElementBase.Generate(descriptor.GetColumnDescriptor(column).GetType())
-    reseal = sealer is not None and _resealing(
-        entries.GetColumnRange(column).GetCompressionSettings(), keeps)
     at = 0
     while at < held:
         sealed = _page_sealed(source, column, RNTupleLocalIndex(cluster, at))
         if reseal:
-            sealed = _resealed(source, sealer, element, sealed)
-        sink.CommitSealedPage(where, sealed)
+            sealed = _resealed(source, sealer, elements, sealed)
+        sink.CommitSealedPage(written.column, sealed)
         at += max(int(sealed.GetNElements()), 1)
 
 
@@ -1369,13 +1765,15 @@ def _resealing(stored_as: Any, keeps: int | None) -> bool:
     return stored_as is not None and keeps is not None and int(stored_as) != keeps
 
 
-def _resealed(source: Any, sealer: Any, element: Any, sealed: Any) -> Any:
-    """One page unsealed into the memory of its element and sealed at the destination's
-    compression: ROOT's second merging level, where only the zip is remade."""
+def _resealed(source: Any, sealer: Any, elements: tuple[Any, Any], sealed: Any) -> Any:
+    """One page unsealed into the memory of the type its field holds and sealed again as the
+    destination stores it: ROOT's own re-sealing, where the zip - and, of a column another
+    file packs differently, the encoding - is remade and the elements are not touched."""
     from .pages import RPageSource
 
-    page = RPageSource("").UnsealPage(sealed, element).Unwrap()
-    return sealer.SealPage(page, element)
+    mine, theirs = elements
+    page = RPageSource("").UnsealPage(sealed, mine).Unwrap()
+    return sealer.SealPage(page, theirs)
 
 
 class _ExportFilterType:

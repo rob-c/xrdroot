@@ -99,11 +99,11 @@ def test_a_field_of_another_cpp_type_is_refused_as_incompatible(tmp_path) -> Non
 
 
 def test_union_mode_widens_rather_than_refusing_a_source(tmp_path) -> None:
-    """``kUnion`` is the mode that has no refusal: the model's fields are the ones written.
+    """``kUnion`` is the mode that has no refusal: it widens the model instead.
 
-    A source carrying a field the model has not widens the destination in ROOT, which this
-    merger does not yet do; what it must not do is refuse the merge the way the other two
-    modes do, since the fields the model does have are all there.
+    A source carrying a field the model has not grows the destination's schema, and the
+    entries merged before that field existed read as its type's default value - zero - as
+    ROOT's own union merge writes them.
     """
     _written(f"{tmp_path}/one.root", {"foo": "int"}, 0)
     _written(f"{tmp_path}/two.root", {"foo": "int", "bar": "int"}, 1)
@@ -112,6 +112,9 @@ def test_union_mode_widens_rather_than_refusing_a_source(tmp_path) -> None:
     assert bool(result) is True
     reader = ROOT.RNTupleReader.Open("ntuple", f"{tmp_path}/out.root")
     assert reader.GetNEntries() == 200
+    foo, bar = reader.GetView['int']("foo"), reader.GetView['int']("bar")
+    assert [foo(at) for at in (0, 99, 100, 199)] == [0, 99, 1, 100]
+    assert [bar(at) for at in (0, 99, 100, 199)] == [0, 0, 1, 100]
 
 
 def test_strict_mode_merges_a_source_of_the_very_same_schema(tmp_path) -> None:
