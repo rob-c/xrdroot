@@ -112,13 +112,17 @@ from .visitors import (
     type_trace_report,
 )
 from .writing import (
+    RMiniFileReader,
+    RNTupleFileWriter,
     RNTupleFillContext,
     RNTupleFillStatus,
     RNTupleParallelWriter,
     RNTupleWriteOptions,
+    RNTupleWriteOptionsManip,
     RNTupleWriter,
     RPagePersistentSink,
     RPageSinkFile,
+    RRawFile,
 )
 from .zip import (
     MakeUninitArray,
@@ -171,6 +175,10 @@ __all__ = [
     "RPageSinkFile",
     "RPageSourceFile",
     "RNTupleWriteOptions",
+    "RNTupleFileWriter",
+    "RNTupleWriteOptionsManip",
+    "RMiniFileReader",
+    "RRawFile",
     "RNTupleParallelWriter",
     "RNTupleFillContext",
     "RNTupleFillStatus",
@@ -228,6 +236,10 @@ kInvalidNTupleIndex = 2**64 - 1
 #: wants a source without a file builds one with.
 INTERNAL: dict[str, Any] = {
     **_pages.INTERNAL,
+    "RNTupleFileWriter": RNTupleFileWriter,
+    "RNTupleWriteOptionsManip": RNTupleWriteOptionsManip,
+    "RMiniFileReader": RMiniFileReader,
+    "RRawFile": RRawFile,
     "RNTupleCompressor": RNTupleCompressor,
     "RNTupleDecompressor": RNTupleDecompressor,
     "MakeUninitArray": MakeUninitArray,

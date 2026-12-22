@@ -17,6 +17,7 @@ only when told to commit, which is how a program decides their order.
 from __future__ import annotations
 
 import atexit
+import struct
 import threading
 import weakref
 from collections.abc import Mapping
@@ -31,17 +32,34 @@ from ..stl import _Container, _Map, string
 from .context import Guarded
 from .fields import FieldType, RFieldPtr, is_vector, part
 from .metrics import RNTupleMetrics, WriterMetrics
+from .zip import RNTupleDecompressor
 from .model import REntry, RException, RNTupleModel, _location, _RValueError, _valid_name
 
 __all__ = ["RNTupleWriteOptions", "RNTupleWriter", "RNTupleParallelWriter", "RNTupleFillContext",
-           "RNTupleFillStatus"]
+           "RNTupleFillStatus", "RNTupleFileWriter", "RNTupleWriteOptionsManip", "RMiniFileReader",
+           "RRawFile", "RNTupleAnchor", "DEFAULT_MAX_KEY_SIZE"]
 
 #: How many entries a writer gathers before it hands them to the file.
 BATCH = 8192
 
+#: ``RNTupleWriteOptions::kDefaultMaxKeySize``: the largest blob ROOT puts in one key, 1 GiB.
+DEFAULT_MAX_KEY_SIZE = 1 << 30
+
+#: ``RNTupleFileWriter::kBlobKeyLen``: the key in front of an opaque blob, always a wide one.
+BLOB_KEY_LEN = 42
+
+#: The four numbers of the format version ROOT 6.40 writes into a file's anchor.
+MINIFILE_VERSION = (1, 0, 2, 0)
+
+#: A ``RTFString`` costs a length byte, and a length of 255 has a long form this never needs.
+LONG_STRING = 255
+
 
 class RNTupleWriteOptions:
     """``RNTupleWriteOptions``: compression, and how large clusters and pages grow."""
+
+    #: ``kDefaultMaxKeySize``: 1 GiB, the largest blob a writer puts in one key.
+    kDefaultMaxKeySize = DEFAULT_MAX_KEY_SIZE
 
     class EImplicitMT:
         """Implicit multi-threading setting for buffered RNTuple writing."""
@@ -61,12 +79,26 @@ class RNTupleWriteOptions:
         self._checksums = True
         self._merge_pages = True
         self._direct_io = False
+        self._max_key_size = DEFAULT_MAX_KEY_SIZE
 
     def SetCompression(self, setting: Any, level: Any = None) -> None:
         self._compression = int(setting) if level is None else 100 * int(setting) + int(level)
 
     def GetCompression(self) -> int:
         return self._compression
+
+    def GetMaxKeySize(self) -> int:
+        """``GetMaxKeySize``: the largest blob this writer puts in one key.
+
+        ROOT keeps the setter private, so that no program makes a file ROOT's readers
+        cannot open; a test that has to split a blob sets it through
+        :class:`RNTupleWriteOptionsManip`, as ROOT's own tests do.
+        """
+        return self._max_key_size
+
+    def SetMaxKeySize(self, size: Any) -> None:
+        """``SetMaxKeySize``: the largest blob a key may hold, in bytes."""
+        self._max_key_size = int(size)
 
     def SetApproxZippedClusterSize(self, size: Any) -> None:
         self._cluster = int(size)
@@ -1231,3 +1263,851 @@ class RNTupleParallelWriter:
     def __del__(self) -> None:
         if hasattr(self, "_sink"):
             self._let_go()
+
+
+# ``ROOT::Internal::RMiniFileReader`` and ``RNTupleFileWriter``: the container a test writes.
+
+class RNTupleWriteOptionsManip:
+    """``ROOT::Internal::RNTupleWriteOptionsManip``: the settings ROOT's own tests make.
+
+    A writer keeps the largest key it may write private, since no program should be able to
+    make a file ROOT's readers cannot open; ROOT's tests set it through this friend class to
+    write blobs that have to be split, and so does a test here.
+    """
+
+    @staticmethod
+    def SetMaxKeySize(options: Any, size: Any) -> None:
+        """``SetMaxKeySize``: no blob written from ``options`` is larger than ``size``."""
+        options._max_key_size = int(size)
+
+    @staticmethod
+    def GetMaxKeySize(options: Any) -> int:
+        """``GetMaxKeySize``: the largest blob ``options`` will put in one key."""
+        return int(options.GetMaxKeySize())
+
+
+class _MiniResult:
+    """``ROOT::RResult<T>`` as the file reader hands one back: the anchor, or why none.
+
+    ``Inspect`` and ``Unwrap`` give the value and throw where there is none, as ROOT's do -
+    which is what a test that expects a bad name to throw catches.
+    """
+
+    def __init__(self, value: Any = None, error: str | None = None) -> None:
+        self._value, self._error = value, error
+
+    def Inspect(self) -> Any:
+        """``Inspect()``: the value, having thrown if there is none."""
+        return self.Unwrap()
+
+    def Unwrap(self) -> Any:
+        """``Unwrap()``: the value, having thrown if there is none."""
+        if self._error is not None:
+            raise RException(self._error)
+        return self._value
+
+    ThrowOnError = Unwrap
+
+    def IsValid(self) -> bool:
+        return self._error is None
+
+    def GetError(self) -> str | None:
+        return self._error
+
+    def __bool__(self) -> bool:
+        return self._error is None
+
+    def __repr__(self) -> str:
+        return f"<RResult {self._value!r}>" if self._error is None else f"<RResult {self._error!r}>"
+
+
+class RNTupleAnchor:
+    """``ROOT::RNTuple`` as a file keeps it: where the header and the footer lie.
+
+    Reading an RNTuple's pages is a reader's work; what a file's anchor asks of a program is
+    where the two envelopes are, how big they are either way, and the largest key the file
+    keeps - which is all this answers.
+    """
+
+    #: How many bytes the anchor's own record takes, without its checksum.
+    SIZE = 70
+
+    def __init__(self, version: Any, header: Any, footer: Any, max_key_size: int) -> None:
+        self._version = tuple(version)
+        self._header, self._footer = header, footer
+        self._max_key_size = int(max_key_size)
+
+    @classmethod
+    def parse(cls, payload: bytes, name: str) -> RNTupleAnchor:
+        """Read one out of a key's payload: a counted record, then its checksum."""
+        from ...rntuple.envelope import ANCHOR_FIELDS, ANCHOR_VERSION, Link
+        from ...rntuple.checksum import checksum
+
+        if len(payload) < 6 + ANCHOR_FIELDS.size + 8:
+            raise RException(f"{name!r} is too short to be an RNTuple anchor")
+        count = int.from_bytes(payload[:4], "big")
+        version = int.from_bytes(payload[4:6], "big")
+        end = 4 + (count & ~0x40000000)
+        if version != ANCHOR_VERSION or end + 8 > len(payload):
+            raise RException(
+                f"{name!r} is an RNTuple anchor of class version {version} and {end - 6} "
+                f"bytes, where version {ANCHOR_VERSION} of {ANCHOR_FIELDS.size} is what "
+                f"this reads"
+            )
+        fields = ANCHOR_FIELDS.unpack_from(payload, 6)
+        stored = int.from_bytes(payload[end : end + 8], "big")
+        if checksum(payload[6:end]) != stored:
+            raise RException(f"{name!r} is an RNTuple anchor that does not match its checksum")
+        header = Link(fields[4], fields[5], fields[6])
+        footer = Link(fields[7], fields[8], fields[9])
+        return cls(fields[:4], header, footer, fields[10])
+
+    def GetVersionEpoch(self) -> int:
+        return int(self._version[0])
+
+    def GetVersionMajor(self) -> int:
+        return int(self._version[1])
+
+    def GetVersionMinor(self) -> int:
+        return int(self._version[2])
+
+    def GetVersionPatch(self) -> int:
+        return int(self._version[3])
+
+    def GetSeekHeader(self) -> int:
+        return int(self._header.offset)
+
+    def GetNBytesHeader(self) -> int:
+        return int(self._header.size)
+
+    def GetLenHeader(self) -> int:
+        return int(self._header.length)
+
+    def GetSeekFooter(self) -> int:
+        return int(self._footer.offset)
+
+    def GetNBytesFooter(self) -> int:
+        return int(self._footer.size)
+
+    def GetLenFooter(self) -> int:
+        return int(self._footer.length)
+
+    def GetMaxKeySize(self) -> int:
+        return self._max_key_size
+
+    def __repr__(self) -> str:
+        return (
+            f"<RNTuple anchor {self.GetVersionEpoch()}.{self.GetVersionMajor()}."
+            f"{self.GetVersionMinor()}.{self.GetVersionPatch()} at header "
+            f"{self.GetSeekHeader()} and footer {self.GetSeekFooter()}>"
+        )
+
+
+def _buffer_bytes(held: Any, nbytes: int) -> bytes:
+    """``nbytes`` bytes of a C buffer a translated macro hands over: a cell, an array, a view.
+
+    A ``char`` cell is how a macro passes one byte - ``WriteBlob(&blob, 1, 1)`` - and an
+    ``std::make_unique<unsigned char[]>`` is an array; both are read here as the bytes they
+    are, without copying more than the call says was written.
+    """
+    if isinstance(held, Cell):
+        return bytes([int(held.value) & 0xFF]) * nbytes if nbytes == 1 else bytes(nbytes)
+    if isinstance(held, RFieldPtr):
+        return _buffer_bytes(held.value, nbytes)
+    if isinstance(held, (bytes, bytearray, memoryview)):
+        return bytes(held[:nbytes])
+    whole = getattr(held, "tobytes", None)
+    if whole is not None:
+        return whole()[:nbytes]
+    return memoryview(held)[:nbytes].tobytes()
+
+
+def _buffer_filled(held: Any, data: bytes) -> None:
+    """Put ``data`` into a C buffer a macro hands over for reading into."""
+    if isinstance(held, Cell):
+        if data:
+            held.value = int(data[0])
+        return
+    if isinstance(held, RFieldPtr):
+        _buffer_filled(held.value, data)
+        return
+    if isinstance(held, (bytearray, memoryview)):
+        held[: len(data)] = data
+        return
+    view = memoryview(held)
+    try:
+        view[: len(data)] = data
+    except (TypeError, ValueError):
+        # A signed-char view of bytes written over: the numbers are the same.
+        held[: len(data)] = np.frombuffer(data, dtype=np.uint8).view(np.int8).tolist()
+
+
+def _rtf(buffer: bytearray, text: str) -> None:
+    """A ``RTFString``: its length, then its bytes - ROOT's short form only."""
+    encoded = text.encode()
+    if len(encoded) >= LONG_STRING:
+        raise RException(
+            f"{text!r} is {len(encoded)} bytes, and a name this format writes is at most "
+            f"{LONG_STRING - 1}: give it a shorter one"
+        )
+    buffer.append(len(encoded))
+    buffer += encoded
+
+
+def _anchor_checksum(record: bytes) -> int:
+    """The XXH3 a file's anchor carries, over everything but its count and class version."""
+    from ...rntuple.checksum import checksum
+
+    return checksum(record[6:])
+
+
+def _anchor_record(
+    version: Any, header: tuple[int, int, int], footer: tuple[int, int, int], max_key_size: int
+) -> bytes:
+    """An anchor as ROOT's own streamed record holds it: big-endian, then its checksum."""
+    from ...rntuple.envelope import ANCHOR_FIELDS, ANCHOR_VERSION
+    from ...rntuple.checksum import checksum
+
+    fields = ANCHOR_FIELDS.pack(*version, *header, *footer, int(max_key_size))
+    record = (
+        int(0x40000000 | (len(fields) + 2)).to_bytes(4, "big")
+        + int(ANCHOR_VERSION).to_bytes(2, "big")
+        + fields
+    )
+    return record + checksum(fields).to_bytes(8, "big")
+
+
+def _chunk_count(nbytes: int, max_key: int) -> int:
+    """How many keys ROOT splits a blob of ``nbytes`` across: ``ComputeNumChunks``.
+
+    The first chunk keeps room at its end for the offsets of the rest, which may be one
+    chunk more than a plain division gives when the payload's tail leaves too little.
+    """
+    count = -(-nbytes // max_key)
+    spare = (max_key - nbytes % max_key) % max_key
+    if (count - 1) * 8 > spare:
+        count += 1
+    if (count - 1) * 8 > max_key:
+        raise RException(
+            f"a blob of {nbytes} bytes cannot be split into keys of {max_key} bytes: the "
+            f"offsets of {count - 1} further chunks do not fit in the first one"
+        )
+    return count
+
+
+class RNTupleFileWriter:
+    """``ROOT::Internal::RNTupleFileWriter``: the bytes of an RNTuple in a file.
+
+    A page sink writes an RNTuple's header, footer and pages through this, which knows the
+    two containers ROOT reads: a ROOT file - a header, a key list and a free list, made here
+    by the file writer or given as an open ``TFile`` - and a bare file, which is an
+    RNTuple and nothing else. What it does not know is what the blobs mean, which is why a
+    test can write 'h', 'b' and 'f' and read them back.
+    """
+
+    class EContainerFormat:
+        """Whether the file is a ROOT file or an RNTuple bare file."""
+
+        kTFile = 0
+        kBare = 1
+
+    kBlobKeyLen = BLOB_KEY_LEN
+
+    def __init__(self, name: Any, max_key_size: int, hidden: bool = False) -> None:
+        self._name = str(name)
+        self._max_key_size = int(max_key_size)
+        self._hidden = bool(hidden)
+        #: The file writer, for a ROOT container; the handle is then its own.
+        self._out: Any = None
+        self._handle: Any = None
+        self._bear = False
+        self._pos = 0
+        self._seek_ntuple = 0
+        self._committed = False
+        self._streamers: dict[str, Any] = {}
+        self._seek_header = self._nbytes_header = self._len_header = 0
+        self._seek_footer = self._nbytes_footer = self._len_footer = 0
+
+    # -- making one ---------------------------------------------------------------
+
+    @classmethod
+    def Recreate(
+        cls, name: Any, path: Any, container: Any, options: Any = None
+    ) -> RNTupleFileWriter:
+        """``Recreate``: a new, empty file at ``path`` holding one RNTuple called ``name``."""
+        options = options if isinstance(options, RNTupleWriteOptions) else RNTupleWriteOptions()
+        made = cls(name, options.GetMaxKeySize(), hidden=False)
+        if int(container) == cls.EContainerFormat.kBare:
+            made._bear = True
+            made._handle = _opened(path)
+            made._write_bare_skeleton(options)
+        else:
+            made._out = _container_at(path, options)
+        return made
+
+    @classmethod
+    def Append(
+        cls, name: Any, place: Any, max_key_size: Any, hidden: Any = False
+    ) -> RNTupleFileWriter:
+        """``Append``: an RNTuple added to a file, or a directory of one, already open."""
+        writable = _writable_of(place)
+        if writable is None:
+            raise RException(
+                "invalid attempt to add an RNTuple to a directory that is not backed by a "
+                "file: open one with RECREATE, CREATE or UPDATE first"
+            )
+        made = cls(name, int(max_key_size), hidden=bool(hidden))
+        made._out = writable
+        return made
+
+    @classmethod
+    def PrepareBlobKey(cls, offset: Any, nbytes: Any, length: Any) -> bytes:
+        """``PrepareBlobKey``: the key in front of a blob, as ``kBlobKeyLen`` bytes."""
+        return _blob_key(int(offset), int(nbytes), int(length))
+
+    def CloneAsHidden(self, name: Any) -> RNTupleFileWriter:
+        """``CloneAsHidden``: another RNTuple in this one's file, under a key no list names."""
+        if self._out is None or self._bear:
+            raise RException("cannot clone a non-TFile-based RNTupleFileWriter.")
+        return RNTupleFileWriter.Append(name, self._out, self._max_key_size, hidden=True)
+
+    def Seek(self, offset: Any) -> None:
+        """``Seek``: where a bare file's next blob starts, as a page sink resuming does."""
+        if not self._bear:
+            raise RException("invalid attempt to seek non-simple writer")
+        self._pos = int(offset)
+
+    # -- writing the blobs ---------------------------------------------------------
+
+    def WriteNTupleHeader(self, data: Any, nbytes: Any, length: Any) -> int:
+        """``WriteNTupleHeader``: the compressed header, and where it went."""
+        offset = self.WriteBlob(data, nbytes, length)
+        self._seek_header, self._nbytes_header, self._len_header = (
+            offset, int(nbytes), int(length))  # fmt: skip
+        return offset
+
+    def WriteNTupleFooter(self, data: Any, nbytes: Any, length: Any) -> int:
+        """``WriteNTupleFooter``: the compressed footer, and where it went."""
+        offset = self.WriteBlob(data, nbytes, length)
+        self._seek_footer, self._nbytes_footer, self._len_footer = (
+            offset, int(nbytes), int(length))  # fmt: skip
+        return offset
+
+    def WriteBlob(self, data: Any, nbytes: Any, length: Any) -> int:
+        """``WriteBlob``: ``nbytes`` of bytes as one key, or as several when it is too big.
+
+        ROOT keeps no key larger than the anchor's maximum key size, so a bigger blob is
+        split: the first key holds as much as fits with, at its end, the offsets of the keys
+        holding the rest. A reader that only knows the largest key follows them.
+        """
+        payload = _buffer_bytes(data, int(nbytes))
+        return self._stored(payload, int(length))
+
+    def ReserveBlob(self, nbytes: Any, length: Any) -> int:
+        """``ReserveBlob``: room for a blob, to be written with ``WriteIntoReservedBlob``."""
+        count = int(nbytes)
+        if count > self._max_key_size:
+            raise RException(
+                f"a blob of {count} bytes cannot be reserved: the largest key here is "
+                f"{self._max_key_size} bytes, and a reserved blob is one key"
+            )
+        if self._bear:
+            offset = self._pos
+            self._pos += count
+            return offset
+        seek, taken = self._out._put(
+            "RBlob", "", "", bytes(count), 1, listed=False, packed=False
+        )
+        return seek + taken - count
+
+    def WriteIntoReservedBlob(self, buffer: Any, nbytes: Any, offset: Any) -> None:
+        """``WriteIntoReservedBlob``: bytes for room ``ReserveBlob`` set aside."""
+        self._write_at(int(offset), _buffer_bytes(buffer, int(nbytes)))
+
+    def UpdateStreamerInfos(self, infos: Any) -> None:
+        """``UpdateStreamerInfos``: classes whose description the file should hold as well."""
+        for key, info in dict(infos or {}).items():
+            self._streamers[str(key)] = info
+
+    # -- finishing ----------------------------------------------------------------
+
+    def Commit(self) -> None:
+        """``Commit``: the anchor, then what a reader needs to find it, then the file."""
+        if self._committed:
+            return
+        self._committed = True
+        record = _anchor_record(
+            MINIFILE_VERSION,
+            (self._seek_header, self._nbytes_header, self._len_header),
+            (self._seek_footer, self._nbytes_footer, self._len_footer),
+            self._max_key_size,
+        )
+        if self._bear:
+            self._write_at(self._seek_ntuple, record)
+            self._handle.flush()
+            return
+        file = self._file()
+        file._used["ROOT::RNTuple"] = None
+        for info in self._streamers.values():
+            name = _streamer_name(info)
+            if name:
+                file._used[name] = None
+        self._out._put(
+            "ROOT::RNTuple", self._name, "", record, 1, listed=not self._hidden, packed=False
+        )
+        _assemble_in_roots_order(self._file())
+
+    def GetNTupleName(self) -> str:
+        return self._name
+
+    def _file(self) -> Any:
+        """The ROOT file this writes into, whether it was given the file or a directory of it."""
+        return getattr(self._out, "_file", self._out)
+
+    def get(self) -> RNTupleFileWriter:
+        return self
+
+    def _destruct(self) -> None:
+        """``~RNTupleFileWriter``: what was not committed is lost, and the file let go."""
+        if self._handle is not None:
+            self._handle.close()
+            self._handle = None
+
+    reset = _destruct
+
+    def __del__(self) -> None:
+        if getattr(self, "_handle", None) is not None:
+            self._destruct()
+
+    def _stored(self, payload: bytes, length: int) -> int:
+        """``payload`` as the keys ROOT writes for a blob of that many bytes."""
+        if len(payload) <= self._max_key_size:
+            offset = self.ReserveBlob(len(payload), length)
+            self._write_at(offset, payload)
+            return offset
+        count = _chunk_count(len(payload), self._max_key_size)
+        offsets = (count - 1) * 8
+        head = self._max_key_size - offsets
+        rest = payload[head:]
+        places = []
+        for start in range(0, len(rest), self._max_key_size):
+            piece = rest[start : start + self._max_key_size]
+            offset = self.ReserveBlob(len(piece), len(piece))
+            self._write_at(offset, piece)
+            places.append(offset)
+        first = self.ReserveBlob(self._max_key_size, self._max_key_size)
+        self._write_at(first, payload[:head])
+        self._write_at(first + head, np.array(places, dtype="<u8").tobytes())
+        return first
+
+    def _write_at(self, offset: int, data: bytes) -> None:
+        """``data`` at ``offset``, wherever the file has got to."""
+        if not data:
+            return
+        if self._bear:
+            self._handle.seek(offset)
+            self._handle.write(data)
+            self._pos = max(self._pos, offset + len(data))
+            return
+        self._file()._out.patch(offset, data)
+
+    def _write_bare_skeleton(self, options: RNTupleWriteOptions) -> None:
+        """``WriteBareFileSkeleton``: the magic, the version, the name, and room for the anchor."""
+        head = (
+            b"rntuple"
+            + int(ROOT_VERSION).to_bytes(4, "big")
+            + int(1).to_bytes(4, "big")
+            + int(options.GetCompression()).to_bytes(4, "big")
+            + bytes(RNTupleAnchor.SIZE)
+        )
+        name = bytearray()
+        _rtf(name, self._name)
+        self._handle.seek(0)
+        self._handle.write(head + bytes(name))
+        self._seek_ntuple = len(head) + len(name)
+        self._handle.write(bytes(RNTupleAnchor.SIZE + 8))
+        self._pos = self._seek_ntuple + RNTupleAnchor.SIZE + 8
+
+
+#: The version of ROOT whose files this writer says it writes, as its header records it.
+ROOT_VERSION = 60404
+
+
+def _streamer_name(info: Any) -> str:
+    """The class a streamer info describes, which the file's record lists by that name."""
+    name = getattr(info, "GetName", None)
+    return str(name()) if callable(name) else ""
+
+
+def _opened(path: Any) -> Any:
+    """A file opened for writing at ``path``, or ROOT's own refusal when it cannot be."""
+    try:
+        return open(str(path), "w+b")
+    except OSError as why:
+        raise RException(
+            f'open failed for file "{path}": {why.strerror or why}'
+        ) from why
+
+
+def _container_at(path: Any, options: RNTupleWriteOptions) -> Any:
+    """A new ROOT file at ``path``, as ``TFile::Open(path, "RECREATE")`` makes one."""
+    from ...writer import create
+
+    try:
+        return create(str(path), **options.file_options())
+    except OSError as why:
+        raise RException(
+            f'open failed for file "{path}": {why.strerror or why}'
+        ) from why
+
+
+def _writable_of(place: Any) -> Any:
+    """The file writer behind a ``TFile`` or a ``TDirectory``, if there is one."""
+    writable = getattr(place, "_writable", None)
+    found = writable() if callable(writable) else place
+    return found if found is not None and hasattr(found, "_put") else None
+
+
+def _assemble_in_roots_order(file: Any) -> None:
+    """Write a file's bookkeeping as ``TFile::Write`` does: keys, then info, then the free list.
+
+    ROOT states a directory's key list first, then the streamer info, then the free list, and
+    a test that walks a file's keys with ROOT's own ``TKey`` finds them in that order - so a
+    file the RNTuple writer commits is laid out here as ROOT lays one out, rather than by
+    :meth:`WritableFile._assemble`, which states the streamer info first.
+    """
+    file._finish_containers()
+    for directory in file._walk():
+        if directory._dirty:
+            directory._write_keys()
+    file.write_streamers()
+    assert file._streamer_record is not None  # write_streamers made it, just now
+    file._write_header(*file._write_free(), file._streamer_record)
+    file._out.finish()
+
+
+def _blob_key(offset: int, nbytes: int, length: int) -> bytes:
+    """The key in front of an opaque blob: a wide one, classed ``RBlob``, ``kBlobKeyLen`` long."""
+    from ...writer import WBuffer, _key_fields
+
+    key = WBuffer()
+    keylen = BLOB_KEY_LEN
+    _key_fields(key, offset, 100, (keylen + nbytes, length, keylen), 1, _packed_now(), wide=True)
+    raw = bytearray(bytes(key.data))
+    _rtf(raw, "RBlob")
+    _rtf(raw, "")
+    _rtf(raw, "")
+    return bytes(raw)
+
+
+def _packed_now() -> int:
+    """The timestamp a key carries, in ROOT's packed form."""
+    from ...writer import packed_now
+
+    return int(packed_now())
+
+
+class RRawFile:
+    """``ROOT::Internal::RRawFile``: the bytes of a file, reached by offset and nothing else.
+
+    ROOT's RNTuple code reads a file through this rather than through ``TFile`` - finding an
+    RNTuple costs the header, the top directory's key list and a few keys, and reading them
+    is all this does.
+    """
+
+    def __init__(self, handle: Any, url: str) -> None:
+        self._handle, self._url = handle, url
+        self._size: int | None = None
+
+    @classmethod
+    def Create(cls, url: Any, options: Any = None) -> RRawFile:
+        """``RRawFile::Create``: a local path opened for reading."""
+        del options
+        try:
+            return cls(open(str(url), "rb"), str(url))
+        except OSError as why:
+            raise RException(f'open failed for file "{url}": {why.strerror or why}') from why
+
+    def get(self) -> RRawFile:
+        return self
+
+    def GetUrl(self) -> str:
+        return self._url
+
+    def GetFileSize(self) -> int:
+        if self._size is None:
+            self._handle.seek(0, 2)
+            self._size = int(self._handle.tell())
+        return self._size
+
+    def ReadAt(self, buffer: Any, nbytes: Any, offset: Any) -> int:
+        """``ReadAt``: up to ``nbytes`` bytes into ``buffer``, and how many there were."""
+        count = int(nbytes)
+        self._handle.seek(int(offset))
+        data = self._handle.read(count)
+        _buffer_filled(buffer, data)
+        return len(data)
+
+    def ReadV(self, buffer: Any, nbytes: Any, offsets: Any) -> int:
+        """``ReadV``: the bytes at each offset in turn, gathered into one buffer."""
+        pieces = []
+        for offset in offsets:
+            self._handle.seek(int(offset))
+            pieces.append(self._handle.read(int(nbytes)))
+        whole = b"".join(pieces)
+        _buffer_filled(buffer, whole)
+        return len(whole)
+
+    def Close(self) -> None:
+        if self._handle is not None:
+            self._handle.close()
+            self._handle = None
+
+    _destruct = Close
+
+    def __del__(self) -> None:
+        if getattr(self, "_handle", None) is not None:
+            self.Close()
+
+
+#: The class names ROOT gives the key of a subdirectory, whichever wrote it.
+DIRECTORY_CLASSES = ("TDirectory", "TDirectoryFile")
+
+
+def _file_header(source: Any) -> tuple[int, int, int, int]:
+    """A ROOT file's own header: where records begin, and where its info record is.
+
+    The four numbers are ``fBEGIN``, ``fNbytesName``, ``fSeekInfo`` and ``fNbytesInfo``,
+    which is all an RNTuple's reader asks of a file: where the first key is, how far past it
+    the top directory's record lies, and where the classes it describes are kept.
+    """
+    head = _read(source, 0, 100)
+    if not head.startswith(b"root"):
+        raise RException(f"{source.GetUrl()} is not a ROOT file: it does not start with 'root'")
+    version, begin = struct.unpack_from(">ii", head, 4)
+    wide = version >= 1000000
+    form = ">qqiiiBiqi" if wide else ">iiiiiBiii"
+    fields = struct.unpack_from(form, head, 12)
+    nbytes_name = fields[4]
+    seek_info, nbytes_info = (fields[7], fields[8])
+    return int(begin), int(nbytes_name), int(seek_info), int(nbytes_info)
+
+
+class _MiniKey:
+    """The label in front of a record, as a file's reader walks past them.
+
+    A ROOT key is what says where a record's payload begins and what class it holds, so a
+    reader looking for an RNTuple walks the key lists of the directories it opens and stops
+    at the one whose class is ``ROOT::RNTuple`` and whose name is the one it was asked for.
+    """
+
+    __slots__ = ("nbytes", "version", "objlen", "keylen", "cycle", "seek_key", "seek_pdir",
+                 "classname", "name", "title")
+
+    def __init__(self, raw: bytes) -> None:
+        self.nbytes, self.version, self.objlen = struct.unpack_from(">ihi", raw, 0)
+        self.keylen, self.cycle = struct.unpack_from(">hh", raw, 14)
+        wide = self.version > 1000
+        self.seek_key, self.seek_pdir = struct.unpack_from(">qq" if wide else ">ii", raw, 18)
+        at = 34 if wide else 26
+        names = []
+        for _ in range(3):
+            length = raw[at]
+            names.append(raw[at + 1 : at + 1 + length].decode("utf-8", "surrogateescape"))
+            at += 1 + length
+        self.classname, self.name, self.title = names
+
+    def __repr__(self) -> str:
+        return f"<key {self.name!r};{self.cycle} of class {self.classname}>"
+
+
+#: How many bytes of a key are enough to read its class name, name and title of.
+KEY_BYTES = 26 + 3 * (1 + LONG_STRING)
+
+
+def _read(source: Any, offset: int, size: int) -> bytes:
+    """``size`` bytes of a raw file at ``offset``, or ROOT's refusal that there are none."""
+    whole = bytearray(size)
+    if source.ReadAt(whole, size, offset) != size:
+        raise RException(
+            f"invalid read (expected bytes: {size}, read: fewer) at {offset} of "
+            f"{source.GetUrl()}"
+        )
+    return bytes(whole)
+
+
+def _keys(source: Any, seek: int, nbytes: int) -> list[_MiniKey]:
+    """The keys of the list a directory keeps at ``seek``, introduced by a key of its own."""
+    whole = _read(source, seek, nbytes)
+    first = _MiniKey(whole)
+    at = first.keylen
+    count = struct.unpack_from(">i", whole, at)[0]
+    at += 4
+    keys = []
+    for _ in range(count):
+        key = _MiniKey(whole[at:])
+        keys.append(key)
+        at += key.keylen
+    return keys
+
+
+def _directory_record(source: Any, seek: int) -> tuple[int, int] | None:
+    """Where a ``TDirectory``'s key list is, and how long it is, if it says where."""
+    raw = _read(source, seek, 42)
+    version = struct.unpack_from(">h", raw)[0]
+    nbytes_keys, _nbytes_name = struct.unpack_from(">ii", raw, 10)
+    wide = version > 1000
+    seek_keys = struct.unpack_from(">q" if wide else ">i", raw, 34 if wide else 26)[0]
+    if seek_keys <= 0 or nbytes_keys <= 0:
+        return None
+    return int(seek_keys), int(nbytes_keys)
+
+
+class RMiniFileReader:
+    """``ROOT::Internal::RMiniFileReader``: an RNTuple found in a file, read byte ranges out.
+
+    A program that writes an RNTuple with the file writer - a page sink, or a test - reads
+    it back with this: the anchor by name, and the blobs the anchor points at, following a
+    blob across the keys it was split into when it was written.
+    """
+
+    def __init__(self, raw: Any = None) -> None:
+        self._raw = raw
+        self._max_key = 0
+        self._bear = False
+
+    def GetMaxKeySize(self) -> int:
+        return self._max_key
+
+    def SetMaxKeySize(self, size: Any) -> None:
+        """``SetMaxKeySize``: the largest key to expect, when this reader found no anchor."""
+        self._max_key = int(size)
+
+    def ReadBuffer(self, buffer: Any, nbytes: Any, offset: Any) -> None:
+        """``ReadBuffer``: ``nbytes`` from ``offset``, following chunks when it was split."""
+        count = int(nbytes)
+        if self._max_key == 0 or count <= self._max_key:
+            self._raw.ReadAt(buffer, count, offset)
+            return
+        got = self._chunked(count, int(offset))
+        _buffer_filled(buffer, got)
+
+    def TryReadBuffer(self, buffer: Any, nbytes: Any, offset: Any) -> _MiniResult:
+        """``TryReadBuffer``: as ``ReadBuffer``, but a short read is the answer, not a throw."""
+        try:
+            self.ReadBuffer(buffer, nbytes, offset)
+        except RException as why:
+            return _MiniResult(error=str(why))
+        return _MiniResult(True)
+
+    def _chunked(self, nbytes: int, offset: int) -> bytes:
+        """A blob that was split across keys, gathered in order."""
+        count = _chunk_count(nbytes, self._max_key)
+        offsets = (count - 1) * 8
+        head = self._max_key - offsets
+        first = self._read(offset, self._max_key)
+        places = np.frombuffer(first[head:], dtype="<u8")
+        pieces, got = [first[:head]], head
+        for place in places:
+            take = min(self._max_key, nbytes - got)
+            pieces.append(self._read(int(place), take))
+            got += take
+        return b"".join(pieces)[:nbytes]
+
+    def _read(self, offset: int, size: int) -> bytes:
+        return _read(self._raw, offset, size)
+
+    def GetNTuple(self, name: Any) -> _MiniResult:
+        """``GetNTuple``: the anchor of the RNTuple called ``name``, or why there is none."""
+        whole = self._read(0, 4)
+        self._bear = whole != b"root"
+        try:
+            return self._bare_ntuple(str(name)) if self._bear else self._proper_ntuple(str(name))
+        except RException as why:
+            return _MiniResult(error=str(why))
+
+    def GetNTupleProperAtOffset(self, offset: Any, compSize: Any, uncompLen: Any) -> _MiniResult:
+        """``GetNTupleProperAtOffset``: the anchor stored at a place a key told of."""
+        try:
+            return self._anchor_at(int(offset), int(compSize), int(uncompLen))
+        except RException as why:
+            return _MiniResult(error=str(why))
+
+    def LoadStreamerInfo(self) -> None:
+        """``LoadStreamerInfo``: the descriptions the file holds, read into the registry.
+
+        The classes a file describes are the ones a program needs before it can read what the
+        file holds, and a file written here describes them from :data:`~xrdroot.winfo.INFOS`
+        in the first place - so there is nothing to load that is not already known, and a
+        file from elsewhere is described by the reader that opens it.
+        """
+        return
+
+    def _bare_ntuple(self, name: str) -> _MiniResult:
+        """The anchor of a bare file, after the name it says it holds."""
+        head = self._raw.GetFileSize()
+        begin = 19 + RNTupleAnchor.SIZE
+        text = self._read(begin, 1)
+        length = text[0]
+        found = self._read(begin + 1, length).decode()
+        if found != name:
+            return _MiniResult(error=(
+                f"expected RNTuple named '{name}' but instead found '{found}' in file "
+                f"'{self._raw.GetUrl()}'"))
+        offset = begin + 1 + length
+        if offset + RNTupleAnchor.SIZE + 8 > head:
+            raise RException(f"{self._raw.GetUrl()} ends before its anchor does")
+        record = self._read(offset, RNTupleAnchor.SIZE + 8)
+        return _MiniResult(RNTupleAnchor.parse(record, name))
+
+    def _proper_ntuple(self, path: str) -> _MiniResult:
+        """The anchor of an RNTuple in a ROOT file, by its path inside the file."""
+        wanted = path[1:] if path.startswith("/") else path
+        tail, _, leaf = wanted.rpartition("/")
+        begin, nbytes_name, _, _ = _file_header(self._raw)
+        found = _directory_record(self._raw, begin + nbytes_name)
+        if found is None:
+            raise RException(f"{self._raw.GetUrl()} has no key list to read")
+        return self._walk(self._raw, *found, tail, leaf)
+
+    def _walk(self, source: Any, seek: int, nbytes: int, tail: str, leaf: str) -> _MiniResult:
+        """``tail`` of directories down from the top, then the RNTuple called ``leaf``."""
+        for part in [each for each in tail.split("/") if each]:
+            key = self._find(source, seek, nbytes, part, DIRECTORY_CLASSES)
+            if key is None:
+                return _MiniResult(error=(
+                    f"no directory named '{part}' in file '{self._raw.GetUrl()}'"))
+            record = _directory_record(source, key.seek_key + key.keylen)
+            if record is None:
+                return _MiniResult(error=(
+                    f"the directory '{part}' in file '{self._raw.GetUrl()}' has no keys"))
+            seek, nbytes = record
+        key = self._find(source, seek, nbytes, leaf, ("ROOT::RNTuple",))
+        if key is None:
+            return _MiniResult(error=(
+                f"no RNTuple named '{leaf}' in file '{self._raw.GetUrl()}'"))
+        return self._anchor_at(key.seek_key + key.keylen, key.nbytes - key.keylen, key.objlen)
+
+    def _find(
+        self, source: Any, seek: int, nbytes: int, name: str, classes: tuple[str, ...]
+    ) -> _MiniKey | None:
+        """The key of a directory's list that is called ``name``, of one of ``classes``."""
+        for key in _keys(source, seek, nbytes):
+            if key.name == name and key.classname in classes:
+                return key
+        return None
+
+    def _anchor_at(self, offset: int, comp_size: int, uncomp_len: int) -> _MiniResult:
+        """The anchor in the bytes at ``offset``, decompressed when the key squeezed it."""
+        raw = _read(self._raw, offset, comp_size)
+        if comp_size == uncomp_len:
+            whole = raw
+        else:
+            filled = bytearray(uncomp_len)
+            RNTupleDecompressor.Unzip(raw, comp_size, uncomp_len, filled)
+            whole = bytes(filled)
+        if len(whole) < RNTupleAnchor.SIZE + 8:
+            return _MiniResult(error=f"invalid anchor size: {uncomp_len} < {RNTupleAnchor.SIZE + 8}")
+        anchor = RNTupleAnchor.parse(whole, "RNTuple")
+        self._max_key = anchor.GetMaxKeySize()
+        return _MiniResult(anchor)
