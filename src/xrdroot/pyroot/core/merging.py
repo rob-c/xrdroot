@@ -16,6 +16,8 @@ from __future__ import annotations
 from typing import Any
 
 from ...merging.files import merge as _merge
+from ...merging.ntuples import FILTER, STRICT, UNION
+from .messages import message
 
 __all__ = ["DEFAULT_COMPRESSION", "TFileMerger", "TFileMergerOutput"]
 
@@ -27,6 +29,9 @@ DEFAULT_COMPRESSION = 505
 
 #: The RNTuple merging modes ROOT's options may name, as ROOT spells them.
 MERGING_MODES = ("Filter", "Strict", "Union")
+
+#: The number the merging layer reads a mode by, by ROOT's name for it.
+MODE_NUMBERS = {"Filter": FILTER, "Strict": STRICT, "Union": UNION}
 
 
 def _merging_mode(name: str) -> str:
@@ -94,6 +99,11 @@ class TFileMerger:
         self._staged: list[str] = []
         self._names: list[str] = []
         self._output: str | None = None
+        #: The mode ``OutputFile`` was given, as ROOT's own file modes spell it.
+        self._mode = ""
+        #: Whether this merger has written its output already, since the first
+        #: ``PartialMerge`` writes it afresh and the ones after it add to it.
+        self._merged = False
         #: The compression a merged file is written at, or ``None`` for the first
         #: input's, which is what ``hadd`` does when no ``-f`` flag says otherwise.
         self._compression: int | None = None
@@ -123,6 +133,8 @@ class TFileMerger:
         self._output = str(name)
         if compression is not None:
             self._compression = int(compression)
+        if isinstance(xrootd, str) and xrootd.strip():
+            self._mode = xrootd.strip().upper()
         return True
 
     def GetOutputFile(self) -> TFileMergerOutput | None:
@@ -242,7 +254,9 @@ class TFileMerger:
 
         A ``mode`` of ``kAll`` or with ``kIncremental`` set merges into an output
         that is already there - a second cycle of each name, as ``hadd -a``
-        writes it - and ``kNoTrees`` leaves the trees out.
+        writes it - and ``kNoTrees`` leaves the trees out. What the merge will
+        not take in is ROOT's own report of it, printed as ROOT prints it, and
+        the answer is ``False``, which is what ROOT's ``kFALSE`` is.
         """
         if self._output is None or not self._inputs:
             return False
@@ -250,9 +264,38 @@ class TFileMerger:
         trees = not flags & TFileMerger.kNoTrees
         only = self._names if flags & TFileMerger.kOnlyListed else None
         skip = self._names if flags & TFileMerger.kSkipListed else None
-        _merge(self._output, list(self._inputs), append=True, trees=trees,
-               only_keys=only, skip_keys=skip, compression=self._compression)
-        return True
+        notices: list[tuple[str, str, str]] = []
+        failed = False
+        append = self._appending()
+        try:
+            _merge(self._output, list(self._inputs), append=append, force=not append,
+                   trees=trees, only_keys=only, skip_keys=skip,
+                   compression=self._compression,
+                   ntuple_mode=MODE_NUMBERS[self._rntuple_mode], notices=notices)
+            self._merged = True
+        except ValueError:
+            failed = True
+        for kind, where, text in notices:
+            message(kind, where, text)
+        if failed:
+            # ROOT's merger answers ``kFALSE`` rather than throwing, and says so where the
+            # word of it is the one a program - or a test - reads.
+            message("Error", "TFileMerger::Merge", "error during merge of your ROOT files")
+        return not failed
+
+    def _appending(self) -> bool:
+        """Whether this merge adds to the output or writes the file afresh.
+
+        ROOT's merger opens its output at ``OutputFile`` and keeps it, so the mode it was
+        given decides what the file holds when the first ``PartialMerge`` writes it:
+        ``UPDATE`` adds to what is already there, and every other mode - ``RECREATE`` by
+        default - writes the file afresh, over what an earlier merge left behind. Each
+        ``PartialMerge`` after the first adds to what this merger wrote itself, which is
+        how ``kIncremental`` merges a batch at a time into one output.
+        """
+        if self._merged:
+            return True
+        return self._mode == "UPDATE"
 
     def Merge(self) -> bool:
         """``Merge``: everything added, into the output file."""
