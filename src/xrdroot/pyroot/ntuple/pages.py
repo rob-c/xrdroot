@@ -394,7 +394,16 @@ def _byte_at(source: Any, at: int) -> int:
 
 
 def _bytes_of(source: Any, count: int) -> bytes:
-    """``count`` bytes of a buffer, as bytes."""
+    """``count`` bytes of a buffer, as bytes.
+
+    A buffer of a wider type than ``char`` - the ``double*`` a program's ``std::array``
+    gives - is the bytes its elements are, and one byte of it is not one element: ROOT
+    reads a page's ``count`` bytes out of such memory whatever the pointer's type is.
+    """
+    import numpy as np
+
+    if isinstance(source, np.ndarray) and source.itemsize > 1:
+        return np.ascontiguousarray(source).reshape(-1).view(np.uint8)[: int(count)].tobytes()
     return bytes(_byte_at(source, at) for at in range(int(count)))
 
 
@@ -462,7 +471,18 @@ def _unpacked(element: _GeneratedElement, raw: bytes, count: int) -> bytes:
 
 def _copied(destination: Any, source: Any, count: Any) -> None:
     """``memcpy(destination, source, count)`` over the buffers, cells and arrays a macro
-    hands an element: the bytes one by one, since what a C++ page is here is indexable."""
+    hands an element: the bytes one by one, since what a C++ page is here is indexable.
+
+    A buffer of a wider type than ``char`` is written as the bytes it is - the
+    ``double*`` of an array four bytes in is a byte of the third element - as ROOT's
+    ``memcpy`` writes it, whatever type the program's pointer has.
+    """
+    import numpy as np
+
+    if isinstance(destination, np.ndarray) and destination.itemsize > 1:
+        view = np.ascontiguousarray(destination).reshape(-1).view(np.uint8)
+        view[: int(count)] = np.frombuffer(_bytes_of(source, count), np.uint8, int(count))
+        return
     for at in range(int(count)):
         destination[at] = source[at]
 
