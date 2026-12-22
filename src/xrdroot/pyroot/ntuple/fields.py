@@ -1507,10 +1507,13 @@ class RFieldPtr:
         return getattr(self._value, name)
 
     def _is_text(self) -> bool:
-        """Whether the value this points at is a ``std::string``'s text."""
-        return self.kind.dtype is None and self.kind.item is None and not (
-            self.kind.vector or self.kind.record or self.kind.choices or self.kind.nullable
-            or self.kind.bits
+        """Whether the value this points at is a ``std::string``'s text - or the one a chain
+        of pointers under it points at, which ``(*(*p))->assign(text)`` is the one of."""
+        kind = self.kind
+        while kind.nullable and kind.item is not None:
+            kind = kind.item
+        return kind.dtype is None and kind.item is None and not (
+            kind.vector or kind.record or kind.choices or kind.bits
         )
 
     def _assigned(self, text: Any) -> None:
