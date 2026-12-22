@@ -123,7 +123,7 @@ class Measuring(WBuffer):
         begins when entries differ in size, and its buffer, which begins with room for the
         whole key, as a basket's buffer always does."""
         at = self.tag("TBasket")
-        self.raw(bytes(keylen - BASKET_HEADER))  # TKey::Streamer: the key less the basket's own
+        self._key_header(column, keylen)
         self.u16(BASKET_VERSION)
         last = keylen + len(column.buffer)
         table = column.table(keylen)
@@ -136,3 +136,22 @@ class Measuring(WBuffer):
         self.raw(bytes(keylen))
         self.raw(bytes(column.buffer))
         self.end(at)
+
+    def _key_header(self, column: Any, keylen: int) -> None:
+        self.raw(bytes(keylen - BASKET_HEADER))
+
+
+class InlineTree(Measuring):
+    """A message needs a real key in each basket, including the length before its data."""
+
+    def __init__(self, tree: Any, origin: int) -> None:
+        super().__init__(True, origin, tree._basket_key)
+        self._title = tree.basket_tree
+
+    def _key_header(self, column: Any, keylen: int) -> None:
+        from .writer import _key_fields
+
+        _key_fields(self, 0, 0, (0, 0, keylen), 0, 0, wide=True)
+        self.string("TBasket")
+        self.string(column.name)
+        self.string(self._title)

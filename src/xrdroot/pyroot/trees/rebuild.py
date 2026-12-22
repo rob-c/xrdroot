@@ -29,6 +29,8 @@ def rebuilt(classname: str, value: Any, current: Any, clones: str = "") -> Any:
         return _four_vectors(value, current)
     if classname == "TLorentzVector":
         return _lorentz(value, current)
+    if classname == "TVector3":
+        return _spatial(value, current)
     if classname == "TClonesArray":
         return clones_of_columns(value, current, clones)
     from ..core.reflection import _synthetic_pair
@@ -38,11 +40,23 @@ def rebuilt(classname: str, value: Any, current: Any, clones: str = "") -> Any:
     declared = _declared(classname, value, current)
     if declared is not None:
         return declared
+    return _streamed(classname, value, current)
+
+
+def _streamed(classname: str, value: Any, current: Any) -> Any:
+    """A graph read through SetBranchAddress must retain the caller's object identity."""
     from ...kinds import dress
+    from ..core.graphs import TGraph
     from ..core.wrapping import from_members, wrap
 
     made = from_members(classname, value)  # a ``TNamed``, a ``TList``: as a key of one is read
-    return wrap(dress(classname, value)) if made is None else made
+    if made is not None:
+        return made
+    obj = dress(classname, value)
+    if isinstance(current, TGraph):
+        current._adopted(obj)
+        return current
+    return wrap(obj)
 
 
 def _pair(classname: str, value: Any, current: Any) -> Any:
@@ -69,7 +83,7 @@ def _declared(classname: str, value: Any, current: Any) -> Any:
     cls = find_class(classname)
     if cls is None:
         return None
-    return converted(value, parse_type(classname), current if isinstance(current, cls) else None)
+    return converted(value, parse_type(classname), current)
 
 
 def _four_vectors(value: dict[str, Any], current: Any) -> Any:
@@ -82,6 +96,14 @@ def _four_vectors(value: dict[str, Any], current: Any) -> Any:
     columns = [np.asarray(value[f"fCoordinates.{name}"]) for name in COORDINATES]
     for row in zip(*columns, strict=True):
         made.push_back(XYZTVector(*(float(x) for x in row)))
+    return made
+
+
+def _spatial(value: dict[str, Any], current: Any) -> Any:
+    from ..core.vectors import TVector3
+
+    made = current if isinstance(current, TVector3) else TVector3()
+    made.SetXYZ(value["fX"], value["fY"], value["fZ"])
     return made
 
 
@@ -145,6 +167,10 @@ class _Rows:
         and a part of the kit makes it instead."""
         from ..core.declared import made_from
 
+        if self._classname == "TLorentzVector":
+            return _lorentz(members, None)
+        if self._classname == "TVector3":
+            return _spatial(members, None)
         if self._cls is None or not isinstance(members, dict):
             return None
         names = tuple(members)

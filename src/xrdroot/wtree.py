@@ -159,10 +159,11 @@ def _require_branch_name(name: Any) -> None:
         raise ValueError(f"{name!r} is not a name a branch can have: it is empty, or holds a NUL")
 
 
-def _require_name(name: Any, what: str) -> None:
+def _require_name(name: Any, what: str, allow_dots: bool = False) -> None:
     """A name a branch can carry, and that a reader will not take for syntax."""
     _checked(name, f"{what} name")
-    if not name or any(bad in name for bad in "./;[] "):
+    forbidden = "/;[] " if allow_dots else "./;[] "
+    if not name or any(bad in name for bad in forbidden):
         raise ValueError(
             f"{name!r} is not a name a {what} can have: a name is not empty, "
             f"and holds none of . / ; [ ] or a space, all of which mean "
@@ -420,6 +421,7 @@ class _Column:
         "tot_bytes",
         "zip_bytes",
         "compress",
+        "moved",
         "part",
         "file_name",
         "home",
@@ -458,6 +460,7 @@ class _Column:
         self.zip_bytes = 0
         #: ``TBranch::SetCompressionSettings``: how this column's baskets are
         #: compressed, as ROOT spells it; ``None`` for however the file is.
+        self.moved = False
         self.compress: int | None = None
         #: ``TBranch::SetFile``: the file this column's baskets go to, as the macro named it,
         #: and that file being written; none for a column whose baskets are the tree's file's.
@@ -569,6 +572,7 @@ class _Column:
 
     def keep(self, raw: bytes, sizes: np.ndarray[Any, Any] | None) -> None:
         """Take in entries already packed, which nothing can refuse any more."""
+        self.moved = False
         self.note(raw, sizes)
         self.buffer += raw
         self.pending += len(raw) // self.size if sizes is None else len(sizes)
@@ -615,19 +619,35 @@ class _Counter(_Column):
         self.maximum = max(self.maximum, int(found.max()))
 
 
+class LeafList(NamedTuple):
+    """A fixed-width record, with individual type codes when the leaves differ."""
+
+    code: str
+    parts: tuple[tuple[str, str, int], ...]
+    codes: tuple[str, ...] = ()
+
+
 class _Record(_Column):
-    """A leaf list, ``a/F:b/F:c/F``: one value per leaf each entry, laid out as an array is.
+    """A leaf list packs each field at its own width, without padding between fields.
 
     A reader sees a branch of several leaves, each at its offset in the entry,
     which is how ROOT writes ``Branch(name, &struct, "a/F:b/F")`` - and how
     TMVA's multiclass outputs are written.
     """
 
-    __slots__ = ("leaves", "given")
+    __slots__ = ("leaves", "given", "fields", "mixed")
 
-    def __init__(self, name: str, typecode: str, leaves: tuple[str, ...], basket_size: int) -> None:
-        super().__init__(name, typecode, len(leaves), basket_size)
-        self.leaves = leaves
+    def __init__(self, name: str, spec: LeafList, basket_size: int) -> None:
+        super().__init__(name, spec.code, sum(part[2] for part in spec.parts), basket_size)
+        self.leaves = spec.parts
+        codes = spec.codes or (spec.code,) * len(self.leaves)
+        self.fields = [
+            _Column(field, code, count, basket_size, (field, title))
+            for (field, title, count), code in zip(self.leaves, codes, strict=True)
+        ]
+        self.mixed = len(set(codes)) > 1
+        self.size = sum(field.size for field in self.fields)
+        self.form = ">" + "".join(field.form[1:] for field in self.fields)
         #: The leaf list the branch was declared with, which ROOT keeps as its title as it
         #: was written - ``a/I:b:c``, the type said once - when there is one.
         self.given: str | None = None
@@ -636,7 +656,20 @@ class _Record(_Column):
     def title(self) -> str:
         if self.given is not None:
             return self.given
-        return ":".join(f"{leaf}/{self.letter}" for leaf in self.leaves)
+        return ":".join(field.title for field in self.fields)
+
+    def pack_many(self, values: Any) -> Packed:
+        """Keep the integer bits when a neighbouring leaf is floating point."""
+        if not self.mixed:
+            return super().pack_many(values)
+        rows = np.empty((len(values), self.size), dtype=np.uint8)
+        offset = 0
+        for field in self.fields:
+            raw = _pack_many(field, values[field.name])
+            end = offset + field.size
+            rows[:, offset:end] = np.frombuffer(raw, "u1").reshape(len(rows), field.size)
+            offset = end
+        return rows.tobytes(), None
 
 
 #: How many baskets of a branch ``TBasket::Update`` tells the branch of the room they grew to.
@@ -905,6 +938,95 @@ def _objarray(buf: WBuffer, count: int, bits: int = BITS) -> int:
     return index
 
 
+#: ROOT 6.40's TChain schema. TChainElement streams itself and needs no file dictionary.
+_CHAIN_LAYOUT = (
+    ("TStreamerBase", "TTree", "Tree descriptor (the main ROOT I/O class)",
+     0, 0, 0, 0, (0, 1919213695, 0, 0, 0), "BASE", (20,)),
+    ("TStreamerBasicType", "fTreeOffsetLen", "Current size of fTreeOffset array",
+     6, 4, 0, 0, (0,) * 5, "int", ()),
+    ("TStreamerBasicType", "fNtrees", "Number of trees", 3, 4, 0, 0, (0,) * 5, "int", ()),
+    ("TStreamerBasicPointer", "fTreeOffset", "[fTreeOffsetLen] Array of variables",
+     56, 8, 0, 0, (0,) * 5, "Long64_t*", (5, "fTreeOffsetLen", "TChain")),
+    ("TStreamerObjectPointer", "fFiles", "-> List of file names containing the trees "
+     "(TChainElement, owned)", 63, 8, 0, 0, (0,) * 5, "TObjArray*", ()),
+    ("TStreamerObjectPointer", "fStatus", "-> List of active/inactive branches "
+     "(TChainElement, owned)", 63, 8, 0, 0, (0,) * 5, "TList*", ()),
+)
+
+#: ROOT marks a deferred entry count and every offset after it with this sentinel.
+CHAIN_UNKNOWN = (1 << 63) - 1
+
+
+def _chain_element(buf: WBuffer, name: str, title: str, count: int, status: int) -> None:
+    tag = buf.tag("TChainElement")
+    start = buf.start(2)
+    buf.named(name, title)
+    buf.i64(count)
+    buf.i32(0)  # no processing packets assigned yet
+    buf.i32(0)
+    buf.i32(status)
+    buf.end(start)
+    buf.end(tag)
+
+
+class ChainRecord:
+    """A chain persists its ordered input descriptors without opening any input file."""
+
+    classname = "TChain"
+
+    def __init__(self, directory: WritableDirectory, name: str, title: str,
+                 files: list[tuple[str, str, int]], patterns: list[tuple[str, int]]) -> None:
+        self.name, self.title = name, title
+        self._directory, self._files, self._patterns = directory, files, patterns
+
+    def _offsets(self) -> list[int]:
+        offsets = [0]
+        for _name, _path, count in self._files:
+            offsets.append(min(offsets[-1] + count, CHAIN_UNKNOWN))
+        return offsets
+
+    def root_payload(self, origin: int) -> tuple[bytes, list[str], dict[tuple[str, int], bytes]]:
+        from .writer import info_entry
+
+        buf = WBuffer(origin)
+        start = buf.start(5)
+        offsets = self._offsets()
+        tree = WritableTree(self._directory, self.name, self.title, {}, BASKET_BYTES, 1, empty=True)
+        tree._entries = offsets[-1]
+        tree._tree_record(buf, origin)
+        buf.i32(len(offsets))
+        buf.i32(len(self._files))
+        buf.u8(1)
+        buf.raw(np.asarray(offsets, dtype=">i8").tobytes())
+        self._elements(buf)
+        buf.end(start)
+        layout = info_entry("TChain", 0x3A9EC568, 5, _CHAIN_LAYOUT)
+        return bytes(buf.data), ["TTree"], {("TChain", 5): layout}
+
+    def _elements(self, buf: WBuffer) -> None:
+        start = _objarray(buf, len(self._files), BITS | OWNER_BIT)
+        for tree, path, count in self._files:
+            _chain_element(buf, tree, path, count, -1)
+        buf.end(start)
+        start = buf.start(5)
+        buf.tobject(BITS | OWNER_BIT)
+        buf.string("")
+        buf.i32(len(self._patterns))
+        for branch, status in self._patterns:
+            _chain_element(buf, branch, "", CHAIN_UNKNOWN, status)
+            buf.string("")
+        buf.end(start)
+
+    def read(self) -> dict[str, Any]:
+        """A just-written key can be read while its directory is still open."""
+        return {
+            "TTree": {"TNamed": {"fName": self.name, "fTitle": self.title}},
+            "fFiles": [{"fName": tree, "fTitle": path, "fEntries": count}
+                       for tree, path, count in self._files],
+            "fStatus": [{"fName": name, "fStatus": status} for name, status in self._patterns],
+        }
+
+
 class Friendship(NamedTuple):
     """A tree read beside another, as the ``TFriendElement`` written with that one says it."""
 
@@ -1006,7 +1128,7 @@ def _attributes(buf: WBuffer) -> None:
 
 
 def _leaf(
-    buf: WBuffer, column: _Column, count: int, part: tuple[str, str, int, int] | None = None
+    buf: WBuffer, column: _Column, count: int, offset: int = 0
 ) -> int:
     """One ``TLeaf``; where it landed comes back, for the tree to point at.
 
@@ -1014,8 +1136,7 @@ def _leaf(
     branch before this one, for a column whose length it gives - or zero, the
     null pointer, for a column whose size is its own.
     """
-    name, title, length, offset = part or (
-        column.leaf_name, column.leaf_title, column.leaf_len, 0)  # fmt: skip
+    name, title, length = column.leaf_name, column.leaf_title, column.leaf_len
     at = buf.tag(column.classname)
     outer = buf.start(SUBLEAF_VERSION)
     inner = buf.start(LEAF_VERSION)
@@ -1078,13 +1199,16 @@ def _branch(
     buf.i64(column.zip_bytes)
     empty = _objarray(buf, 0)  # fBranches: a column has nothing under it
     buf.end(empty)
-    parts: list[tuple[str, str, int, int] | None] = [None]
-    if isinstance(column, _Record):
-        parts = [(leaf, leaf, 1, k * column.itemsize) for k, leaf in enumerate(column.leaves)]
+    parts = column.fields if isinstance(column, _Record) else [column]
     leaves = _objarray(buf, len(parts))
-    place = [_leaf(buf, column, count, part) for part in parts]
+    place = []
+    offset = 0
+    for part in parts:
+        place.append(_leaf(buf, part, count, offset))
+        offset += part.size
     buf.end(leaves)
-    slots = 0 if isinstance(buf, Measuring) and not buf.held else written + 1
+    # A fast clone has no in-memory baskets, including no current filling basket.
+    slots = 0 if column.moved or (isinstance(buf, Measuring) and not buf.held) else written + 1
     baskets = _objarray(buf, slots)  # fBaskets: all on file, none in here
     basket_slots(buf, column, slots)
     buf.end(baskets)
@@ -1133,6 +1257,7 @@ def _declared(
     counters: dict[str, _Counter],
     types: Mapping[str, Any],
     part: tuple[str, str] | None = None,
+    allow_dots: bool = False,
 ) -> _Column:
     """The column a declaration asks for, sharing a counter already made if named.
 
@@ -1144,12 +1269,15 @@ def _declared(
         return _Text(name, basket_size, part=part)
     if isinstance(spec, FixedText):
         return _Text(name, basket_size, spec.width, part)
+    if isinstance(spec, LeafList):
+        return _Record(name, spec, basket_size)
     typecode, length = _typecode(name, spec)
     if isinstance(length, int):
         return _Column(name, typecode, length, basket_size, part)
     if isinstance(length, tuple):
-        return _Record(name, typecode, length, basket_size)
-    _require_name(length, "counter")
+        parts = tuple((leaf, leaf, 1) for leaf in length)
+        return _Record(name, LeafList(typecode, parts), basket_size)
+    _require_name(length, "counter", allow_dots)
     if length not in counters:
         counters[length] = _Counter(length, basket_size, _counter_code(length, types))
     return _Rows(name, typecode, basket_size, counters[length])
@@ -1228,6 +1356,7 @@ class WritableTree:
         empty: bool = False,
         basket_sizes: Mapping[str, int] | None = None,
         leaf_parts: Mapping[str, tuple[str, str]] | None = None,
+        allow_dots: bool = False,
     ) -> None:
         _check_declared(classname, columns, basket_size, empty)
         self._file = file
@@ -1290,6 +1419,7 @@ class WritableTree:
         self._specs: list[Any] = []
         types = counters or {}
         own = dict(basket_sizes or {})
+        self._allow_dots = allow_dots
         parts = dict(leaf_parts or {})
         for column, spec in columns.items():
             self._declare(column, spec, own.get(column, basket_size), types, parts.get(column))
@@ -1310,8 +1440,8 @@ class WritableTree:
             _require_branch_name(column)
             self._objects(column, spec, basket_size)
             return
-        _require_name(column, "column")
-        made = _declared(column, spec, basket_size, self._counters, types, part)
+        _require_name(column, "column", self._allow_dots)
+        made = _declared(column, spec, basket_size, self._counters, types, part, self._allow_dots)
         self._columns[column] = made
         self._tops.append(made)
 
@@ -1381,7 +1511,8 @@ class WritableTree:
     @property
     def classes(self) -> tuple[str, ...]:
         """The classes this tree will be made of, for the file to describe."""
-        leaves = [c.classname for c in self._branches if c.classname in LEAF_CLASSES]
+        parts = (p for c in self._branches for p in (c.fields if isinstance(c, _Record) else [c]))
+        leaves = [c.classname for c in parts if c.classname in LEAF_CLASSES]
         return tuple(dict.fromkeys((self.classname, "TTree", "TBranch", *leaves, *self.objects)))
 
     @property

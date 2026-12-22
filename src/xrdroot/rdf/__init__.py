@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from typing import Any
+from weakref import WeakSet
+
 from pyrdf.engine import (
     CutFlowReport,
     CutInfo,
@@ -38,6 +41,30 @@ from ..wtree import spec_of as _tree_spec_of
 from ..wupdate import update as _update
 
 
+def _schema(table: Any) -> Any:
+    """Read a chain's column names from its first available tree."""
+    return table.tree(table._first()) if isinstance(table, _Chain) else table
+
+
+#: A frame can request its column names repeatedly. Read each tree's streamers just once.
+_REGISTERED: WeakSet[_tree.TTree] = WeakSet()
+
+
+class _TreeColumns(_formula_select.TreeNames):
+    """A frame can address split leaves by their full path as well as their stored name."""
+
+    def __init__(self, source: Any) -> None:
+        super().__init__(source)
+        schema = _schema(source)
+        note = _plugins.lookup_loaded("rdf.streamers")
+        if note is not None and isinstance(schema, _tree.TTree) and schema not in _REGISTERED:
+            note(schema)
+            _REGISTERED.add(schema)
+        paths = getattr(schema, "qualified", {})
+        seen = set(self.names)
+        self.names.extend(name for name in paths if name not in seen)
+
+
 class _XrdUnvariable(_rdf_hooks.Unvariable, UnsupportedFeatureError):
     """Host-typed ``Unvariable`` inheriting both ``pyrdf`` and ``xrdroot`` bases."""
 
@@ -53,7 +80,8 @@ _rdf_hooks.use_error_types(
     unknown_columns_error_type=_XrdUnknownColumns,
 )
 _rdf_hooks.use_plugin_lookup(_plugins.lookup)
-_rdf_hooks.use_stdio(_stdio.printf)
+use_stdio = _rdf_hooks.use_stdio
+use_stdio(_stdio.printf)
 _rdf_hooks.use_formula_hooks(
     functions=_formula_functions.FUNCTIONS,
     casts=_formula_functions.CASTS,
@@ -68,7 +96,7 @@ _rdf_hooks.use_io_hooks(
     chain_cls=_Chain,
     root_file_cls=_file.ROOTFile,
     expand_chain=_expand_chain,
-    tree_names_cls=_formula_select.TreeNames,
+    tree_names_cls=_TreeColumns,
 )
 _rdf_hooks.use_remote_hooks(
     pattern=_remote.REMOTE,

@@ -497,6 +497,20 @@ def class_enums(owner: Any = None) -> TListOfEnums:
     return made
 
 
+class _Cleanups(TList):
+    """Look up a live chain by identity without keeping it or its files alive."""
+
+    def FindObject(self, name: Any) -> Any:
+        return super().FindObject(getattr(name, "_cleanup_proxy", name))
+
+    def discard(self, proxy: Any) -> None:
+        """A finaliser can only compare the dead proxy by identity."""
+        index = self.IndexOf(proxy)
+        if index >= 0:
+            self._items.pop(index)
+            self._changed()
+
+
 class TROOT(TDirectory):
     """``TROOT``: the session, and the directory at the top of every other."""
 
@@ -517,6 +531,7 @@ class TROOT(TDirectory):
                 "MessageHandlers", "StreamerInfo", "SecContexts",
             )
         }  # fmt: skip
+        self._lists["Cleanups"] = _Cleanups()
         self._def_canvas = "c1"
 
     # -- the lists -------------------------------------------------------------------
@@ -639,8 +654,10 @@ class TROOT(TDirectory):
         """
         return class_enums()
 
-    def GetListOfCleanups(self) -> TList:
-        return self._listed("Cleanups")
+    def GetListOfCleanups(self) -> _Cleanups:
+        from typing import cast
+
+        return cast(_Cleanups, self._listed("Cleanups"))
 
     def GetListOfClosedObjects(self) -> TList:
         return self._listed("ClosedObjects")
@@ -1041,7 +1058,10 @@ class TInterpreter:
 
         record_declared_sources(str(code))
         before = dict(DECLARED)
+        from .reflection import note_declarations
+
         declared = running(str(code), "<Declare>", call=False)
+        note_declarations(str(code), declared)
         keep_strings([one for name, one in DECLARED.items() if before.get(name) is not one])
         if not _PRELUDE:
             _PRELUDE.update(running("", "<Declare>", call=False))
@@ -1145,7 +1165,14 @@ class TInterpreter:
         return 1
 
     def AutoParse(self, name: Any) -> int:
-        return 0
+        """Resolve the dictionaries of a template and each of its argument types."""
+        from .reflection import _arguments
+
+        spelling = str(name).strip().rstrip("*& ")
+        loaded = self.AutoLoad(spelling)
+        for argument in _arguments(spelling):
+            loaded |= self.AutoParse(argument)
+        return loaded
 
     def AutoLoad(self, classname: Any, knowDictNotLoaded: bool = False) -> int:
         """``AutoLoad``: ``1`` if the library providing ``classname`` is loaded now."""
@@ -1181,10 +1208,9 @@ class TInterpreter:
         """``GetInterpreterTypeName(name, output, quiet)``: the type ``name`` as the interpreter
         knows it, into ``output`` and handed back.
 
-        A name here is already the one the translator resolved - a typedef is its own
-        name, ``std::`` or not, as C++ wrote it - so it is echoed.
+        The interpreter recognises standard-library names without their namespace.
         """
-        spelled = str(name).strip()
+        spelled = str(name).strip().removeprefix("std::")
         if hasattr(output, "assign"):
             output.assign(spelled)
         elif hasattr(output, "value"):
@@ -1200,6 +1226,8 @@ class TInterpreter:
         from .interpmeta import TInterpreterValue
 
         return TInterpreterValue()
+
+    MakeInterpreterValue = CreateTemporary
 
     def Evaluate(self, expr: Any, value: Any) -> bool:
         """``Evaluate(expr, val)``: evaluate ``expr`` into ``value``."""

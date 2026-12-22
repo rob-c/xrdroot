@@ -10,5 +10,6 @@ from __future__ import annotations
 import sys
 
 from pyntuple import schema
+from pyntuple.schema import STREAMER as STREAMER
 
 sys.modules[__name__] = schema

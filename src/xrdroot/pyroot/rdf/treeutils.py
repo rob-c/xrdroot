@@ -28,6 +28,7 @@ __all__ = [
     "SelectColumns",
     "FindUnknownColumns",
     "TypeName2TypeID",
+    "TypeID2TypeName",
     "GetDatasetGlobalClusterBoundaries",
     "RColumnRegister",
     "RLoopManager",
@@ -155,6 +156,9 @@ class ColumnNames_t(list[str]):
 
     def size(self) -> int:
         return len(self)
+
+    def push_back(self, name: Any) -> None:
+        self.append(str(name))
 
 
 def _find_leaf(tree: Any, col_name: str) -> Any:
@@ -367,6 +371,14 @@ def FindUnknownColumns(required: Any, col_register: Any, ds_columns: Any) -> Any
         if name not in known and not col_register.IsDefineOrAlias(name):
             unknown.append(name)
     return _vec_str(unknown)
+
+
+def TypeID2TypeName(info: Any) -> str:
+    """Report the C++ spelling of a callback argument using RDF's scalar aliases."""
+    from .handles import _spelt
+
+    name = str(info._spelled).replace("ROOT::RVec<", "ROOT::VecOps::RVec<")
+    return _spelt(name)
 
 
 def TypeName2TypeID(name: Any) -> Any:

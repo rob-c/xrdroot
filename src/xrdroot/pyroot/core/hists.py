@@ -49,6 +49,9 @@ class TH1(
 ):
     """``TH1``: a histogram of one axis - and the base of every other."""
 
+    #: A histogram returned by value is one object per event.
+    __rdf_object__ = True
+
     def Browse(self, b: Any = None) -> None:
         """``TH1::Browse``: drawn with the browser's draw option, and the pad updated."""
         self.Draw(b.GetDrawOption() if b is not None else "")

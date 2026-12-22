@@ -197,6 +197,7 @@ PROVIDERS: dict[tuple[str, str], tuple[str, str, str]] = {
     ('root.class', 'TLegend'): ('pyroot', 'xrdroot.pyroot.graphics.legend', 'TLegend'),
     ('root.class', 'TLine'): ('pyroot', 'xrdroot.pyroot.graphics.shapes', 'TLine'),
     ('root.class', 'TMarker'): ('pyroot', 'xrdroot.pyroot.graphics.shapes', 'TMarker'),
+    ('rdf.streamers', 'default'): ('pyroot', 'xrdroot.pyroot.core.files', '_note_layouts'),
     ('rdf.objects', 'default'): ('pyroot', 'xrdroot.pyroot.rdf.objects', 'kinds'),
     ('roofit.contour_graph', 'default'): ('pyroot', 'xrdroot.pyroot.roofit.contour', 'make_graph'),
     ('roostats.posterior_hist', 'default'): (
@@ -264,6 +265,9 @@ PROVIDERS: dict[tuple[str, str], tuple[str, str, str]] = {
     ),
     ('interpreter.generate_dictionary', 'default'): (
         'pycint', 'xrdroot.pycint.library.build', 'generate_dictionary',
+    ),
+    ('interpreter.build_dictionary', 'default'): (
+        'pycint', 'xrdroot.pycint.library.build', 'build_dictionary',
     ),
     ('interpreter.autoload', 'default'): ('pycint', 'xrdroot.pycint.library.loading', 'autoload'),
     ('interpreter.autoload_enum', 'default'): (

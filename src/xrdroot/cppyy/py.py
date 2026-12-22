@@ -30,6 +30,8 @@ def _target_namespace(callback: Callable[..., Any], namespace: str) -> str:
 
 def add_pythonization(callback: Callable[..., Any], namespace: str = "") -> None:
     """Call ``callback(klass, name)`` on each class of ``namespace`` looked up from now on."""
+    if not callable(callback):
+        raise TypeError("pythonization callback must be callable")
     CALLBACKS.append((callback, _target_namespace(callback, namespace)))
 
 
@@ -46,7 +48,7 @@ def _apply_callbacks(klass: type, name: str, namespace: str) -> None:
     """Run every matching pythonization callback on ``klass`` at most once."""
     for callback, wanted in CALLBACKS:
         key = (id(callback), id(klass))
-        if wanted == namespace and key not in _DONE:
+        if wanted in ("", namespace) and key not in _DONE:
             _DONE.add(key)
             callback(klass, getattr(klass, "__cpp_name__", name))
 

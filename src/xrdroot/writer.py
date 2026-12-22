@@ -52,7 +52,7 @@ from .interp import MEMBER_WISE, OFFSET_L, OFFSET_P
 from .ndhist import NDHistogram
 from .profile import PROFILES
 from .rootarrays import ARRAYS
-from .stacks import MultiGraph
+from .stacks import MultiGraph, Stack
 from .transport import parse
 from .winfo import ARRAY_LAYOUTS, INFOS, SUBVERSIONS, WRITER_VERSION, Element
 
@@ -181,8 +181,160 @@ PAIR_CHECKSUM = 0xD7BED200
 STL_VERSION = 9
 
 #: The objects this writer writes by their members, and the classes they are.
-WRITABLE = (Histogram, Graph, Efficiency, Function, MultiGraph, NDHistogram)
-OBJECTS = (*HISTOGRAMS, *PROFILES, *EFFICIENCIES, *GRAPHS, *FUNCTIONS, "TMultiGraph")
+WRITABLE = (Histogram, Graph, Efficiency, Function, MultiGraph, Stack, NDHistogram)
+OBJECTS = (*HISTOGRAMS, *PROFILES, *EFFICIENCIES, *GRAPHS, *FUNCTIONS, "TMultiGraph", "THStack")
+
+#: Additional ROOT 6.40 streamer layouts for 64-bit integer histograms, entry/event lists,
+#: and polygon histograms (kept beside ``pyrootfile.winfo`` so the writer lays them out too).
+_EXTRA_INFOS: dict[str, tuple[int, int, tuple[Element, ...]]] = {
+    "TH1L": (
+        3881929081,
+        0,
+        (
+            ("TStreamerBase", "TH1", "1-Dim histogram base class", 0, 976, 0, 0,
+             (0, 473383108, 0, 0, 0), "BASE", (8,)),
+            ("TStreamerBase", "TArrayL64", "Array of long64s", 0, 24, 0, 0,
+             (0, 417793940, 0, 0, 0), "BASE", (1,)),
+        ),
+    ),
+    "TH2L": (
+        2645825618,
+        0,
+        (
+            ("TStreamerBase", "TH2", "2-Dim histogram base class", 0, 1008, 0, 0,
+             (0, 25310335, 0, 0, 0), "BASE", (5,)),
+            ("TStreamerBase", "TArrayL64", "Array of long64s", 0, 24, 0, 0,
+             (0, 417793940, 0, 0, 0), "BASE", (1,)),
+        ),
+    ),
+    "TH3L": (
+        2863626648,
+        0,
+        (
+            ("TStreamerBase", "TH3", "3-Dim histogram base class", 0, 1040, 0, 0,
+             (0, 1121076319, 0, 0, 0), "BASE", (6,)),
+            ("TStreamerBase", "TArrayL64", "Array of long64s", 0, 24, 0, 0,
+             (0, 417793940, 0, 0, 0), "BASE", (1,)),
+        ),
+    ),
+    "TEventList": (
+        2528352891,
+        4,
+        (
+            ("TStreamerBase", "TNamed", "The basis for a named object (name, title)", 67, 64, 0, 0,
+             (0, -541636036, 0, 0, 0), "BASE", (1,)),
+            ("TStreamerBasicType", "fN", "Number of elements in the list", 6, 4, 0, 0,
+             (0, 0, 0, 0, 0), "int", ()),
+            ("TStreamerBasicType", "fSize", "Size of array", 3, 4, 0, 0,
+             (0, 0, 0, 0, 0), "int", ()),
+            ("TStreamerBasicType", "fDelta", "Increment size", 3, 4, 0, 0,
+             (0, 0, 0, 0, 0), "int", ()),
+            ("TStreamerBasicType", "fReapply",
+             "If true, TTree::Draw will 'reapply' the original cut", 18, 1, 0, 0,
+             (0, 0, 0, 0, 0), "bool", ()),
+            ("TStreamerBasicPointer", "fList", "[fN]Array of elements", 56, 8, 0, 0,
+             (0, 0, 0, 0, 0), "Long64_t*", (4, "fN", "TEventList")),
+        ),
+    ),
+    "TH2Poly": (
+        3159779688,
+        3,
+        (
+            ("TStreamerBase", "TH2", "2-Dim histogram base class", 0, 1008, 0, 0,
+             (0, 25310335, 0, 0, 0), "BASE", (5,)),
+            ("TStreamerBasicType", "fOverflow", "Overflow bins", 28, 72, 9, 1,
+             (9, 0, 0, 0, 0), "double", ()),
+            ("TStreamerBasicType", "fCellX",
+             "Number of partition cells in the x-direction of the histogram", 3, 4, 0, 0,
+             (0, 0, 0, 0, 0), "int", ()),
+            ("TStreamerBasicType", "fCellY",
+             "Number of partition cells in the y-direction of the histogram", 3, 4, 0, 0,
+             (0, 0, 0, 0, 0), "int", ()),
+            ("TStreamerBasicType", "fNCells",
+             "Number of partition cells: fCellX*fCellY", 6, 4, 0, 0,
+             (0, 0, 0, 0, 0), "int", ()),
+            ("TStreamerLoop", "fCells",
+             "[fNCells] The array of TLists that store the bins that intersect with each cell.",
+             501, 8, 0, 0, (0, 0, 0, 0, 0), "TList*", (3, "fNCells", "TH2Poly")),
+            ("TStreamerBasicType", "fStepX", "Dimensions of a partition cell", 8, 8, 0, 0,
+             (0, 0, 0, 0, 0), "double", ()),
+            ("TStreamerBasicType", "fStepY", "Dimensions of a partition cell", 8, 8, 0, 0,
+             (0, 0, 0, 0, 0), "double", ()),
+            ("TStreamerBasicPointer", "fIsEmpty",
+             "[fNCells] Empty flag per partition cell", 58, 8, 0, 0,
+             (0, 0, 0, 0, 0), "bool*", (3, "fNCells", "TH2Poly")),
+            ("TStreamerBasicPointer", "fCompletelyInside",
+             "[fNCells] Completely-inside flag per partition cell", 58, 8, 0, 0,
+             (0, 0, 0, 0, 0), "bool*", (3, "fNCells", "TH2Poly")),
+            ("TStreamerBasicType", "fFloat",
+             "When set to kTRUE, allows the histogram to expand.", 18, 1, 0, 0,
+             (0, 0, 0, 0, 0), "bool", ()),
+            ("TStreamerObjectPointer", "fBins",
+             "List of bins. The list owns the contained objects", 64, 8, 0, 0,
+             (0, 0, 0, 0, 0), "TList*", ()),
+        ),
+    ),
+    "TH2PolyBin": (
+        2410929788,
+        1,
+        (
+            ("TStreamerBase", "TObject", "Basic ROOT object", 66, 16, 0, 0,
+             (0, -1877229523, 0, 0, 0), "BASE", (1,)),
+            ("TStreamerBasicType", "fChanged", "For the 3D Painter", 18, 1, 0, 0,
+             (0, 0, 0, 0, 0), "bool", ()),
+            ("TStreamerBasicType", "fNumber", "Bin number of the bin in TH2Poly", 3, 4, 0, 0,
+             (0, 0, 0, 0, 0), "int", ()),
+            ("TStreamerObjectPointer", "fPoly", "Object holding the polygon definition",
+             64, 8, 0, 0, (0, 0, 0, 0, 0), "TObject*", ()),
+            ("TStreamerBasicType", "fArea", "Bin area", 8, 8, 0, 0,
+             (0, 0, 0, 0, 0), "double", ()),
+            ("TStreamerBasicType", "fContent", "Bin content", 8, 8, 0, 0,
+             (0, 0, 0, 0, 0), "double", ()),
+            ("TStreamerBasicType", "fXmin", "X minimum value", 8, 8, 0, 0,
+             (0, 0, 0, 0, 0), "double", ()),
+            ("TStreamerBasicType", "fYmin", "Y minimum value", 8, 8, 0, 0,
+             (0, 0, 0, 0, 0), "double", ()),
+            ("TStreamerBasicType", "fXmax", "X maximum value", 8, 8, 0, 0,
+             (0, 0, 0, 0, 0), "double", ()),
+            ("TStreamerBasicType", "fYmax", "Y maximum value", 8, 8, 0, 0,
+             (0, 0, 0, 0, 0), "double", ()),
+        ),
+    ),
+    "TProfile2Poly": (
+        1619070015,
+        2,
+        (
+            ("TStreamerBase", "TH2Poly", "2-Dim histogram with polygon bins", 0, 1152, 0, 0,
+             (0, -1135187608, 0, 0, 0), "BASE", (3,)),
+            ("TStreamerObject", "fOverflowBins", "", 81, 1224, 9, 1,
+             (9, 0, 0, 0, 0), "TProfile2PolyBin", ()),
+            ("TStreamerBasicType", "fErrorMode", "", 3, 4, 0, 0,
+             (0, 0, 0, 0, 0), "EErrorType", ()),
+            ("TStreamerBasicType", "fTsumwz", "", 8, 8, 0, 0,
+             (0, 0, 0, 0, 0), "double", ()),
+            ("TStreamerBasicType", "fTsumwz2", "", 8, 8, 0, 0,
+             (0, 0, 0, 0, 0), "double", ()),
+        ),
+    ),
+    "TProfile2PolyBin": (
+        1942983703,
+        1,
+        (
+            ("TStreamerBase", "TH2PolyBin", "2-Dim polygon bins", 0, 80, 0, 0,
+             (0, -1884037508, 0, 0, 0), "BASE", (1,)),
+            ("TStreamerBasicType", "fSumw", "", 8, 8, 0, 0, (0, 0, 0, 0, 0), "double", ()),
+            ("TStreamerBasicType", "fSumvw", "", 8, 8, 0, 0, (0, 0, 0, 0, 0), "double", ()),
+            ("TStreamerBasicType", "fSumw2", "", 8, 8, 0, 0, (0, 0, 0, 0, 0), "double", ()),
+            ("TStreamerBasicType", "fSumwv2", "", 8, 8, 0, 0, (0, 0, 0, 0, 0), "double", ()),
+            ("TStreamerBasicType", "fAverage", "", 8, 8, 0, 0, (0, 0, 0, 0, 0), "double", ()),
+            ("TStreamerBasicType", "fError", "", 8, 8, 0, 0, (0, 0, 0, 0, 0), "double", ()),
+            ("TStreamerBasicType", "fErrorMode", "", 3, 4, 0, 0,
+             (0, 0, 0, 0, 0), "EErrorType", ()),
+        ),
+    ),
+}
+for _name, _layout in _EXTRA_INFOS.items():
+    INFOS.setdefault(_name, _layout)
 
 
 def packed_now() -> int:
@@ -674,6 +826,8 @@ def _record(buf: WBuffer, classname: str, row: Any, used: dict[str, None]) -> No
         )
     used[classname] = None
     index = buf.start(info[1])
+    if info[1] == 0 and info[2]:
+        buf.u32(info[0])
     for kind, element in _steps_of(classname, info):
         _written_element(buf, kind, element, row, used, classname)
     buf.end(index)
@@ -682,6 +836,10 @@ def _record(buf: WBuffer, classname: str, row: Any, used: dict[str, None]) -> No
 #: An array another member counts - ROOT's ``kStreamLoop`` - of pointers on a ``T**`` member,
 #: ``TFoamCell **fCells``, and of the objects themselves on a ``T*`` one, ``TSplinePoly3 *fPoly``.
 OBJECT_ARRAY_STYPE = 501
+
+#: Fixed-size C arrays of objects held by value (``kOffsetL + kObject`` / ``kObjectp``),
+#: such as ``TProfile2PolyBin fOverflowBins[9]``.
+FIXED_OBJECT_ARRAY_STYPES = frozenset({OFFSET_L + 61, OFFSET_L + 62})
 
 #: A basic array whose length another member holds: ``double *fAlpha`` with ``[fDim]``.
 COUNTED_ARRAY_STYPE = 48
@@ -788,7 +946,7 @@ def _kind_of(element: Element) -> str:
         return "base"
     if name == "fFunctions":
         return "list"  # a histogram's, which ROOT locks - or an object when it is not one
-    if stype == OBJECT_ARRAY_STYPE:
+    if stype == OBJECT_ARRAY_STYPE or stype in FIXED_OBJECT_ARRAY_STYPES:
         return "object_array"
     if stype in OBJECT_STYPES:
         return "object"
@@ -843,8 +1001,8 @@ def _written_element(
 
 def _array_element(stype: int, classname: str, value: Any) -> bool:
     """Whether this element is an array written apart from the numbers: a loop over objects,
-    or a counted array that is not there."""
-    if stype == OBJECT_ARRAY_STYPE:
+    a fixed-size array of objects, or a counted array that is not there."""
+    if stype == OBJECT_ARRAY_STYPE or stype in FIXED_OBJECT_ARRAY_STYPES:
         return True
     return value is None and stype == COUNTED_ARRAY_STYPE and classname in NULLABLE_ARRAYS
 
@@ -853,9 +1011,12 @@ def _array_written(
     buf: WBuffer, stype: int, element: Element, row: dict[str, Any], value: Any,
     used: dict[str, None],
 ) -> None:
-    """The array element's write: a loop's record, or ROOT's mark of an array that is null."""
+    """The array element's write: a loop's record, a fixed array of objects, or a null marker."""
     if stype == OBJECT_ARRAY_STYPE:
         _counted_array(buf, element, row, value, used)
+    elif stype in FIXED_OBJECT_ARRAY_STYPES:
+        for each in list(value or ())[: element[5]]:
+            _held_object(buf, str(element[8]), each, used)
     else:
         buf.u8(0)
 
@@ -1320,20 +1481,40 @@ def _reached(seed: str, arrays: bool, branched: frozenset[str]) -> list[str]:
     found: dict[str, None] = {}
     queue = [(seed, arrays)]
     while queue:
-        owner, under = queue.pop(0)
+        owner, under = queue.pop()
         if owner in found:
             continue
         found[owner] = None
         info = layout_of(owner)
         if info is None:
             continue  # a class this file carries no description of: carried, or nobody's
-        for kind, name, _t, stype, _s, _a, _d, _m, typename, _x in info[2]:
+        for kind, name, _t, stype, _s, _a, _d, _m, typename, _x in reversed(info[2]):
             held = _held(kind, name, stype, typename)
             if held is None or held in found:
                 continue
             if _described(owner, held, stype, under):
                 queue.append((held, under))
-    return list(found)
+    # TString members stream inline. ROOT builds their description after their owners.
+    return sorted(found, key=lambda name: name == "TString")
+
+
+#: The classes the directory has already initialised when TFileMerger reads a dictionary.
+DIRECTORY_CLASSES = ("TNamed", "TObject", "THashList", "TList", "TSeqCollection", "TCollection")
+#: TVirtualStreamerInfo::kBuildOldUsed marks a layout built from an input dictionary.
+BUILT_OLD = 1 << 17
+
+
+def _dictionary_order(
+    described: list[str], carried: Mapping[tuple[str, int], bytes] | None
+) -> tuple[list[str], set[str]]:
+    """Keep input dictionary order after the collection classes the directory uses."""
+    sources = dict.fromkeys(name for name, _ in carried or ())
+    imported = set(sources).difference(DIRECTORY_CLASSES)
+    if not imported:
+        return described, imported
+    order = dict.fromkeys((*DIRECTORY_CLASSES, *sources, *described))
+    available = set(described)
+    return [name for name in order if name in available], imported
 
 
 def _streamers(
@@ -1356,6 +1537,7 @@ def _streamers(
     #: The classes it has a description of: a name no layout describes is a program's, and
     #: its description is the one carried from the declaration, not one written here.
     described = [name for name in names if layout_of(name) is not None]
+    described, imported = _dictionary_order(described, carried)
     extra = carried_entries(names, carried)
     rules = carried_rules(described)
     buf = WBuffer(keylen)
@@ -1367,7 +1549,7 @@ def _streamers(
     for name in described:
         info = layout_of(name)
         assert info is not None  # by construction, just above
-        _entry_into(buf, name, *info)
+        _entry_into(buf, name, *info, imported=name in imported)
     buf.raw(b"".join(extra))
     if rules:
         _rules_into(buf, rules)
@@ -1382,12 +1564,12 @@ def carried_rules(names: list[str]) -> tuple[str, ...]:
     return tuple(rule for name in names for rule in RULES.get(name, ()))
 
 
-def _named_referenced(buf: WBuffer, name: str) -> None:
+def _named_referenced(buf: WBuffer, name: str, imported: bool) -> None:
     """A ``TNamed`` whose bit word is the one ROOT marks a description with."""
     index = buf.start(1)
     buf.u16(1)  # TObject's own version
     buf.u32(0)  # fUniqueID
-    buf.u32(DESCRIBED_BITS)  # fBits
+    buf.u32(DESCRIBED_BITS | (BUILT_OLD if imported else 0))  # fBits
     buf.string(name)
     buf.string("")
     buf.end(index)
@@ -1460,7 +1642,13 @@ def info_entry(name: str, checksum: int, version: int, elements: tuple[Element, 
 
 
 def _entry_into(
-    buf: WBuffer, name: str, checksum: int, version: int, elements: tuple[Element, ...]
+    buf: WBuffer,
+    name: str,
+    checksum: int,
+    version: int,
+    elements: tuple[Element, ...],
+    *,
+    imported: bool = False,
 ) -> None:
     """One list entry written into ``buf``, which may be holding the entries before it.
 
@@ -1470,7 +1658,7 @@ def _entry_into(
     """
     tag = buf.tag("TStreamerInfo")
     info = buf.start(10)
-    _named_referenced(buf, name)
+    _named_referenced(buf, name, imported)
     buf.u32(checksum)
     buf.i32(version)
     held = buf.tag("TObjArray")
@@ -1743,6 +1931,7 @@ def _record_payload(value: Record, origin: int = 0) -> tuple[str, bytes, tuple[s
     if value.classname == "TObject":  # TObject::Streamer: no byte count round it
         _write_tobject(buf, value.members)
     elif value.classname in LISTS:
+        buf.backrefs = True
         _list(buf, value.classname, value.members, used, name=value.name)
     else:
         _record(buf, value.classname, value.members, used)
@@ -2041,6 +2230,8 @@ def _text_payload(value: Any, origin: int) -> tuple[str, bytes, tuple[str, ...]]
 
 def _origin(obj: Any, name: str, title: str) -> int:
     """How long the key is that goes in front of ``obj``, where it may refer back into itself."""
+    if isinstance(obj, Histogram):
+        return _keylen(obj.classname, name, title)
     if isinstance(obj, Record) or _is_text(obj):
         return _keylen(_tarray_name(obj), name, title)
     return 0
@@ -2093,7 +2284,7 @@ def _payload(obj: Any, origin: int = 0) -> tuple[str, bytes, tuple[str, ...]]:
     if isinstance(obj, (array.array, np.ndarray)):
         return _array_payload(obj)
     if isinstance(obj, WRITABLE):
-        return _object_payload(obj)
+        return _object_payload(obj, origin)
     if Histogram.recognises(obj):
         return _object_payload(Histogram.of(obj))
     raise UnsupportedFeatureError(
@@ -2164,7 +2355,8 @@ def embedded_payload(obj: Any) -> tuple[str, bytes, tuple[str, ...]]:
 
 
 def _object_payload(
-    value: Histogram | Graph | Efficiency | Function | MultiGraph | NDHistogram,
+    value: Histogram | Graph | Efficiency | Function | MultiGraph | Stack | NDHistogram,
+    origin: int = 0,
 ) -> tuple[str, bytes, tuple[str, ...]]:
     classname = value.classname
     if classname not in INFOS:
@@ -2173,7 +2365,9 @@ def _object_payload(
             f"a {classname} is not a class this writer carries a layout for; "
             f"the ones it does are {writable}"
         )
-    buf = WBuffer()
+    buf = WBuffer(origin)
+    buf.own(value)
+    buf.backrefs = bool(origin)
     used: dict[str, None] = {}
     _record(buf, classname, _row(value), used)
     return classname, bytes(buf.data), tuple(used)
@@ -2439,6 +2633,7 @@ class WritableDirectory:
         empty: bool = False,
         basket_sizes: Mapping[str, int] | None = None,
         leaf_parts: Mapping[str, tuple[str, str]] | None = None,
+        allow_dots: bool = False,
     ) -> WritableTree:
         """A tree in this directory, to be filled entry by entry.
 
@@ -2471,6 +2666,7 @@ class WritableDirectory:
         tree = WritableTree(
             here, leaf, title or "", columns, basket_size, cycle, counters, classname=classname,
             empty=empty, basket_sizes=basket_sizes, leaf_parts=leaf_parts,
+            allow_dots=allow_dots,
         )  # fmt: skip
         self._file._trees.append(tree)
         #: A tree's branch of objects is written into its baskets before the tree's own

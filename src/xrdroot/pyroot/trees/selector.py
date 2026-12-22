@@ -648,6 +648,18 @@ class TBranchProxy:
         """``myvecvec.GetEntries()``: ROOT's proxy names a collection's length this way too."""
         return len(self.fValue)
 
+    def __int__(self) -> int:
+        return int(self.fValue)
+
+    def __float__(self) -> float:
+        return float(self.fValue)
+
+    def __bool__(self) -> bool:
+        return bool(self.fValue)
+
+    def __index__(self) -> int:
+        return int(self.fValue)
+
     def __getattr__(self, name: str) -> Any:
         """Anything else the value answers - ``at(0)``, a class member - the macro asks it."""
         return getattr(self.fValue, name)
@@ -679,6 +691,7 @@ public :
 // The macro's own functions, made the class's members as ROOT's proxy makes them, so
 // that the names they read are the proxies above.
 #include "{macro}"
+{cut_include}
 
    {name}(TTree * /*tree*/ =0) : fReader() {{ }}
    ~{name}() {{ }}
@@ -697,7 +710,7 @@ public :
 // option's binning describes; xrdroot's proxy calls that function once per entry and keeps
 // no histogram, so a macro that wants one fills it itself.
 inline bool {name}::Process(Long64_t entry) {{
-   fReader.SetEntry(entry);
+   fReader.SetLocalEntry(entry);
 {reads}
    {fills};
    return true;
@@ -709,7 +722,9 @@ inline bool {name}::Process(Long64_t entry) {{
 
 def _proxy_name(branch: str) -> str:
     """The member ROOT's proxy names a branch: its path, its dots joined by ``_``."""
-    return branch.replace(".", "_").replace("[", "_").replace("]", "").rstrip("_")
+    made = branch.replace(".", "_").replace("[", "_").replace("]", "").rstrip("_")
+    made = re.sub(r"[^0-9A-Za-z_]", "_", made)
+    return f"_{made}" if not made or made[0].isdigit() else made
 
 
 def _proxy_type(branch: Any) -> str | None:
@@ -726,7 +741,10 @@ def _proxy_type(branch: Any) -> str | None:
         return spelled
     leaves = [leaf for leaf in branch.leaves if not leaf.name.endswith("TObject")]
     if len(leaves) == 1 and leaves[0].typename in _NAMED:
-        return str(leaves[0].typename)
+        leaf = leaves[0]
+        if getattr(leaf, "size", 1) > 1 or getattr(leaf, "counter", None) is not None:
+            return f"std::vector<{leaf.typename}>"
+        return str(leaf.typename)
     return None
 
 
@@ -751,17 +769,30 @@ def _branch_proxies(branch: Any) -> tuple[list[tuple[str, str]], list[str]]:
     return (multi, []) if multi else ([], [str(branch.name)])
 
 
+def _friend_proxies(tree: Any) -> tuple[list[str], list[tuple[str, str]]]:
+    """Nested friend structs and read-assignments for ``MakeProxy`` (``alias.branch``)."""
+    decls: list[str] = []
+    reads: list[tuple[str, str]] = []
+    for alias, friend in getattr(tree, "_friends", ()):
+        safe = _proxy_name(str(alias))
+        leaves = _flat_leaves(_top(friend))
+        if not leaves:
+            continue
+        fields = "\n".join(f"      {ctype} {member};" for member, ctype, _ in leaves)
+        decls.append(f"   struct _Friend_{safe} {{\n{fields}\n   }};\n   _Friend_{safe} {safe};")
+        for member, _, col in leaves:
+            reads.append((f"{safe}.{member}", f"{alias}.{col}"))
+    return decls, reads
+
+
 def _proxies(tree: Any) -> tuple[list[tuple[str, str]], list[str]]:
-    """Each branch's member name and column (including split/multi-leaf and friend branches)."""
+    """Each branch's member name and column (including split/multi-leaf branches)."""
     members: list[tuple[str, str]] = []
     left: list[str] = []
     for branch in _top(tree):
         b_mem, b_left = _branch_proxies(branch)
         members.extend(b_mem)
         left.extend(b_left)
-    for alias, friend in getattr(tree, "_friends", ()):
-        for member, ctype, col in _flat_leaves(_top(friend)):
-            members.append((f"{ctype} {alias}_{member}", f"{alias}.{col}"))
     return members, left
 
 
@@ -772,9 +803,8 @@ def make_proxy(tree: Any, classname: str, macro: str = "", cutfilename: str = ""
     ROOT refuses a proxy that names no macro - it is that macro's function whose value
     each entry fills the histogram with - so a call without one is ROOT's error. A tree
     of leaves of numbers gets ROOT's own header (:mod:`.proxygen`), cut and all; one
-    with branches of objects gets this simpler one, which reads each branch whole, and
-    whose cut is out of scope - xrdroot reads a cut with ``TTree::Draw`` or a
-    selector's ``Process`` instead.
+    with branches of objects gets this simpler one, which reads each branch whole and
+    guards the macro with ``cutfilename`` when given.
     """
     from ..core.messages import Error
 
@@ -787,29 +817,40 @@ def make_proxy(tree: Any, classname: str, macro: str = "", cutfilename: str = ""
         written = proxygen.write_proxy(tree, str(macro), str(cutfilename or ""), str(classname),
                                        str(option))  # fmt: skip
         return 0 if written is None else 1
-    if cutfilename:
-        raise UnsupportedFeatureError(
-            f"TTree::MakeProxy of the cut file {cutfilename} writes the cut into the proxy "
-            f"class it generates, which xrdroot does not generate; pass the selection to "
-            f"TTree::Process's option, to TTree::Draw or to an RDataFrame Filter instead"
-        )
-    _whole_proxy(tree, str(classname) or f"{tree.GetName()}Proxy", macro, option)
+    _whole_proxy(
+        tree, str(classname) or f"{tree.GetName()}Proxy", str(macro), str(cutfilename or ""),
+        str(option),
+    )
     return 1
 
 
-def _whole_proxy(tree: Any, written: str, macro: str, option: str) -> None:
-    """xrdroot's own proxy header, ``written.h``: each branch read whole, entry by entry."""
+def _proxy_members(tree: Any) -> tuple[str, str]:
+    """Member declarations and per-entry reads for a whole-branch proxy header."""
     members, left = _proxies(tree)
-    declared = "\n".join(f"   {member};" for member, _ in members) or "   // (no proxy)"
+    f_decls, f_reads = _friend_proxies(tree)
+    declared = "\n".join([*(f"   {m};" for m, _ in members), *f_decls]) or "   // (no proxy)"
     if left:
-        declared += ("\n   // No proxy for the branch(es) " + ", ".join(left)
-                     + ": a branch of objects needs its class's dictionary.")
-    reads = "\n".join(f'   {member.rpartition(" ")[2]} = fTree->_proxy_value("{column}");'
-                      for member, column in members)  # fmt: skip
+        declared += (
+            "\n   // No proxy for the branch(es) "
+            + ", ".join(left)
+            + ": a branch of objects needs its class's dictionary."
+        )
+    reads = "\n".join([
+        *(f'   {m.rpartition(" ")[2]} = fTree->_proxy_value("{c}");' for m, c in members),
+        *(f'   {t} = fTree->_proxy_value("{c}");' for t, c in f_reads),
+    ])
+    return declared, reads or "   // (nothing to read)"
+
+
+def _whole_proxy(tree: Any, written: str, macro: str, cut: str, option: str) -> None:
+    """xrdroot's own proxy header, ``written.h``: each branch read whole, entry by entry."""
+    declared, reads = _proxy_members(tree)
+    call = f"{Path(macro).stem}()"
+    fills = f"if ({Path(cut).stem}()) {call}" if cut else call
     header = _PROXY.format(
         tree=tree.GetName(), title=_title(tree), option=option, name=written,
-        macro=macro, members=declared, reads=reads or "   // (nothing to read)",
-        fills=f"{Path(macro).stem}()",
+        macro=macro, cut_include=f'#include "{cut}"\n' if cut else "",
+        members=declared, reads=reads, fills=fills,
     )  # fmt: skip
     Path(f"{written}.h").write_text(header, encoding="utf-8")
 

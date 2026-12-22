@@ -23,15 +23,18 @@ from typing import Any
 
 import numpy as np
 
+from ..buffer import Listed
 from ..efficiency import Efficiency
 from ..graph import Graph, _core
 from ..hist import Histogram
+from ..kinds import dress
+from ..ndhist import NDHistogram
 from ..parameters import merge_parameters, number_of
-from ..stacks import MultiGraph
+from ..stacks import MultiGraph, Stack
 from ..winfo import INFOS
 from ..writer import Record
 
-__all__ = ["MERGERS", "mergeable", "read_for_merging"]
+__all__ = ["MERGERS", "list_record", "mergeable", "read_for_merging"]
 
 
 def merge_histograms(first: Histogram, other: Histogram) -> Histogram:
@@ -104,13 +107,120 @@ def merge_multigraphs(first: MultiGraph, other: MultiGraph) -> MultiGraph:
     return MultiGraph(first.classname, members)
 
 
+def merge_stacks(first: Stack, other: Stack) -> Stack:
+    """Add matching histogram names, keeping the order and draw options of the first copy."""
+    kept = list(first)
+    options = _options(first)
+    indices = {hist.name: index for index, hist in enumerate(kept)}
+    for hist, option in zip(other, _options(other), strict=True):
+        if hist.name in indices:
+            at = indices[hist.name]
+            kept[at] = merge_histograms(kept[at], hist)
+        else:
+            indices[hist.name] = len(kept)
+            kept.append(hist)
+            options.append(option)
+    members = dict(first.members, fHists=Listed(kept, options), fHistogram=None)
+    return Stack(first.classname, members)
+
+
+def _options(stack: Stack) -> list[str]:
+    given = getattr(stack.members.get("fHists"), "options", ())
+    return [*given, *([""] * (len(stack) - len(given)))]
+
+
+def merge_nd(first: NDHistogram, other: NDHistogram) -> NDHistogram:
+    """Combine dense and sparse bins by coordinates, including underflow and overflow."""
+    if [a["fNbins"] for a in first.rows] != [a["fNbins"] for a in other.rows]:
+        raise ValueError("The multidimensional histograms have different bin counts.")
+    result = _copy.deepcopy(first)
+    add_nd(result, other, 1.0)
+    return result
+
+
+def add_nd(engine: Any, theirs: Any, c: float) -> None:
+    """Use the same bin and error accumulation for THnBase.Add and file merging."""
+    if not engine.errors and theirs.errors:
+        engine.enable_errors()
+    errors = engine.errors
+    sparse = hasattr(engine, "chunks")
+    coordinates, values, _ = theirs.filled()
+    for bin, (where, value) in enumerate(zip(coordinates.tolist(), values.tolist(), strict=True)):
+        err2 = theirs.error2(bin) * c * c if errors else 0.0
+        if sparse and value == 0 and err2 == 0:
+            continue
+        mine = engine.bin(where, allocate=True)
+        if errors:
+            engine.add_error2(mine, err2)
+        engine.add_content(mine, c * value)
+    _add_sums(engine, theirs, c, errors)
+
+
+def _add_sums(engine: NDHistogram, theirs: NDHistogram, c: float, errors: bool) -> None:
+    engine.tsumw += c * theirs.tsumw
+    if errors:
+        engine.tsumw2 += c * c * theirs.tsumw2
+        for d in range(engine.dimensions):
+            engine.tsumwx[d] += c * theirs.tsumwx[d]
+            engine.tsumwx2[d] += c * theirs.tsumwx2[d]
+    engine.entries += c * theirs.entries
+
+
+class _ListRecord(Record):
+    """A sequential collection keeps its own name independently of its file key."""
+
+
+def list_record(key: Any, source: Any, items: Listed) -> Record:
+    """Turn raw list entries into the same objects a merge sees at the top level."""
+    buf = key.buffer(source)
+    buf.header()
+    buf.tobject()
+    name = buf.string()
+    return _ListRecord(key.classname, _entries(items, {}), key.title, name)
+
+
+def _entries(items: Listed, memo: dict[int, Any]) -> Listed:
+    """A reference to an earlier member has no class tag of its own."""
+    held = Listed(options=items.options)
+    for item, name in zip(items, items.classes, strict=True):
+        if id(item) not in memo:
+            memo[id(item)] = _as_object(item, name, memo)
+        held.append(memo[id(item)])
+    return held
+
+
+def _as_object(item: Any, name: str, memo: dict[int, Any]) -> Any:
+    if isinstance(item, Listed):
+        return _ListRecord(name, _entries(item, memo))
+    made = dress(name, item)
+    return Record(name, item) if isinstance(made, dict) else made
+
+
+def _merge_lists(first: _ListRecord, other: _ListRecord) -> _ListRecord:
+    """TSeqCollection pairs positions and appends copies of entries without Merge."""
+    items, incoming = first.members, other.members
+    for i, (left, right) in enumerate(zip(list(items), incoming, strict=False)):
+        combine = mergeable(left)
+        if combine is None:
+            items.append(right)
+            items.options.append(incoming.options[i])
+        elif left.classname != right.classname:
+            raise ValueError(f"list member {i} is a {left.classname} and a {right.classname}")
+        else:
+            items[i] = combine(left, right)
+    return first
+
+
 #: How each kind of object is merged with the next, by the class it comes back as.
 MERGERS: dict[type, Any] = {
+    _ListRecord: _merge_lists,
     Histogram: merge_histograms,
     Efficiency: merge_efficiencies,
     Graph: merge_graphs,
     MultiGraph: merge_multigraphs,
     Record: merge_parameters,
+    Stack: merge_stacks,
+    NDHistogram: merge_nd,
 }
 
 #: The graphs this kit does not merge even though it can write them again: a

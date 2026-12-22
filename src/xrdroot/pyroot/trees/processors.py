@@ -285,7 +285,7 @@ def _process_arguments(source: Any, rest: list[Any]) -> tuple[Any, str, tuple[in
     entries = rest.pop(0) if rest and _is_entry_list(rest[0]) else None
     if _one_tree(source):
         rest.insert(0, "")
-    given = [*rest, *["", 0, 0][len(rest):]]
+    given: list[Any] = [*rest, *["", 0, 0][len(rest):]]
     return entries, str(given[0]), (int(given[1]), int(given[2]))
 
 

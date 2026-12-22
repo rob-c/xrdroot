@@ -26,6 +26,9 @@ __all__ = [
     "selected",
     "linkdef_rules",
     "xml_rules",
+    "xml_class_rules",
+    "xml_pattern_rules",
+    "xml_io_rules",
     "xml_attributes",
 ]
 
@@ -65,6 +68,12 @@ class LinkDefRule:
     no_input_operator: bool = False
     version: int | None = None
     off: bool = False
+    ntuple_streamer: str = ""
+
+
+def _streamer_mode(opts: str | None) -> str:
+    mode = re.search(r"rntupleStreamerMode\((true|false)\)", opts or "")
+    return mode[1] if mode else ""
 
 
 def _parse_link_body(
@@ -86,6 +95,7 @@ def _parse_link_body(
     clean = raw.rstrip(OPTIONS).strip()
     return LinkDefRule(
         kind=kind,
+        ntuple_streamer=_streamer_mode(opts),
         name=clean,
         streamer_v3="+" in tail,
         no_streamer="-" in tail,
@@ -120,14 +130,28 @@ ELEMENT = re.compile(
     r'(?:"[^"]*"|\'[^\']*\'))*)\s*/?>'
 )
 
-#: Broader genreflex element matcher including ``<function>``, ``<variable>`` and ``<field>``.
+#: Broader genreflex element matcher including ``<function>``, ``<variable>``, ``<field>``
+#: and ``<member>``.
 _GENREFLEX_TAG = re.compile(
-    r"<(?P<tag>class|struct|union|namespace|enum|typedef|function|variable|field)\b"
+    r"<(?P<tag>class|struct|union|namespace|enum|typedef|function|variable|field|member)\b"
     r'(?P<attributes>(?:\s+[\w:-]+\s*=\s*(?:"[^"]*"|\'[^\']*\'))*)\s*/?>'
 )
 
 #: ``<exclusion>...</exclusion>`` block in a genreflex ``selection.xml`` file.
 _EXCLUSION_BLOCK = re.compile(r"<exclusion\b[^>]*>(.*?)</exclusion\s*>", re.S)
+
+#: ``<class ...>...</class>`` body matcher for nested ``<field ...>`` metadata elements.
+_CLASS_BLOCK = re.compile(
+    r"<(?P<tag>class|struct)\b(?P<attributes>(?:\s+[\w:-]+\s*=\s*"
+    r'(?:"[^"]*"|\'[^\']*\'))*)\s*>(?P<body>.*?)</(?P=tag)\s*>',
+    re.S,
+)
+
+#: Nested ``<field ...>`` or ``<member ...>`` inside a genreflex ``<class>`` block.
+_FIELD_TAG = re.compile(
+    r"<(?:field|member)\b(?P<attributes>(?:\s+[\w:-]+\s*=\s*"
+    r'(?:"[^"]*"|\'[^\']*\'))*)\s*/?>'
+)
 
 #: An element's ``name`` attribute.
 NAME = re.compile(r"""\bname\s*=\s*(?:"(?P<double>[^"]*)"|'(?P<single>[^']*)')""")
@@ -154,6 +178,19 @@ def _collect_genreflex_tags(chunk: str) -> list[dict[str, Any]]:
     return entries
 
 
+def _is_transient_member(entry: dict[str, Any]) -> bool:
+    """Whether a parsed genreflex ``<field>``/``<member>`` entry marks its member transient."""
+    if entry["tag"] not in ("field", "member"):
+        return False
+    attrs = entry["attributes"]
+    if "name" not in attrs:
+        return False
+    return bool(
+        attrs.get("transient", "").lower() == "true"
+        or attrs.get("persistent", "").lower() == "false"
+    )
+
+
 def parse_selection_xml(text: str) -> dict[str, Any]:
     """Parse a genreflex ``selection.xml`` into ``selected``, ``excluded``, and ``transient``."""
     no_comments = re.sub(r"<!--.*?-->", "", text, flags=re.S)
@@ -165,9 +202,7 @@ def parse_selection_xml(text: str) -> dict[str, Any]:
     transient = [
         entry["attributes"]["name"]
         for entry in selected_entries
-        if entry["tag"] == "field"
-        and entry["attributes"].get("transient", "").lower() == "true"
-        and "name" in entry["attributes"]
+        if _is_transient_member(entry)
     ]
     return {"selected": selected_entries, "excluded": excluded, "transient": transient}
 
@@ -184,6 +219,98 @@ def xml_attributes(text: str) -> dict[str, dict[str, str]]:
         if name and pairs:
             found[name] = pairs
     return found
+
+
+def xml_field_attributes(text: str) -> dict[str, dict[str, str]]:
+    """Nested ``<field name="..." ...>`` attributes inside genreflex ``<class>`` blocks."""
+    found: dict[str, dict[str, str]] = {}
+    cleaned = IGNORED.sub("", text)
+    for block in _CLASS_BLOCK.finditer(cleaned):
+        cls_attrs = _attrs_dict(block.group("attributes"))
+        cls_name = cls_attrs.get("name")
+        if not cls_name:
+            continue
+        for field_match in _FIELD_TAG.finditer(block.group("body")):
+            f_attrs = _attrs_dict(field_match.group("attributes"))
+            field_name = f_attrs.pop("name", None)
+            if field_name and f_attrs:
+                found[f"__member__:{cls_name}:{field_name}"] = f_attrs
+    return found
+
+
+def _xml_rootmap_meta(text: str) -> dict[str, dict[str, str]]:
+    """Extract ``rootmap="false"`` exclusions and ``pattern`` selectors from selection XML."""
+    no_rm: list[str] = []
+    patterns: list[str] = []
+    for element in ELEMENT.finditer(IGNORED.sub("", text)):
+        pairs = _attrs_dict(element.group("attributes"))
+        spec = pairs.get("name") or pairs.get("pattern") or ""
+        if not spec:
+            continue
+        patterns.append(spec)
+        if pairs.get("rootmap", "").lower() == "false":
+            no_rm.append(spec)
+    if not no_rm:
+        return {}
+    return {
+        "__no_rootmap__": {"rules": "\n".join(no_rm)},
+        "__patterns__": {"rules": "\n".join(patterns)},
+    }
+
+
+def xml_pattern_rules(text: str) -> list[str]:
+    """The ``pattern="..."`` selectors in a genreflex XML file outside ``<exclusion>``."""
+    patterns: list[str] = []
+    for element in ELEMENT.finditer(IGNORED.sub("", text)):
+        if element["tag"] not in ("class", "struct"):
+            continue
+        pat = _attrs_dict(element["attributes"]).get("pattern")
+        if pat:
+            patterns.append(pat)
+    return patterns
+
+
+#: ``<ioread ...>...</ioread>`` or ``<read ...>...</read>`` schema-evolution rule block.
+_IOREAD_BLOCK = re.compile(
+    r"<(?P<tag>ioread|read)\b(?P<attributes>(?:\s+[\w:-]+\s*=\s*"
+    r'(?:"[^"]*"|\'[^\']*\'))*)\s*>(?P<body>.*?)</(?P=tag)\s*>',
+    re.S,
+)
+
+#: Optional ``<![CDATA[...]]>`` wrapper inside an ``<ioread>`` body.
+_CDATA = re.compile(r"<!\[CDATA\[(.*?)\]\]>", re.S)
+
+
+def _unescape_io_code(raw: str) -> str:
+    """Strip ``<![CDATA[...]]>`` and unescape XML-escaped quotes and newlines in rule code."""
+    text = _CDATA.sub(r"\1", raw).strip()
+    return text.replace('\\"', '"').replace("\\\\n", "\\n")
+
+
+def xml_io_rules(text: str) -> list[dict[str, str]]:
+    """Schema-evolution ``<ioread>`` / ``<read>`` rules declared in a genreflex XML file."""
+    found: list[dict[str, str]] = []
+    for match in _IOREAD_BLOCK.finditer(IGNORED.sub("", text)):
+        attrs = _attrs_dict(match.group("attributes"))
+        if not (attrs.get("sourceClass") and attrs.get("targetClass")):
+            continue
+        code = _unescape_io_code(match.group("body"))
+        if code:
+            attrs["code"] = code
+        found.append(attrs)
+    return found
+
+
+def xml_class_rules(text: str) -> list[str]:
+    """The ``<class>`` / ``<struct>`` names selected in a genreflex XML file."""
+    names: list[str] = []
+    for element in ELEMENT.finditer(IGNORED.sub("", text)):
+        if element["tag"] not in ("class", "struct"):
+            continue
+        found = NAME.search(element["attributes"])
+        if found is not None:
+            names.append(found["double"] if found["double"] is not None else found["single"])
+    return names
 
 
 def xml_rules(text: str) -> list[str]:
@@ -230,6 +357,7 @@ def _rule_meta(rule: LinkDefRule) -> dict[str, str]:
     """Convert a parsed :class:`LinkDefRule`'s flags into a property dictionary."""
     flags = (
         ("streamer_v3", "true" if rule.streamer_v3 else ""),
+        ("rntupleStreamerMode", rule.ntuple_streamer),
         ("noStreamer", "true" if rule.no_streamer else ""),
         ("noInputOperator", "true" if rule.no_input_operator else ""),
         ("ClassVersion", "" if rule.version is None else str(rule.version)),
@@ -253,6 +381,21 @@ def _linkdef_attributes(text: str) -> tuple[dict[str, dict[str, str]], set[str]]
     return attrs, excluded
 
 
+def _merge_selection_xml(
+    text: str, attrs: dict[str, dict[str, str]], excluded: set[str]
+) -> None:
+    """Merge class, field, rootmap, exclusion, and transient metadata from selection XML."""
+    for mapping_src in (xml_attributes(text), xml_field_attributes(text), _xml_rootmap_meta(text)):
+        for key, mapping in mapping_src.items():
+            attrs.setdefault(key, {}).update(mapping)
+    parsed = parse_selection_xml(text)
+    excluded.update(
+        name for entry in parsed["excluded"] if (name := entry["attributes"].get("name"))
+    )
+    if parsed["transient"]:
+        attrs.setdefault("__transient__", {})["fields"] = ",".join(parsed["transient"])
+
+
 def selection_metadata(
     linkdef: Path | None, selection: Path | None
 ) -> tuple[dict[str, dict[str, str]], set[str]]:
@@ -260,21 +403,15 @@ def selection_metadata(
     attrs: dict[str, dict[str, str]] = {}
     excluded: set[str] = set()
     if linkdef is not None:
-        ld_text = linkdef.read_text(encoding="utf-8", errors="replace")
-        ld_attrs, ld_excl = _linkdef_attributes(ld_text)
+        ld_attrs, ld_excl = _linkdef_attributes(
+            linkdef.read_text(encoding="utf-8", errors="replace")
+        )
         attrs.update(ld_attrs)
         excluded.update(ld_excl)
     if selection is not None:
-        text = selection.read_text(encoding="utf-8", errors="replace")
-        for cls_name, mapping in xml_attributes(text).items():
-            attrs.setdefault(cls_name, {}).update(mapping)
-        parsed = parse_selection_xml(text)
-        for entry in parsed["excluded"]:
-            name = entry["attributes"].get("name")
-            if name:
-                excluded.add(name)
-        if parsed["transient"]:
-            attrs.setdefault("__transient__", {})["fields"] = ",".join(parsed["transient"])
+        _merge_selection_xml(
+            selection.read_text(encoding="utf-8", errors="replace"), attrs, excluded
+        )
     return attrs, excluded
 
 

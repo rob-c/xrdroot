@@ -39,7 +39,7 @@ from ..writer import WritableDirectory, WritableFile, create
 from ..wupdate import AS_FILED, _setting, update
 from .baskets import Moved
 from .infos import carry
-from .objects import mergeable, read_for_merging
+from .objects import list_record, mergeable, read_for_merging
 from .records import copy_record
 from .trees import TreeMerge, normal_codes
 
@@ -157,13 +157,20 @@ class _Merger:
     """One merge in progress: the output, and what each name in it has come to so far."""
 
     def __init__(
-        self, out: WritableFile, fast: bool, keep: bool, trees: bool, others: bool = True
+        self,
+        out: WritableFile,
+        fast: bool,
+        keep: bool,
+        trees: bool,
+        others: bool = True,
+        ntuple_compression: tuple[str | None, int | None] | None = None,
     ) -> None:
         self.out = out
         self.fast = fast
         self.keep = keep
         self.trees = trees
         self.others = others
+        self.ntuple_compression = ntuple_compression
         self.codes = normal_codes(out._codes)
         self.kinds: dict[str, str] = {}
         self.classes: dict[str, str] = {}
@@ -252,8 +259,11 @@ class _Merger:
             self._replace(path, newest, in_place)
             self._take_ntuple(directory, path, newest, label)
             return
-        known = newest.classname in INFOS
-        value = read_for_merging(directory._read(newest), newest.classname) if known else None
+        if newest.classname in ("TList", "THashList"):
+            value: Any = list_record(newest, directory._source, directory._read(newest))
+        else:
+            known = newest.classname in INFOS
+            value = read_for_merging(directory._read(newest), newest.classname) if known else None
         merger = mergeable(value)
         if merger is None:
             self._carry(directory, path, keys, in_place)
@@ -298,7 +308,9 @@ class _Merger:
         merging = self.values.get(path)
         if merging is None:
             here, leaf = self.out._place(path)
-            merging = self.values[path] = NtupleMerge(here, leaf, ntuple)
+            merging = self.values[path] = NtupleMerge(
+                here, leaf, ntuple, compression=self.ntuple_compression
+            )
             self.kinds[path] = "rntuple"
         merging.add(ntuple, f"{path!r} in {label}")
 
@@ -326,6 +338,8 @@ class _Merger:
         for path, kind in self.kinds.items():
             if kind == "merged":
                 self.out[path] = self.values[path]
+            elif kind == "rntuple":
+                self.values[path].finish()
         for merging in self.values.values():
             if isinstance(merging, TreeMerge):
                 self.entries += merging.slow_entries
@@ -399,6 +413,7 @@ def merge(
     trees: bool = True,
     others: bool = True,
     title: str = "",
+    ntuple_compression: Any = None,
 ) -> Merged:
     """Merge ``inputs`` into one ROOT file at ``output``, as ``hadd output inputs...`` does.
 
@@ -438,10 +453,13 @@ def merge(
         raise ValueError("a merge needs at least one input to merge")
     _require_distinct(output, given)
     algorithm, level = resolve_compression(compression, _first_codes(given, skip_errors))
+    ntuple_setting = (
+        None if ntuple_compression is None else resolve_compression(ntuple_compression, 0)
+    )
     keep = compression is None if keep_compression is None else keep_compression
     out, appending = _open_output(output, algorithm, level, append, force, title)
     with out:
-        merger = _Merger(out, fast, keep, trees, others)
+        merger = _Merger(out, fast, keep, trees, others, ntuple_compression=ntuple_setting)
         skipped: list[str] = []
         selection = _Selection(skip_keys, only_keys)
         if appending:

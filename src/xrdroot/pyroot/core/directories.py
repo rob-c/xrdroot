@@ -260,6 +260,14 @@ class TDirectory(TNamed):
             holder.value = found
         return found
 
+    def GetObjectChecked(self, namecycle: Any, classname: Any) -> Any:
+        """``GetObjectChecked(name, cl)``: ``Get(name)`` only when the object matches ``cl``."""
+        found = self.Get(namecycle)
+        if found is None:
+            return None
+        wanted = classname.GetName() if hasattr(classname, "GetName") else str(classname)
+        return found if _matches_requested(found, wanted) else None
+
     def GetDirectory(self, path: Any, printError: bool = False, funcname: str = "") -> Any:
         """``GetDirectory``: the directory at ``path`` below this one, or ``None``."""
         here: Any = self

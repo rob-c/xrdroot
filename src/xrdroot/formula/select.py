@@ -266,9 +266,14 @@ def one_entry(source: Any, formula: Formula, entry: int, whole: Any = None) -> t
     return found
 
 
+def _stored(source: Any, name: str) -> bool:
+    """Whole-object projections share the formula reader's cached member table."""
+    return name in source and not getattr(_underlying(source[name]), "projected", False)
+
+
 def _whole_of(source: Any, formula: Formula, whole: Any) -> Any:
     """The member table of the tree's whole objects, if the formula reads inside one."""
-    if whole is not None or all(name in source for name in formula.branches):
+    if whole is not None or all(_stored(source, name) for name in formula.branches):
         return whole
     return TreeNames(source).whole
 
@@ -320,7 +325,7 @@ def _compiled(
     source: Any, wanted: list[str], cut: str | None, aliases: Mapping[str, str] | None
 ) -> tuple[dict[str, Formula], Formula | None, TreeNames | None]:
     """Every name that is not a branch compiled as an expression, the cut, and the names."""
-    texts = [text for text in wanted if text not in source]
+    texts = [text for text in wanted if not _stored(source, text)]
     if not texts and cut is None:
         # A friend recorded in the file is opened to list its names, and
         # plain branches should not make that happen.

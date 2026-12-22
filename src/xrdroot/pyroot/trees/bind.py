@@ -14,6 +14,7 @@ from collections.abc import Callable
 from typing import Any
 
 from ...errors import UnsupportedFeatureError
+from ...wbranch import CLONES
 from .addresses import Address
 
 __all__ = ["bind_object", "is_object"]
@@ -82,7 +83,9 @@ def _class(classname: str) -> Any:
 
 def _object(address: Any, classname: str) -> Any:
     """The object a pointer points at, made of ``classname`` if it points at nothing yet."""
-    if not hasattr(address, "value"):
+    from ..core.declared import NativeObject
+
+    if isinstance(address, NativeObject) or not hasattr(address, "value"):
         return address
     held = address.value
     if held is None or (isinstance(held, int) and held == 0):
@@ -159,10 +162,11 @@ class _Inside(Address):
     are those columns, so there is nothing left for them to write.
     """
 
-    def __init__(self, obj: Any, path: list[str]) -> None:
+    def __init__(self, obj: Any, path: list[str], clones: str = "") -> None:
         from ...pycxx.symbols import member_name
 
         self.obj = obj
+        self.clones = clones
         self.path = [member_name(part) for part in path[:-1]]
         self.last, self.raw = member_name(path[-1]), path[-1]
 
@@ -188,10 +192,10 @@ class _Inside(Address):
         if isinstance(held, TClonesArray):
             return  # the array's objects are made from the columns of the array itself
         current = getattr(held, self.last, None)
-        if isinstance(current, TClonesArray):
+        if self.clones or isinstance(current, TClonesArray):
             from .rebuild import rebuilt
 
-            setattr(held, self.last, rebuilt("TClonesArray", value, current))
+            setattr(held, self.last, rebuilt("TClonesArray", value, current, self.clones))
             return
         setattr(held, self.last, value)
 
@@ -217,6 +221,7 @@ def _member(
     members: dict[str, Any] | None = None,
     branch: str = "",
     bases: tuple[str, ...] = (),
+    clones: str = "",
 ) -> Address:
     # ROOT names the branch of a member that is a fixed array with its dimensions - `foo[2]` -
     # and the member the numbers go to is `foo`.
@@ -227,6 +232,11 @@ def _member(
     parts = [part.partition("[")[0] for part in own.split(".")]
     if getattr(obj, "SYSTEM", None) is not None and parts[-1] in COORDINATES:
         return _Coordinate(obj, COORDINATES[parts[-1]])  # an engine object: its last part names it
+    # A split base contributes a branch name, but its fields live on the derived object.
+    if len(parts) > 1 and parts[0] in bases:
+        parts = parts[1:]
+    if clones:
+        return _Inside(obj, parts, clones)
     return _class_member(obj, parts, members, bases)
 
 
@@ -256,13 +266,17 @@ class _Whole(Address):
         self.address, self.classname, self.clones = address, classname, clones
 
     def get(self, count: int | None = None) -> Any:
+        from ..core.declared import NativeObject
+
+        if isinstance(self.address, NativeObject):
+            return self.address
         return getattr(self.address, "value", self.address)
 
     def put(self, value: Any) -> None:
         from .rebuild import rebuilt
 
         made = rebuilt(self.classname, value, self.get(), self.clones)
-        if hasattr(self.address, "value"):
+        if made is not self.address and hasattr(self.address, "value"):
             self.address.value = made
 
     def __getattr__(self, name: str) -> Any:
@@ -313,6 +327,11 @@ def _gathered(branch: Any, address: Any) -> dict[str, Address] | None:
     }  # fmt: skip
 
 
+def _clones_name(branch: Any) -> str:
+    """Only the count branch owns the collection. Its children just hold columns."""
+    return str(branch.clones) if branch.btype == CLONES else ""
+
+
 def bind_object(branch: Any, address: Any) -> dict[str, Address]:
     """What each column of a branch of objects is read into, given the pointer to read into."""
     if branch.fid == -2 and branch.children:  # split: a member at a time, into one object
@@ -333,7 +352,7 @@ def _by_member(branch: Any, address: Any) -> dict[str, Address]:
     held = [b for child in branch.children for b in child.walk()]
     return {
         leaf.column: _BaseMember(obj, bases[b.fid]) if b.name == branch.name and bases
-        else _member(obj, leaf.column, members, branch.name, bases)
+        else _member(obj, leaf.column, members, branch.name, bases, _clones_name(b))
         for b in held for leaf in b.leaves
     }  # fmt: skip
 
@@ -350,7 +369,10 @@ def _requested(address: Any, classname: str) -> str:
     from ...pycxx.runtime.namespace import DECLARED
 
     spelled = str(getattr(address, "ctype", "") or "").replace("*", "").strip()
-    return spelled if spelled in DECLARED else classname
+    # A base pointer can receive a derived object. Keep the branch's dynamic layout.
+    if spelled in DECLARED and spelled not in _bases_of(classname):
+        return spelled
+    return classname
 
 
 def _members_of(classname: str) -> dict[str, Callable[[Any, Any], Any]]:

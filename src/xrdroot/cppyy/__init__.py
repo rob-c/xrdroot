@@ -22,21 +22,26 @@ import re
 import sys
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import ll, py
 from .interop import (
     Backend,
     CPyCppyy,
     _NamespaceModule,
+    apply_api_hooks,
     dispatch_overload,
     enable_cross_inheritance,
+    from_memory_hook,
     install_namespace_finder,
     is_python_subclass,
     multi,
 )
 from .pointers import addressof, bind_object, nullptr
 from .py import add_pythonization, remove_pythonization
+
+if TYPE_CHECKING:
+    from ..pycint.library.native import Session as _NativeSession
 
 
 def binding() -> Any:
@@ -56,6 +61,8 @@ __all__ = [
     "load_library",
     "load_native_dictionary",
     "load_compiled_dictionary",
+    "load_rootcling_dictionary",
+    "load_clang_module",
     "load_reflection_info",
     "add_include_path",
     "add_library_path",
@@ -103,7 +110,8 @@ class _Global(ModuleType):
             raise AttributeError(f"<namespace cppyy.gbl> has no attribute '{name}'") from None
         from ..pyroot.pythonizing import looked_up
 
-        return py.pythonized(looked_up(found, name), name)
+        result = py.pythonized(looked_up(found, name), name)
+        return apply_api_hooks(from_memory_hook(result))
 
     def __setattr__(self, name: str, value: Any) -> None:
         if isinstance(value, _NamespaceModule):
@@ -124,12 +132,12 @@ _backend = Backend(_root)
 install_namespace_finder(_root, py.pythonized)
 
 
-def cppdef(code: str, *, native: bool = False) -> bool:
+def cppdef(code: str, *, native: bool | _NativeSession = False) -> bool:
     """``cppyy.cppdef``: C++ declarations, translated and run; ``SyntaxError`` if they will not."""
     if native:
         from ..pycint.library.native import declare
 
-        declare(str(code))
+        declare(str(code), None if native is True else native)
         return True
     try:
         _root().gInterpreter.Declare(str(code))
@@ -179,17 +187,40 @@ def load_compiled_dictionary(path: str | Path) -> Any:
     return compiled(path)
 
 
+def load_rootcling_dictionary(
+    path: str | Path, *, header: str | Path | None = None,
+    library: str | Path | None = None, compiled: str | Path | None = None,
+) -> _NativeSession:
+    """Opt into executable bindings for a trusted rootcling dictionary and matching header."""
+    from ..pycint.library.native import rootcling
+
+    return rootcling(Path(path), header, library, compiled)
+
+
+def load_clang_module(path: str | Path, *, library: str | Path | None = None) -> _NativeSession:
+    """Import a trusted binary Clang header module built with a compatible toolchain."""
+    from ..pycint.library.native import index, publish
+
+    return publish(index(path, library))
+
+
 def load_library(name: str, *, header: str | Path | None = None) -> bool:
     """Supply a trusted header to opt into native code for this particular library."""
+    if str(name).endswith("_rdict.pcm"):
+        from ..pycint.library.pcm import read_layouts
+
+        if header is None:
+            read_layouts(name)
+        else:
+            load_rootcling_dictionary(name, header=header)
+        return True
     if header is not None:
         from ..pycint.library.native import index
 
         load_native_dictionary(index(header, name))
         return True
-    if str(name).endswith("_rdict.pcm"):
-        from ..pycint.library.pcm import read_layouts
-
-        read_layouts(name)
+    if str(name).endswith(".pcm"):
+        load_clang_module(name)
         return True
     if _root().gSystem.Load(str(name)) < 0:
         raise RuntimeError(

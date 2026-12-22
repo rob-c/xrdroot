@@ -254,6 +254,7 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     # (``roottest/root/io/stdarray/namesAnalysis``). The array is mutable where it is; the
     # string and the number need the cell.
     ("GetStdArrayProperties", 4): (1, 3),
+    ("GetNormalizedName", 2): (0,),
     ("DecodeNameCycle", 4): (2,),
     ("HLS2RGB", 6): (3, 4, 5),
     ("RGB2HLS", 6): (3, 4, 5),
@@ -332,6 +333,7 @@ TMATH_OVERLOADED = frozenset("Abs Sign Min Max Hypot".split())
 #: What ROOT's decompositions give back by value - matrices and vectors, which ``auto x =
 #: y`` then copies, as C++ copies them - by class and method.
 RETURNED = {
+    ("RNTupleView", "operator()"): "T",
     **{("TDecompQRH", name): "TMatrixD" for name in ("GetOrthogonalMatrix", "GetQ", "GetR")},
     **{("TDecompQRH", name): "TVectorD" for name in ("GetUp", "GetW")},
     **{("TDecompSVD", name): "TMatrixD" for name in ("GetU", "GetV", "Invert")},
@@ -342,6 +344,7 @@ RETURNED = {
                                                   "RooHelpers::HijackMessageStream")},
     **{(kind, "Invert"): "TMatrixDSym" for kind in ("TDecompChol", "TDecompBK")},
     **{("RNTupleWriter", name): "RNTupleWriter" for name in ("Recreate", "Append")},
+    ("RField", "CreateObject"): "RFieldObject",
     **{("RFile", name): "RFile" for name in ("Open", "Update", "Recreate")},
     #: Where a base class's part of an object starts, in bytes - so ``((char*)obj) + offset`` is
     #: the base's address, which is how roottest's ``datamodelevolution`` generator walks a
@@ -486,8 +489,10 @@ def _loaded(module: dict[str, Any], made: Any) -> None:
     """A macro's names from a header a loaded library was built from are the library's; its own
     variables are there for the lines run later. Text of no file's is no macro: what it
     declares, given to ``ProcessLine`` or to ``Declare``, is the session's."""
-    from .library.loading import rebind
+    from .library.loading import autoload_header, rebind
 
+    for header in getattr(made, "included", ()):
+        autoload_header(header)
     rebind(module, made)
     if HOST.in_session():
         declared = (made.notes or {}).get("variables", {})
@@ -505,9 +510,96 @@ def _parsed(unit: Any) -> dict[str, Any]:
     translated it.
     """
     from .library.translate import enums_of, variables_of
+    from .metaselection import selections
 
-    return {"enums": [note.as_stored() for note in enums_of(unit)],
-            "variables": variables_of(unit)}  # fmt: skip
+    enums = [note.as_stored() for note in enums_of(unit)]
+    rules = selections(unit.decls)
+    templates = _templates(unit.decls)
+    if templates:
+        _precision_members(unit.decls, {note["template"] for note in templates})
+    return {
+        "enums": enums,
+        "variables": variables_of(unit),
+        "templates": templates,
+        "rules": rules,
+    }
+
+
+def _precision_members(decls: list[Any], templates: set[str]) -> None:
+    """Keep ROOT's storage typedefs when a class template is instantiated by a member."""
+    from ..pycxx.nodes import ClassDecl, DeclStmt
+
+    for decl in decls:
+        if isinstance(decl, ClassDecl):
+            for group in decl.members:
+                if isinstance(group, DeclStmt):
+                    _precision_types(group.decls, templates)
+
+
+def _precision_types(fields: list[Any], templates: set[str]) -> None:
+    from ..pycxx.typeids import spelled
+
+    for field in fields:
+        kind = field.ctype
+        if kind.name in templates and all(isinstance(arg, CType) for arg in kind.args) and any(
+            getattr(arg, "written", "") in ("Double32_t", "Float16_t") for arg in kind.args
+        ):
+            names = [arg.written or spelled(arg, {}) or arg.name for arg in kind.args]
+            kind.written = f"{kind.name}<{', '.join(names)}>"
+
+
+def _scoped_name(name: str, scope: tuple[str, ...], local: set[str]) -> str:
+    """Qualify ``name`` with ``scope`` when it names a sibling template in that namespace."""
+    if scope and "::" not in name and name in local:
+        return f"{'::'.join(scope)}::{name}"
+    return name
+
+
+def _qualify_default(ctype: Any, scope: tuple[str, ...], local: set[str]) -> str | None:
+    """Spell a default template argument with its enclosing namespace qualified."""
+    if ctype is None:
+        return None
+    from ..pycxx.typeids import spelled
+
+    name = getattr(ctype, "name", "")
+    if not name:
+        return spelled(ctype, {}) or None
+    qualified = _scoped_name(name, scope, local)
+    args = getattr(ctype, "args", ())
+    if args:
+        inner = ",".join(_qualify_default(arg, scope, local) or str(arg) for arg in args)
+        return f"{qualified}<{inner}>"
+    return f"{qualified}<>" if getattr(ctype, "written", "").endswith("<>") else qualified
+
+
+def _template_note(
+    decl: Any, scope: tuple[str, ...], local: set[str]
+) -> dict[str, Any]:
+    """Build the manifest note for one primary class template declaration."""
+    from ..pycxx.typeids import spelled
+
+    bases = [spelled(base.ctype, {}) or base.ctype.name for base in decl.bases]
+    name = "::".join((*(scope or decl.namespace), decl.name))
+    defaults = [_qualify_default(d, scope, local) for d in getattr(decl, "defaults", ())]
+    note: dict[str, Any] = {"template": name, "parameters": decl.template, "bases": bases}
+    if any(defaults):
+        note["defaults"] = defaults
+    return note
+
+
+def _templates(declarations: list[Any], scope: tuple[str, ...] = ()) -> list[dict[str, Any]]:
+    """Keep base spellings and default parameters before PyCXX instantiates templates."""
+    from ..pycxx.nodes import ClassDecl, Namespace
+
+    local = {d.name for d in declarations if isinstance(d, ClassDecl)}
+    notes: list[dict[str, Any]] = []
+    for decl in declarations:
+        if isinstance(decl, Namespace):
+            next_scope = (*scope, decl.name) if decl.name else scope
+            notes.extend(_templates(decl.body, next_scope))
+        elif isinstance(decl, ClassDecl) and decl.template and decl.specialises is None:
+            notes.append(_template_note(decl, scope, local))
+    return notes
 
 
 def _noted(notes: Any) -> None:
@@ -516,10 +608,18 @@ def _noted(notes: Any) -> None:
     The title of an enumeration a line or a macro declares is empty, where a dictionary's is
     the name of the namespace that declares it.
     """
+    from ..pyroot.core.reflection import CLASS_TEMPLATE_DEFAULTS, CLASS_TEMPLATES, SELECTIONS
     from ..pyroot.core.troot import note_enum
     from .library.translate import EnumNote
 
-    for stored in (notes or {}).get("enums", ()):
+    found = notes or {}
+    for stored in found.get("rules", ()):
+        SELECTIONS[stored["name"]] = stored["keep"], stored["defaults"]
+    for stored in found.get("templates", ()):
+        CLASS_TEMPLATES[stored["template"]] = stored["parameters"], stored["bases"]
+        if "defaults" in stored:
+            CLASS_TEMPLATE_DEFAULTS[stored["template"]] = stored["defaults"]
+    for stored in found.get("enums", ()):
         note = EnumNote.of_stored(stored)
         note_enum(note.qualified, note.items, "", note.underlying, note.scoped)
 
@@ -565,6 +665,7 @@ ROOT = Dialect(
     returns={"Form": CType("char", pointer=1)},
     numeric_namespaces={"TMath": (TMATH_INTEGERS, TMATH_OVERLOADED)},
     method_returns=RETURNED,
+    template_results={"Take": "RResultPtr<std::vector<T>>", "GetView": "RNTupleView<T>"},
     data_members=DATA_MEMBERS,
     addresses=frozenset({"Calc", "Macro", "ProcessLine", "ProcessLineFast", "ProcessLineSync"}),
     text_methods=TEXT_METHODS,
@@ -579,20 +680,26 @@ ROOT = Dialect(
         # them, which is memory to fill rather than text: ``char str[32]`` is a buffer here.
         {"Branch", "SetBranchAddress", "DecodeNameCycle", "Recv", "RecvRaw", "ReadString"}
     ),
-    buffer_functions=frozenset({"memset", "memcpy"}),
+    buffer_functions=frozenset({"memset", "memcpy", "copy"}),
     string_methods={"Data": _data},
     guards=frozenset({"TFile", "TMemFile", "FileRaii", "ROOT::TestSupport::FileRaii",
-                     "TIter", "RNTupleWriter", "RFile",
+                     "TH1F", "TH1D", "TH1I", "TH1S", "TH1C", "TH1L",
+                     "TH2F", "TH2D", "TH2I", "TH2S", "TH2C", "TH2L",
+                     "TH3F", "TH3D", "TH3I", "TH3S", "TH3C", "TH3L",
+                     "TIter", "RNTupleWriter", "RFieldObject", "RFile",
+                     "RPageSourceFile", "RPageSinkFile",
                      "TServerSocket", "TTaskGroup", "TThread", "ROOT::Experimental::TTaskGroup",
                      "TList", "THashList", "TObjArray",  # which delete what they own
                      "ofstream", "std::ofstream"}),  # TIter deletes the iterator it holds
     value_readers=frozenset({"TTreeReaderValue"}),
     array_readers=frozenset({"TTreeReaderArray"}),
-    held_results=frozenset({"RResultPtr", "RDF::RResultPtr", "ROOT::RDF::RResultPtr"}),
+    held_results=frozenset({"RResultPtr", "RDF::RResultPtr", "ROOT::RDF::RResultPtr",
+                            "RFieldObject"}),
     assigned_pattern=ASSIGNED,
     number_filled=NUMBER_FILLED,
     containers=frozenset({"RVec", *TYPED_VECTORS}),
     typed_containers=TYPED_VECTORS,
+    logical_objects=frozenset({"TCut"}),
     vector="RVec",
     vector_aliases=VECTOR_ALIASES,
     vector_bool="ROOT::RVecB",

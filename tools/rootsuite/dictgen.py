@@ -16,9 +16,10 @@ A rootmap is written only when one is asked for (``--rootmap``, ``-rmf``);
 otherwise ``--no-rootmap``. genreflex's ``--fail_on_warnings`` is
 ``--fail-on-warnings``; rootcling run with no LinkDef and no C++ module asked
 for (``-cxxmodule``) is ``--selection-required``, as it then refuses a
-dictionary nothing selects for. The output's directory is ``--out``. Options
-that change nothing a translated dictionary holds (``-v``, ``--verbose``,
-``--interpreteronly``, ``-D``...) are dropped.
+dictionary nothing selects for. ``-v`` / ``--verbose`` is forwarded as
+``--verbose``. The output's directory is ``--out``. Options that change
+nothing a translated dictionary holds (``--interpreteronly``, ``-D``...)
+are dropped.
 """
 
 from __future__ import annotations
@@ -81,6 +82,16 @@ def _build(name: str, found: dict[str, list[str]], headers: list[str],
     return [*words, *headers]
 
 
+#: Boolean genreflex flags mapped to ``xrdroot build dictionary`` flags.
+_GENREFLEX_FLAGS = (
+    ("--fail_on_warnings", "--fail-on-warnings"),
+    ("--selSyntaxOnly", "--selection-syntax-only"),
+    ("--verbose", "--verbose"),
+    ("-v", "--verbose"),
+    ("--debug", "--debug"),
+)
+
+
 def _genreflex(words: Sequence[str]) -> list[str]:
     found = _parsed(words, _GENREFLEX)
     headers = found["files"]
@@ -89,8 +100,8 @@ def _genreflex(words: Sequence[str]) -> list[str]:
     name = _stem(library or output) or f"{_stem(headers[0]) if headers else 'dict'}_rflx"
     selection = found.get("selection", [])
     extra = ["--selection", selection[0]] if selection else []
-    extra += ["--fail-on-warnings"] if "--fail_on_warnings" in words else []
-    extra += ["--selection-syntax-only"] if "--selSyntaxOnly" in words else []
+    word_set = set(words)
+    extra += list(dict.fromkeys(dst for src, dst in _GENREFLEX_FLAGS if src in word_set))
     return _build(name, found, headers, extra)
 
 
@@ -101,6 +112,17 @@ def _linkdef(files: list[str]) -> tuple[str, list[str]]:
     return "", files
 
 
+def _rootcling_extra(
+    words: Sequence[str], found: dict[str, list[str]], linkdef: str, output: str
+) -> list[str]:
+    """Selection and dictionary-source flags for a ``rootcling`` command line."""
+    module = any(word.startswith("-cxxmodule") for word in words)
+    extra = ["--linkdef", linkdef] if linkdef else [] if module else ["--selection-required"]
+    if output and linkdef and found.get("rootmap"):
+        extra += ["--dict-source", output]
+    return extra
+
+
 def _rootcling(words: Sequence[str]) -> list[str]:
     found = _parsed(words, _ROOTCLING)
     files = found["files"]
@@ -108,10 +130,9 @@ def _rootcling(words: Sequence[str]) -> list[str]:
         found["out"], files = files[:1], files[1:]
     linkdef, headers = _linkdef(files)
     library = (found.get("library") or found.get("rootmap-lib") or [""])[0]
-    name = _stem(library or found.get("out", ["dict"])[0])
-    module = any(word.startswith("-cxxmodule") for word in words)
-    extra = ["--linkdef", linkdef] if linkdef else [] if module else ["--selection-required"]
-    return _build(name, found, headers, extra)
+    output = found.get("out", [""])[0]
+    name = _stem(library or output or "dict")
+    return _build(name, found, headers, _rootcling_extra(words, found, linkdef, output))
 
 
 def dictionary_words(tool: str, words: Sequence[str]) -> list[str]:

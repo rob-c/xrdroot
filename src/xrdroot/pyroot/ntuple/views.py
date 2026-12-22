@@ -103,14 +103,25 @@ class RNTupleCollectionView:
             reader, name = reader.reader, reader.name
         self.reader: Any = reader
         self.name = str(name)
+        self._bounds: Any = None
+
+    def _offsets(self) -> Any:
+        """Anonymous record collections materialise as rows instead of a Jagged array."""
+        if self._bounds is None:
+            from itertools import accumulate
+
+            rows = self.reader.column(self.name)
+            self._bounds = (list(accumulate(map(len, rows), initial=0))
+                            if isinstance(rows, list) else rows.offsets)
+        return self._bounds
 
     def __call__(self, entry: Any) -> int:
         """The entry's size: how many items its vector holds."""
-        offsets = self.reader.column(self.name).offsets
+        offsets = self._offsets()
         return int(offsets[int(entry) + 1] - offsets[int(entry)])
 
     def GetCollectionRange(self, entry: Any) -> RNTupleLocalRange:
-        offsets = self.reader.column(self.name).offsets
+        offsets = self._offsets()
         start, stop = offsets[int(entry)], offsets[int(entry) + 1]
         return RNTupleLocalRange(kInvalidDescriptorId, start, stop)
 

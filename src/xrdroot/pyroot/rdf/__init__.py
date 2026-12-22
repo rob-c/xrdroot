@@ -7,12 +7,33 @@ which share an event loop across worker processes.
 
 from __future__ import annotations
 
-from ...rdf import DisableImplicitMT, EnableImplicitMT, GetThreadPoolSize, IsImplicitMTEnabled
-from .frame import RDF, RDataFrame
-from .rvec import RVec, RVecB, RVecD, RVecF, RVecI, RVecL, VecOps
+from ... import stdio as _stdio
+from ...rdf import (
+    DisableImplicitMT,
+    EnableImplicitMT,
+    GetThreadPoolSize,
+    IsImplicitMTEnabled,
+    use_stdio,
+)
+from .frame import RDF, RDataFrame, RDisplay
+from .rvec import (
+    RVec,
+    RVecB,
+    RVecC,
+    RVecD,
+    RVecF,
+    RVecI,
+    RVecL,
+    RVecLL,
+    RVecU,
+    RVecUL,
+    RVecULL,
+    VecOps,
+)
 
 __all__ = [
     "RDataFrame",
+    "RDisplay",
     "RDF",
     "RVec",
     "RVecF",
@@ -20,9 +41,27 @@ __all__ = [
     "RVecI",
     "RVecL",
     "RVecB",
+    "RVecC",
+    "RVecU",
+    "RVecUL",
+    "RVecLL",
+    "RVecULL",
     "VecOps",
     "EnableImplicitMT",
     "DisableImplicitMT",
     "IsImplicitMTEnabled",
     "GetThreadPoolSize",
 ]
+
+
+def _print_table(text: str) -> None:
+    """A display follows cout's stream buffer, including a temporary redirection."""
+    from ...cppstd.streams import cout
+
+    if cout.redirected:
+        cout.write(text)
+    else:
+        _stdio.printf(text)
+
+
+use_stdio(_print_table)

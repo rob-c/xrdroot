@@ -13,11 +13,14 @@ a line a field, as ROOT announces it, and the end with the entries written.
 from __future__ import annotations
 
 import os
-from typing import Any
+from typing import Any, NamedTuple
 
+from ...chain import Chain
 from ...errors import UnsupportedFeatureError
 from ...rntuple.writer import CXX, CollectionSpec, RecordSpec
-from .model import RException
+from ...wclasses import TYPES
+from .fields import field_type, part
+from .model import RException, RField
 from .writing import RNTupleWriteOptions
 
 __all__ = ["RNTupleImporter", "RNTupleInspector", "RNTupleMergeOptions", "RNTupleMerger"]
@@ -28,24 +31,181 @@ CARDINALITY = "ROOT::RNTupleCardinality<std::uint32_t>"
 STEP = 1 << 16
 
 
+class _Record(NamedTuple):
+    """The on-file layout, independent of dictionaries loaded into this session."""
+
+    cxx: str
+    members: tuple[tuple[str, str | _Record], ...]
+    stamp: tuple[int, int] | None
+    depth: int = 0
+
+    @property
+    def typename(self) -> str:
+        return "std::vector<" * self.depth + self.cxx + ">" * self.depth
+
+    def entries(self, rows: Any) -> Any:
+        return [self._convert(row) for row in rows]
+
+    def _convert(self, row: Any) -> Any:
+        if not self.depth:
+            return self._one(row)
+        from ..trees.rebuild import _objects
+
+        if self.depth == 1:
+            return _objects(row) if self.stamp is None else [self._one(x) for x in _objects(row)]
+        child = self._replace(depth=self.depth - 1)
+        return [child._convert(item) for item in row]
+
+    def _one(self, row: Any) -> dict[str, Any]:
+        """A stored base has a class name in a tree and a numbered field in an RNTuple."""
+        def member(name: str) -> Any:
+            return row[name] if isinstance(row, dict) else part(row, name)
+
+        if self.cxx.startswith("pair<"):
+            return {"_0": member("first"), "_1": member("second")}
+        result = {}
+        for key, item in self.members:
+            if isinstance(item, _Record):
+                base = key.startswith(":") and isinstance(row, dict)
+                result[key] = item._convert(member(item.cxx if base else key))
+            else:
+                result[key] = member(key)
+        return result
+
+    def spec(self) -> Any:
+        if self.stamp is None or self.cxx.startswith(("pair<", "tuple<")):
+            return field_type(self.typename).spec
+        fields = [(name, item.spec() if isinstance(item, _Record) else item)
+                  for name, item in self.members]
+        spec: Any = RecordSpec(self.cxx, fields, self.stamp)
+        for level in range(1, self.depth + 1):
+            spec = CollectionSpec(self._replace(depth=level).typename, spec)
+        return spec
+
+
+def _stamp(source: Any, name: str) -> tuple[int, int]:
+    """A vector's branch describes the container. Its elements have a separate version."""
+    from ...streamers import read_layouts
+
+    layouts = read_layouts(source).get(name, ())
+    if len(layouts) != 1:
+        raise UnsupportedFeatureError(
+            f"Cannot determine a unique stored layout for {name}. Import its leaves separately."
+        )
+    checksum, version, _ = layouts[0]
+    return version, checksum
+
+
+def _member_type(source: Any, member: Any, owner: str, seen: frozenset[str]) -> str | _Record:
+    if not member.dims and not member.count:
+        text = member.typename.removeprefix("std::")
+        if text in TYPES or text == "string":
+            return field_type(text).cxx
+        found = _nested_type(source, member.name if text == "BASE" else text, seen)
+        if found is not None:
+            return found
+    raise UnsupportedFeatureError(
+        f"Cannot import {owner}::{member.name}. Import the required leaves separately."
+    )
+
+
+def _nested_type(source: Any, text: str, seen: frozenset[str]) -> str | _Record | None:
+    target, depth = _element(text)
+    if target in seen:
+        return None
+    if target in source.streamers():
+        return _layout(source, target, _stamp(source, target), seen, depth)
+    if depth > 1:
+        return _Record(field_type(target).cxx, (), None, depth)
+    return field_type(text).cxx if depth else None
+
+
+def _element(name: str) -> tuple[str, int]:
+    """Count the independent offsets above a stored class or scalar."""
+    depth = 0
+    while name.startswith("vector<") and name.endswith(">"):
+        name = name[7:-1].strip().removeprefix("std::")
+        depth += 1
+    return name, depth
+
+
+def _layout(source: Any, name: str, stamp: tuple[int, int], seen: frozenset[str],
+            depth: int = 0) -> _Record:
+    members = source.streamers()[name].values()
+    fields = []
+    base = 0
+    for member in members:
+        key = member.name
+        if member.typename == "BASE":
+            key = f":_{base}"
+            base += 1
+        fields.append((key, _member_type(source, member, name, seen | {name})))
+    return _Record(name, tuple(fields), stamp, depth)
+
+
+def _record(branch: Any) -> _Record:
+    record = branch.record
+    name = record.classname.removeprefix("std::")
+    name, depth = _element(name)
+    if depth > 1 and name in TYPES:
+        return _Record(field_type(name).cxx, (), None, depth)
+    source = branch._source
+    if not source.streamers().get(name) or not record.element:
+        raise UnsupportedFeatureError(
+            f"Cannot import {branch.name!r} without a class layout. Import its leaves separately."
+        )
+    checksum, version = record.element[2:4]
+    stamp = _stamp(source, name) if depth else (version, checksum)
+    return _layout(source, name, stamp, frozenset(), depth)
+
+
 class _Plan:
     """What a tree becomes: its plain fields, and its collections by count leaf."""
 
     def __init__(self, tree: Any, convert_dots: bool) -> None:
         self.plain: dict[str, tuple[str, str]] = {}
         self.collections: dict[str, dict[str, tuple[str, str]]] = {}
-        counters = {leaf.count.name for leaf in _leaves(tree) if leaf.count is not None}
-        for branch, leaf in _named_leaves(tree):
-            field = branch.replace(".", "_") if convert_dots else branch
-            if leaf.count is not None:
-                self.collections.setdefault(leaf.count.name, {})[field] = (branch, _cxx(leaf))
+        self.records: dict[str, _Record] = {}
+        self.groups: dict[str, dict[str, tuple[str, str]]] = {}
+        leaves = self._group(tree, convert_dots)
+        counters = {count for _, count, _ in leaves}
+        names = set(self.groups)
+        for branch, count, cxx in leaves:
+            field = _field_name(branch, convert_dots)
+            if field in names:
+                raise RException(f"More than one branch would produce the field '{field}'.")
+            names.add(field)
+            if count is not None:
+                key = _field_name(count, convert_dots)
+                self.collections.setdefault(key, {})[field] = (branch, cxx)
             elif branch not in counters:
-                self.plain[field] = (branch, _cxx(leaf))
+                self.plain[field] = (branch, cxx)
         self.collections = dict(sorted(self.collections.items()))
+
+    def _group(self, tree: Any, convert: bool) -> list[tuple[str, str | None, str]]:
+        """Keep a leaf list together under its branch name as an anonymous record."""
+        single = []
+        for name, count, cxx in _named_leaves(tree, self.records):
+            branch = tree.branches[name]
+            if len(branch.record.leaves) < 2:
+                single.append((name, count, cxx))
+                continue
+            field = _field_name(branch.record.name, convert)
+            member = _field_name(branch.leaf.name, convert)
+            group = self.groups.setdefault(field, {})
+            if count is not None or member in group:
+                raise RException(f"Cannot import duplicate or counted leaf '{name}' in a record.")
+            group[member] = (name, cxx)
+        return single
 
     def fields(self) -> dict[str, Any]:
         """Every field the RNTuple is declared with, projections apart."""
-        declared: dict[str, Any] = {name: cxx for name, (_branch, cxx) in self.plain.items()}
+        declared = {name: _spec(cxx) for name, (_, cxx) in self.plain.items()}
+        for name, (source, _) in self.plain.items():
+            if source in self.records:
+                declared[name] = self.records[source].spec()
+        for key, group in self.groups.items():
+            declared[key] = RecordSpec("", [(n, _spec(t)) for n, (_, t) in group.items()])
         for at, members in enumerate(self.collections.values()):
             record = RecordSpec("", [(name, cxx) for name, (_branch, cxx) in members.items()])
             declared[f"_collection{at}"] = CollectionSpec("", record)
@@ -53,7 +213,13 @@ class _Plan:
 
     def batch(self, arrays: dict[str, Any]) -> dict[str, Any]:
         """One batch of the tree's branches as the fields' values."""
-        values = {name: arrays[branch] for name, (branch, _cxx) in self.plain.items()}
+        values = {}
+        for name, (branch, _) in self.plain.items():
+            rows = arrays[branch]
+            record = self.records.get(branch)
+            values[name] = record.entries(rows) if record else rows
+        for key, group in self.groups.items():
+            values[key] = {name: arrays[branch] for name, (branch, _) in group.items()}
         for at, members in enumerate(self.collections.values()):
             values[f"_collection{at}"] = {name: arrays[branch]
                                          for name, (branch, _cxx) in members.items()}  # fmt: skip
@@ -61,27 +227,64 @@ class _Plan:
 
     def branches(self) -> list[str]:
         named = [branch for branch, _cxx in self.plain.values()]
-        for members in self.collections.values():
+        for members in (*self.groups.values(), *self.collections.values()):
             named += [branch for branch, _cxx in members.values()]
         return named
 
 
-def _leaves(tree: Any) -> list[Any]:
-    return [branch.leaf for branch in tree.branches.values()]
+def _spec(cxx: str) -> Any:
+    """A fixed array needs its repetition count in the physical field description."""
+    return field_type(cxx).spec if cxx.startswith("std::array<") else cxx
 
 
-def _named_leaves(tree: Any) -> list[tuple[str, Any]]:
-    """Each branch and its one leaf, refusing what the importer here does not lay out."""
-    found = []
+def _field_name(name: str, convert: bool) -> str:
+    if "." in name and not convert:
+        raise RException(f"Branch '{name}' contains a dot. Use SetConvertDotsInBranchNames(true).")
+    return name.replace(".", "_")
+
+
+def _field_type(name: str, branch: Any) -> str:
+    """A TLeafC's length bounds the string buffer, not the number of strings."""
+    leaf = branch.leaf
+    if leaf is not None:
+        if leaf.typename == "str":
+            return "std::string"
+        if leaf.typename in CXX:
+            if leaf.length == 1:
+                return str(CXX[leaf.typename])
+            if leaf.typename.startswith(("int", "uint")):
+                return f"std::array<{CXX[leaf.typename]},{leaf.length}>"
+        if branch.is_jagged and branch.typename in CXX and leaf.count is None:
+            return f"std::vector<{CXX[branch.typename]}>"
+    raise UnsupportedFeatureError(
+        f"the branch {name!r} is not imported into an RNTuple. Supply a single numeric "
+        "leaf, a string, a numeric vector, a fixed integer array or a leaf-counted array."
+    )
+
+
+def _children(branch: Any) -> set[int]:
+    """A split record already contains all its descendants, including nested split records."""
+    children = set()
+    for child in branch.branches:
+        children.add(id(child))
+        children.update(_children(child))
+    return children
+
+
+def _named_leaves(tree: Any, records: dict[str, _Record]) -> list[tuple[str, str | None, str]]:
+    """Keep the name of the source branch separate from the destination field."""
+    found: list[tuple[str, str | None, str]] = []
+    children = set().union(*(_children(top) for top in tree.records))
     for name, branch in tree.branches.items():
-        leaf = branch.leaf
-        if leaf is None or leaf.length != 1 or leaf.typename not in CXX:
-            raise UnsupportedFeatureError(
-                f"the branch {name!r} is not imported into an RNTuple: xrdroot's importer "
-                f"takes branches of one number and the arrays a leaf counts; a fixed-size "
-                f"array, a string or an object would need fields this importer does not make."
-            )
-        found.append((name, leaf))
+        if id(branch.record) in children:
+            continue
+        if branch.typename in ("dict", "list") or str(branch.typename).startswith("list[list["):
+            records[name] = _record(branch)
+            found.append((name, None, records[name].typename))
+            continue
+        cxx = _field_type(name, branch)
+        count = branch.leaf.count
+        found.append((name, count.name if count is not None else None, cxx))
     return found
 
 
@@ -93,10 +296,6 @@ def _destination(path: str, options: RNTupleWriteOptions) -> Any:
     return update(path) if os.path.exists(path) else create(path, **options.file_options())
 
 
-def _cxx(leaf: Any) -> str:
-    return str(CXX[leaf.typename])
-
-
 class RNTupleImporter:
     """``ROOT::Experimental::RNTupleImporter``: a tree's entries written as an RNTuple."""
 
@@ -105,6 +304,7 @@ class RNTupleImporter:
     ) -> None:
         self._source, self._tree, self._destination = source, tree, destination
         self._live_tree = live_tree
+        self._modifier: Any = None
         self._ntuple_name = tree
         self._options = RNTupleWriteOptions()
         self._quiet = False
@@ -116,7 +316,10 @@ class RNTupleImporter:
         """``Create(sourceFile, treeName, destFile)`` or ``Create(tree, destFile)``."""
         if len(args) == 2 and not isinstance(args[0], str):
             tree = args[0]
-            return RNTupleImporter("", str(tree.GetName()), str(args[1]), live_tree=tree)
+            name = str(tree.GetName())
+            if not name and getattr(tree, "_files", None):
+                name = tree._files[0][1]
+            return RNTupleImporter("", name, str(args[1]), live_tree=tree)
         if len(args) != 3:
             raise UnsupportedFeatureError(
                 "RNTupleImporter::Create is supported with the source file's name, the tree's "
@@ -133,6 +336,20 @@ class RNTupleImporter:
     def GetWriteOptions(self) -> RNTupleWriteOptions:
         return self._options
 
+    def SetFieldModifier(self, modifier: Any) -> None:
+        """Apply field customisation before opening the destination file."""
+        self._modifier = modifier
+
+    def _fields(self, plan: _Plan) -> dict[str, Any]:
+        specs = plan.fields()
+        if self._modifier is not None:
+            for name, spec in specs.items():
+                if isinstance(spec, str):
+                    field = RField(name, spec)
+                    self._modifier(field)
+                    specs[name] = field.kind().spec
+        return specs
+
     def SetIsQuiet(self, quiet: Any) -> None:
         self._quiet = bool(quiet)
 
@@ -140,7 +357,7 @@ class RNTupleImporter:
         self._convert_dots = bool(convert)
 
     def SetMaxEntries(self, entries: Any) -> None:
-        self._max_entries = int(entries)
+        self._max_entries = int(entries) if int(entries) >= 0 else None
 
     def _say(self, text: str) -> None:
         if not self._quiet:
@@ -150,14 +367,24 @@ class RNTupleImporter:
         """``Import()``: the tree's entries written as the RNTuple, announced as ROOT does."""
         self._check_destination_available()
         if self._live_tree is not None:
-            backing = self._live_tree._backing()
-            self._import_tree(backing)
+            self._import_live(self._live_tree)
             return
         from ...file import open_root
         from ..core.files import _fetched
 
         with open_root(_fetched(self._source)) as opened:
             self._import_tree(opened[self._tree])
+
+    def _import_live(self, tree: Any) -> None:
+        """Release files opened solely for this import, including on a schema error."""
+        from ..trees import TChain
+
+        temporary = isinstance(tree, TChain) and tree._source is None
+        try:
+            self._import_tree(tree._backing())
+        finally:
+            if temporary:
+                tree._release_source()
 
     def _check_destination_available(self) -> None:
         """Refuse overwriting an existing key of the same name in ``self._destination``."""
@@ -171,8 +398,21 @@ class RNTupleImporter:
                     f"destination file '{self._destination}' already contains '{self._ntuple_name}'"
                 )
 
+    def _plan(self, tree: Any) -> _Plan:
+        """Check a chain before opening the destination so a mismatched file cannot truncate it."""
+        if not isinstance(tree, Chain):
+            return _Plan(tree, self._convert_dots)
+        first = _Plan(tree.tree(0), self._convert_dots)
+        for index in range(1, len(tree.counts)):
+            other = _Plan(tree.tree(index), self._convert_dots)
+            if (first.plain, first.collections, first.records, first.groups) != (
+                other.plain, other.collections, other.records, other.groups
+            ):
+                raise RException(f"Tree {index} has a different schema from the first tree.")
+        return first
+
     def _import_tree(self, tree: Any) -> None:
-        plan = _Plan(tree, self._convert_dots)
+        plan = self._plan(tree)
         total = tree.num_entries if self._max_entries is None else min(
             tree.num_entries, self._max_entries)  # fmt: skip
         self._write(tree, plan, total)
@@ -180,8 +420,13 @@ class RNTupleImporter:
 
     def _write(self, tree: Any, plan: _Plan, total: int) -> None:
         """The RNTuple declared, announced, filled a batch at a time, and its file closed."""
+        fields = self._fields(plan)
         with _destination(self._destination, self._options) as out:
-            ntuple = out.rntuple(self._ntuple_name, plan.fields(), **self._sizes())
+            ntuple = out.rntuple(
+                self._ntuple_name, fields, allow_empty=True,
+                page_checksums=self._options.GetEnablePageChecksums(),
+                merge_pages=self._options.GetEnableSamePageMerging(), **self._sizes(),
+            )
             for name, (_branch, cxx) in plan.plain.items():
                 self._say(f"Importing '{name}' [{cxx}]")
             for at, (counter, members) in enumerate(plan.collections.items()):
@@ -191,11 +436,14 @@ class RNTupleImporter:
                     self._say(f"Importing (projected) '{name}' [{rvec}]")
                 ntuple.project(counter, CARDINALITY, f"_collection{at}")
                 self._say(f"Importing (projected) '{counter}' [{CARDINALITY}]")
-            if total > 0 and plan.branches():
-                for start in range(0, total, STEP):
-                    stop = min(start + STEP, total)
-                    arrays = tree.arrays(plan.branches(), entry_start=start, entry_stop=stop)
+            branches = plan.branches()
+            for start in range(0, total, STEP):
+                stop = min(start + STEP, total)
+                if branches:
+                    arrays = tree.arrays(branches, entry_start=start, entry_stop=stop)
                     ntuple.extend(plan.batch(arrays))
+                else:
+                    ntuple.extend([{}] * (stop - start))
 
     def _sizes(self) -> dict[str, int]:
         return {"cluster_size": max(self._options.GetApproxZippedClusterSize(), 1),

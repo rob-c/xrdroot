@@ -66,6 +66,9 @@ def add_parser(subparsers: Any) -> None:
                             help="no rootmap: found only once loaded by name")  # fmt: skip
     dictionary.add_argument("--rootmap-file", type=Path, default=None, metavar="FILE",
                             help="also write a ROOT .rootmap file describing the dictionary")
+    dictionary.add_argument("--dict-source", type=Path, default=None, metavar="FILE",
+                            help="also write a rootcling dictionary source stub with autoload "
+                            "forward declarations")
     dictionary.add_argument("--fail-on-warnings", action="store_true",
                             help="fail on a warning, as genreflex --fail_on_warnings")  # fmt: skip
     dictionary.add_argument("--selection-required", action="store_true",
@@ -74,6 +77,10 @@ def add_parser(subparsers: Any) -> None:
     dictionary.add_argument("--selection-syntax-only", action="store_true",
                             help="read the selection and stop, as genreflex --selSyntaxOnly "
                             "does: no dictionary is written")  # fmt: skip
+    dictionary.add_argument("--verbose", action="store_true",
+                            help="print selected classes, as genreflex --verbose does")
+    dictionary.add_argument("--debug", action="store_true",
+                            help="print debug diagnostics, as genreflex --debug does")
     _common(steps.add_parser("library", help="a library from sources"), "SOURCE")
     _common(steps.add_parser("executable", help="a program from sources"), "SOURCE")
     aclic = steps.add_parser("aclic", help="ACLiC's library of a macro: macro.C+")
@@ -108,7 +115,9 @@ def _dictionary(args: argparse.Namespace) -> Path | None:
     return build_dictionary(args.name, args.files, linkdef=args.linkdef,
                             selection=args.selection, includes=args.includes, out=args.out,
                             rootmap=args.rootmap, rootmap_file=args.rootmap_file,
-                            libraries=args.libraries, strict=strict)  # fmt: skip
+                            dict_source=args.dict_source,
+                            libraries=args.libraries, strict=strict,
+                            verbose=args.verbose, debug=args.debug)  # fmt: skip
 
 
 def _library(args: argparse.Namespace) -> Path:

@@ -385,3 +385,20 @@ def test_a_generator_xrdroot_cannot_run_says_so_rather_than_building(tmp_path: P
     directory = buildtree.launchers(tmp_path, "/usr/bin/python3", frozenset({"root"}))
     said = (directory / "genreflex").read_text()
     assert "no `xrdroot build` subcommand" in said
+
+
+def test_roottest_cmake_build_target_uses_build_relative_sources(tmp_path: Path) -> None:
+    write(tmp_path, {
+        "roottest/CMakeLists.txt": "ROOTTEST_ADD_TESTDIRS()\n",
+        "roottest/mod/CMakeLists.txt": (
+            "ROOTTEST_LINKER_LIBRARY(ModLib TEST ${CMAKE_CURRENT_BINARY_DIR}/Mod_rflx.cxx)\n"
+            "ROOTTEST_ADD_TEST(ModLib-build COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} "
+            "--target ModLib -- FIXTURES_REQUIRED mod-dict)\n"
+        ),
+    })
+    found = by_id(tmp_path)["roottest/mod/ModLib-build"]
+    assert found.runner == "setup" and found.setup_of == "build"
+    assert found.builds == (
+        ("roottest/mod", "library", "--name", "ModLib", "-I", "<build>/roottest/mod",
+         "<build>/roottest/mod/Mod_rflx.cxx"),
+    )

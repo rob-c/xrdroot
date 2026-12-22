@@ -78,8 +78,10 @@ def _mismatch(leaves: list[Any], address: Any, name: str) -> str | None:
 
 def _bound(address: Any, leaves: list[Any], what: str) -> list[Any]:
     """The address each leaf reads into: the one given, or each member of it, in order."""
-    if len(leaves) == 1:
-        return [address_of(address, what)]
+    if len(leaves) == 1 and not (
+        hasattr(type(address), "_cxx_layout_") and hasattr(address, leaves[0].name)
+    ):
+        return [address_of(address, what, leaves[0].classname == "TLeafC")]
     sizes = [each.size for each in leaves]
     return members_of(address, [each.name for each in leaves], sizes, what)
 
@@ -115,6 +117,31 @@ def _made_container(address: Any, leaf: Any) -> Any:
     return named or class_for(leaf.typename)
 
 
+def _record_split_field(
+    rows: dict[int, tuple[Any, dict[str, Any]]] | None, address: Any, value: Any
+) -> None:
+    """Record a raw on-file split-branch field when its target class has schema rules."""
+    if rows is None:
+        return
+    from ..core.schemarules import RULES
+
+    obj = getattr(address, "obj", None)
+    field = getattr(address, "name", "")
+    if obj is not None and field and type(obj).__name__ in RULES:
+        _, row = rows.setdefault(id(obj), (obj, {}))
+        row[field] = value
+
+
+def _apply_split_rules(rows: dict[int, tuple[Any, dict[str, Any]]]) -> None:
+    """Apply registered schema-evolution code rules to split objects read in one entry."""
+    if not rows:
+        return
+    from ..core.schemarules import apply_code_rules
+
+    for obj, row in rows.values():
+        apply_code_rules(type(obj).__name__, row, obj)
+
+
 def _being_read(tree: Any) -> None:
     """``tree`` is reading an entry now: a reference that finds no object asks it for one."""
     from .branches import TRefTable
@@ -145,6 +172,11 @@ def _bytes_of(value: Any) -> int:
 
 class _Reading(_TreeCore):
     """Addresses bound to branches, and entries read into them."""
+
+    #: Status codes returned by ROOT's SetBranchAddress overloads.
+    kMissingBranch, kInternalError, kMissingCompiledCollectionProxy = MISSING_BRANCH, -4, -3
+    kMismatch, kClassMismatch, kMatch = MISMATCH, -1, MATCH
+    kMatchConversion, kMatchConversionCollection, kMakeClass, kVoidPtr, kNoCheck = range(1, 6)
 
     def _branch_info(self, name: str) -> Any:
         return next((branch for branch in self._every_branch() if branch.name == name), None)
@@ -242,12 +274,14 @@ class _Reading(_TreeCore):
 
     def SetBranchStatus(self, pattern: str, status: Any = 1, found: Any = None) -> None:
         """Turn the branches ``pattern`` matches - a name, or a wildcard - on or off."""
-        if getattr(self, "_files", True):
-            for leaf in self._leaves():
-                names = (leaf.branch, leaf.column, leaf.name)
-                if any(fnmatch.fnmatchcase(each, pattern) for each in names):
-                    (self._disabled.discard if status else self._disabled.add)(leaf.column)
+        self._apply_status(self._leaves(), pattern, status)
         self._propagate_branch_status(pattern, status)
+
+    def _apply_status(self, leaves: list[Any], pattern: str, status: Any) -> None:
+        for leaf in leaves:
+            names = (leaf.branch, leaf.column, leaf.name)
+            if any(fnmatch.fnmatchcase(each, pattern) for each in names):
+                (self._disabled.discard if status else self._disabled.add)(leaf.column)
 
     def _propagate_branch_status(self, pattern: str, status: Any) -> None:
         """Forward ``SetBranchStatus`` to attached friends (handling ``alias.branch``)."""
@@ -292,13 +326,24 @@ class _Reading(_TreeCore):
         _being_read(self)
         wanted = self._columns() if columns is None else columns
         directory = self.GetCurrentFile()
+        split_rows: dict[int, tuple[Any, dict[str, Any]]] = {}
         with read_from(None if directory is None else directory.GetFile()):
-            nbytes = sum(self._put(column, entry) for column in wanted if self._active(column))
+            nbytes = sum(
+                self._put(column, entry, split_rows)
+                for column in wanted
+                if self._active(column)
+            )
+        _apply_split_rules(split_rows)
         if columns is None:
             self._load_friends(entry)
         return max(nbytes, 1)
 
-    def _put(self, column: str, entry: int) -> int:
+    def _put(
+        self,
+        column: str,
+        entry: int,
+        split_rows: dict[int, tuple[Any, dict[str, Any]]] | None = None,
+    ) -> int:
         held = self._reader_buffers.get(column)
         if held is not None:
             held.reload(entry)
@@ -306,8 +351,10 @@ class _Reading(_TreeCore):
         if address is None:
             return 4
         value = self._batch.value(column, entry)
+        plain = value.item() if isinstance(value, np.generic) else value
         if held is None or held.address is not address:
-            address.put(value.item() if isinstance(value, np.generic) else value)
+            address.put(plain)
+        _record_split_field(split_rows, address, plain)
         return max(_bytes_of(value), 1)
 
     def _load_friends(self, entry: int) -> None:

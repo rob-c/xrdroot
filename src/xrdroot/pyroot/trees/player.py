@@ -29,9 +29,12 @@ from ...stdio import executed, unflushed, unflushed_call
 from ..binding import handlers
 from ..core.references import session_identifiers
 from ._base import hooks
+from .batch import Batch
+from .core import as_root_reads
 from .friends import _Friends
 from .layout import held_typename
 from .printing import element_lines, show_lines, tree_lines
+from .store import memory_tree
 
 __all__ = ["_Player", "MAX_ENTRIES", "TTreePlayer"]
 
@@ -144,14 +147,14 @@ class _Player(_Friends):
             self._tree_player = player
         return player
 
-    def _view(self, text: str = "") -> Any:
+    def _view(self, text: str = "", *, scan: bool = False) -> Any:
         """What is drawn and scanned: every entry, or the ones the entry list names - and of
         those, when ``text`` reads a friend with an index, the ones that friend has. What
         draws and scans is ROOT's ``TTreePlayer``, a plugin."""
         handlers("TVirtualTreePlayer")
         backing = self._backing()
         if self._entry_list is None:
-            return self._matched(backing, text)
+            return self._matched(backing, text, scan)
         from .copying import subset
 
         return subset(backing, self._listed(), self._name or "tree")
@@ -399,7 +402,7 @@ class _Player(_Friends):
         """``TTree::Scan``: print ROOT's table of values; how many entries it selected."""
         settings, conversions = _scan_settings(option)
         with _scan_sink(getattr(self, "_tree_player", None)) as sink:
-            text = self._view().scan(
+            text = self._view(f"{varexp} {selection}", scan=True).scan(
                 str(varexp or ""),
                 str(selection or ""),
                 entries=_count(nentries),
@@ -447,12 +450,36 @@ class _Player(_Friends):
     @unflushed_call
     def Show(self, entry: int = -1, lenmax: int = 20) -> None:
         """``TTree::Show``: every leaf's values in one entry - the last read, unless told."""
+        from ..core.messages import Error
+
+        if entry == self._read_entry == -1 and self._show_current():
+            return
+        at = max(self._read_entry, 0) if entry == -1 else int(entry)
+        if not 0 <= at < self.GetEntries():
+            Error("TTree::Show()", "Cannot read entry %lld (entry does not exist)", at)
+            return
         if entry != -1:
-            self.GetEntry(int(entry))
-        at = max(self._read_entry, 0)
+            self.GetEntry(at)
         self._read_entry = at
+        self._show_entry(at, self._batch)
+
+    def _show_current(self) -> bool:
+        row = self._store.current() if self._store is not None else None
+        if row is None:
+            return False
+        tree = as_root_reads(memory_tree("tree", lambda out: row.write(out, "tree", "")))
+        live = Batch(lambda: tree)
+        live.columns = row.leaf_columns()
+        self._show_entry(-1, live)
+        return True
+
+    def _show_entry(self, at: int, batch: Batch) -> None:
+        index = max(0, at)
         leaves = [
-            (self._spelled(branch, leaf), self._shown(top.name, branch.name, at, leaf.column))
+            (
+                self._spelled(branch, leaf),
+                self._shown(top.name, branch.name, index, batch.value(leaf.column, index)),
+            )
             for top in self._layout()
             for branch in top.walk()
             if branch.btype not in NODES  # a base or an object split: ROOT gives it no leaf
@@ -480,11 +507,10 @@ class _Player(_Friends):
             return leaf._replace(typename="Int_t")
         return leaf._replace(typename=held_typename(self, branch, leaf) or leaf.typename)
 
-    def _shown(self, top: str, branch: str, entry: int, column: str) -> Any:
+    def _shown(self, top: str, branch: str, entry: int, value: Any) -> Any:
         """A branch's value in ``entry`` as ``Show`` prints it: as read, unless the tree is
         being filled and the object its top branch holds says what reading it back sets. An
         object's number names the process that gave it as this session numbers processes."""
-        value = self._batch.value(column, entry)
         slot = self._store.slots.get(top) if self._store is not None else None
         shown = getattr(slot, "shown", None)
         if shown is not None:

@@ -440,6 +440,13 @@ class Directory:
         What a listing wants: the class, title, cycle and sizes of a record,
         without reading the record itself.
         """
+        head, slash, rest = name.partition("/")
+        if slash:
+            directory = self[head]
+            if not isinstance(directory, Directory):
+                raise KeyError(f"{head!r} is not a directory")
+            found: Key = directory.key(rest)
+            return found
         return self._key(name)
 
     def all_keys(self) -> list[Key]:
@@ -469,7 +476,7 @@ class Directory:
 
     def __contains__(self, name: object) -> bool:
         try:
-            self._key(str(name))
+            self.key(str(name))
         except KeyError:
             return False
         return True

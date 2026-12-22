@@ -84,7 +84,7 @@ CODE_LETTERS: dict[str, str] = {
 }
 
 #: One leaf: a name (ROOT allows leading digits like ``3A``), bracketed sizes, optional type.
-LEAF = re.compile(r"^([A-Za-z0-9_]+)((?:\[[^\[\]]+\])*)(?:/(.))?$")
+LEAF = re.compile(r"^([A-Za-z0-9_]+(?:[.][A-Za-z0-9_]+)*)((?:\[[^\[\]]+\])*)(?:/(.))?$")
 SIZES = re.compile(r"\[([^\[\]]+)\]")
 
 

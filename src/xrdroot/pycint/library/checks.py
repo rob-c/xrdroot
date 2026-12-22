@@ -32,7 +32,16 @@ from pathlib import Path
 
 from ...pycxx.errors import CxxError
 
-__all__ = ["GeneratorError", "Rule", "rules", "before", "unselected", "io_targets", "said"]
+__all__ = [
+    "GeneratorError",
+    "Rule",
+    "rules",
+    "before",
+    "unselected",
+    "io_targets",
+    "private_nested",
+    "said",
+]
 
 #: A start, end or empty tag, its name, its attributes, and whether it closes itself.
 TAG = re.compile(
@@ -126,6 +135,55 @@ def _tag(parsed: Parsed, current: Rule | None, tag: re.Match[str], line: int) ->
     return current
 
 
+#: Matches ``class/struct Outer {`` and access specifiers / nested declarations inside.
+_OUTER_DECL = re.compile(r"\b(?P<kind>class|struct)\s+(?P<name>[A-Za-z_]\w*)\s*(?::[^{]*)?\{")
+_INNER_DECL = re.compile(
+    r"\b(?:(?P<access>public|protected|private)\s*:|"
+    r"(?P<nested>class|struct)\s+(?P<inner>[A-Za-z_]\w*)\b)"
+)
+
+
+def _private_nested_in(text: str) -> set[str]:
+    """Qualified names of nested classes/structs declared private or protected in ``text``."""
+    found: set[str] = set()
+    for match in _OUTER_DECL.finditer(text):
+        outer = match.group("name")
+        access = "private" if match.group("kind") == "class" else "public"
+        body = _brace_body(text, match.end())
+        for item in _INNER_DECL.finditer(body):
+            if item.group("access"):
+                access = item.group("access")
+            elif access in ("private", "protected"):
+                found.add(f"{outer}::{item.group('inner')}")
+    return found
+
+
+def _brace_body(text: str, start: int) -> str:
+    """Slice from ``start`` (after ``{``) up to the matching closing ``}``."""
+    depth = 1
+    for pos in range(start, len(text)):
+        ch = text[pos]
+        depth += (ch == "{") - (ch == "}")
+        if depth == 0:
+            return text[start:pos]
+    return text[start:]
+
+
+def private_nested(files: Sequence[Path], names: Sequence[str]) -> list[str]:
+    """Warn as genreflex does when a selected nested class/struct is private or protected."""
+    hidden: set[str] = set()
+    for path in files:
+        if path.is_file():
+            hidden.update(_private_nested_in(_text(path)))
+    return [
+        f"Warning: Class or struct {name} was selected but its dictionary cannot be generated: "
+        "this is a private or protected class and this is not supported. No direct I/O operation "
+        f"of {name} instances will be possible."
+        for name in names
+        if name in hidden
+    ]
+
+
 def said(lines: Sequence[str]) -> None:
     """Lines on standard error, where both tools say what is wrong."""
     for line in lines:
@@ -150,6 +208,19 @@ def before(
         said(errors)
         raise GeneratorError(len(errors))
     return parsed
+
+
+def deleters(members: dict[str, list[tuple[str, str]]], selected: Sequence[str]) -> None:
+    """Reject selected classes whose smart pointers need a custom deleter."""
+    errors = [
+        "Error in <CloseStreamerInfoROOTFile>: I/O is supported only for unique_ptrs with "
+        f"a default deleter. {owner}::{name}  appears to have a custom one, {kind}."
+        for owner, fields in members.items() if not selected or owner in selected
+        for name, kind in fields
+    ]
+    if errors:
+        said(errors)
+        raise GeneratorError(1)
 
 
 def _text(path: Path) -> str:

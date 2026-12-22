@@ -94,7 +94,7 @@ def test_cppyy_cpycppyy_and_backend_ownership_helpers() -> None:
         api.Instance_Check(Bound),
         api.Scope_Check(Bound),
         api.Scope_Check(std_mod),
-    ) == (True, True, True, False, False, True, True)
+    ) == (True, False, True, False, False, True, True)
     assert (api.GetCppName(inst), api.GetCppName(Bound)) == ("Bound", "Bound")
     assert api.Instance_FromVoidPtr(api.Instance_AsVoidPtr(inst), Bound) is inst
 

@@ -40,6 +40,16 @@ DATA = pathlib.Path(__file__).parent / "data"
 FILE = "map-branches-6.40.root"
 
 
+@pytest.fixture(autouse=True)
+def _restore_histogram_ownership():
+    """Other trees need their projection histograms to be visible in the directory."""
+    from xrdroot import pyroot as ROOT
+
+    previous = ROOT.TH1.AddDirectoryStatus()
+    yield
+    ROOT.TH1.AddDirectory(previous)
+
+
 @pytest.fixture
 def roots():
     """The fixture's tree, read at the engine's own level."""

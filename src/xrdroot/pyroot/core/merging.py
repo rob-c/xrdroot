@@ -121,7 +121,9 @@ class TFileMerger:
         if isinstance(source, TMemFile):
             self._inputs.append(open_root(io.BytesIO(source._snapshot())))
             return True
-        opened = getattr(source, "GetName", None)
+        from .strings import TString
+
+        opened = None if isinstance(source, TString) else getattr(source, "GetName", None)
         self._inputs.append(str(opened() if callable(opened) else source))
         return True
 

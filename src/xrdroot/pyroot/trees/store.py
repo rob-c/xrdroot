@@ -88,6 +88,8 @@ class Slot:
         #: leaf called ``ianalias`` in a branch called ``i`` - where this kit's column is the
         #: branch. ``None`` for a leaf whose name is its column's.
         self.own = own
+        #: A typed member has an unambiguous position in a mixed leaf list.
+        self.typed_member = False
         self.code = code
         self.address = address
         self.size = size
@@ -340,6 +342,28 @@ class Store:
         named = {slot.counter for slot in self.slots.values() if slot.counter is not None}
         return {name: self.slots[name].code for name in named}
 
+    def leaf_columns(self) -> dict[str, str]:
+        """A compound branch shares one record while each member has its own column."""
+        return {
+            leaf.name: f"{branch}.{leaf.title.partition('[')[0]}"
+            for branch, leaves in self.joined().items() for leaf in leaves
+        }
+
+    def current(self) -> Store | None:
+        """A one-entry snapshot of live C++ branch buffers for Show before the first read."""
+        from copy import copy
+
+        if not any(type(slot) is Slot and slot.typed_member for slot in self.slots.values()):
+            return None
+        row = Store()
+        row.titles = self.titles.copy()
+        for slot in self.slots.values():
+            fresh = copy(slot)
+            fresh.pending, fresh.chunks = [], []
+            row.add(fresh)
+        row.fill()
+        return row
+
     def fill(self) -> int:
         """Read every slot's address once, as one entry; the bytes it took come back."""
         counts: dict[str, int] = {}
@@ -403,19 +427,32 @@ class Store:
         ROOT writes ``Branch(name, &obj, "a/I:b/I")`` as **one** ``TBranch`` whose single basket
         holds one row per entry, each leaf at its own ``fOffset`` in it - not as a branch per leaf.
         A leaf list's slots are the only ones whose ``branch`` is not their own name, so they group
-        by it. A leaf list of *mixed* types is not one of these: ROOT lays one out too, and this
-        kit writes that one a leaf to a branch (`W0-228`).
+        by it. Mixed numeric leaves can share a record when their layout is known
+        from a tree on disk or from matching C++ members.
         """
         groups: dict[str, list[Slot]] = {}
         for slot in self.slots.values():
             if slot.branch != slot.name:
                 groups.setdefault(slot.branch, []).append(slot)
-        return {name: group for name, group in groups.items() if self._one_type(group)}
+        return {name: group for name, group in groups.items() if self._joinable(group)}
 
     @staticmethod
-    def _one_type(group: list[Slot]) -> bool:
-        """Is every leaf of this list of one type, as ROOT's one-basket layout needs?"""
-        return len(group) > 1 and len({(slot.code, slot.kind) for slot in group}) == 1
+    def _joinable(group: list[Slot]) -> bool:
+        """Only numeric leaves with a fixed width have constant byte offsets."""
+        if len(group) < 2 or any(slot.kind not in (SCALAR, FIXED) for slot in group):
+            return False
+        return len({slot.code for slot in group}) == 1 or all(slot.typed_member for slot in group)
+
+    @staticmethod
+    def _record(group: list[Slot], last: int | None) -> Any:
+        values = [_newest(leaf, last)[leaf.name] for leaf in group]
+        if len({slot.code for slot in group}) == 1:
+            return np.column_stack(values)
+        fields = [(s.title.partition("[")[0], s.dtype, (s.size,)) for s in group]
+        rows = np.empty(len(values[0]), dtype=fields)
+        for (name, _, shape), col in zip(fields, values, strict=True):
+            rows[name] = np.asarray(col).reshape(len(rows), *shape)
+        return rows
 
     def columns(self, last: int | None = None) -> dict[str, Any]:
         """Every column to write: all but the counters, which are written from the rows -
@@ -424,7 +461,7 @@ class Store:
         joined = self.joined()
         found: dict[str, Any] = {}
         for name, group in joined.items():  # one column for a leaf list: a row of its leaves
-            found[name] = np.column_stack([_newest(leaf, last)[leaf.name] for leaf in group])
+            found[name] = self._record(group, last)
         for name, slot in self.slots.items():
             if name in counted or (slot.branch in joined and name != slot.branch):
                 continue  # a leaf of a leaf list is in that list's own column
@@ -440,7 +477,10 @@ class Store:
             if name not in counted and (name in joined or slot.branch not in joined)
         }
         for name, group in joined.items():  # one branch of leaves, as ROOT makes it
-            found[name] = (group[0].code, tuple(leaf.name for leaf in group))
+            from ...wtree import LeafList
+
+            parts = tuple((leaf.title.partition("[")[0], leaf.title, leaf.size) for leaf in group)
+            found[name] = LeafList(group[0].code, parts, tuple(leaf.code for leaf in group))
         return found
 
     def leaf_parts(self) -> dict[str, tuple[str, str]]:
@@ -491,6 +531,7 @@ class Store:
         tree = directory.tree(
             name, self.specs(), title=title, counters=self.counters(), classname=classname,
             empty=empty, basket_sizes=self.basket_sizes, leaf_parts=self.leaf_parts(),
+            allow_dots=True,
         )  # fmt: skip
         tree.only_at_cluster = self.only_at_cluster
         tree.auto_flush, tree.auto_save = self.auto_flush, self.auto_save

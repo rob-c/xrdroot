@@ -240,6 +240,17 @@ def test_an_empty_copy_of_an_ntuple_takes_entries_and_columns_in_turn() -> None:
     assert (list(copy.GetV1()), list(copy.GetV2())) == ([3.0, 5.0, 7.0, 9.0], [4.0, 6.0, 8.0, 10.0])
 
 
+def test_a_cloned_ntuple_accepts_rows_before_and_after_a_column_fill() -> None:
+    source = ROOT.TNtupleD("cloned_columns", "cloned_columns", "x:y")
+    clone = source.CloneTree(0)
+    assert clone.Fill(1.0, 2.0) == 16
+    assert clone.Fill(np.array([3.0, 5.0]), np.array([4.0, 6.0])) == 32
+    assert clone.Fill(7.0, 8.0) == 16
+    assert clone.Draw("x:y", "", "goff") == 4
+    assert list(clone.GetV1()) == [1, 3, 5, 7]
+    assert list(clone.GetV2()) == [2, 4, 6, 8]
+
+
 #: Each loop draws as many numbers as ROOT's and leaves the last of them: what ROOT 6.40.04
 #: prints for it on arm64 is :data:`LAST_DRAWN`.
 LAST = """

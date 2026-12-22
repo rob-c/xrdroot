@@ -131,7 +131,7 @@ def _null_class(cls: type) -> type:
     """The class of ``cls``'s null objects: a ``cls`` that is false and refuses ``== None``."""
     made = _NULLS.get(cls)
     if made is None:
-        members = {"__bool__": _false, "__eq__": _equal, "__ne__": _unequal,
+        members = {"_cxx_null_": True, "__bool__": _false, "__eq__": _equal, "__ne__": _unequal,
                    "__hash__": _zero_hash, "__repr__": _null_repr,
                    "__str__": _null_repr, "__getattr__": _dereferenced}  # fmt: skip
         made = _NULLS[cls] = type(cls.__name__, (cls,), members)

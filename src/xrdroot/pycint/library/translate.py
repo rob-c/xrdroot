@@ -106,6 +106,8 @@ class Declared:
     top: list[str] = field(default_factory=list)
     #: Each class's data members, by the class's qualified name.
     members: dict[str, list[str]] = field(default_factory=dict)
+    #: Owning pointers whose deleter cannot be reconstructed from a ROOT file.
+    deleters: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
     #: Every enumeration declared, in the order met, each once by its qualified name.
     enums: list[EnumNote] = field(default_factory=list)
     #: Each typedef that is a type by another name - no pointer - by its qualified name, with
@@ -277,12 +279,14 @@ def translated_unit(
         prepared = normalise_doxygen_blocks(with_extra_includes(source))
         tokens, included = preprocess(prepared, file, directories)
         unit = parse(tokens)
+        notes = DIALECT.parsed(unit)
         found = declared(unit)
         translator = Translator(Program(unit), file, Path(file).stem)
         out = translator.translate()
     made = Translation(out.text(), file, out.source_map(), translator.entry,
                        [str(path) for path in included], unit.unnamed is not None,
-                       translator.entry_returns, functions=translator.functions)  # fmt: skip
+                       translator.entry_returns, notes=notes,
+                       functions=translator.functions)  # fmt: skip
     return made, found
 
 
@@ -345,13 +349,32 @@ def _namespace(decl: Namespace, scope: list[str], found: Declared, members: Any)
     _walk(decl.body, [*scope, decl.name], found, inner)
 
 
+def _custom_deleter(kind: CType) -> str:
+    """The compiled class owns a pointer, but an arbitrary cleanup function is not streamable."""
+    if kind.name.removeprefix("std::") != "unique_ptr" or len(kind.args) != 2:
+        return ""
+    item, deleter = kind.args
+    if deleter.name.removeprefix("std::") == "default_delete":
+        return ""
+    if deleter.name.removeprefix("std::") == "function":
+        # PyCXX retains the callable marker. A unique_ptr deleter is invoked with T*.
+        return f"function<void({spelled(item, {})}*)>"
+    return (spelled(deleter, {}) or deleter.name).replace("std::", "")
+
+
+def _fields(owner: ClassDecl, name: str, found: Declared) -> None:
+    fields = [v for group in owner.members if isinstance(group, DeclStmt) for v in group.decls]
+    found.members[name] = [v.name for v in fields]
+    for member in fields:
+        deleter = _custom_deleter(member.ctype)
+        if deleter:
+            found.deleters.setdefault(name, []).append((member.name, deleter))
+
+
 def _nested(owner: ClassDecl, scope: list[str], found: Declared) -> None:
     """A class's data members, and the classes, typedefs and enums declared inside it:
     ``Outer::Inner``, known to a rootmap and a LinkDef by that name."""
-    found.members[as_written("::".join(scope))] = [
-        each.name for member in owner.members if isinstance(member, DeclStmt)
-        for each in member.decls
-    ]  # fmt: skip
+    _fields(owner, as_written("::".join(scope)), found)
     for decl in owner.members:
         if isinstance(decl, (ClassDecl, Typedef, EnumDecl)) and decl.name:
             _add(found.classes, as_written("::".join([*scope, decl.name])))

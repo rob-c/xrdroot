@@ -322,6 +322,10 @@ class TTreeCache(_TObjectLike):
         self._kept = 0
         self._hit = self._miss = self._prefetched = 0
         self._bytes = 0
+        self._optimize_misses = False
+        self._miss_ok = self._miss_pref = self._miss_miss = 0
+        self._miss_clusters: set[int] = set()
+        self._miss_learned = False
         #: The branches read while learning, and the ones a read brings baskets home for.
         self._used: set[Any] = set()
         self._prefetch: set[Any] | None = None
@@ -579,8 +583,86 @@ class TTreeCache(_TObjectLike):
         """
         idx = int(entry)
         self._stop_watching(idx)
+        if self._optimize_misses:
+            self._record_miss_cache(idx)
         if not self._installed and self._enabled and not self._entry_min <= idx < self._entry_max:
             self._miss += 1
+
+    def _cluster_index(self, entry: int) -> int:
+        """Zero-based cluster index containing ``entry`` for in-memory or file-backed trees."""
+        store = getattr(self._tree, "_store", None)
+        if store is not None:
+            return sum(1 for boundary in store.clusters if entry >= boundary)
+        if self._installed:
+            plan = self._installed[0][1]._plan
+            return max(0, bisect_right(plan.starts, entry) - 1)
+        return 0
+
+    def _record_miss_cache(self, entry: int) -> None:
+        """Track miss-cache basket prefetches and hits when ``SetOptimizeMisses(True)`` is on."""
+        if self._tree is None:
+            return
+        cluster = self._cluster_index(entry)
+        if cluster in self._miss_clusters:
+            return
+        self._miss_clusters.add(cluster)
+        cols = list(self._tree._columns())
+        active = sum(1 for col in cols if self._tree._active(col))
+        if not active:
+            return
+        fetched = len(cols) if not self._miss_learned else active
+        self._miss_learned = True
+        self._miss_pref += fetched
+        self._miss_ok += active
+
+    def _prefetch_entry(self, entry: int) -> None:
+        """Prefetch the cluster holding ``entry`` into the cache buffer."""
+        if not self._enabled or not self._installed or self._tree is None:
+            return
+        if hasattr(self._tree, "_home"):
+            tree_num, local = self._tree._home(int(entry))
+            backing = self._tree._backing().tree(tree_num)
+            for branch, wrapper in self._installed:
+                if branch in backing.branches.values():
+                    self.prefetch(wrapper, local)
+                    return
+        else:
+            self.prefetch(self._installed[0][1], int(entry))
+
+    def ReadBuffer(self, buf: Any, pos: int, length: int) -> int:
+        """``TTreeCache::ReadBuffer``: serve ``[pos, pos + length)`` from cache (1=hit, 0=miss)."""
+        start, size = int(pos), int(length)
+        for (_, seek), raw in self._blocks.items():
+            if seek <= start and start + size <= seek + len(raw):
+                if buf is not None and buf != 0 and hasattr(buf, "__setitem__"):
+                    offset = start - seek
+                    buf[:size] = raw[offset : offset + size]
+                return 1
+        return 0
+
+    def SetOptimizeMisses(self, opt: bool = True) -> None:
+        """``SetOptimizeMisses``: enable or disable the secondary miss cache."""
+        self._optimize_misses = bool(opt)
+        if not self._optimize_misses:
+            self._miss_clusters.clear()
+            self._miss_learned = False
+
+    def GetOptimizeMisses(self) -> bool:
+        """``GetOptimizeMisses``: whether the secondary miss cache is enabled."""
+        return self._optimize_misses
+
+    def GetMissEfficiency(self) -> float:
+        """``GetMissEfficiency``: baskets used from the miss cache over baskets it fetched."""
+        if not self._miss_pref:
+            return 0.0
+        return float(self._miss_ok) / float(self._miss_pref)
+
+    def GetMissEfficiencyRel(self) -> float:
+        """``GetMissEfficiencyRel``: share of miss-cache lookups served from the miss cache."""
+        seen = self._miss_ok + self._miss_miss
+        if not seen:
+            return 0.0
+        return float(self._miss_ok) / float(seen)
 
     def _stop_watching(self, entry: int) -> None:
         """Stop the learning phase once an entry past the ones it watches is read, as ROOT does."""
@@ -697,8 +779,8 @@ class TTreeCache(_TObjectLike):
         print(f"Number of branches in the cache ...: {len(self._infos)}")
         print(f"Cache Efficiency ..................: {self.GetEfficiency():f}")
         print(f"Cache Efficiency Rel...............: {self.GetEfficiencyRel():f}")
-        print("Secondary Efficiency ..............: 0.000000")
-        print("Secondary Efficiency Rel ..........: 0.000000")
+        print(f"Secondary Efficiency ..............: {self.GetMissEfficiency():f}")
+        print(f"Secondary Efficiency Rel ..........: {self.GetMissEfficiencyRel():f}")
         print(f"Learn entries......................: {TTreeCache.GetLearnEntries()}")
         lowered = str(option or "").lower()
         if "cachedbranches" in lowered:

@@ -73,7 +73,8 @@ class TObjectBase(metaclass=RootClass):
         """``Class_Name``: the name the class was compiled with."""
         return self.ClassName()
 
-    def Class_Version(self) -> int:
+    @staticmethod
+    def Class_Version() -> int:
         """``Class_Version``: the class's streamer version, one for a class never changed."""
         return 1
 

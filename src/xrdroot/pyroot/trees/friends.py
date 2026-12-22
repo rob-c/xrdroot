@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import os
 import re
+from bisect import bisect_right
 from typing import Any
 
 import numpy as np
 
+from ...objects import IndexRecord
 from ._base import ListOf
 from .core import as_root_reads
 from .reading import _Reading
@@ -38,19 +40,44 @@ class TTreeIndex:
         self._tree = tree
         #: Every entry's two values, by entry: what is written, sorted, with the tree.
         self.keys = list(keys or ())
+        self._order: np.ndarray[Any, Any] | None = None
+        self._rebuild()
+
+    def _rebuild(self) -> None:
         self.entries: dict[tuple[int, int], int] = {}
         for entry, key in enumerate(self.keys):
             self.entries.setdefault(key, entry)
         self._sorted: list[tuple[tuple[int, int], int]] = sorted(self.entries.items())
 
-    def record(self) -> Any:
+    def record(self) -> IndexRecord:
         """The ``TTreeIndex`` as a file keeps it: the entries in the order their major and
         then minor values sort, each with its two values."""
-        from ...objects import IndexRecord
-
         pairs = np.asarray(self.keys, dtype=np.int64).reshape(-1, 2)
-        order = np.lexsort((pairs[:, 1], pairs[:, 0]))
+        order = self.GetIndex()
         return IndexRecord(self.major, self.minor, pairs[order, 0], pairs[order, 1], order)
+
+    def GetIndex(self) -> np.ndarray[Any, Any]:
+        """Entries in key order, or in the order of blocks during a delayed merge."""
+        if self._order is None:
+            pairs = np.asarray(self.keys, dtype=np.int64).reshape(-1, 2)
+            self._order = np.lexsort((pairs[:, 1], pairs[:, 0]))
+        return self._order
+
+    def GetIndexValues(self) -> np.ndarray[Any, Any]:
+        return self.record().majors
+
+    def GetIndexValuesMinor(self) -> np.ndarray[Any, Any]:
+        return self.record().minors
+
+    def Append(self, index: TTreeIndex | None, delaySort: bool = False) -> None:
+        """Offset incoming entries by the previous size. A final null append sorts all blocks."""
+        if index is not None:
+            if delaySort:
+                self._order = np.concatenate((self.GetIndex(), index.GetIndex() + len(self.keys)))
+            self.keys.extend(index.keys)
+            self._rebuild()
+        if not delaySort:
+            self._order = None
 
     def find(self, major: Any, minor: Any) -> int:
         return self.entries.get((int(major), int(minor)), -1)
@@ -61,15 +88,8 @@ class TTreeIndex:
     def GetEntryNumberWithBestIndex(self, major: Any, minor: Any = 0) -> int:
         """Return exact entry for ``(major, minor)``, else greatest entry ``<= (major, minor)``."""
         target = (int(major), int(minor))
-        if target in self.entries:
-            return self.entries[target]
-        best = -1
-        for key, entry in self._sorted:
-            if key <= target:
-                best = entry
-            else:
-                break
-        return best
+        stop = bisect_right(self._sorted, (target, len(self.keys)))
+        return self._sorted[stop - 1][1] if stop else -1
 
     def GetEntryNumberFriend(self, parent: Any) -> int:
         """``TTreeIndex::GetEntryNumberFriend``: friend entry matching ``parent``'s current row."""
@@ -89,7 +109,10 @@ class TTreeIndex:
 
     def Clone(self, newname: Any = "") -> TTreeIndex:
         del newname
-        return type(self)(self.major, self.minor, list(self.keys), tree=self._tree)
+        made = type(self)(self.major, self.minor, list(self.keys), tree=self._tree)
+        if self._order is not None:
+            made._order = self._order.copy()
+        return made
 
     def IsValid(self) -> bool:
         return bool(self.major)
@@ -122,6 +145,35 @@ class TChainIndex(TTreeIndex):
 
     def ClassName(self) -> str:
         return "TChainIndex"
+
+    def GetN(self) -> int:
+        """A chain index stores one range per non-empty tree."""
+        if self._tree is None:
+            return super().GetN()
+        return sum(1 for count in self._tree._backing().counts if count)
+
+
+def _chain_index(counts: list[int], keys: list[tuple[int, int]]) -> type[TTreeIndex]:
+    """A chain can search the parts separately only when their key ranges are ordered."""
+    from ..core.messages import Warning
+
+    previous = None
+    start = 0
+    ordered = True
+    for count in counts:
+        part = keys[start:start + count]
+        start += count
+        if part:
+            if previous is not None and previous > min(part):
+                Warning("TChainIndex::TChainIndex",
+                        "The indices in files of this chain aren't sorted.")
+                ordered = False
+            previous = max(part)
+    if ordered:
+        return TChainIndex
+    Warning("TTreePlayer::BuildIndex",
+            "Creating a TChainIndex unsuccessful - switching to TTreeIndex (much slower)")
+    return TTreeIndex
 
 
 _Index = TTreeIndex
@@ -271,20 +323,27 @@ class _Friends(_Reading):
         if found >= 0:
             friend._load(found, None)
 
-    def _matched(self, backing: Any, text: str) -> Any:
+    def _matched(self, backing: Any, text: str, scan: bool = False) -> Any:
         """``backing``, its friends with an index that ``text`` reads matched to it: only
         the entries whose index values each such friend holds, each beside the friend's entry
         of those values - as ROOT's draw passes over an entry its friend has no match for."""
-        indexed = self._indexed_read(backing, text)
+        indexed = self._indexed_read(text)
         if not indexed:
             return self._chain_friends(backing)
         from .copying import subset
 
         found = [self._entries_in(backing, friend._index) for _, friend in indexed]
-        rows = np.flatnonzero(np.logical_and.reduce([matched >= 0 for matched in found]))
+        rows = (np.arange(len(backing)) if scan else
+                np.flatnonzero(np.logical_and.reduce([matched >= 0 for matched in found])))
         view = as_root_reads(subset(backing, rows, self._name or "tree"))
         for (alias, friend), matched in zip(indexed, found, strict=True):
-            view.add_friend(subset(friend._backing(), matched[rows], alias), alias)
+            places = matched[rows]
+            if np.any(places < 0):
+                # Scan retains the parent's row. The validity mask blanks any expression
+                # which would use the substitute entry, including the selection.
+                view.missing_friends[alias] = places < 0
+                places = np.maximum(places, 0)
+            view.add_friend(subset(friend._backing(), places, alias), alias)
         return view
 
     def _chain_friends(self, backing: Any) -> Any:
@@ -304,18 +363,16 @@ class _Friends(_Reading):
                 view.add_friend(friend._backing(), alias)
         return view
 
-    def _indexed_read(self, backing: Any, text: str) -> list[tuple[str, Any]]:
-        """The friends with an index that ``text`` reads, which ``backing`` does not read
-        beside it entry for entry already.
+    def _indexed_read(self, text: str) -> list[tuple[str, Any]]:
+        """Look up indexed friends by key even if they were attached before BuildIndex.
 
         The alias is looked for as the START of a dotted name, not as a substring: a
         ``TSelector`` proxy drawn by its file's name - ``tree.Draw("there.C")`` - contains
         ``there.`` and is no read of a friend called ``there``.
         """
-        attached = getattr(backing, "friends", {})
         found = []
         for alias, friend in self._all_friends():
-            if friend._index is None or alias in attached:
+            if friend._index is None:
                 continue
             if re.search(rf"(?<![\w.]){re.escape(alias)}\.", text):
                 found.append((alias, friend))
@@ -347,7 +404,9 @@ class _Friends(_Reading):
         """Index the entries by ``major`` and ``minor``; how many were indexed comes back."""
         read = self._backing().arrays([major, minor], aliases=self._known_aliases())
         keys = list(zip(_integers(read[major]), _integers(read[minor]), strict=False))
-        cls = TChainIndex if getattr(self, "_classname", "") == "TChain" else TTreeIndex
+        cls = TTreeIndex
+        if self._classname == "TChain":
+            cls = _chain_index(self._backing().counts, keys)
         self._index = cls(major, minor, keys, tree=self)
         return len(keys)
 

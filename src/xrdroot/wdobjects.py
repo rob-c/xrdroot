@@ -900,7 +900,13 @@ class _Writer:
         else:
             inner, held = _contents(content, item)
             if self._member_wise(held):
-                self.collection(content, item)
+                if content.name in MAPS:
+                    self.collection(content, item)
+                else:
+                    # A nested sequence shares the outer header. Each object has its own.
+                    self.buf.i32(len(inner))
+                    for value in inner:
+                        self.record(class_name(held), value)
                 return
             self.items(held, inner)
 
@@ -926,8 +932,12 @@ class _Writer:
         an empty container, holding no objects, does not even write."""
         if not rows:
             return
-        at = self.buf.start(STL_VERSION)
         found = parse_type(element[8])
+        if holds_objects(self.catalogue, element[8]):
+            # One version for the nested column, then a group per enclosing object.
+            self.container_array(found, [row.get(element[1]) for row in rows])
+            return
+        at = self.buf.start(STL_VERSION)
         for row in rows:
             self.item(found, row.get(element[1]))
         self.buf.end(at)

@@ -901,7 +901,9 @@ For a `RooDataSet` and a RooFit model there is `RooStats.SPlot`.
 A `TMultiGraph` comes back as a `MultiGraph`, which is the sequence of the
 graphs it holds, and a `THStack` as a `Stack`, the sequence of its histograms,
 each in the order they were added; the frame they were drawn in is under
-`.members` with everything else.
+`.members` with everything else. Writing a stack preserves its drawing
+options and axis limits. File merging adds histograms with matching names,
+appends new ones and combines multidimensional histogram bins by coordinate.
 
 ```python
 [g.classname for g in f["mg"]]  # ['TGraph', 'TGraphErrors', 'TGraphAsymmErrors']
@@ -2092,11 +2094,100 @@ Pages are compressed with the setting's own algorithm - ROOT's default 505 is
 zstd, byte for byte ROOT's pages, where the zstd extra or Python 3.14 is there -
 and a cluster's pages are written end to end, as ROOT commits them. The
 metrics count what ROOT's page source reads for the same fields; the times
-are this reading's own. `ROOT.Experimental.RNTupleImporter.Create(file, tree, out)`
+are this reading's own.
+
+`ROOT.Experimental.RNTupleImporter.Create(file, tree, out)`
 copies a tree into an RNTuple as ROOT's importer lays it out: each branch of
 one number a field, and the arrays a leaf counts gathered into untyped
 collections, projected back to their names as `RVec`s, the count leaf as an
-`RNTupleCardinality`. A model's `SetDescription` is what the RNTuple says it is. Attribute
+`RNTupleCardinality`. Use `Create(chain, out)` to import a live `TChain`.
+The importer preserves inherited records and vectors of records. Numeric
+`std::tuple` branches can be written split or unsplit. Their reflected
+members are `_0`, `_1` and so on. The importer also maps the `first` and
+`second` members of a pair to the numbered RNTuple fields.
+Fixed integer arrays retain their element counts. A `/B` leaf preserves every
+byte of a character buffer, including embedded zeros. Fixed-width numeric
+leaf lists can mix scalar and array members. A translated struct with matching
+member names keeps each leaf's type and byte offset through `TChain.Merge`,
+including 64-bit integers alongside floating-point values. When a named struct repeats a leaf
+name from another branch, use the qualified name, such as `track.id`.
+A C++ expression passed to `RDataFrame.Filter` or `Define` can use the
+qualified name directly. Leaf lists become anonymous records. Read a member with
+`reader.GetView["int"]("point.x")`. For dots in the branch names themselves,
+use `importer.SetConvertDotsInBranchNames(True)` to replace them with underscores.
+
+To reuse a record instance, bind `view = reader.GetView("hit", target)`.
+Each `view(i)` fills and returns the same object. An optional third argument
+names the expected field type and is checked when the view is created.
+A collection view's `GetCollectionRange(entry)` gives the indices accepted by
+its member views, including after empty entries.
+
+`chain.BuildIndex("event")` uses a tree index when file key ranges overlap
+or arrive out of order. A scan keeps rows with no matching friend entry
+and leaves their friend cells blank. `Merge` rebuilds gaps in stored indices
+by default. Use `noindex` to omit the index, `dropindex` to discard an
+incomplete index or `AsIsIndex` to concatenate only the stored indices.
+
+For ordinary chain traversal,
+inspect each element of `chain.GetListOfFiles()` after `LoadTree` or `Draw`.
+`GetEntries()` reports its entry count and `GetLoadResult()` returns 0 for
+success, -3 for a missing file or -4 for a missing tree. Missing inputs
+contribute zero rows and traversal continues with the next tree.
+
+A chain's `ls()` lists its files without opening them. `Print()` prints each
+tree's branches and file sizes. `Reset()` closes the inputs and clears the
+file list, entry selection and branch addresses so the chain can be reused.
+For trees without branches, `SetEntries(n)` sets the row count directly.
+
+The importer checks every input, including empty trees. It handles strings,
+numeric vectors, vectors of records and split or unsplit records containing
+numbers, strings, numeric vectors and nested records. Each record retains
+its stored class version and checksum. Both `LoadEntry` and record views
+apply matching LinkDef read assignments for the stored version. The importer
+refuses recursive records and records without a unique stored layout.
+
+An unnamed chain supplies its first tree's name to the importer.
+`SetNTupleName("group/events")` writes into a subdirectory. An existing
+key there is protected against overwriting. `SetFieldModifier(callback)`
+visits individual plain fields before writing, so a callback can call
+`field.SetHalfPrecision()` for selected floating-point fields.
+
+Use `model.AddField(ROOT.RStreamerField("hit", "Hit"))` to store a declared
+class as a single object record per entry. A dictionary can select this
+representation for all occurrences of a class, including nested members,
+with `#pragma link C++ options = rntupleStreamerMode(true) class Hit+;`.
+The RNTuple footer carries the streamer layouts, including dynamic classes
+reached through owning pointers. On read, load the current class dictionary
+before opening the file. The reader uses the stored member order and applies
+the dictionary’s schema evolution rules. After loading the dictionary,
+`ROOT.RDF.FromRNTuple("events", "events.root").Take["Hit"]("hit")` also
+reconstructs the declared class. An entry callback taking `const auto &`
+uses the stored class name to find that dictionary.
+
+For an atomic scalar, `count = model.MakeField["std::atomic<int>"]("count")`
+returns a mutable object. Use `count.store(3)` before `writer.Fill()` and
+`reader.GetView("count")(0).load()` to read the first value. Loading a new
+entry also updates an existing pointer to the field.
+
+An RNTuple model accepts `std::pair` and `std::tuple` fields, including
+nested products and vectors of pairs. Assign Python tuples in field order
+through the default entry. For example, a field made with
+`model.MakeField["std::pair<int,std::string>"]("tag")` accepts
+`model.GetDefaultEntry()["tag"] = (42, "charm")` before `Fill()`.
+
+```python
+chain = ROOT.TChain("events")
+chain.Add("run*.root")
+ROOT.Experimental.RNTupleImporter.Create(chain, "combined.root").Import()
+df = ROOT.RDF.FromRNTuple("events", "combined.root")
+total = df.Sum("track.pt").GetValue()
+```
+
+The dotted name reads just that member. For overloaded translated functions,
+RDataFrame uses column types to select a unique exact scalar prototype before
+converting values to Python.
+
+A model's `SetDescription` is what the RNTuple says it is. Attribute
 sets keep values that hold for ranges of entries: a writer's
 `CreateAttributeSet(model, name)`, then `BeginRange()` and
 `CommitRange(range)` around the fills; a reader's `OpenAttributeSet(name)`,
@@ -2348,6 +2439,21 @@ heap of the process that made it, at the address it had there, so neither can re
 the other's, and each says so. An object that no longer fits ends the program with
 ROOT's "storage exhausted". What only a C++ heap has - `GetMmallocDesc`,
 `OrgAddress`, `WhichMapFile`, `SetMapAddress` - is refused by name.
+
+A message can also carry a `TTree` with inline baskets, a `TChain` with its
+file list and disabled branches, or an object whose C++ declaration the
+receiver knows. Reading a chain leaves its files unopened. For an in-memory
+round trip, call `message.WriteObject(tree)`, `message.Reset()` and
+`message.SetReadMode()`, then `message.ReadObject(message.GetClass())`.
+Use `Reset()` followed by `SetWriteMode()` to reuse the message.
+`TTree.Merge(collection)` appends entries from the trees in the collection
+and returns the resulting entry count. A branch reports its record and
+basket sizes together with `GetTotalSize()`. Pass `"*"` to include subbranches.
+
+`TClass.GetClass` shares a descriptor across threads. When a dictionary
+arrives for a class previously known only from a file, a fresh lookup returns
+the loaded descriptor. The global `gCoreMutex` and `gROOTMutex` share a
+recursive lock, so readers and writers both acquire it exclusively.
 
 **An object ROOT asks about.** `ROOT::Detail::HasBeenDeleted(obj)` answers whether
 the object a macro holds has gone; nothing here destructs an object in place, so it
@@ -3785,6 +3891,9 @@ so `typenames()` says `float64` and nothing about the packing reaches you. A
 packed member of a class the file does not describe is refused rather than
 read at the default, because the wrong recipe gives plausible wrong numbers.
 
+A `TVector3` tree branch preserves its three coordinates. Formulas can use
+`pos.X()`, `pos.Y()` and `pos.Z()` as well as the stored member names.
+
 ## Into PyTorch and TensorFlow
 
 Turning what comes out of a tree into tensors is [`xrdml`](https://github.com/rob-c/xrdml),
@@ -3793,6 +3902,21 @@ PyTorch or TensorFlow a basket at a time, and `xrdml.load` takes a URL
 straight to a training loop.
 
 ## RDataFrame
+
+`frame.Hist["double"]([axis], ["x"])` books a ROOT 7 histogram. For a
+weighted booking with no explicit bin type, the result stores the sum of
+weights and the sum of squared weights in each bin. `GetSharedPtr()`
+returns the filled histogram. `RDF.RunGraphs` fills a shared histogram
+from all its booked frames before returning.
+
+When PyROOT reads a frame from a tree, it registers the file's streamer
+layouts for reflection. A frame can therefore reopen a snapshot of an
+interpreted class in a new session. If there is no dictionary, `TClass`
+uses the stored layout and reports the missing dictionary.
+`GetColumnType` can also recover split class and base names from the
+branches. For scalar tree branches, a typed `Histo1D` checks the requested
+type when the result is first accessed. A mismatch raises `RuntimeError` and
+reports the branch and both types.
 
 `xrdroot.RDataFrame` is ROOT's declarative analysis: describe what to select,
 compute and fill, and one event loop does all of it, reading each column once.
@@ -3842,6 +3966,12 @@ A frame made from a name opens its files and closes them with `close()` or a
 `with` block; one handed a tree leaves it open. The first tree file stays open
 after discovery so reading its columns reuses that connection. If construction
 fails, the frame closes the files it opened.
+
+`df.Cache(["x", "weight"])` books a lazy in-memory copy. The first action
+on the cache runs the source once, and subsequent actions reuse its values.
+To keep original entry numbers across a filter, alias `rdfentry_` before
+filtering and include that alias in the cache. The cache’s own `rdfentry_`
+counts from zero.
 
 ### Expressions
 
@@ -4213,7 +4343,54 @@ What differs from ROOT, and why:
   ROOT's sentence too.
 - String lambdas are not here.
 
+### Reading records and data sources
+
+A tree or chain can expose a numeric member of an unsplit record by its
+dotted path, such as `tree["track.hit.pos"].array()`. For a vector of
+records the result groups values by entry. A frame can read vectors of
+declared records and write them with `Snapshot`. Split leaves are available
+by their stored names and by their paths from the top branch.
+`GetDatasetTopLevelFieldNames()` lists the original top-level fields before
+projections and definitions. `GetNFiles()` on the frame
+or its `Describe()` result counts the inputs, including repeated paths in
+a chain. An in-memory tree contributes no files.
+
+`ROOT.RDF.RDataSource` provides the column and slot interface for
+`RCsvDS`, `RSqliteDS`, `RLazyDS`, `RNTupleDS` and `RTrivialDS`. Call `SetNSlots`,
+book a typed reader with `GetColumnReaders(slot, name, typeName)`, then
+call `Initialize()`. Each `GetEntryRanges()` gives the next batch of
+half-open ranges. When `SetEntry(slot, entry)` succeeds, read the value
+with `reader.TryGet[typeName](entry)`. Slots keep independent positions.
+
+`ROOT.RDF.RNTupleDS("events", "part*.root")` exposes record members such
+as `jets.pt` and their size columns. In a frame, use `#jets` or
+`R_rdf_sizeof_jets` to read lengths. Nested collections keep the outer
+grouping and report the length of each innermost collection. An RNTuple
+snapshot of a record preserves its fields. Selecting a single member writes
+its dotted name with underscores. Use `RNTupleModel.AddProjectedField`
+to reuse a scalar column, project a vector member or expose a collection
+count without adding storage to each entry.
+
+`ROOT.Internal.RDF.RRootDS("events", "part*.root")` exposes a tree or chain
+through this interface. Use `source.GetColumnReaders["int"]("x")` for a reader
+per slot, and `source.close()` to release the files after use.
+`TGraph` and its error subclasses, histograms and `TStatistic` can be
+stored as individual objects in snapshots. A `TStatistic` also keeps its
+weighted moments and name when written as a file key. Numeric vector
+columns in a PyROOT snapshot use `ROOT::VecOps::RVec` by default.
+Set `RSnapshotOptions.fVector2RVec = False` to write `std::vector`. Numeric `RResultPtr` objects
+run the booked operations on first use in arithmetic expressions.
+
+`ROOT.RDF.MakeTrivialDataFrame(10)` supplies the numbers 0 through 9 in
+`col0`. For a counter without a size, start with a bounded range such as
+`ROOT.RDF.MakeTrivialDataFrame().Range(10)`.
+
 ### From CSV files and SQLite
+
+`ROOT.RDF.FromCSV("events.csv", linesChunkSize=2000)` partitions the
+event loop into chunks of up to 2,000 rows. The input is still read into
+memory in full. Empty integer and Boolean fields trigger a warning when
+the loop starts.
 
 `ROOT.RDF.FromCSV` and `ROOT.RDF.FromSqlite` make a frame of a CSV file's
 columns or of the rows an SQL query gives, typed as ROOT's `RCsvDS` and
@@ -4289,6 +4466,59 @@ loads the `.xrdlib` libraries `xrdroot build library` makes, not compiled
 ones; `VariationsFor`, `LiveVisualize` and Spark are refused.
 `RDF.RSnapshotOptions` is `Snapshot`'s fourth argument - `fAutoFlush`
 ending a cluster every so many entries.
+
+Set `fOutputFormat` to `ROOT.RDF.ESnapshotOutputFormat.kRNTuple` for an
+RNTuple. Snapshots use Zstandard level 5 by default for this format.
+`fCompressionAlgorithm` and `fCompressionLevel` select the codec and level.
+The writer uses the smaller of `fApproxZippedClusterSize` and
+`fMaxUnzippedClusterSize` as its cluster byte target, and
+`fMaxUnzippedPageSize` as the page limit. It accepts the initial page
+allocation hint but uses fixed page limits. Set `fEnablePageChecksums`
+and `fEnableSamePageMerging` before booking a lazy snapshot. Merging
+identical pages requires checksums. In update mode an existing object
+requires `fOverwriteIfExists` when using `RSnapshotOptions`.
+
+For an RNTuple snapshot from a tree or chain, select the parent branch to
+keep a split record with its nested collections. The snapshot takes member
+types, versions and checksums from the input streamers. It includes the
+count branch of each selected variable-length array once. Such arrays become
+`ROOT::VecOps::RVec` fields. Set `fVector2RVec = False` to retain top-level
+`std::vector` branches as vectors. Typed `Take` and `GetView` reconstruct
+objects when the corresponding classes have been declared.
+
+A column defined in C++ can return a record, a vector of records or nested
+vectors of records or numbers. `Snapshot` writes each nested vector with its
+own count, including empty inner vectors. TTree output uses unsplit
+`std::vector` branches. `RNTupleImporter` and RNTuple snapshots preserve the
+nesting across file boundaries in a chain. For example, with
+`struct Hit { float energy; };` declared, a reader can access the energy of
+the second hit in the first group of entry 0 with
+`reader.GetView("groups")(0)[0][1].energy`.
+
+For a collection with no declared C++ class, pass an item field called
+`_0` to `ROOT.RVectorField.CreateUntyped(name, item)`. An item may be
+a `ROOT.RRecordField` of named members. RNTupleDS exposes its members as
+columns and provides their collection sizes. The callbacks you pass to
+`Aggregate` can update a scalar accumulator by reference. RNTuple callbacks
+check integer ranges and accept compatible sequence types, including widening
+a vector of floats to doubles.
+
+Use `descriptor.FindFieldId("event.hits")` or pass the parent field ID as
+the second argument to `FindFieldId("hits", eventId)`. A missing field returns
+`ROOT.kInvalidDescriptorId`. Call `GetFieldDescriptor(id).GetTypeName()`
+to inspect the stored C++ type. The aliases `RVecC`, `RVecU`, `RVecUL`,
+`RVecLL` and `RVecULL` are also available in the PyROOT namespace.
+
+On a reader's descriptor, `GetClusterDescriptor(i).GetColumnRange(column)`
+returns an `RColumnRange` with the physical column number, first element,
+element count, compression settings and suppression state.
+`GetPageRange(column).GetPageInfos()` exposes each page's `HasChecksum()`.
+
+`ROOT.RDF.RDisplay` formats a dataframe preview. Call
+`df.Display().AsString([ROOT.RDF.RDisplay.EPrintFormat.kHtml])` for HTML.
+`AsString()` includes all collection elements in the requested rows.
+`Print()` limits the width and collection lengths and follows
+`std::cout.rdbuf()` redirection in translated C++.
 
 `RDF.Experimental.RDatasetSpec` describes a dataset sample by sample, for a
 local or a distributed frame: each sample an `RSample` - made as any of
@@ -4567,6 +4797,19 @@ chain of them, is a `TNtuple`), `TChain.Add` with wildcards, `TChain.Merge`
 into a file, and
 `Draw`, `Scan`, `Show` and `Print` with ROOT's arguments, return values and
 text all work the same on a tree being filled and on one read from a file.
+When a split branch is bound through a base pointer, the branch supplies
+the derived layout. A nested `TClonesArray` keeps the class of its elements
+when rebinding an address. For a tree index, `GetIndex()` returns the entry
+numbers in the same order as `GetIndexValues()` and `GetIndexValuesMinor()`.
+Use `Append(index, True)` to defer sorting and `Append(None)` to finish.
+A `TChainIndex` counts the non-empty input trees in `GetN()`.
+
+Use `chain.Write("index")` to store a `TChain` in a ROOT file. Reopen it
+with `file.Get("index")`. The key preserves the ordered input paths,
+per-file tree names, known or deferred entry counts and disabled branches.
+The input trees stay in their original files, so the paths must remain
+accessible when the chain is read. Use `Merge` to copy the entries.
+
 Fixed numeric reader leaves share writable branch storage: `value.Get()[0]`,
 translated `*value`, and numeric reader-array elements write the same buffer
 observed by `TLeaf` and an existing branch fill address. Moving to a different
@@ -4740,6 +4983,27 @@ version, `Class()` and `Class_Name()`. A `TNamed`'s name and title are the
 lists the layout as ROOT 6.40 does. `GetStreamerInfos()` adds each layout a
 file opened since describes the class with.
 
+`TClass.GetState()` distinguishes a forward declaration, an on-file layout,
+an interpreted definition and a loaded dictionary. A `TListOfDataMembers`
+obtained before a definition can be refreshed with `Load()` after including
+the header. Selecting a class via a typedef in a LinkDef registers its target.
+
+For a class template named at runtime, `TClass` can substitute type arguments
+in the primary template's data members and bases. A concrete declaration
+takes precedence. `HasInterpreterInfo()` can be true before a compiled
+dictionary is loaded. Standard stream aliases resolve to their
+`basic_*` classes, so `TClass.GetClass("std::stringstream").GetBaseClass("ostream")`
+finds the indirect base. Template members retain the ROOT storage names
+`Long64_t`, `ULong64_t`, `Float16_t` and `Double32_t` in streamer metadata.
+
+A class known only from a file exposes its stored members and bases through
+`GetListOfDataMembers()` and `GetListOfBases()`. `ForceWriteInfo(file)`
+writes the streamer layout even before an instance is written.
+`TFile.WriteObject` and `TFile.Get` also handle nested `std::pair` objects,
+preserving the types of both members. To pass an interpreted object to a
+tree branch, create a handle with `gInterpreter.MakeInterpreterValue()`,
+call `gInterpreter.Evaluate(name, handle)` and use `handle.GetAsPointer()`.
+
 Its functions are described too, as a dictionary describes them:
 `GetListOfMethods` lists a `TMethod` per overload - a const function of the
 same parameters is an overload of the non-const one - and
@@ -4885,8 +5149,16 @@ how many entries were read and written the slow way.
 | `TGraph`, `TGraphErrors`, `TGraphAsymmErrors` | the points of each after the last's, error bars of the first graph's kind | `TGraph::Merge` |
 | `TMultiGraph` | the graphs of each after the last's | `TMultiGraph::Merge` |
 | `TTree`, `TNtuple` | every input's entries one after another; baskets copied as they are where they can be | `TTree::Merge` with `"fast"` |
-| `ROOT::RNTuple` | every input's entries one after another, read and written again | `RNTupleMerger` |
+| `TList`, `THashList` | matching histograms and nested lists combined by position, other entries appended with their link options | `TSeqCollection::Merge` |
+| `ROOT::RNTuple` | successive batches with their nested record layouts, streamer dictionaries, variant tags and projected columns | `RNTupleMerger` |
 | anything else — `TF1`, `TObjString`, a string, a class of your own | carried over from every input as it was, a cycle each, with a `MergeWarning` saying so once | the pass-through for a class with no `Merge` |
+
+RNTuple copies and merges use the stored field declarations, including when
+the first input is empty. Member names, class versions and checksums must
+agree across inputs. A wrapped scalar such as `std::atomic<int>` retains
+its outer C++ type and its child column. After `chain.LoadTree(i)`,
+`chain.GetChainEntryNumber(local)` converts a local entry in the current
+tree back to its index in the chain.
 
 Two histograms binned differently are refused by name rather than added bin
 by bin into the wrong bins — ROOT's extendable and labelled axes are not
@@ -4988,6 +5260,49 @@ be `out.root:directory`; `--cut`, `--columns a,b`, `-c 505` and `--recreate`
 are the rest.
 
 ## RNTuple
+
+Use `GetModelId()` to identify the model that owns an entry. Frozen model
+clones share a schema id and accept each other's field tokens. Readers and
+writers check the model id before using an entry. `Unfreeze()` invalidates
+existing tokens. For a frozen model, `CreateBareEntry()` leaves fields
+unbound until `BindValue`, `BindRawPtr` or `EmplaceNewValue` supplies storage.
+
+A reader model can expose record members through
+`model.RegisterSubfield("event.hit.pos")`. The returned reference shares
+storage with the record. Field callbacks registered with `AddReadCallback`
+run in order after `LoadEntry` has restored the field. Register subfields
+only on reader models.
+
+A `std::variant` value is a pair of the zero-based alternative index and
+the payload. This preserves the distinction between alternatives of the
+same type. `None` denotes a valueless variant or an empty `std::optional`
+or `std::unique_ptr`. For the latter two fields, assign the payload directly
+when present. A `std::byte` retains its type on reopening.
+
+```python
+model = ROOT.RNTupleModel.Create()
+reading = model.MakeField["std::variant<int,double>"]("reading")
+error = model.MakeField["std::optional<float>"]("error")
+writer = ROOT.RNTupleWriter.Recreate(model, "events", "measurements.root")
+reading.value, error.value = (0, 12), None
+writer.Fill()
+reading.value, error.value = (1, 12.5), 0.25
+writer.Fill()
+writer.CommitDataset()
+```
+
+Use `field.array(tagged=True)` with the low-level reader to keep the indices.
+A model with no fields can still record one entry per `Fill()`. Page checksums
+can be switched off. Merging identical pages requires checksums.
+`GetColumnRepresentatives()` reports the encodings read from the file.
+
+`RPageSinkFile` supports initialising a model and committing an empty dataset.
+`CommitClusterGroup()` flushes pending entries within the writer's single
+cluster group. `RPageSourceFile.Attach()` opens a file for descriptor and
+entry range queries. `SetEntryRange((first, count))` selects a valid range.
+These interfaces do not provide raw page access. The descriptor's
+`CreateModel()` recovers a frozen model. Pass `RCreateModelOptions` with
+`SetCreateBare(True)` to omit the default entry.
 
 RNTuple is ROOT 7's successor to the `TTree`: a column of plain values for
 every leaf of the schema, cut into compressed pages, grouped into clusters of
@@ -5363,7 +5678,54 @@ uses xrdroot's ROOT file I/O and loads no shared library. Executable declaration
 take precedence over saved metadata. Construction and method calls require a
 header or a native binding. Clang module files use a different format.
 
+To construct and call classes, explicitly pair the saved metadata with a trusted
+header. The loader checks the class sizes, bases, field spellings, array bounds
+and offsets before exposing names. A matching `.rootmap` with one header entry
+can supply the header when omitted. Supply `library=` for out-of-line definitions
+in a compatible standalone library. A previously compiled PyCXX adapter can
+be supplied with `compiled=` in place of a header.
+
+```python
+from xrdroot import cppyy, pyroot as ROOT
+
+session = cppyy.load_rootcling_dictionary("libData_rdict.pcm", header="Data.hpp")
+info = ROOT.TClass.GetClass("experiment::Reading")
+reading = info.New()
+reading.id = 6
+assert reading.times(7) == 42
+session.compile_dictionary(session.dictionaries[0], "reading.so")
+```
+
+For a compatible Clang header module use `cppyy.load_clang_module("Lab.pcm")`.
+Only load trusted modules, headers, rootmaps and libraries. A dictionary binary
+requiring the ROOT runtime, Cling initialisation or a custom compiled streamer
+still requires a standalone adapter.
+
+A native class with public scalar numeric fields and no bases can be written
+as a file key or a split or unsplit tree branch. Load its dictionary in the
+same session as the object. Reading into a native object requires a default
+constructor and writable fields. A `TClassRef(name)` resolves the current
+class on each `GetClass()`, including after an emulated layout is replaced
+by a loaded dictionary. Public method calls through the reference follow
+the same lookup. `TClassTable.Init()` and `Next()` enumerate a snapshot.
+
+Dictionaries retain `ROOT::Meta::Selection::KeepFirstTemplateArguments<N>`.
+For a selected template, `RField[T].TypeName()` gives the expanded C++ spelling
+and the field's `GetTypeName()` gives the shortened name. After lookup,
+`TClassTable.GetClassAlternativeNames(short_name)` lists the registered
+spellings. Dictionary generation diagnoses selected members that use a
+custom `unique_ptr` deleter.
+
+`TClass` exposes common shared and unique pointer methods, including
+`get`, `swap` and assignment. A `TMethodCall` built from a `TMethod` checks
+the receiver and the minimum argument count before invoking the binding.
+
 ### Python overrides and native reflection
+
+`gInterpreter.AutoParse("std::vector<MyClass*>")` searches for dictionaries
+of the template and its argument types, including nested templates. A
+streamed record can hold nested sequences of pointers. The reader accepts
+raw pointers and `std::unique_ptr` declarations for the same stored layout.
 
 With the optional native toolchain, Python can derive from a C++ class. A call
 through a C++ base reference uses the Python override. A qualified call through
@@ -5397,11 +5759,50 @@ assert client.evaluate("samples::Weight{}.apply(4)") == 4.0
 print(client.describe("samples::Weight::apply"))
 ```
 
-The callback bridge supports one native base, scalar arguments and scalar or
-void results. Keep the Python instance alive while C++ holds a reference. Final
-and noexcept methods cannot be overridden. Exceptions from synchronous Python
-callbacks propagate to the caller. Use a C++ adapter for callbacks on other
-threads or for signatures carrying references to class objects.
+Python subclasses can implement several C++ bases from the same dictionary.
+For a class declared as `class Combined(api.Left, api.Right)`, pass one tuple of
+constructor arguments per base, for example `Combined((3,), (4, 5))`. With
+ordinary arguments the first base receives them and the others use their
+default constructors. C++ adjusts the base pointers during virtual dispatch.
+
+Synchronous overrides accept numeric references and pointers, class references
+and pointers, strings and STL containers. Null pointers arrive as `None`.
+Mutable numeric arguments and `std::string&` expose `.value`, and a mutable
+vector or map can be edited in place. Changes are copied back on success.
+Treat a numeric pointer as pointing to one element. A class argument is borrowed
+for the callback only. An override may return a class object by value, reference
+or pointer. The native type and const qualification must match. Keep objects alive
+for as long as C++ retains their addresses. Final and `noexcept` methods cannot
+be overridden.
+
+Python callables also bind to synchronous `std::function` parameters. The adapter
+rejects calls on another thread or after the enclosing call returns. Choose the
+overload first if several function signatures are viable. A translated functor
+with `operator()` can bind to a compatible callable parameter. Converting it to
+a raw C function pointer requires an explicit adapter.
+
+```python
+client.declare("""
+#include <functional>
+int twice(std::function<int(int)> f, int n) { return f(f(n)); }
+""")
+assert client.gbl.twice(lambda i: i + 3, 7) == 13
+```
+
+Python exceptions raised in callbacks propagate to the Python caller. Native
+C++ exceptions derive from `pycxx.native.NativeError` and carry `cpp_type` and
+`what()`. Use `except client.exception_type("analysis::Failure")` to catch that
+type or a registered subclass. Translated overloads keep the original exception
+when it is unambiguous. Mixed conversion and execution failures retain the
+exception as the `TypeError` cause. Dispatch does not retry a failing body.
+An explicit `std::string` parameter preserves embedded nulls. Empty
+`std::optional` values map to `None`, including inside containers.
+
+Successive `client.declare()` calls extend one C++ header, so later declarations
+can reuse earlier types, templates and overloads. Compiler flags stay fixed.
+A syntax error leaves the previous declarations available. Keep shared mutable
+state in a linked library because separate call adapters compile independently.
+To distribute all the calls, pass the latest dictionary to `compile_dictionary`.
 
 The compiler resolves overloaded operators and ordinary calls. Use
 `obj.method.__overload__("int", True)` to select a const overload by its
@@ -5412,6 +5813,31 @@ Choose the overload explicitly when the element type of an empty container
 would otherwise be ambiguous. Read a polymorphic reference's dynamic type with
 `client.dynamic_type(obj)`. A failed `client.dynamic_cast(samples.Weight, obj)`
 returns a typed null pointer.
+
+Pass a shared session to `cppyy.cppdef` to publish successive declarations
+through both `cppyy.gbl` and `ROOT`. Each call with `native=True` uses its
+own session.
+
+```python
+from pycxx.native import Session
+from xrdroot import cppyy, pyroot as ROOT
+
+session = Session()
+cppyy.cppdef("namespace lab { struct Hit { int n; }; }", native=session)
+cppyy.cppdef("namespace lab { int size(Hit h) {return h.n;} }", native=session)
+assert ROOT.lab.size(cppyy.gbl.lab.Hit(4)) == 4
+assert ROOT.TClass.GetClass("lab::Hit").GetDataMember("n").GetOffset() == 0
+```
+
+### Clang header modules
+
+Use `api = client.import_module("Lab.pcm")` for a trusted named Clang header
+module. The compiler identifies the module, libclang reads its saved declarations
+and generated call sites import the module. Pass the implementation library as
+the second argument when the module declares out-of-line functions. The module,
+its imported dependencies, target, language options, compiler and libclang must
+be compatible. Rebuild incompatible modules from their headers. This interface
+does not start Cling or load ROOT streamers.
 
 ### Distributing compiled calls
 
@@ -5434,7 +5860,7 @@ Only open trusted binaries. Use a matching platform, C++ ABI and PyCXX bridge
 version. An existing adapter can run without the header or a compiler. New
 signatures still need the original header and toolchain. Distribute linked
 libraries alongside the binary. The PyCXX entry point is `pycxx_dictionary_v1`.
-It does not consume Cling PCM modules or implement ROOT streamers.
+A compiled adapter does not implement ROOT streamers.
 
 Use `cppyy.cppdef(source, native=True)` for a trusted native declaration in
 a fresh session. Native class dictionaries provide `TClass` with the class
@@ -5445,7 +5871,7 @@ already owns those names.
 
 ### Using PyCXX independently
 
-[PyCXX](https://github.com/rob-c/pycxx/tree/v2.5.0) can translate programs and
+[PyCXX](https://github.com/rob-c/pycxx/tree/v2.7.0) can translate programs and
 inspect class declarations without importing xrdroot. For native calls, install
 the `native` extra and use an independent session. The compiler selects the
 overload and checks constraints on the supplied template arguments.
@@ -5935,8 +6361,10 @@ A script's `TClonesArray` of one of ROOT's classes - a `TNamed`, a
 is given a split level of 1 or more, which is its default: its objects'
 `TObject` part as `fUniqueID` and `fBits`, each base's members and then the
 class's own, a `TString` member as a row of strings. A class whose members
-are objects - a histogram's axes - is refused at a split level above 0 and
-written whole at 0. Reading such a branch back into a `TClonesArray`, or a
+include unsupported objects such as histogram axes needs split level 0.
+Split `TLorentzVector` arrays store `fP` as a whole `TVector3` and `fE`
+as a separate column. A tree formula can query a stored vector's `Mag()`,
+`Mag2()`, `Pt()`, `Perp()`, `Theta()` or `Phi()`. Reading such a branch back into a `TClonesArray`, or a
 null pointer to one, makes the objects again.
 
 A branch ROOT was told to write to a file of its own — `TBranch::SetFile`,

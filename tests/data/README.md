@@ -266,3 +266,27 @@ licence notice is `cint/LICENSE.root` and the licence itself
 | `visualisation/graphs/data_basic.txt` | the numbers `gr001_simple.C` reads |
 | `visualisation/geom/rootgeom.C` | a `TGeo` geometry of boxes, tube segments and a `TGeoArb8`, placed by translations, GEANT3 rotations and `TGeoCombiTrans`, drawn - run against the real `xrdroot.pyroot`, whose picture of it is held to ROOT's `tgeo-rootgeom-6.40.png` |
 | `lego2z-root-6.40.png` | ROOT 6.40.04's own `LEGO2Z` of a 10x10 histogram of `1 + 0.5x + 0.25y` at 700x500: the three-dimensional floor `tests/test_canvas_lego_against_root.py` holds xrdroot to (SSIM 0.815 measured, pixel equality not yet) |
+
+
+## Nested vector baskets
+
+CERN ROOT 6.40.04 wrote `nested-vectors-6.40.root` with a compiled rootcling
+dictionary for `struct TwoInts { int a, b; };` and its vector types. The tree
+`t` has one entry and three branches at split level zero. `vv` holds
+`{{1,2},{3,4}}`, `vvv` holds `{{{1,2},{3,4}},{{5,6},{7,8}}}` and `vvti`
+holds a vector containing one vector of two `TwoInts` records, `{1,2}` and
+`{3,4}`. The tests compare the uncompressed basket payloads byte for byte.
+
+## Split four-vectors
+
+CERN ROOT 6.40.04 wrote `lorentz-clones-6.40.root` with a tree `t` and
+a split `TClonesArray("TLorentzVector")` branch `ca`. The single entry
+holds two vectors with components `(1,2,3,42.42)` and `(4,5,6,84.84)`.
+The tests compare all five uncompressed baskets, including the embedded
+`TVector3` records.
+
+`streamed-event-6.40.root` was produced by ROOT 6.40.04 using
+`roottest/root/ntuple/streamerfield/write_event.cxx` and the dictionary
+generated from `Event_v2.hxx` and `Event_v2_LinkDef.h`. The version 3
+reader checks the dynamic class of the owned object, a changed member
+order, a new default and a read rule on the base class.

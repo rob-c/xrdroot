@@ -16,6 +16,7 @@ chain's tree it is of, which ``GetEntryAndTree`` hands back.
 
 from __future__ import annotations
 
+import copy
 import os
 from collections.abc import Iterable, Iterator
 from typing import Any
@@ -95,6 +96,29 @@ def file_name(path: str) -> str:
     return os.path.realpath(expanded(path))
 
 
+def _entry_blocks(entries: np.ndarray[Any, Any], tobject: Any) -> list[Any]:
+    """Pack sorted entry numbers into ``TEntryListBlock`` records."""
+    from ...entries import BLOCK
+    from ...writer import Record
+
+    if not len(entries):
+        return []
+    blocks: list[Any] = []
+    nblocks = int(entries[-1]) // BLOCK + 1
+    for blk in range(nblocks):
+        lo, hi = blk * BLOCK, (blk + 1) * BLOCK
+        offsets = (entries[(entries >= lo) & (entries < hi)] - lo).astype(np.uint16)
+        blocks.append(Record("TEntryListBlock", {
+            "TObject": tobject,
+            "fNPassed": len(offsets),
+            "fN": len(offsets),
+            "fIndices": offsets,
+            "fType": 1,
+            "fPassing": True,
+        }))
+    return blocks
+
+
 def _names_of(tree: Any, entering: bool) -> tuple[str, str]:
     """The tree name and file name a list records of ``tree``: its path in its file and the
     file's, or - a tree in memory - its name, which ``Enter`` prefixes with ``gROOT``'s."""
@@ -146,6 +170,49 @@ class TEntryList(_TObjectLike):
             self._directory = None
             SetOwnership(self, True)
 
+    def __deepcopy__(self, memo: dict[int, Any]) -> TEntryList:
+        """Copy everything except the owning directory (an open file cannot be deep-copied)."""
+        made = type(self).__new__(type(self))
+        memo[id(self)] = made
+        for name, value in self.__dict__.items():
+            made.__dict__[name] = None if name == "_directory" else copy.deepcopy(value, memo)
+        return made
+
+    def _members(self, named: dict[str, Any], tobject: Any) -> dict[str, Any]:
+        """ROOT ``TEntryList`` streamer record members for writing to a file."""
+        from ...writer import Record
+
+        blocks = _entry_blocks(self._entries(), tobject) if self._lists is None else []
+        sublists = (
+            [Record("TEntryList", sub._members(named, tobject), sub.GetTitle())
+             for sub in self._lists]
+            if self._lists is not None else None
+        )
+        return {
+            "TNamed": named,
+            "fLists": sublists,
+            "fNBlocks": len(blocks),
+            "fBlocks": blocks or None,
+            "fN": int(self.GetN()),
+            "fEntriesToProcess": int(self.GetN()),
+            "fTreeName": self._tree_name,
+            "fFileName": self._file_name,
+            "fReapply": False,
+        }
+
+    @classmethod
+    def _from_engine(cls, source: Any) -> TEntryList:
+        """Build a :class:`TEntryList` from an :class:`xrdroot.entries.EntryList`."""
+        made = cls(source.name, source.title)
+        made._tree_name = source.tree_name
+        made._file_name = source.file_name
+        if source.lists:
+            for sub in source.lists:
+                made.AddSubList(cls._from_engine(sub))
+        elif len(source.entries):
+            made._enter_many(source.entries)
+        return made
+
     def __repr__(self) -> str:
         return f"<TEntryList {self._name!r} of {self.GetN()} entries>"
 
@@ -153,7 +220,8 @@ class TEntryList(_TObjectLike):
         return self.GetN()
 
     def __iter__(self) -> Iterator[int]:
-        return iter(self._entries().tolist())
+        entries: list[int] = self._entries().tolist()
+        return iter(entries)
 
     def _entries(self) -> np.ndarray[Any, Any]:
         if self._lists is not None:
@@ -402,6 +470,34 @@ class TEventList(_TObjectLike):
 
     def GetDirectory(self) -> Any:
         return self._directory
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> TEventList:
+        """Copy everything except the owning directory (an open file cannot be deep-copied)."""
+        made = type(self).__new__(type(self))
+        memo[id(self)] = made
+        for name, value in self.__dict__.items():
+            made.__dict__[name] = None if name == "_directory" else copy.deepcopy(value, memo)
+        return made
+
+    def _members(self, named: dict[str, Any]) -> dict[str, Any]:
+        """ROOT ``TEventList`` streamer record members for writing to a file."""
+        return {
+            "TNamed": named,
+            "fN": len(self._list),
+            "fSize": len(self._list),
+            "fDelta": 100,
+            "fReapply": self._reapply_cut,
+            "fList": np.asarray(self._list, dtype=np.int64),
+        }
+
+    @classmethod
+    def _from_engine(cls, source: Any) -> TEventList:
+        """Build a :class:`TEventList` from an :class:`xrdroot.entries.EntryList`."""
+        made = cls(source.name, source.title)
+        made._reapply_cut = bool(source.members.get("fReapply", False))
+        for entry in source.entries:
+            made.Enter(int(entry))
+        return made
 
     def SetDirectory(self, directory: Any) -> None:
         from ..core.objects import SetOwnership

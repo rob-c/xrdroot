@@ -190,6 +190,39 @@ def _legend(obj: TLegend, writer: Any, memo: dict[int, Any]) -> Record:
     return drawn_record(obj, fPrimitives=BookedList(entries))
 
 
+def _attributes_of(members: dict[str, Any]) -> dict[str, Any]:
+    """Put the members of base classes where the drawing accessors look for them."""
+    found: dict[str, Any] = {}
+    for name, value in members.items():
+        if name.startswith("T") and isinstance(value, dict):
+            found.update(_attributes_of(value))
+        else:
+            found[name] = value
+    return found
+
+
+def _stats_line(primitive: Any) -> Drawn:
+    from .text import TLatex, TText
+
+    line = TText() if primitive.classname == "TText" else TLatex()
+    line.members.update(_attributes_of(primitive.members))
+    return line
+
+
+def restore_stats(histogram: Any, functions: list[Any]) -> None:
+    """Rebind the on-file parent reference to the histogram the user sees."""
+    for item in list(functions):
+        if getattr(item, "classname", "") != "TPaveStats":
+            continue
+        box = TPaveStats()
+        box.members.update(_attributes_of(item.members))
+        box.members.pop("fParent", None)
+        box.members["fLines"] = [_stats_line(line) for line in box.members["fLines"] or ()]
+        box.SetParent(histogram)
+        histogram.__dict__.setdefault("_extras", []).append(box)
+        functions.remove(item)
+
+
 def _boxed(obj: Any, made: Any, memo: dict[int, Any]) -> Any:
     """A histogram with the stats box painting gave it among its functions, where ROOT keeps
     it: a copy for the file, as the histogram's own list here is of its fits alone. The box

@@ -20,11 +20,10 @@ import sys
 from typing import Any, ClassVar, cast
 from weakref import WeakKeyDictionary
 
-from ...cppstd import typenames
 from ...wdeclared import ROOT_TYPEDEFS as TYPEDEFS
 from ...winfo import INFOS, Element
 from . import datatypes as _datatypes
-from .classedit import TClassEdit
+from .classedit import TClassEdit, normal_name, stream_bases
 from .collections import TList
 from .messages import message
 from .objects import TNamed, TObject
@@ -59,6 +58,7 @@ __all__ = [
     "TMethod",
     "TMethodArg",
     "TListOfFunctions",
+    "TListOfDataMembers",
     "TProtoClass",
     "TFunctionTemplate",
     "kIsClass",
@@ -210,6 +210,25 @@ NUMBERS = frozenset({
 #: The dictionaries generated while the program ran, which ``gInterpreter->GenerateDictionary``
 #: names: their classes have a ``TClass`` bootstrap from then on, as a loaded library's would.
 GENERATED: set[str] = set()
+#: Classes known by name until a file, an included header or a dictionary supplies the layout.
+FORWARD: set[str] = set()
+#: Qualified classes declared in a loaded dictionary header that the selection explicitly omitted.
+UNSELECTED_DICT: set[str] = set()
+#: Classes for which ``TClass::GetClass`` has already emitted its missing-dictionary warning.
+_WARNED_UNSELECTED: set[str] = set()
+#: Definitions seen by the interpreter independently of loaded class dictionaries.
+INTERPRETED: set[str] = set()
+
+#: The class templates the interpreter has seen, with their parameters and written bases.
+CLASS_TEMPLATES: dict[str, tuple[list[str], list[str]]] = {}
+#: Default template arguments declared on C++ class templates, by qualified template name.
+CLASS_TEMPLATE_DEFAULTS: dict[str, list[str | None]] = {}
+#: Template argument counts and defaults declared by ROOT::Meta::Selection.
+SELECTIONS: dict[str, tuple[int, list[str | None]]] = {}
+#: The original C++ names known for each class once its dictionary has been requested.
+_ALTERNATIVES: dict[str, list[str]] = {}
+#: Multiple libraries may supply the same dictionary.
+PROVIDERS: dict[str, set[str]] = {}
 
 #: The ``TMethod`` objects made for each class of a program's, by the class, and its member
 #: function templates: made once, so the one a search answers with is still the one its list
@@ -312,7 +331,25 @@ def _thaw(name: str) -> None:
         del FROZEN_OFFSETS[key]
 
 
-def note_generated_dictionary(classes: Any) -> None:
+def note_declarations(source: str, module: dict[str, Any]) -> None:
+    """Record a successful interpreter declaration independently of dictionary loading."""
+    FORWARD.update(re.findall(r"(?m)^\s*(?:class|struct)\s+(\w+)\s*;", source))
+    for name, cls in module.items():
+        if isinstance(cls, type) and "_cxx_layout_" in vars(cls):
+            INTERPRETED.add(_known_as(str(getattr(cls, "__cpp_name__", name))))
+
+
+def remove_provider(provider: str) -> None:
+    """Unloading the last provider returns an included class to interpreted state."""
+    for name in list(PROVIDERS):
+        owners = PROVIDERS[name]
+        owners.discard(provider)
+        if not owners:
+            GENERATED.discard(name)
+            del PROVIDERS[name]
+
+
+def note_generated_dictionary(classes: Any, provider: str = "") -> None:
     """Note the classes ``gInterpreter->GenerateDictionary`` was asked for - a semicolon
     separated list of names - as having a dictionary from then on.
 
@@ -329,6 +366,7 @@ def note_generated_dictionary(classes: Any) -> None:
         if name.strip():
             known = _known_as(name)
             GENERATED.add(known)
+            PROVIDERS.setdefault(known, set()).add(provider)
             _post_load_check(known)
 
 
@@ -395,6 +433,10 @@ def _lost(mine: Layout, on_file: Layout) -> list[Element]:
     return [element for element in on_file[2] if element[1] not in declared]
 
 
+#: Default GenVector coordinate tag omitted by ``TClassEdit`` normalisation.
+_DEFAULT_COORD_TAG = ",ROOT::Math::DefaultCoordinateSystemTag>"
+
+
 def _known_as(name: str) -> str:
     """The name a class is known by: the type normalised, without ``std::``, as ROOT keeps the
     one name for a class whatever spelling it was asked for with.
@@ -403,18 +445,60 @@ def _known_as(name: str) -> str:
     what ``TClass::GetClass`` answers with - including a type's own ``const`` in front, so a
     ``vector<Data<int const> >`` is asked for and answered as ``vector<Data<const int> >``.
     """
-    return typenames.normalize_name(name).replace("std::", "").strip()
+    text = normal_name(name)
+    if _DEFAULT_COORD_TAG in text:
+        text = normal_name(text.replace(_DEFAULT_COORD_TAG, ">"))
+    if CLASS_TEMPLATE_DEFAULTS and "<" in text:
+        text = _expand_template_defaults(text)
+    return text
+
+
+def _append_template_defaults(head: str, args: list[str], defaults: list[str | None]) -> None:
+    """Append substituted default arguments for omitted template parameters of ``head``."""
+    params = CLASS_TEMPLATES.get(head, ([], []))[0]
+    for default in defaults[len(args) :]:
+        if not default:
+            break
+        bound = _substituted(default, dict(zip(params, args, strict=False)))
+        needs_brackets = bound in CLASS_TEMPLATE_DEFAULTS and "<" not in bound
+        args.append(f"{bound}<>" if needs_brackets else bound)
+
+
+def _expand_template_defaults(text: str, depth: int = 0) -> str:
+    """Expand omitted C++ default template arguments recursively (up to depth 8)."""
+    head = text.partition("<")[0]
+    defaults = CLASS_TEMPLATE_DEFAULTS.get(head) if depth < 8 else None
+    if defaults is None:
+        return text
+    from ...cppstd.typenames import parse
+
+    args = [str(arg) for arg in parse(text).arguments if str(arg)]
+    _append_template_defaults(head, args, defaults)
+    expanded = [_expand_template_defaults(arg, depth + 1) for arg in args]
+    return normal_name(f"{head}<{','.join(expanded)}>") if expanded else text
 
 
 def forget_dictionaries() -> None:
     """A fresh session's state: the dictionaries a library gave are not there any more."""
     GENERATED.clear()
+    FORWARD.clear()
+    UNSELECTED_DICT.clear()
+    _WARNED_UNSELECTED.clear()
+    LOADED_CLASSES.clear()
+    INTERPRETED.clear()
+    CLASS_TEMPLATES.clear()
+    CLASS_TEMPLATE_DEFAULTS.clear()
+    SELECTIONS.clear()
+    _ALTERNATIVES.clear()
+    PROVIDERS.clear()
     NATIVE_CLASSES.clear()
     PCM_CLASSES.clear()
     _FOUND_CLASSES.clear()
 
 
-def note_file_infos(infos: list[tuple[str, Layout]], source: Any = None) -> None:
+def note_file_infos(
+    infos: list[tuple[str, Layout]], source: Any = None, *, preserve_order: bool = False
+) -> None:
     """Note the layouts a file describes its classes with, as opening it makes ROOT do.
 
     A layout already met, by its checksum, is not noted again, nor is one the class in memory
@@ -429,7 +513,7 @@ def note_file_infos(infos: list[tuple[str, Layout]], source: Any = None) -> None
     :mod:`xrdroot.streamers` read them from.
     """
     origin = _origin(source)
-    for name in _as_root_lists_them(infos):
+    for name in _warning_names(infos, preserve_order):
         if name not in FILE_INFOS and _undictionaried(name):
             message("Warning", "TClass::Init", "no dictionary for class %s is available", name)
     for name, (checksum, version, elements) in infos:
@@ -493,6 +577,13 @@ def _recorded_at(name: str, own: Layout) -> bool:
         int(checksum) == int(own[0]) and int(version) == int(own[1])
         for checksum, version, _elements in FILE_INFOS.get(name, [])
     )
+
+
+def _warning_names(infos: list[tuple[str, Layout]], preserve_order: bool) -> list[str]:
+    """Class names in warning order: on-file order for real ROOT files, else derived-first."""
+    if preserve_order:
+        return list(dict.fromkeys(name for name, _layout in infos))
+    return _as_root_lists_them(infos)
 
 
 def _as_root_lists_them(infos: list[tuple[str, Layout]]) -> list[str]:
@@ -689,6 +780,9 @@ def _differs(on_file: Element, mine: Element) -> bool:
     """Is one member, as the file records it and as the class in memory declares it, one ROOT
     would report?"""
     theirs, ours = _spelled(on_file[8]), _spelled(mine[8])
+    # Old writers can give Bool_t a four-byte memory size. Both kBool streams use one byte.
+    if theirs == ours == "bool" and on_file[3] == mine[3] == 18:
+        return False
     if theirs in NUMBERS and ours in NUMBERS:
         return on_file[4] != mine[4]
     return theirs != ours
@@ -844,7 +938,7 @@ def _is_constant(name: str, value: Any) -> bool:
 def _undictionaried(name: str) -> bool:
     """Has nothing here a dictionary of the class ``name`` - neither the program nor ROOT -
     which ROOT warns of when a file it opens describes one?"""
-    if _synthetic_pair(name):
+    if _synthetic_pair(name) or name.removeprefix("std::").startswith("tuple<"):
         # A ``pair`` is warned of when nothing in the session answers for it: ``roottest``'s
         # ``pair<reco::Muon::MuonTrackType,edm::Ref<...> >`` is warned of in the twelve families
         # that load no dictionary and silent in the twenty-eight that load one, and a pair of a
@@ -1028,8 +1122,21 @@ def _synthetic_pair(name: str) -> bool:
     return name.removeprefix("std::").startswith("pair<")
 
 
+def _pair_layout(name: str) -> Layout | None:
+    """Build a pair from its two member types when no file has supplied the layout."""
+    from ...errors import UnsupportedFeatureError
+    from .declared import catalogue_for
+
+    if _pair_fields(name) is None:
+        return None
+    try:
+        return catalogue_for(name, warn=False).info(name)
+    except UnsupportedFeatureError:
+        return None
+
+
 def _pair_fields(name: str) -> list[tuple[str, str, str, tuple[Any, ...]]] | None:
-    """A ``pair<A,B>``'s two members, ``first`` and ``second``, or ``None`` for any other name.
+    """The numbered members of a tuple or a pair's ``first`` and ``second``.
 
     A pair is no ``ClassDef`` class, but ROOT's dictionary answers its two members all the
     same, and the tests that generate and dump one walk them as any class's: the members a
@@ -1039,6 +1146,9 @@ def _pair_fields(name: str) -> list[tuple[str, str, str, tuple[Any, ...]]] | Non
     """
     from ...wdeclared import parse_type
 
+    if name.removeprefix("std::").startswith("tuple<"):
+        args = parse_type(name).args
+        return [(f"_{i}", item.text(), "", ()) for i, item in enumerate(args)]
     if not _synthetic_pair(name):
         return None
     found = parse_type(name.removeprefix("std::"))
@@ -1109,7 +1219,7 @@ def _class_named(name: str) -> type | None:
     return None
 
 
-#: ABI metadata is kept separate from translated classes that can be streamed.
+#: A native dictionary may also provide a session for streaming public scalar records.
 NATIVE_CLASSES: dict[str, type] = {}
 
 #: Saved class layouts are a fallback when no executable declaration exists.
@@ -1142,9 +1252,38 @@ def _plain_spelling(name: str) -> str:
     return spelled
 
 
+def _instance_types(name: str) -> tuple[dict[str, str], list[str]] | None:
+    """An interpreter can describe a specialisation before a library supplies a dictionary."""
+    from ...cppstd.typenames import parse
+
+    declaration = CLASS_TEMPLATES.get(name.partition("<")[0])
+    if declaration is None or "<" not in name:
+        return None
+    parameters, bases = declaration
+    arguments = parse(name).arguments
+    if len(parameters) != len(arguments):
+        return None
+    return dict(zip(parameters, map(str, arguments), strict=True)), bases
+
+
+def _substituted(text: str, bindings: dict[str, str]) -> str:
+    """Substitute entire type parameters, including those inside a container."""
+    return _known_as(re.sub(r"\b\w+\b", lambda m: bindings.get(m[0], m[0]), text))
+
+
 def _template(name: str) -> bool:
     head = name.removeprefix("std::").split("<", 1)[0]
     return "<" in name and head in CONTAINERS
+
+
+def _nonclass_member(name: str) -> bool:
+    """A member lookup after a standard container only finds its nested class types."""
+    owner, separator, member = name.rpartition(">::")
+    return bool(separator and _template(owner) and ">" not in member and member not in {
+        "iterator", "const_iterator", "reverse_iterator", "const_reverse_iterator",
+        "allocator_type", "value_type", "key_type", "mapped_type", "node_type",
+        "key_compare", "value_compare", "hasher", "key_equal", "insert_return_type",
+    })
 
 
 class ClassInfo:
@@ -1259,6 +1398,50 @@ class TDataType(TNamed):
         return None if found is None else TDataType(found[0], number, found[1])
 
 
+def selected_names(text: str) -> tuple[str, str]:
+    """The public dictionary name and the fully expanded C++ spelling, respectively."""
+    from ...cppstd.typenames import parse
+
+    head = text.partition("<")[0]
+    if head not in SELECTIONS or "<" not in text:
+        return text, text
+    count, defaults = SELECTIONS[head]
+    args = [str(arg) for arg in parse(text).arguments if str(arg)]
+    params = CLASS_TEMPLATES.get(head, ([], []))[0]
+    for default in defaults[len(args):]:
+        if not default:
+            break
+        args.append(_substituted(default, dict(zip(params, args, strict=False))))
+    return f"{head}<{','.join(args[:count])}>", f"{head}<{','.join(args)}>"
+
+
+def dictionary_name(text: str, load: bool = True) -> str:
+    """Record a template's alternative spelling when reflection requests its dictionary."""
+    short, full = selected_names(text)
+    if load and full != short:
+        names = _ALTERNATIVES.setdefault(short, [])
+        alternative = full.replace(",", ", ")
+        if alternative not in names:
+            names.append(alternative)
+    return short
+
+
+def demangled_name(text: str) -> str:
+    """Only a loaded dictionary applies selection rules to the demangled C++ name."""
+    short, full = selected_names(_known_as(text))
+    return short if short in _ALTERNATIVES else full
+
+
+def _strip_allocator(name: str) -> str:
+    """Drop a trailing allocator parameter on sequence containers for dictionary lookup."""
+    head, sep, rest = name.partition("<")
+    if sep and head in ("vector", "list", "deque", "forward_list") and "," in rest:
+        first, _, tail = rest.partition(",")
+        if "alloc" in tail.lower():
+            return f"{head}<{first.strip()}>"
+    return name
+
+
 class TClassTable(TObject):
     """``TClassTable``: the classes that have a dictionary, as ROOT's table of them.
 
@@ -1278,7 +1461,14 @@ class TClassTable(TObject):
         normal = _known_as(str(name))
         known = _with_dictionary()
         text = normal if normal in known or "<" in normal else _last(normal)
+        if text not in known:
+            text = _strip_allocator(text)
         return TClass.GetClass(text, False, silent) if text in known else None
+
+    @staticmethod
+    def GetClassAlternativeNames(name: Any) -> list[str]:
+        """The C++ spellings associated with this dictionary by its selection rules."""
+        return _ALTERNATIVES.get(_known_as(str(name)), []).copy()
 
     @staticmethod
     def GetDictAny(name: Any) -> TClass | None:
@@ -1309,6 +1499,15 @@ class TClassTable(TObject):
     def At(index: Any) -> str:
         """``At(index)``: the name of the class the table lists at ``index``."""
         return _with_dictionary()[int(index)]
+
+    def Init(self) -> None:
+        """Take a snapshot so loading a dictionary mid-iteration cannot move the cursor."""
+        self._names = iter(self.GetTable())
+
+    def Next(self) -> str | None:
+        if not hasattr(self, "_names"):
+            self.Init()
+        return next(self._names, None)
 
     @staticmethod
     def GetTable() -> list[str]:
@@ -1372,6 +1571,33 @@ def _python_bases(python: Any) -> list[str]:
     ]
 
 
+def _registered_class(name: str, python: type | None = None) -> TClass:
+    """Repeated lookups share a descriptor until a new declaration replaces the old one."""
+    from .collections import MUTEX
+
+    with MUTEX:
+        found = LOADED_CLASSES.get(name)
+        if found is not None and found._file_only != found._emulated_from_file():
+            found = None
+        if found is None or (python is not None and found._python is not python):
+            found = TClass(name, python)
+            LOADED_CLASSES[name] = found
+        return found
+
+
+def _vector_dictionary(name: str) -> bool:
+    """The GenVector templates with built-in ROOT coordinate dictionaries."""
+    head, _, coords = name.partition("<")
+    return head in {
+        "ROOT::Math::DisplacementVector3D", "ROOT::Math::PositionVector3D",
+        "ROOT::Math::DisplacementVector2D", "ROOT::Math::PositionVector2D",
+    } and coords.replace(" ", "") in {
+        "ROOT::Math::Cartesian3D<double>>", "ROOT::Math::Polar3D<double>>",
+        "ROOT::Math::Cylindrical3D<double>>", "ROOT::Math::CylindricalEta3D<double>>",
+        "ROOT::Math::Cartesian2D<double>>", "ROOT::Math::Polar2D<double>>",
+    }
+
+
 class TClass(TNamed):
     """``TClass``: what ``IsA`` answers - a class's name, version, bases, members and layout."""
 
@@ -1384,6 +1610,8 @@ class TClass(TNamed):
     kForwardDeclared = 1
     kNoInfo = 0
     kLoaded = K_HAS_TCLASS_INIT
+    #: The checksum algorithm selected by ROOT 6.40.
+    kLatestCheckSum = 8
 
     #: What ``TClass::GetClass`` is handed back for a class nobody knows: nothing.
     _MISSING: ClassVar[None] = None
@@ -1391,6 +1619,11 @@ class TClass(TNamed):
     def __init__(self, name: Any = "", python: type | None = None) -> None:
         TNamed.__init__(self, str(name), "")
         self._python = python
+        # A dictionary loaded later replaces the emulated TClass, even under the same name.
+        self._file_only = self._emulated_from_file()
+
+    def _emulated_from_file(self) -> bool:
+        return self._name in FILE_INFOS and not self.HasDictionary()
 
     # -- what it is -----------------------------------------------------------------------
 
@@ -1415,9 +1648,7 @@ class TClass(TNamed):
         if isinstance(name, TClass):
             return name
         if isinstance(name, type):
-            found = TClass(getattr(name, "__cpp_name__", name.__name__), name)
-            LOADED_CLASSES[found.GetName()] = found
-            return found
+            return _registered_class(getattr(name, "__cpp_name__", name.__name__), name)
         if name is None:
             return None
         spelled = getattr(name, "_spelled", None)
@@ -1425,15 +1656,10 @@ class TClass(TNamed):
         # and GetClass("basic_string<char,char_traits<char> >") are the one class, called
         # "string" - so the same shortening is what this is called by.
         text = _known_as(str(spelled if spelled is not None else name))
-        if not text or text in FUNDAMENTAL:
+        if not text or text in FUNDAMENTAL or _nonclass_member(text):
             return None
         alias = _double32_alias(spelled, text)
-        if alias is not None:
-            return alias
-        _autoload_shared_lib(text, load, spelled)
-        found = TClass(text)
-        LOADED_CLASSES[found.GetName()] = found
-        return found
+        return alias if alias is not None else _lookup_registered(text, load, spelled, silent)
 
     @staticmethod
     def GetDict(name: Any, load: bool = True, silent: bool = False) -> TClass | None:
@@ -1457,6 +1683,7 @@ class TClass(TNamed):
             self._class() is not None
             or self._name in INFOS
             or _template(self._name)
+            or _dictionaried(self._name)
             or self._name in ("string", "std::string")
         )
 
@@ -1470,7 +1697,7 @@ class TClass(TNamed):
         standard container this kit builds - answers with one, and one nobody
         describes answers ``nullptr``.
         """
-        return ClassInfo(self) if self.HasDictionary() else None
+        return ClassInfo(self) if self.HasDictionary() or self.HasInterpreterInfo() else None
 
     def HasInterpreterInfo(self) -> bool:
         """``HasInterpreterInfo``: is the class one the interpreter describes?
@@ -1480,9 +1707,14 @@ class TClass(TNamed):
         such a class is what that file says. A standard container is described by
         the interpreter from its template's definition, as ROOT's is.
         """
-        return self._class() is not None or self._name in INFOS or _template(self._name)
+        return (self._class() is not None or self._name in INFOS or _template(self._name)
+                or _instance_types(self._name) is not None)
 
     def IsLoaded(self) -> bool:
+        """A declaration in an included header alone does not load a dictionary."""
+        filename = getattr(self._declared(), "_cxx_decl_", ("",))[0]
+        if filename.endswith((".h", ".hh", ".hpp", ".hxx")) and self.IsForeign():
+            return _dictionaried(self._name)
         return self.HasDictionary()
 
     def GetAttributeMap(self) -> Any:
@@ -1509,9 +1741,21 @@ class TClass(TNamed):
         generated, which makes it ``kHasTClassInit``. A class only a file describes is
         ``kEmulated``.
         """
-        if _template(self._name) and self._name not in GENERATED:
+        if _dictionaried(self._name) or _vector_dictionary(self._name):
+            return K_HAS_TCLASS_INIT
+        if self._interpreted():
             return K_INTERPRETED
+        if self._name in FORWARD and self._name not in FILE_INFOS:
+            return self.kForwardDeclared
         return K_HAS_TCLASS_INIT if self.HasDictionary() else self.kEmulated
+
+    def _interpreted(self) -> bool:
+        """An uninstrumented class in a running macro has no generated dictionary."""
+        if _template(self._name) or self._name in INTERPRETED:
+            return True
+        if self._name in FORWARD or self._name in NATIVE_CLASSES:
+            return False
+        return "<" not in self._name and self.IsForeign()
 
     def IsForeign(self) -> bool:
         """``IsForeign``: declared without ``ClassDef``, so its objects carry a checksum."""
@@ -1556,6 +1800,18 @@ class TClass(TNamed):
             return True
         return any(base.InheritsFrom(wanted) for base in self._base_classes())
 
+    def _xml_class_version(self) -> int | None:
+        """``ClassVersion`` specified in a genreflex XML ``<class>`` element, if any."""
+        from .interpmeta import class_attributes
+
+        attrs = class_attributes(self._name)
+        if attrs is None or not attrs.HasKey("ClassVersion"):
+            return None
+        try:
+            return int(attrs.GetPropertyAsString("ClassVersion"))
+        except ValueError:
+            return None
+
     def GetClassVersion(self) -> int:
         """``GetClassVersion``: ``ClassDef``'s - -1 for a class declared without one, whose
         layouts are told apart by checksum - and ROOT's own as the donors say.
@@ -1566,6 +1822,9 @@ class TClass(TNamed):
         for its ``ClassDef``, and ROOT answers with the file's - ``0`` for a class whose
         file says so - where the class in memory would be no answer at all.
         """
+        xml_ver = self._xml_class_version()
+        if xml_ver is not None:
+            return xml_ver
         info = self._layout() or self._file_layout()
         if info is not None:
             return -1 if self.IsForeign() and info[1] <= 1 else info[1]
@@ -1599,6 +1858,8 @@ class TClass(TNamed):
         head = self._name.removeprefix("std::").split("<", 1)[0]
         if head in _STL_CLASS_SIZES:
             return _STL_CLASS_SIZES[head]
+        if _synthetic_pair(self._name):
+            return _pair_shape(self._name)[0]
         size = getattr(self._declared(), "_cxx_size_", None)
         return int(size) if size is not None else 8 * max(1, len(self._fields()))
 
@@ -1659,6 +1920,8 @@ class TClass(TNamed):
 
             name = declaration_of(cls).name
             return catalogue_of(cls, warn=False).info(name)
+        if _synthetic_pair(self._name) and self._name not in FILE_INFOS:
+            return _pair_layout(self._name)
         return INFOS.get(self._name)
 
     def _file_layout(self) -> tuple[int, int, tuple[Element, ...]] | None:
@@ -1841,8 +2104,10 @@ class TClass(TNamed):
         layout. A class met in a file before anything declared it keeps the file's too - but
         for a pair, which ROOT emulates from its name whether a file describes it or not.
         """
+        # A synthetic pair already uses its first file record as its current layout.
         file_first = (
-            not self._versioned()
+            not _synthetic_pair(self._name)
+            and not self._versioned()
             and self._name in FILE_INFOS
             and DESCRIBED.get(self._name) is None
             and not _synthetic_pair(self._name)
@@ -1975,14 +2240,26 @@ class TClass(TNamed):
 
     # -- members and bases --------------------------------------------------------------------
 
+    def _member_layout(self) -> Layout | None:
+        """File-only classes expose the same data members and bases as loaded classes."""
+        return INFOS.get(self._name) or self._file_layout()
+
     def _fields(self) -> list[tuple[str, str, str, tuple[Any, ...]]]:
         cls = self._declared()
         if cls is not None:
             return [tuple(field) for field in cls.__dict__["_cxx_layout_"][2]]
+        instance = _instance_types(self._name)
+        if instance is not None:
+            primary = TClass(self._name.partition("<")[0])
+            return [(n, _substituted(t, instance[0]), c, d) for n, t, c, d in primary._fields()]
+        return self._described_fields()
+
+    def _described_fields(self) -> list[tuple[str, str, str, tuple[Any, ...]]]:
         pair = _pair_fields(self._name)
         if pair is not None:
             return pair
-        elements = INFOS.get(self._name, (0, 0, ()))[2]
+        layout = self._member_layout()
+        elements = () if layout is None else layout[2]
         members = [e for e in elements if e[0] != "TStreamerBase"]
         return [(e[1], e[8], e[2], tuple(e[7][: e[6]])) for e in members]
 
@@ -1992,10 +2269,18 @@ class TClass(TNamed):
         return self._fields() if self._declared() is not None else None
 
     def _base_names(self) -> list[str]:
+        instance = _instance_types(self._name)
+        if instance is not None and self._declared() is None:
+            bindings, patterns = instance
+            return [_substituted(base, bindings) for base in patterns]
+        streams = stream_bases(self._name)
+        return streams if streams is not None else self._described_bases()
+
+    def _described_bases(self) -> list[str]:
         cls = self._declared()
         if cls is not None:
             return [str(base) for base in cls.__dict__["_cxx_layout_"][1]]
-        info = INFOS.get(self._name)
+        info = self._member_layout()
         if info is not None:
             return [e[1] for e in info[2] if e[0] == "TStreamerBase"]
         return _python_bases(self._class())
@@ -2017,6 +2302,7 @@ class TClass(TNamed):
         (measured on the 6.40 oracle, ``TNamed->GetBaseClass("TNamed")`` is a class), which
         is what a walk over the classes that may fill a pointer of its type finds."""
         wanted = name.GetName() if isinstance(name, TClass) else str(name)
+        wanted = _known_as(wanted)
         if wanted == self._name:
             return self
         for base in self._base_classes():
@@ -2046,14 +2332,7 @@ class TClass(TNamed):
     def GetListOfDataMembers(self, load: bool = True) -> Any:
         """``GetListOfDataMembers``: the class's members - and its enum constants, which C++
         lists as members too (``TObject::kZombie`` is one of ``TNamed``'s)."""
-        from .collections import TList
-
-        made = TList()
-        for field in self._fields():
-            made.Add(TDataMember(self, *field))
-        for name in self._constants():
-            made.Add(TDataMember(self, name, "int", "", ()))
-        return made
+        return TListOfDataMembers(self)
 
     def _constants(self) -> list[str]:
         """The enum constants the class declares itself: the names a dictionary lists beside
@@ -2201,6 +2480,14 @@ class TClass(TNamed):
             made.Add(method)
         return made
 
+    def GetNmethods(self) -> int:
+        """``GetNmethods``: number of methods declared directly on this class."""
+        return len(self.GetListOfMethods())
+
+    def GetNdata(self) -> int:
+        """``GetNdata``: number of data members declared directly on this class."""
+        return len(self.GetListOfDataMembers())
+
     def GetListOfAllPublicMethods(self, load: bool = True) -> Any:
         """Every public method, this class's and its bases'."""
         made = self.GetListOfMethods(load)
@@ -2261,11 +2548,34 @@ class TClass(TNamed):
         """
         cls = self._class()
         if cls is None:
-            return INTERPRETED_METHODS.get(self._name, [])
+            return INTERPRETED_METHODS.get(self._name) or self._pointer_methods()
         kept = METHODS.get(cls)
         if kept is None:
             kept = METHODS[cls] = self._made_methods(cls)
         return kept
+
+    def _pointer_methods(self) -> list[TMethod]:
+        """Standard smart pointers have public members even without a class declaration."""
+        head = self._name.partition("<")[0]
+        args = _arguments(self._name)
+        if head not in ("shared_ptr", "__shared_ptr", "unique_ptr") or not args:
+            return []
+        pointer = args[0] + "*"
+        assigned = self._name + "&&" if head == "unique_ptr" else "const " + self._name + "&"
+        methods: list[tuple[str, str, tuple[str, ...], bool]] = [
+            ("get", pointer, (), True), ("operator->", pointer, (), True),
+            ("operator=", self._name + "&", (assigned,), False),
+            ("swap", "void", (self._name + "&",), False),
+            ("reset", "void", (), False), ("operator bool", "bool", (), True),
+        ]
+        if head == "unique_ptr":
+            methods.append(("release", pointer, (), False))
+        else:
+            methods.append(("use_count", "long", (), True))
+        return [
+            TMethod(n, self, (n, result, params, const, False, False, False, False, ""))
+            for n, result, params, const in methods
+        ]
 
     def _made_methods(self, cls: type) -> list[Any]:
         """The ``TMethod`` of each function ``cls`` describes, then one a Python name alone made."""
@@ -2423,7 +2733,9 @@ class TClass(TNamed):
         return self._name in IGNORED
 
     def __eq__(self, other: object) -> bool:
-        return isinstance(other, TClass) and other._name == self._name
+        return isinstance(other, TClass) and (self._name, self._file_only) == (
+            other._name, other._file_only
+        )
 
     def __hash__(self) -> int:
         return hash(self._name)
@@ -2454,15 +2766,11 @@ def _member_offsets(owner: Any) -> dict[str, int] | None:
     them - or ``None`` when this kit does not work that class's layout out.
 
     The numbers are the translation's own, written on the class it emitted (``_cxx_offsets_``, from
-    :func:`xrdroot.pycxx.sizes.member_offsets`) - one authority shared with
-    ``cppstd.cells.byte_offset``, so a macro is never told one offset and handed another. A pair's
-    two members are where the :class:`~xrdroot.cppstd.objects.Pair` class lays them out, which is
-    the same table ``byte_offset`` steps a pair value by.
+    :func:`xrdroot.pycxx.sizes.member_offsets`). A pair needs the actual template arguments
+    to tell where the first member ends and the second begins.
     """
     if _synthetic_pair(owner._name):
-        from ...cppstd.objects import Pair
-
-        return dict(Pair._cxx_offsets_)
+        return {"first": 0, "second": _pair_shape(owner._name)[2]}
     if owner._cxx_fields() is None:
         return None
     cls = owner._declared()
@@ -2485,6 +2793,18 @@ class TDataMember(TNamed):
     def GetClass(self) -> TClass:
         return self._owner
 
+    def GetAttributeMap(self) -> Any:
+        """``GetAttributeMap()``: genreflex ``<field>`` attribute map for this member."""
+        from .interpmeta import member_attributes
+
+        return member_attributes(self._owner.GetName(), self._name)
+
+    def CreateAttributeMap(self) -> Any:
+        """``CreateAttributeMap()``: ensure and return this member's :class:`TDictAttributeMap`."""
+        from .interpmeta import member_attributes
+
+        return member_attributes(self._owner.GetName(), self._name, create=True)
+
     def GetTypeName(self) -> str:
         """The type as the dictionary names it, less the stars of a pointer: ``Double32_t``,
         ``Int_t``, ``vector<int>``."""
@@ -2500,8 +2820,25 @@ class TDataMember(TNamed):
 
         return normalised(self._spelled)
 
+    def _xml_transient(self) -> bool:
+        """Whether genreflex XML marked this member transient or non-persistent."""
+        attrs = self.GetAttributeMap()
+        if attrs is None:
+            return False
+        if attrs.HasKey("transient") and attrs.GetPropertyAsString("transient").lower() == "true":
+            return True
+        return bool(
+            attrs.HasKey("persistent")
+            and attrs.GetPropertyAsString("persistent").lower() == "false"
+        )
+
+    def GetTitle(self) -> str:
+        if not self._title and self._xml_transient():
+            return "!"
+        return super().GetTitle()
+
     def IsPersistent(self) -> bool:
-        return not self._title.startswith("!")
+        return not self._title.startswith("!") and not self._xml_transient()
 
     def IsaPointer(self) -> bool:
         return self._spelled.endswith("*")
@@ -2635,6 +2972,31 @@ def _size_align(spelled: str, seen: tuple[str, ...] = ()) -> tuple[int, int]:
     if parsed.name in _FIXED_SIZES:
         return _FIXED_SIZES[parsed.name]
     return _class_size(TClass(parsed.name), seen)
+
+
+def _pair_member(spelling: str) -> tuple[int, int]:
+    """Use the active standard library sizes for the objects stored inline in a pair."""
+    head = spelling.removeprefix("std::").partition("<")[0]
+    if head == "pair":
+        size, alignment, _ = _pair_shape(spelling)
+        return size, alignment
+    if head in _STL_CLASS_SIZES:
+        return _STL_CLASS_SIZES[head], 8
+    size, alignment = _size_align(spelling)
+    # For an emulated class ROOT reserves a pointer and a word of bookkeeping.
+    return (size, alignment) if size else (16, 8)
+
+
+def _pair_shape(name: str) -> tuple[int, int, int]:
+    """The complete object includes trailing padding to align the next pair in a vector."""
+    fields = _pair_fields(name)
+    if fields is None:
+        return 0, 1, 0
+    first, left = _pair_member(fields[0][1])
+    second, right = _pair_member(fields[1][1])
+    offset = _aligned(first, right)
+    alignment = max(left, right)
+    return _aligned(offset + second, alignment), alignment, offset
 
 
 def _class_size(cls: TClass, seen: tuple[str, ...] = ()) -> tuple[int, int]:
@@ -2783,6 +3145,7 @@ class TStreamerInfo(TNamed):
         memory: tuple[Element, ...] | None = None,
     ) -> None:  # fmt: skip
         TNamed.__init__(self, str(name), "")
+        self._layout = info
         self._checksum, self._version, elements = info if info is not None else (0, 1, ())
         self._memory = memory
         self._elements = [element_of(e) for e in elements]
@@ -2792,14 +3155,33 @@ class TStreamerInfo(TNamed):
         self._versioned = versioned
         self._from_file = from_file
         self._as_read = False
+        for element, offset in zip(self._elements, self._offsets(), strict=True):
+            element._offset = offset
 
     def as_read(self) -> TStreamerInfo:
         """This layout as a file's record holds it, which nobody has laid out."""
         self._as_read = True
+        for element in self._elements:
+            element._offset = 0
         return self
 
     def GetClass(self) -> TClass:
         return TClass(self._name)
+
+    def GetNumber(self) -> int:
+        """Give this version a stable slot in the session's streamer list."""
+        from .troot import gROOT
+
+        infos = gROOT.GetListOfStreamerInfo()
+        for index, held in enumerate(infos):
+            if held is self:
+                return index
+        infos.Add(self)
+        return int(infos.GetSize()) - 1
+
+    def GetSize(self) -> int:
+        """Size in memory includes alignment padding absent from the file."""
+        return self.GetClass().Size()
 
     def GetClassVersion(self) -> int:
         return self._version
@@ -2839,7 +3221,26 @@ class TStreamerInfo(TNamed):
         self._built = True
         writer = getattr(file, "_writing", None)
         if writer is not None:
+            self._carry(writer)
+
+    def _carry(self, writer: Any) -> None:
+        """A user class needs the actual streamer record, including dependent layouts."""
+        from ...writer import info_entry
+        from .declared import catalogue_for
+
+        if self._layout is None or self._name in INFOS:
             writer._used[self._name] = None
+            return
+        layouts = {}
+        if not self._from_file:
+            catalogue = catalogue_for(self._name, warn=False)
+            catalogue.info(self._name)
+            layouts.update(catalogue.entries())
+            writer._used.update(catalogue.used)
+        layouts[self._name] = self._layout
+        for name, (checksum, version, elements) in layouts.items():
+            writer._carried[name, version] = info_entry(name, checksum, version, elements)
+        writer._streamer_record = None
 
     def CompareContent(
         self,
@@ -2918,6 +3319,8 @@ class TStreamerInfo(TNamed):
             frozen = FROZEN_OFFSETS.get((self._name, self._checksum))
             if frozen is not None and len(frozen) == len(self._elements):
                 return list(frozen)
+        if _synthetic_pair(self._name) and self._name not in FILE_INFOS:
+            return [0, _pair_shape(self._name)[2]]
         return list(_accumulated(self._elements))
 
     def ls(self, option: str = "") -> None:
@@ -2974,6 +3377,8 @@ class TStreamerElement(TNamed):
     #: Whether it was read from a file, whose elements carry the bits that say how what is
     #: read is to be kept - ``kDoNotDelete``, which a listing shows.
     _on_file = False
+    #: The containing streamer assigns a position when it lays out the class.
+    _offset = 0
 
     def __init__(self, element: Element | None = None) -> None:
         _kind, name, title, stype, size, alen, adim, maxidx, typename, extras = (
@@ -3005,7 +3410,7 @@ class TStreamerElement(TNamed):
         return self._maxidx[index] if 0 <= index < len(self._maxidx) else 0
 
     def GetOffset(self) -> int:
-        return 0
+        return self._offset
 
     def IsBase(self) -> bool:
         return False
@@ -3502,6 +3907,30 @@ def _load_container(text: str) -> None:
         gSystem.Load(f"lib{head}Dict")
 
 
+def _lookup_registered(
+    text: str, load: bool, spelled: Any, silent: bool = False
+) -> TClass | None:
+    """Autoload ``text`` when asked, returning ``None`` for enumerations."""
+    _autoload_shared_lib(text, load, spelled)
+    if _is_registered_enum(text):
+        return None
+    if not silent and text in UNSELECTED_DICT and text not in _WARNED_UNSELECTED:
+        _WARNED_UNSELECTED.add(text)
+        message("Warning", "TClass::Init", "no dictionary for class %s is available", text)
+    return _registered_class(dictionary_name(text, load))
+
+
+def _autoload_qualified(text: str) -> None:
+    """Autoload a qualified class or scoped enumeration through the interpreter."""
+    from .troot import _translator, gInterpreter
+
+    if not gInterpreter.autoloading or gInterpreter.AutoLoad(text):
+        return
+    load_enum = _translator("autoload_enum")
+    if load_enum is not None:
+        load_enum(text)
+
+
 def _autoload_shared_lib(text: str, load: bool, spelled: Any = None) -> None:
     """Look up type information, explicitly mapped libraries and qualified names."""
     if spelled is not None and load:
@@ -3516,10 +3945,14 @@ def _autoload_shared_lib(text: str, load: bool, spelled: Any = None) -> None:
 
         gSystem.Load(lib)
     elif "::" in text:
-        from .troot import gInterpreter
+        _autoload_qualified(text)
 
-        if gInterpreter.autoloading:
-            gInterpreter.AutoLoad(text)
+
+def _is_registered_enum(name: str) -> bool:
+    """Whether ``name`` resolves to a registered ``TEnum`` rather than a class."""
+    from .troot import find_enum
+
+    return find_enum(name) is not None and _declared(name) is None and _class_named(name) is None
 
 
 #: LP64 ``sizeof`` for standard library containers reported by ``TClass::GetClassSize``.
@@ -3550,6 +3983,25 @@ _CUSTOM_STREAMER_CLASSES: frozenset[str] = frozenset({
     "TFormula", "TF1", "TF2", "TF3",
     "TClonesArray", "TObjArray", "TList", "THashList", "TString",
 })
+
+
+class TListOfDataMembers(TList):
+    """A member list can be refreshed after a forward declaration becomes complete."""
+
+    def __init__(self, owner: TClass) -> None:
+        super().__init__()
+        self._class_owner = owner
+        self.Load()
+
+    def Load(self) -> None:
+        owner = self._class_owner
+        self.Clear()
+        if owner.GetState() == TClass.kForwardDeclared:
+            return
+        for field in owner._fields():
+            self.Add(TDataMember(owner, *field))
+        for name in owner._constants():
+            self.Add(TDataMember(owner, name, "int", "", ()))
 
 
 class TListOfFunctions(TList):

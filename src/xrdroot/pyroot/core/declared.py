@@ -19,15 +19,15 @@ from __future__ import annotations
 import datetime
 import functools
 import math
-import re
 from collections.abc import Callable, Mapping
 from contextvars import ContextVar
 from typing import Any, NamedTuple, cast
 from weakref import WeakKeyDictionary
 
 import numpy as np
+from pycxx.native import Object as NativeObject
 
-from ...cppstd.containers import std
+from ...cppstd.containers import _Pair, std
 from ...cppstd.objects import ObjectArray, Pair
 from ...pycxx.runtime.namespace import DECLARED
 from ...pycxx.symbols import member_name
@@ -52,6 +52,8 @@ from .records import recorded, tobject_members
 
 __all__ = [
     "declared_class",
+    "storage_class",
+    "NativeObject",
     "declaration_of",
     "find_class",
     "catalogue_of",
@@ -94,6 +96,21 @@ SLOTTED = ("TObjArray",)
 HELD_OBJECTS = ("TStreamerObject", "TStreamerObjectAny")
 
 
+def storage_class(obj: Any) -> type:
+    """Use only the published dictionary from the session owning this native allocation."""
+    if isinstance(obj, NativeObject):
+        cls = find_class(obj.cpp_type.removeprefix("const "))
+        if cls is None or getattr(cls, "_stream_session", None) is not obj._session:
+            from ...errors import UnsupportedFeatureError
+
+            raise UnsupportedFeatureError(
+                f"Cannot stream {obj.cpp_type}. Publish its native dictionary with public "
+                "numeric fields in the same session, or write the fields individually."
+            )
+        return cls
+    return type(obj)
+
+
 def declared_class(cls: Any) -> bool:
     """Was ``cls`` declared in C++ - does its translation describe its members?"""
     return isinstance(cls, type) and "_cxx_layout_" in cls.__dict__
@@ -111,6 +128,16 @@ def find_class(name: str) -> type | None:
     before they are compared - the bigevent roottest's ``Event::fTemplateMember``
     is reached only by the first and asked for only by the second.
     """
+    from .reflection import NATIVE_CLASSES, selected_names
+
+    name = selected_names(name)[1]
+    if name == "TStatistic":
+        from .randoms import TStatistic
+
+        return TStatistic
+    native = NATIVE_CLASSES.get(name)
+    if getattr(native, "_stream_session", None) is not None:
+        return native
     held = DECLARED.get(name)
     known = _FOUND.get(name)
     if known is not None and known[0] is held:
@@ -148,7 +175,12 @@ def _searched(name: str, declared: dict[str, Any]) -> type | None:
 def _squashed_name(name: str) -> str:
     """A class name's spelling with the spaces out of it, which is what two spellings of one
     template instance agree on: ``A<B<int> >`` and ``A<B<int>>`` are the one class."""
-    return name.strip().replace(" ", "")
+    from .reflection import _plain_spelling
+
+    text = _plain_spelling(name) if "<" in name else name
+    return text.strip().replace("ULong64_t", "unsigned long long").replace(
+        "Long64_t", "long long"
+    ).replace(" ", "")
 
 
 def declaration_of(cls: type, name: str | None = None) -> Declaration:
@@ -156,19 +188,27 @@ def declaration_of(cls: type, name: str | None = None) -> Declaration:
     return _declaration_of(cls, name)
 
 
-#: ``std::unique_ptr<T>`` streams in ROOT identically to raw pointer ``T*``.
-_UNIQUE_PTR = re.compile(r"(?:std::)?unique_ptr\s*<\s*(?:const\s+)?([^<>]+?)\s*>")
-
-
 def _unwrap_unique_ptrs(spelled: str) -> str:
-    """Replace ``unique_ptr<T>`` spellings (including inside containers) with ``T*``."""
-    prev = spelled
-    while "unique_ptr" in prev:
-        nxt = _UNIQUE_PTR.sub(lambda m: f"{m.group(1).strip()}*", prev)
-        if nxt == prev:
-            break
-        prev = nxt
-    return prev
+    """Use the same nested pointer spelling as the dictionary and class reflection."""
+    from ...cppstd.typenames import name_for_io
+
+    if "unique_ptr" not in spelled or spelled.count("<") != spelled.count(">"):
+        return spelled
+    return name_for_io(spelled)
+
+
+def _checksum_type(spelled: str) -> str:
+    """ROOT hashes the declared smart pointer, including its default deleter."""
+    if "unique_ptr" not in spelled or spelled.count("<") != spelled.count(">"):
+        return ""
+    return _with_deleters(parse_type(spelled)).text()
+
+
+def _with_deleters(kind: Spelled) -> Spelled:
+    args = tuple(_with_deleters(arg) for arg in kind.args)
+    if kind.name == "unique_ptr" and len(args) == 1:
+        args += (Spelled("default_delete", args, 0),)
+    return kind._replace(args=args)
 
 
 @functools.lru_cache(maxsize=CATALOGUES_KEPT)
@@ -181,7 +221,7 @@ def _declaration_of(cls: Any, name: str | None) -> Declaration:
     versioned = "Class_Version" in cls.__dict__
     version = int(cls.Class_Version()) if versioned else 1
     made = tuple(
-        Field(str(n), _unwrap_unique_ptrs(str(s)), comment_of(c), tuple(d))
+        Field(str(n), _unwrap_unique_ptrs(str(s)), comment_of(c), tuple(d), _checksum_type(str(s)))
         for n, s, c, d in fields
     )
     return Declaration(name or str(own), version, foreign(cls), _spelled_bases(cls, bases), made,
@@ -388,7 +428,7 @@ def _reach_type(found: Spelled, into: dict[str, Declaration]) -> None:
         # the class, and a template instance is a class of its own. What ``vector<const T*>``
         # points at is a ``T``.
         plain = " ".join(word for word in found.name.split() if word != "const")
-        _reach(Spelled(plain, found.args, 0).text(), into)
+        _reach(class_name(Spelled(plain, found.args, 0)), into)
 
 
 def _reach(name: str, into: dict[str, Declaration]) -> None:
@@ -406,7 +446,11 @@ def payload_of(obj: Any, writer: Any = None) -> DeclaredObject | None:
     """What a file writes for ``obj``, if its class was declared in C++ - else ``None``.
     ``writer`` is the file being written into, which a ``TRef`` among the object's members
     names its process in - the current file's when not given."""
-    cls = type(obj)
+    cls = storage_class(obj)
+    if isinstance(obj, _Pair):
+        name = str(obj.__cpp_name__)
+        catalogue = catalogue_for(name)
+        return DeclaredObject(plain_value(obj, name, catalogue), catalogue)
     if not declared_class(cls):
         return None
     catalogue = catalogue_of(cls)
@@ -828,6 +872,8 @@ def _object_of(value: Any, declared: str, catalogue: Catalogue) -> Instance:
     """An object as plain data - by its own class, when it is one derived from the declared."""
     actual = type(value)
     name = declaration_of(actual).name if declared_class(actual) else declared
+    if _squashed_name(name) == _squashed_name(declared):
+        name = declared
     if name != declared and catalogue.declared(name) is None:
         catalogue.declarations.update(catalogue_of(actual).declarations)
     return instance_of(value, name, catalogue)
@@ -1005,7 +1051,10 @@ def _fills_of(cls: type) -> tuple[tuple[str, str, Callable[[Any, Any], Any]], ..
     if found is None:
         found = _FILLS[cls] = tuple(
             (str(name), _attribute(str(name)),
-             acting(str(comment), _member_maker(parse_type(str(spelled)), dims)))
+             acting(
+                 str(comment),
+                 _member_maker(parse_type(_unwrap_unique_ptrs(str(spelled))), dims),
+             ))
             for name, spelled, comment, dims in cls.__dict__["_cxx_layout_"][2]
             if not str(comment).startswith("!")
         )
@@ -1451,6 +1500,13 @@ def _become(current: Any, made: Any) -> Any:
     return current
 
 
+def _read_target(cls: type, current: Any) -> Any:
+    """Reading into a bound native allocation must preserve the caller's address."""
+    if isinstance(current, cls) or storage_class(current) is cls:
+        return current
+    return _new(cls)
+
+
 def _object(value: Any, found: Spelled, current: Any) -> Any:
     if found.name == "pair":
         first, second = found.args
@@ -1467,7 +1523,7 @@ def _object(value: Any, found: Spelled, current: Any) -> Any:
         return value
     if cls is None:  # one of ROOT's classes, held by value
         return _root_held(found.name, value, current)
-    target = current if isinstance(current, cls) else _new(cls)
+    target = _read_target(cls, current)
     _fill(target, cls, value)
     return target
 
@@ -1553,13 +1609,23 @@ def _c_name(typename: str) -> str:
     return {"Long64_t": "long long", "ULong64_t": "unsigned long long"}.get(typename, typename)
 
 
+def _new_collection(found: Spelled) -> Any:
+    """A nested collection has no member on the parent object to refill."""
+    from ...cppstd.containers import class_for
+
+    cls = class_for(found.text())
+    return cls() if cls is not None else None
+
+
 def _refilled(value: Any, found: Spelled, current: Any) -> Any:
     """A container member given the items read, each converted to what it holds now."""
     if isinstance(current, ObjectArray):  # ``vector<T> f[N]``: each read into its own
         for at, one in enumerate(value):
             current[at] = _refilled(one, found, current[at])
         return current
-    if current is None or not hasattr(current, "clear"):
+    if current is None:
+        current = _new_collection(found)
+    if not hasattr(current, "clear"):
         return value
     current.clear()
     items = list(value.items()) if isinstance(value, Mapping) else list(value)
@@ -1576,8 +1642,10 @@ def _map_filled(items: list[Any], found: Spelled, current: Any) -> Any:
 
 def _sequence_filled(items: list[Any], found: Spelled, current: Any) -> Any:
     """Any other emptied container given the items read, in their order."""
+    from ..trees.rebuild import _objects
+
     add = getattr(current, "push_back", None) or _appender(current)
-    for item in items:
+    for item in _objects(items):
         add(converted(item, found.args[0], None))
     return current
 

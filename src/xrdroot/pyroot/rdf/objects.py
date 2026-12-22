@@ -25,25 +25,49 @@ from ..trees.rebuild import rebuilt
 __all__ = ["kinds"]
 
 
-def kinds(classname: str) -> FourVectors | DeclaredObjects | None:
+def kinds(classname: str) -> FourVectors | DeclaredObjects | RecordVectors | None:
     """How a collection of ``classname`` or a declared C++ class is read and written."""
+    from ...graph import GRAPHS
+    from ...hist import HISTOGRAMS
+    from ...profile import PROFILES
+
+    if classname in GRAPHS or classname in HISTOGRAMS or classname in PROFILES:
+        return StreamedObjects(classname)
     if _four_vectors(classname):
         return FourVectors(classname)
+    if classname.startswith("vector<"):
+        classname = classname.replace("ROOT::VecOps::RVec<", "vector<").replace("std::", "")
+        element = classname[7:-1].strip()
+        if element.startswith("vector<"):
+            return _nested_vectors(classname)
+        return RecordVectors(classname, element) if _declared_class(element) else None
     cls = _declared_class(classname)
     return DeclaredObjects(classname, cls) if cls is not None else None
 
 
 def _declared_class(classname: str) -> type | None:
     """Locate a C++ class declared via ``pycint`` (carrying ``_cxx_layout_``) by name."""
-    from ...pycxx.runtime.namespace import DECLARED
+    from ..core.declared import find_class
 
-    found = DECLARED.get(classname)
+    found = find_class(classname)
     if isinstance(found, type) and hasattr(found, "_cxx_layout_"):
         return found
     return None
 
 
-class DeclaredObjects:
+class _SnapshotObjects:
+    classname: str
+
+    def ntuple_field(self, rows: Any) -> tuple[Any, list[Any]]:
+        """Use the model writer's schema and member conversion for computed records too."""
+        from ..ntuple.fields import field_type
+        from ..ntuple.writing import _snapshot
+
+        kind = field_type(self.classname)
+        return kind.spec, [_snapshot(row, kind) for row in rows]
+
+
+class DeclaredObjects(_SnapshotObjects):
     """A single-object column of a declared C++ class: written via ``MacroWhole`` and rebuilt."""
 
     #: Marks one scalar object per entry (not a collection of objects).
@@ -76,6 +100,103 @@ class DeclaredObjects:
 
         packer = MacroWhole()
         return {name: [packer.entry(each) for each in values]}
+
+
+class StreamedObjects(DeclaredObjects):
+    """Use the same object streamer for snapshots and ordinary tree branches."""
+
+    def spec(self, name: str) -> Any:
+        from ...wbranch import Whole
+        from ..trees.objects import DESCRIBED
+
+        return Whole(self.classname, object=self.classname not in DESCRIBED, split=0)
+
+    def columns(self, name: str, values: Any) -> dict[str, Any]:
+        from ..trees.objects import Histogram
+
+        packer = Histogram()
+        return {name: [packer.entry(each) for each in values]}
+
+
+class RecordVectors(_SnapshotObjects):
+    """Unsplit vectors use the class dictionary for each element and for Snapshot."""
+
+    def __init__(self, classname: str, element: str) -> None:
+        self.classname, self._element = classname, element
+
+    def column_type(self) -> str:
+        return f"ROOT::VecOps::RVec<{self._element}>"
+
+    def read(self, rows: Any) -> list[Any]:
+        return [[rebuilt(self._element, item, None) for item in row] for row in rows]
+
+    unpack = read
+
+    def pack(self, rows: Any) -> list[Any]:
+        from ..core.declared import catalogue_for, plain_value
+
+        catalogue = catalogue_for(self._element)
+        return [[plain_value(obj, self._element, catalogue).members for obj in row] for row in rows]
+
+    def _writer(self) -> Any:
+        from ..trees.objects import DeclaredRecords
+
+        cls = _declared_class(self._element)
+        assert cls is not None  # kinds only offers this adapter for a declared element
+        return DeclaredRecords(self.classname, cls)
+
+    def spec(self, name: str) -> Any:
+        return self._writer().spec([], 0, None)
+
+    def columns(self, name: str, values: Any) -> dict[str, Any]:
+        writer = self._writer()
+        return {name: [writer.entry(row) for row in values]}
+
+
+def _nested_vectors(classname: str) -> RecordVectors | None:
+    from ...wclasses import TYPES
+    from ...wdeclared import parse_type
+
+    found = parse_type(classname)
+    while found.name == "vector" and len(found.args) == 1:
+        found = found.args[0]
+    element = found.text()
+    if element not in TYPES and _declared_class(element) is None:
+        return None
+    return NestedVectors(parse_type(classname).text(), element)
+
+
+class NestedVectors(RecordVectors):
+    """Rows with independent counts at every depth, streamed as unsplit vectors."""
+
+    def column_type(self) -> str:
+        return self.classname.replace("vector<", "ROOT::VecOps::RVec<").replace(" >", ">")
+
+    def _writer(self) -> Any:
+        from ..trees.objects import _nested_writer
+
+        return _nested_writer(self.classname)
+
+    def read(self, rows: Any) -> list[Any]:
+        from .rvec import RVec
+
+        child = self.column_type().partition("<")[2][:-1]
+        vector = RVec[child]
+        return [_nested_row(row, vector) for row in rows]
+
+    unpack = read
+
+    def pack(self, rows: Any) -> list[Any]:
+        return self.ntuple_field(rows)[1]
+
+
+def _nested_row(row: Any, vector: Any) -> Any:
+    """Rebuild inner vectors first so each comparison is element-wise."""
+    if vector.value_type.startswith("ROOT::VecOps::RVec<"):
+        return vector([_nested_row(item, vector.element) for item in row])
+    if _declared_class(vector.value_type):
+        return vector([rebuilt(vector.value_type, item, None) for item in row])
+    return vector(row)
 
 
 def _four_vectors(classname: str) -> bool:

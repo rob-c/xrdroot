@@ -12,7 +12,12 @@ from __future__ import annotations
 
 from typing import Any
 
-__all__ = ["RCompressionSetting", "CompressionSettings", "R__zipMultipleAlgorithm"]
+__all__ = [
+    "RCompressionSetting",
+    "CompressionSettings",
+    "R__zipMultipleAlgorithm",
+    "R__getCompressionAlgorithm",
+]
 
 #: What ``AlgorithmToString`` calls each algorithm; any other is undefined.
 NAMES = {1: "zlib", 2: "LZMA", 3: "Old compression algorithm", 4: "lz4", 5: "zstd"}
@@ -147,6 +152,27 @@ def _packed_block(compression: Any, named: str, level: int, data: bytes) -> byte
 def _sizes(packed: bytes, data: bytes) -> bytes:
     """The two three-byte little-endian sizes a block's header carries."""
     return len(packed).to_bytes(3, "little") + len(data).to_bytes(3, "little")
+
+
+#: Reverse map from ROOT's 2-byte compressed block magic to ``RCompressionSetting::EAlgorithm``.
+_SIG_TO_ALGO = {
+    b"ZL": RCompressionSetting.EAlgorithm.kZLIB,
+    b"XZ": RCompressionSetting.EAlgorithm.kLZMA,
+    b"CS": RCompressionSetting.EAlgorithm.kOldCompressionAlgo,
+    b"L4": RCompressionSetting.EAlgorithm.kLZ4,
+    b"ZS": RCompressionSetting.EAlgorithm.kZSTD,
+}
+
+
+def R__getCompressionAlgorithm(buf: Any, size: Any) -> int:
+    """``R__getCompressionAlgorithm(buf, size)``: algorithm enum from a compressed page header."""
+    if isinstance(buf, (bytes, bytearray, memoryview)):
+        raw = bytes(buf)
+    else:
+        raw = _bytes_of(buf, int(size))
+    if len(raw) < 2:
+        return RCompressionSetting.EAlgorithm.kUseGlobal
+    return _SIG_TO_ALGO.get(raw[:2], RCompressionSetting.EAlgorithm.kUseGlobal)
 
 
 def _store(target: Any, packed: bytes) -> None:

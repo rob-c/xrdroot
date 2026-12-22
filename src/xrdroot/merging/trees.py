@@ -340,6 +340,7 @@ class TreeMerge:
                 written, column, branch.record, tree._source, verbatim=verbatim, in_place=in_place
             )
             moved = [a + b for a, b in zip(moved, done, strict=False)]
+            column.moved = True
             self._carry_leaf(column, branch)
         written._entries += tree.num_entries
         self.moved = Moved(*(a + b for a, b in zip(self.moved, moved, strict=False)))

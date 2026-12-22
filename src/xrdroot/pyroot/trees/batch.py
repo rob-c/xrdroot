@@ -29,6 +29,8 @@ class Batch:
 
     def __init__(self, source: Callable[[], Any]) -> None:
         self._source = source
+        #: A compound leaf list is addressed by slot name and read as branch.leaf.
+        self.columns: dict[str, str] = {}
         self.start = self.stop = 0
         self._values: dict[str, Any] = {}
 
@@ -42,7 +44,8 @@ class Batch:
         if not self.start <= entry < self.stop:
             self._move(entry)
         if name not in self._values:
-            self._values[name] = self._source()[name].array(self.start, self.stop)
+            source = self._source()
+            self._values[name] = source[self.columns.get(name, name)].array(self.start, self.stop)
         return row_of(self._values[name], entry - self.start)
 
     def _move(self, entry: int) -> None:

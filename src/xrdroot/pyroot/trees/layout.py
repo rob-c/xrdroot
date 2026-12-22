@@ -161,7 +161,7 @@ def from_store(store: Store, stats: Any = None, written: bool = False) -> list[B
             grouped[slot.branch] = []
             continue
         leaf = LeafInfo(
-            slot.name,
+            slot.own[0] if slot.own else slot.name.removeprefix(slot.branch + "."),
             slot.name,
             slot.title,
             slot.typename,
@@ -223,7 +223,8 @@ def _plain(info: BranchInfo, written: bool, stats: Any) -> BranchInfo:
     measured = getattr(found.record, "measured", None) if found is not None else None
     if measured is not None:
         return info._replace(streamed=measured)
-    return _with_record(info if written else info._replace(zip_bytes=0, baskets=0))
+    return _with_record(info if written else info._replace(zip_bytes=0, baskets=0),
+                        held=written or bool(info.entries))
 
 
 def _with_record(info: BranchInfo, held: bool = True) -> BranchInfo:
@@ -349,6 +350,11 @@ def _nested(
     made = _recorded(record, leaves)
     size = remade.size(record)
     made = made._replace(streamed=size) if size else _with_record(made, held=False)
+    if not made.baskets and record.baskets:
+        # The branch owns the in-memory payload and the basket's own key and class tag.
+        held = sum(16 + basket.keylen + basket.last + 4 * len(basket.offsets)
+                   for basket in record.baskets if basket is not None)
+        made = made._replace(tot_bytes=held)
     return made._replace(children=children, fid=fid, btype=btype, clones=clones)
 
 

@@ -31,11 +31,11 @@ from typing import Any, NamedTuple
 import numpy as np
 
 from ...errors import UnsupportedFeatureError
+from ...graph import GRAPHS
 from ...interp import PID_OFFSET
 from ...tree import Jagged
 from ...wbranch import (
     BITS_TYPE,
-    COLLECTION,
     MEMBER,
     NOT_A_MEMBER,
     WHOLE,
@@ -61,6 +61,7 @@ from ...winfo import INFOS
 from ...wobjects import named, stream, stream_clones
 from ...writer import Stored, WBuffer
 from ...wsplit import kept
+from ..core.declared import NativeObject, storage_class
 from .store import OBJECT
 from .stored import source_process, stored
 
@@ -77,6 +78,8 @@ RECORD_HEAD = 6
 
 def _held(address: Any) -> Any:
     """The object a branch was given: through a pointer's cell, or the object itself."""
+    if isinstance(address, NativeObject) or hasattr(type(address), "_cxx_layout_"):
+        return address
     inner = getattr(address, "value", address)
     return address if isinstance(inner, (int, float)) and inner == 0 else inner
 
@@ -105,10 +108,11 @@ class Macro(Kind):
     """An object of a class a macro declared, split member by member."""
 
     def spec(self, obj: Any, split: int, bufsize: int | None) -> Spec:
-        return Split(declared(type(obj)), own=True, split=split, basket_size=bufsize)
+        return Split(declared(storage_class(obj)), own=True, split=split, basket_size=bufsize)
 
     def entry(self, obj: Any) -> Any:
-        return tuple(getattr(obj, _attribute(name)) for name, *_ in obj._cxx_layout_[2])
+        fields = vars(storage_class(obj))["_cxx_layout_"][2]
+        return tuple(getattr(obj, _attribute(name)) for name, *_ in fields)
 
 
 def _attribute(name: str) -> str:
@@ -213,7 +217,9 @@ class PairObject(Kind):
 
 
 def _pair_field(obj: Any, member: str) -> Any:
-    """Read a ``std::pair`` or ``std::complex`` member (first/second/_real/_imag)."""
+    """Read a numbered tuple element or a named pair or complex member."""
+    if isinstance(obj, tuple):
+        return obj[int(member[1:])]
     if member == "_real" and hasattr(obj, "real"):
         found = obj.real
         return found() if callable(found) else found
@@ -239,16 +245,37 @@ def _complex_kind(obj: Any, split: int) -> Kind | None:
     return _pair_kind_for(_complex_members(type(obj)), split)
 
 
+def _tuple_kind(spelling: str, split: int) -> Kind | None:
+    """ROOT numbers tuple members from zero, including in unsplit dictionaries."""
+    from ...cppstd.objects import DTYPES as CPP_DTYPES
+    from ...wdeclared import parse_type
+
+    args = parse_type(spelling).args
+    names = [arg.text() for arg in args]
+    if not names or any(name not in CPP_DTYPES or name == "long double" for name in names):
+        return None
+    members = tuple((f"_{i}", np.dtype(CPP_DTYPES[name]).char)
+                    for i, name in enumerate(names))
+    return PairObject(members) if split > 0 else PairWhole(members)
+
+
 def _pair_kind(address: Any, obj: Any, split: int) -> Kind | None:
     """The kind of a ``std::pair`` or ``std::complex`` the address names."""
     from ...cppstd.objects import Pair as APair
-    from .addresses import Member, _pair_members
 
     if (complex_found := _complex_kind(obj, split)) is not None:
         return complex_found
+    spelled = str(getattr(address, "ctype", "") or "").replace("std::", "")
+    if isinstance(obj, tuple) and spelled.startswith("tuple<"):
+        return _tuple_kind(spelled, split)
     if not isinstance(obj, APair):
         return None
-    spelled = str(getattr(address, "ctype", "") or "").replace("std::", "")
+    return _typed_pair(spelled, obj, split)
+
+
+def _typed_pair(spelled: str, obj: Any, split: int) -> Kind | None:
+    from .addresses import Member, _pair_members
+
     members = _pair_members(spelled.replace("*", "").strip())
     if not members:
         found = tuple((name, Member(obj, name).dtype) for name in ("first", "second"))
@@ -583,7 +610,7 @@ def _splittable(obj: Any, split: int) -> bool:
     if split < 1:
         return False
     try:
-        layout = declared(type(obj))
+        layout = declared(storage_class(obj))
     except UnsupportedFeatureError:
         return False
     if layout.bases:  # a base is a branch of its own, which :class:`MacroSplit` makes
@@ -593,25 +620,36 @@ def _splittable(obj: Any, split: int) -> bool:
     return all(_number(member.stype) for member in layout.members)
 
 
-class Lorentz4(WholeKind):
-    """A ``TLorentzVector``, which streams itself and so is never split."""
+class Vector3(WholeKind):
+    """A physics vector streams its coordinates in a single basket."""
+
+    classname = "TVector3"
 
     def spec(self, obj: Any, split: int, bufsize: int | None) -> Spec:
         if split > 0:
             print(
-                "Warning in <TTree::Bronch>: TLorentzVector cannot be split, resetting "
+                f"Warning in <TTree::Bronch>: {self.classname} cannot be split, resetting "
                 "splitlevel to 0",
                 file=sys.stderr,
             )
-        return Whole("TLorentzVector", custom=True, split=0, basket_size=bufsize)
+        return Whole(self.classname, custom=True, split=0, basket_size=bufsize)
+
+    def _members(self, obj: Any) -> dict[str, Any]:
+        return {"fX": obj.X(), "fY": obj.Y(), "fZ": obj.Z()}
 
     def entry(self, obj: Any) -> bytes:
-        p = obj.Vect()
-        coordinates = {"fX": p.X(), "fY": p.Y(), "fZ": p.Z()}
-        members = {"fP": coordinates.__getitem__, "fE": obj.E()}
         buf = WBuffer()
-        stream(buf, "TLorentzVector", members.__getitem__)
+        stream(buf, self.classname, self._members(obj).__getitem__)
         return bytes(buf.data)
+
+
+class Lorentz4(Vector3):
+    """A four-vector stores its spatial part as a nested TVector3."""
+
+    classname = "TLorentzVector"
+
+    def _members(self, obj: Any) -> dict[str, Any]:
+        return {"fP": super()._members(obj.Vect()).__getitem__, "fE": obj.E()}
 
 
 class Clones(WholeKind):
@@ -676,6 +714,9 @@ def _objects(member: Any, rows: list[Any]) -> bytes:
     the ``ProcessID`` record its ``fPID`` names first. A row a clone copied is the source
     file's own bytes, which come back as that file described them, index included.
     """
+    if member.typename == "TVector3":
+        vector = Vector3()
+        return b"".join(_spatial_record(vector, row) for row in rows)
     if member.typename != "TRef":
         clones = member.owner
         raise UnsupportedFeatureError(
@@ -687,6 +728,15 @@ def _objects(member: Any, rows: list[Any]) -> bytes:
         return b"".join(_described_record(ref) for ref in rows)
     _named_processes(rows)
     return b"".join(tref_record(ref) for ref in rows)
+
+
+def _spatial_record(vector: Vector3, value: Any) -> bytes:
+    """A clone can supply the source record directly in place of a TVector3."""
+    if not isinstance(value, dict):
+        return vector.entry(value)
+    buf = WBuffer()
+    stream(buf, vector.classname, value.__getitem__)
+    return bytes(buf.data)
 
 
 def _described_record(ref: dict[str, Any]) -> bytes:
@@ -835,12 +885,19 @@ def _member(obj: Any, name: str) -> Any:
         return int(obj.GetUniqueID())
     if name == "fBits":
         return int(obj._bitword()) & ~HEAP_BITS
-    getter = getattr(obj, GETTERS.get(name, ""), None)
+    from ..core.vectors import TLorentzVector, TVector3
+
+    getters = VECTOR_GETTERS if isinstance(obj, (TLorentzVector, TVector3)) else GETTERS
+    getter = getattr(obj, getters.get(name, ""), None)
     return getter() if callable(getter) else _members_of(obj)(name)
 
 
 #: The members ROOT's own classes hand back through a method rather than keep as attributes.
 GETTERS = {"fName": "GetName", "fTitle": "GetTitle", "fString": "GetName"}
+#: A user class can have both a field fX and an unrelated method X.
+VECTOR_GETTERS = {
+    "fP": "Vect", "fE": "E", "fX": "X", "fY": "Y", "fZ": "Z",
+}
 
 
 def _members_of(obj: Any) -> Any:
@@ -853,16 +910,22 @@ def _kind(obj: Any, split: int = 0) -> Kind | None:
     """The kind of object this is, if it is one a branch of objects can hold."""
     from ..core.collections import TClonesArray
     from ..core.genvector import LorentzVector
-    from ..core.vectors import TLorentzVector
+    from ..core.vectors import TLorentzVector, TVector3
 
-    if hasattr(type(obj), "_cxx_layout_"):
+    if hasattr(storage_class(obj), "_cxx_layout_"):
         return Macro()
     if isinstance(obj, LorentzVector) and obj.SYSTEM == "PxPyPzE4D":
         return Lorentz()
     if isinstance(obj, TLorentzVector):
         return Lorentz4()
+    if isinstance(obj, TVector3):
+        return Vector3()
     if isinstance(obj, TClonesArray):
         return Clones() if split < 1 else SplitArray(_element(obj._class))
+    return _container_kind(obj, split)
+
+
+def _container_kind(obj: Any, split: int) -> Kind | None:
     membered = _membered(obj)
     if membered is not None:
         # A container of pairs or of complexes splits at a level above 0 and is written
@@ -884,6 +947,11 @@ def _element(classname: str) -> str | Layout:
     """
     from ..core.declared import find_class
 
+    if classname in ("TLorentzVector", "TVector3"):
+        from ..core.messages import Warning
+
+        Warning("TTree::Bronch", "Using split mode on a class: %s with a custom Streamer",
+                classname)
     own = None if classname in INFOS else find_class(classname)
     return classname if own is None else declared(own)
 
@@ -896,7 +964,7 @@ def _held_kind(obj: Any) -> Kind | None:
         return Lorentzes()
     nested = _nested(obj)
     if nested is not None:
-        return Nested(nested)
+        return _nested_writer(nested)
     return _declared_collection(obj)
 
 
@@ -928,7 +996,23 @@ def _nested(obj: Any) -> str | None:
     kind = str(getattr(obj, "value_type", ""))
     if not hasattr(obj, "push_back") or element_spelling(kind) is None:
         return None
+    # Only the innermost vector says whether its elements have their own columns.
+    while kind.startswith("vector<vector<"):
+        kind = kind[7:-1].strip()
     return root_spelled(str(obj.__cpp_name__)) if nested_members(kind) is None else None
+
+
+def _nested_writer(name: str) -> Kind:
+    """A vector of vectors needs the dictionary of its innermost records."""
+    from ..core.declared import find_class
+
+    item = name
+    while item.startswith("vector<") and item.endswith(">"):
+        item = item[7:-1].strip()
+    cls = find_class(item)
+    if cls is not None and name.startswith("vector<vector<"):
+        return DeclaredRecords(name, cls)
+    return Nested(name)
 
 
 class Nested(WholeKind):
@@ -970,7 +1054,8 @@ class WholeCollection(Spec):
 
     def build(self, name: str, basket_size: int) -> Branch:
         column = StreamedColumn(name, self._size(basket_size))
-        info = _collection_info(self.classname, "", COLLECTION)
+        # There are no split child branches for TBranchElement to initialise.
+        info = _collection_info(self.classname, "", MEMBER)
         leaf = ElementLeaf(name, name, 0, WHOLE, NOT_A_MEMBER)
         return Branch(name, name, self.split, column, [leaf], info)
 
@@ -1026,8 +1111,10 @@ class DeclaredRecords(WholeKind):
     def _rows(self, obj: Any) -> list[Any]:
         """The container's items as plain data: each the instance its own class declares -
         a derived item under its own name - and a null pointer the nothing it is."""
-        from ..core.declared import declaration_of, instance_of
+        from ..core.declared import declaration_of, instance_of, plain_value
 
+        if self.spelled.startswith("vector<vector<"):
+            return list(plain_value(obj, self.spelled, self.catalogue))
         rows: list[Any] = []
         for item in obj:
             if item is None:
@@ -1161,9 +1248,7 @@ class ObjectSlot:
         for an entry that is a value per column, and each object's row of them."""
         if isinstance(value, bytes):
             return len(value)
-        if isinstance(value, (tuple, list)) and any(
-            isinstance(part, (tuple, list, bytes)) for part in value
-        ):
+        if isinstance(value, (tuple, list)):
             return sum(self.nbytes(part) for part in value)
         return 8 * int(np.size(value))
 
@@ -1471,9 +1556,24 @@ class ClonedObject:
         return self.nbytes(value)
 
 
+def _branch_object(address: Any) -> Any:
+    """Branching a null pointer to a declared class gives the caller a writable instance."""
+    from ..core.declared import find_class
+
+    obj = _held(address)
+    ctype = getattr(address, "ctype", None)
+    inner = getattr(address, "value", None)
+    if ctype and (obj is None or (isinstance(inner, int) and inner == 0)):
+        cls = find_class(str(ctype).rstrip("* "))
+        if cls is not None:
+            address.value = cls()
+            return address.value
+    return obj
+
+
 def object_slot(name: str, address: Any, split: int, bufsize: int | None) -> ObjectSlot | None:
     """The slot for a branch given an object, or ``None`` when ``address`` holds no object."""
-    obj = _held(address)
+    obj = _branch_object(address)
     kind = _kind(obj, split)
     if kind is None:
         kind = _pair_kind(address, obj, split)  # a std::pair: ROOT's own branch, not a leaf list
@@ -1501,6 +1601,12 @@ def row_object(row: Any, classname: str) -> Any:
     """
     from ..core.declared import find_class
 
+    if classname.startswith("tuple<"):
+        return tuple(row[f"_{i}"] for i in range(len(row)))
+    if classname in GRAPHS:
+        from .rebuild import rebuilt
+
+        return rebuilt(classname, row, None)
     kept = BY_ROW.get(classname)
     if kept is not None:
         return kept(row)

@@ -94,6 +94,7 @@ def _info(
         children,
         branch.info.fid,
         branch.info.btype,
+        clones=branch.info.clones,
         file_name=baskets.file_name,
     )
 

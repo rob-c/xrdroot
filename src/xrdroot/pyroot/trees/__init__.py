@@ -86,6 +86,8 @@ def wrap(source: Any, classname: str = "TTree", key: Any = None) -> Any:
     ``key`` is the :class:`xrdroot.Key` a tree was read from, which ``Print``
     counts in its totals as ROOT does.
     """
+    if classname == "TChain":
+        return TChain._from_record(source)
     if hasattr(source, "spans"):
         made = TChain(source.name)
         made._source = source

@@ -29,7 +29,8 @@ from ._pythonization._uhi.plotting import _grid_by_copy
 from .core.contours import USER_CONTOUR, Contoured
 from .core.objects import TAttFill, TAttLine, TAttMarker, TNamed, TObject
 
-__all__ = ["TH2Poly", "TH2PolyBin", "TProfile2Poly", "kERRORMEAN", "kERRORSPREAD", "kERRORSPREADI",
+__all__ = ["TH2Poly", "TH2PolyBin", "TProfile2Poly", "TProfile2PolyBin",
+           "kERRORMEAN", "kERRORSPREAD", "kERRORSPREADI",
            "kERRORSPREADG"]  # fmt: skip
 
 #: ``EErrorType``, the option a profile's ``SetErrorOption`` takes, as ``TProfile.h``
@@ -941,3 +942,43 @@ class TProfile2Poly(UnifiedHistogram, TH2Poly):
             "A TProfile2Poly cannot be written as UHI's histogram: its bins are polygons, "
             "which UHI's serialization has no axis for."
         )
+
+
+class TProfile2PolyBin(TH2PolyBin):
+    """``TProfile2PolyBin``: one polygon bin of a :class:`TProfile2Poly` with weighted moments."""
+
+    def __init__(self, poly: Any = None, bin_number: int = 0) -> None:
+        super().__init__(poly, bin_number)
+        self._sumw = 0.0
+        self._sumvw = 0.0
+        self._sumw2 = 0.0
+        self._sumwv2 = 0.0
+        self._average = 0.0
+        self._error = 0.0
+        self._error_mode = kERRORMEAN
+
+    def ClassName(self) -> str:
+        return "TProfile2PolyBin"
+
+    def GetSumw(self) -> float:
+        return self._sumw
+
+    def GetSumvw(self) -> float:
+        return self._sumvw
+
+    def GetSumw2(self) -> float:
+        return self._sumw2
+
+    def GetSumwv2(self) -> float:
+        return self._sumwv2
+
+    def GetAverage(self) -> float:
+        return self._average
+
+    def GetError(self) -> float:
+        return self._error
+
+    def ClearContent(self) -> None:
+        super().ClearContent()
+        self._sumw = self._sumvw = self._sumw2 = self._sumwv2 = 0.0
+        self._average = self._error = 0.0

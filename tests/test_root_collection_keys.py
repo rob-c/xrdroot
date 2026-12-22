@@ -291,12 +291,22 @@ def test_a_map_of_vectors_of_histograms_reads_each_nested_container(histogram_ke
     assert [one.name for one in values] == ["h1", "h2"]
 
 
+@pytest.fixture()
+def _detached_histograms():
+    """The container owns its histograms. Later projections need their original directory policy."""
+    previous = ROOT.TH1.AddDirectoryStatus()
+    ROOT.TH1.AddDirectory(False)
+    try:
+        yield
+    finally:
+        ROOT.TH1.AddDirectory(previous)
+
+
+@pytest.mark.usefixtures("_detached_histograms")
 def test_each_container_of_histograms_round_trips_through_pyroot(tmp_path):
     """Every container shape the roottest writes - a map, a set, a map of vectors, a vector of
     maps - is written as a key and read back as the same objects, each a pyroot ``TH1F`` with
     its own name and the contents it was filled with."""
-    # a histogram in a container holds no directory, as the roottest has it
-    ROOT.TH1.AddDirectory(0)
     path = tmp_path / "round.root"
     handle = ROOT.TFile(str(path), "RECREATE")
     histo_map = ROOT.std.map("int", "TH1F")()

@@ -6,6 +6,7 @@ import re as re
 import sys as _sys
 from collections.abc import Iterable as Iterable
 from collections.abc import Iterator as Iterator
+from types import MethodType
 from typing import Any as Any
 
 import numpy
@@ -176,6 +177,15 @@ def _array_init(self: Any, values: Iterable[Any] = ()) -> None:
         self[index] = value
 
 
+def _array_assign(self: Any, values: Iterable[Any]) -> None:
+    """An assignment through a field pointer must replace the array's elements in place."""
+    replacement = list(values)
+    if len(replacement) != self._array_size:
+        raise ValueError(f"This array requires {self._array_size} elements.")
+    for index, value in enumerate(replacement):
+        self[index] = value
+
+
 def _array_tolist(self: Any) -> list[Any]:
     """Convert ``std::array<T, N>`` elements to plain Python values recursively."""
     return [item.tolist() if hasattr(item, "tolist") else item for item in self]
@@ -193,6 +203,7 @@ def _std_array_of(kind: Any, size: Any) -> type:
         made = type(name, (base,), {
             "__cpp_name__": f"std::{name}",
             "__init__": _array_init,
+            "_assign": _array_assign,
             "tolist": _array_tolist,
             "_is_std_array": True,
             "_array_size": count,
@@ -260,6 +271,39 @@ _StdSet.insert = _set_insert  # type: ignore[method-assign,assignment]
 _ifstream.rdbuf = _ifstream_rdbuf  # type: ignore[attr-defined]
 std.array = _StdArrayTemplate()
 std.move = _move  # type: ignore[method-assign]
+
+#: STL containers that accept trailing allocator/comparator/hash template parameters.
+_ALLOC_CONTAINERS = frozenset(
+    "vector list deque forward_list set multiset map multimap "
+    "unordered_set unordered_multiset unordered_map unordered_multimap".split()
+)
+#: Substrings identifying trailing C++ allocator/comparator/hash policy template arguments.
+_POLICY_TOKENS = ("alloc", "less", "greater", "hash", "equal_to")
+
+
+def _is_policy_arg(arg: Any) -> bool:
+    """Whether ``arg`` spells a C++ allocator, comparator, or hash policy template argument."""
+    lower = str(arg).lower()
+    return any(tok in lower for tok in _POLICY_TOKENS)
+
+
+def _template_general(self: Any, arguments: Any) -> Any:
+    """Accept optional trailing STL allocator/comparator/hash template arguments."""
+    if (
+        type(arguments) is tuple
+        and len(arguments) > self._arity
+        and all(_is_policy_arg(extra) for extra in arguments[self._arity :])
+    ):
+        trimmed = arguments[: self._arity]
+        return self[trimmed[0] if self._arity == 1 else trimmed]
+    return _Template._general(self, arguments)
+
+
+# RVec and other templates share _Template. Only the standard containers accept
+# these policy arguments, so leave the common lookup method intact.
+for _container_name in _ALLOC_CONTAINERS:
+    _container = TEMPLATES[_container_name]
+    vars(_container)["_general"] = MethodType(_template_general, _container)
 
 # Compatibility imports share the implementation's globals, including rebinding.
 # A second alias dictionary would bypass user callbacks in numeric lookup tables.

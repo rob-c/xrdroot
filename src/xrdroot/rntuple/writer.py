@@ -129,7 +129,16 @@ from pyrootfile.rntuple.writer import (
     Schema as Schema,
 )
 from pyrootfile.rntuple.writer import (
+    StreamerSpec as StreamerSpec,
+)
+from pyrootfile.rntuple.writer import (
     UnsupportedFeatureError as UnsupportedFeatureError,
+)
+from pyrootfile.rntuple.writer import (
+    VariantSpec as VariantSpec,
+)
+from pyrootfile.rntuple.writer import (
+    WrapperSpec as WrapperSpec,
 )
 from pyrootfile.rntuple.writer import (
     WritableRNTuple as WritableRNTuple,
@@ -341,6 +350,9 @@ __all__ = [
     "RECORD",
     "REPETITIVE",
     "RecordSpec",
+    "StreamerSpec",
+    "VariantSpec",
+    "WrapperSpec",
     "SPLIT",
     "Schema",
     "TRUNCATED_BITS",

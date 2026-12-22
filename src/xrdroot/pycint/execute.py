@@ -332,7 +332,8 @@ def run_source(
         )
     if before is None:
         return done
-    spaces, hidden = libraries.declare_namespaces(source, before)
+    source_module = done if isinstance(done, dict) else None
+    spaces, hidden = libraries.declare_namespaces(source, before, module=source_module)
     if call:
         return done
     return {**{name: value for name, value in done.items() if name not in hidden}, **spaces}
@@ -525,7 +526,10 @@ def _at_top(text: str, root: Any) -> bool:
     """Was the line declarations, which cling runs at the top - ``#include "Foo.h"``, a class,
     a namespace, a global variable - rather than statements in a block of their own?"""
     if text.startswith("#"):
-        run_source(text + "\n", "<ProcessLine>", root=root, call=False)
+        from ..pyroot.core.reflection import note_declarations
+
+        module = run_source(text + "\n", "<ProcessLine>", root=root, call=False)
+        note_declarations(text, module)
         return True
     if DECLARATION.match(text) and _declared_at_top(text, root):
         return True

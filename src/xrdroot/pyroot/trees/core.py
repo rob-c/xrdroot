@@ -196,6 +196,7 @@ class _TreeCore(_TObjectLike):
             self._snapshot = as_root_reads(memory_tree(
                 name, lambda out: store.write(out, name, title, empty=empty), self._compression()
             ))  # fmt: skip
+            self._batch.columns = store.leaf_columns()
             self._snapshot_entries = store.entries
             self._befriend(self._snapshot)
         return self._snapshot
@@ -231,6 +232,12 @@ class _TreeCore(_TObjectLike):
         """
         from .selector import TBranchProxy
 
+        if "." in column and column not in self._columns():
+            alias, _, rest = column.partition(".")
+            friend = self.GetFriend(alias)
+            if friend is not None:
+                friend._read_entry = self._read_entry
+                return friend._proxy_value(rest)
         return TBranchProxy(self._current(column))
 
     def MakeSelector(self, name: str = "", option: str = "") -> int:
@@ -320,6 +327,9 @@ class _TreeCore(_TObjectLike):
         if self._wrote is not None:
             known: tuple[int | None, int] = self._wrote.root_record()
             return known
+        if self._tree_key is not None and 0 < getattr(self._source, "stream_version", 0) < 19:
+            # Print streams legacy layouts with today's TTree header and branch versions.
+            return tree_record(self._name, self._title, layout, inline=False), 0
         if self._filled_record is not None:
             return self._filled_record, 0
         return (tree_record(self._name, self._title, layout) if self._in_memory() else None), 0
@@ -384,6 +394,10 @@ class _TreeCore(_TObjectLike):
 
     def GetNotify(self) -> Any:
         return self._notify
+
+    def GetChainEntryNumber(self, entry: int) -> int:
+        """Convert an entry local to the current tree to its position in the chain."""
+        return self._in_chain(int(entry))
 
     def _in_chain(self, entry: int) -> int:
         """An entry of the tree being read by its number in all there is: the same, here."""

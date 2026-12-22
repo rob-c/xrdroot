@@ -85,7 +85,8 @@ def branch_in_memory(branch: BranchInfo, tree: str, itemsize: int) -> BranchInfo
     return branch._replace(tot_bytes=values + basket, streamed=streamed(record) - NULL)
 
 
-def tree_record(name: str, title: str, branches: Sequence[BranchInfo]) -> int | None:
+def tree_record(name: str, title: str, branches: Sequence[BranchInfo],
+                inline: bool = True) -> int | None:
     """What the tree adds to its branches' bytes, streamed in one buffer; None if unknown.
 
     ``branch_in_memory`` counts the basket in a branch's total bytes and its
@@ -102,7 +103,7 @@ def tree_record(name: str, title: str, branches: Sequence[BranchInfo]) -> int | 
         leaf = branch.leaves[0].classname
         total -= len(leaf) + 1 if leaf in classes else 0
         classes.add(leaf)
-        if branch.entries:
+        if inline and branch.entries:
             total -= BASKET_NAME if baskets else 0
             baskets += 1
     return total

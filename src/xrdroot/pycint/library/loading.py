@@ -31,18 +31,20 @@ with a rootmap says so itself; one built without is found only through a
 from __future__ import annotations
 
 import ast
+import fnmatch
 import hashlib
 import os
 import sys
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from ...pycxx.apart import as_written
 from ...pycxx.execute import MODULE, label, placed
 from ...pycxx.runtime.linkage import completed, same_class
 from ...pycxx.runtime.namespace import DECLARED
+from ...pycxx.runtime.objects import Overloaded
 from ...pycxx.runtime.overloads import declare_functions
 from ...pycxx.translation import Translation
 from ..dialect import ROOT as DIALECT
@@ -62,6 +64,8 @@ __all__ = [
     "declare_namespaces",
     "autoload",
     "autoload_enum",
+    "autoload_header",
+    "warn_duplicate_rootmaps",
     "forget_all",
     "ROOT_LIBRARIES",
 ]
@@ -278,11 +282,35 @@ def _declare(loaded: Loaded) -> None:
     declare_functions(module, functions)
     for name, members in loaded.library.namespaces.items():
         DECLARED[name] = _namespace(DECLARED.get(name), name, members, module)
+    _nested_classes(loaded)
+    DIALECT.noted(loaded.library.templates)
     _aliased(loaded)
     _dictionaried(loaded)
     _attributed(loaded)
     _enumerated(loaded)
     _ruled(loaded)
+
+
+def _resolve_owner(owner_path: str) -> Any:
+    """Resolve a dotted/``::``-qualified class path from ``DECLARED``."""
+    owner: Any = DECLARED
+    for depth, part in enumerate(owner_path.split("::")):
+        owner = owner.get(part) if depth == 0 else getattr(owner, part, None)
+        if owner is None:
+            return None
+    return owner
+
+
+def _nested_classes(loaded: Loaded) -> None:
+    """Attach nested classes (``Outer::Inner``) as attributes of their enclosing class."""
+    for qualified in loaded.library.classes:
+        if "::" not in qualified:
+            continue
+        owner_path, _, short = qualified.rpartition("::")
+        inner = loaded.module.get(short)
+        owner = _resolve_owner(owner_path) if isinstance(inner, type) else None
+        if isinstance(owner, type) and not hasattr(owner, short):
+            setattr(owner, short, inner)
 
 
 def _aliased(loaded: Loaded) -> None:
@@ -294,6 +322,10 @@ def _aliased(loaded: Loaded) -> None:
     typedef of anything else - ``double``, another library's class - is left unbound, as it
     was.
     """
+    if loaded.library.aliases:
+        from ...pyroot.core.interpmeta import note_typedefs
+
+        note_typedefs(loaded.library.aliases)
     for alias, target in loaded.library.aliases.items():
         named = loaded.module.get(target.rpartition("::")[2])
         if named is None:
@@ -359,6 +391,29 @@ def _is_rename_entry(rule: dict[str, Any]) -> bool:
     return bool(rule.get("source")) and bool(rule.get("target")) and not rule.get("code")
 
 
+def _selected_class(loaded: Loaded, value: Any) -> bool:
+    """ACLiC selects the macro's declarations by default."""
+    if not isinstance(value, type) or getattr(value, "__module__", None) != MODULE:
+        return False
+    if loaded.library.kind != "aclic" or loaded.library.selected:
+        return True
+    filename = getattr(value, "_cxx_decl_", (loaded.library.file,))[0]
+    return (
+        Path(filename).resolve() == Path(loaded.library.file).resolve()
+        or not filename.endswith((".h", ".hh", ".hpp", ".hxx"))
+    )
+
+
+def _note_unselected_dict(loaded: Loaded, selected: list[str]) -> None:
+    """Record classes declared in a loaded dictionary header that its selection omitted."""
+    if loaded.library.kind != "dictionary" or not selected:
+        return
+    from ...pyroot.core.reflection import UNSELECTED_DICT
+
+    chosen = set(selected)
+    UNSELECTED_DICT.update(cls for cls in loaded.library.classes if cls not in chosen)
+
+
 def _dictionaried(loaded: Loaded) -> None:
     """Tell ROOT's class table which classes this library's dictionary describes.
 
@@ -371,36 +426,94 @@ def _dictionaried(loaded: Loaded) -> None:
     declared = [
         as_written(name)
         for name, value in loaded.module.items()
-        if isinstance(value, type) and getattr(value, "__module__", None) == MODULE
+        if _selected_class(loaded, value)
     ]
     selected = loaded.library.selected
-    wanted = {each.split("::")[-1].split("<")[0].strip() for each in selected}
+    wanted = {each.partition("<")[0].split("::")[-1].strip() for each in selected}
     classes = [*selected, *(name for name in declared if not wanted or name in wanted)]
     if not classes:
         return
-    from ...pyroot.core.reflection import note_generated_dictionary
+    from ...pyroot.core.reflection import FORWARD, note_generated_dictionary
 
-    note_generated_dictionary(";".join(classes))
+    FORWARD.update(set(declared).difference(classes))
+    _note_unselected_dict(loaded, selected)
+    note_generated_dictionary(";".join(classes), loaded.library.name)
+
+
+class _GlobalVar:
+    """Live descriptor on a namespace's class exposing a C++ namespace-scope variable."""
+
+    def __init__(self, module: dict[str, Any], key: str) -> None:
+        self._module = module
+        self._key = key
+
+    def __get__(self, obj: Any, owner: Any = None) -> Any:
+        del obj, owner
+        return self._module[self._key]
+
+    def __set__(self, obj: Any, value: Any) -> None:
+        del obj
+        self._module[self._key] = value
+
+
+def _make_namespace(name: str, qualified: str) -> CxxNamespace:
+    """Create a ``CxxNamespace`` with its own per-namespace class for global descriptors."""
+    cls = type(name, (CxxNamespace,), {"__module__": __name__})
+    return cast(CxxNamespace, cls(name, qualified))
 
 
 def _namespace(
-    existing: Any, name: str, members: dict[str, Any], module: dict[str, Any], outer: str = ""
+    existing: Any,
+    name: str,
+    members: dict[str, Any],
+    module: dict[str, Any],
+    outer: str = "",
+    fallback: dict[str, Any] | None = None,
 ) -> Any:
     """The namespace ``name`` with ``members`` - added to one already declared, if there is."""
     qualified = f"{outer}::{name}" if outer else name
-    space = existing if isinstance(existing, CxxNamespace) else CxxNamespace(name, qualified)
-    _fill(space, members, module, qualified)
+    space = existing if isinstance(existing, CxxNamespace) else _make_namespace(name, qualified)
+    _fill(space, members, module, qualified, fallback)
     return space
 
 
-def _fill(space: Any, members: dict[str, Any], module: dict[str, Any], qualified: str) -> None:
+def _is_global_var(value: Any) -> bool:
+    """Whether ``value`` is a namespace-scope data variable rather than a type or function."""
+    return not isinstance(value, (type, CxxNamespace)) and not callable(value)
+
+
+def _bind_member(
+    space: Any,
+    member: str,
+    key: str,
+    module: dict[str, Any],
+    fallback: dict[str, Any] | None,
+) -> None:
+    """Bind one non-namespace member onto ``space`` (or its class for live globals)."""
+    owner = module if key in module else fallback
+    if owner is None or key not in owner:  # two namespaces' names are kept apart in it
+        return
+    raw = owner[key]
+    if isinstance(space, CxxNamespace) and _is_global_var(raw):
+        setattr(type(space), member, _GlobalVar(owner, key))
+    else:
+        setattr(space, member, Overloaded.extend(vars(space).get(member), raw))
+
+
+def _fill(
+    space: Any,
+    members: dict[str, Any],
+    module: dict[str, Any],
+    qualified: str,
+    fallback: dict[str, Any] | None = None,
+) -> None:
     """What a block declares, put in the namespace ``space`` that it opens."""
     for member, inner in members.items():
         if isinstance(inner, dict):
             within = vars(space).get(member)
-            setattr(space, member, _namespace(within, member, inner, module, qualified))
-        elif (inner or member) in module:  # two namespaces' names are kept apart in it
-            setattr(space, member, module[inner or member])
+            setattr(space, member, _namespace(within, member, inner, module, qualified, fallback))
+        else:
+            _bind_member(space, member, inner or member, module, fallback)
 
 
 #: Names a program's ``namespace`` block may add to but never makes an object of its own.
@@ -413,7 +526,7 @@ ROOT_NAMESPACES = frozenset({"RooFit", "RooStats", "TMVA", "TMath"})
 
 
 def declare_namespaces(
-    source: str, before: dict[str, Any]
+    source: str, before: dict[str, Any], *, module: dict[str, Any] | None = None
 ) -> tuple[dict[str, CxxNamespace], set[str]]:
     """The namespaces ``source`` - a ``Declare``, a line - declares, as objects of what they
     hold, kept where later code finds them as a library's are: ``ROOT.NS.A``, ``NS::A``; and
@@ -425,17 +538,19 @@ def declare_namespaces(
     from .translate import declared_in
 
     found = declared_in(source)
+    primary = DECLARED if module is None else module
+    backup = None if module is None else DECLARED
     made: dict[str, CxxNamespace] = {}
     for name, members in found.namespaces.items():
         if name in ROOT_NAMESPACES:
             from ... import pyroot
 
-            _fill(getattr(pyroot, name), members, DECLARED, name)
+            _fill(getattr(pyroot, name), members, primary, name, backup)
             continue
         existing = DECLARED.get(name)
         if name in OPEN_NAMESPACES or not isinstance(existing, (CxxNamespace, type(None))):
             continue
-        DECLARED[name] = made[name] = _namespace(existing, name, members, DECLARED)
+        DECLARED[name] = made[name] = _namespace(existing, name, members, primary, "", backup)
     hidden = _members(found.namespaces) - set(found.top)
     DECLARED.update({name: before[name] for name in hidden if name in before})
     return made, hidden
@@ -457,6 +572,9 @@ def unload(name: str) -> None:
     ROOT_LOADED.discard(stem)
     for key, loaded in list(LOADED.items()):
         if loaded.library.name == stem:
+            from ...pyroot.core.reflection import remove_provider
+
+            remove_provider(stem)
             del LOADED[key]
 
 
@@ -477,6 +595,7 @@ def forget_all() -> None:
     ROOT_LOADED.clear()
     INDEX.clear()
     ROOTMAPS.clear()
+    ROOTMAP_HEADERS.clear()
 
 
 # -- one class Foo: a macro's copy of a library's header bound back to the library ----------
@@ -611,12 +730,29 @@ def _indexed(path: Path) -> Library | None:
     return kept[1]
 
 
+def _matches_rules(name: str, rules_text: str) -> bool:
+    return any(fnmatch.fnmatchcase(name, r) for r in rules_text.splitlines() if r)
+
+
+def _rootmap_suppressed(library: Library, name: str) -> bool:
+    """Whether genreflex ``rootmap="false"`` suppresses ``name`` from autoloading."""
+    no_rm = library.attributes.get("__no_rootmap__", {}).get("rules", "")
+    if not no_rm:
+        return False
+    if _matches_rules(name, no_rm):
+        return True
+    pat_text = library.attributes.get("__patterns__", {}).get("rules", "")
+    return bool(pat_text) and not _matches_rules(name, pat_text)
+
+
 def provides(library: Library, name: str) -> bool:
     """Whether ``library`` declares ``name`` at its top: a class, function, namespace or
     enumeration - what its rootmap makes it loadable for. A library built with no rootmap
     never reaches here: ``_indexed`` keeps it out, so asking for one of its classes prints
     the missing-dictionary warning rather than finding the library.
     """
+    if _rootmap_suppressed(library, name):
+        return False
     if name in library.names or any(each.get("name") == name for each in library.enums):
         return True
     if "::" in name:
@@ -698,6 +834,87 @@ MAPPED = ("class", "namespace", "typedef", "enum")
 #: Each rootmap file seen on the search path: when it was read, and the library it says each
 #: name is in.
 ROOTMAPS: dict[str, tuple[int, dict[str, str]]] = {}
+#: Header-to-library mappings parsed from ``header <name>`` lines in ``.rootmap`` files.
+ROOTMAP_HEADERS: dict[str, tuple[int, dict[str, str]]] = {}
+
+
+def parse_rootmap_headers(text: str) -> dict[str, str]:
+    """Extract ``header <name> -> library`` entries from a ROOT ``.rootmap`` file."""
+    found: dict[str, str] = {}
+    library = ""
+    for line in map(str.strip, text.splitlines()):
+        kind, _, listed = line.partition(" ")
+        if line.startswith("["):
+            library = "".join(line[1:].partition("]")[0].split()[:1])
+        elif library and kind == "header":
+            header = listed.strip().strip('"').strip("'")
+            if header:
+                found.setdefault(header, library)
+                found.setdefault(Path(header).name, library)
+    return found
+
+
+def _rootmap_headers(path: Path) -> dict[str, str]:
+    """Cached ``header -> library`` table for the rootmap file at ``path``."""
+    try:
+        stamp = path.stat().st_mtime_ns
+        kept = ROOTMAP_HEADERS.get(str(path))
+        if kept is None or kept[0] != stamp:
+            mapping = parse_rootmap_headers(path.read_text(errors="replace"))
+            kept = ROOTMAP_HEADERS[str(path)] = stamp, mapping
+    except OSError:
+        return {}
+    return kept[1]
+
+
+def _rootmap_classes(path: Path) -> list[tuple[str, str]]:
+    """``(class_name, library)`` pairs listed in a ``.rootmap`` file."""
+    found: list[tuple[str, str]] = []
+    library = ""
+    try:
+        lines = path.read_text(errors="replace").splitlines()
+    except OSError:
+        return found
+    for line in map(str.strip, lines):
+        if line.startswith("["):
+            library = "".join(line[1:].partition("]")[0].split()[:1])
+        elif library and line.startswith("class "):
+            found.append((line[6:].strip(), library))
+    return found
+
+
+def warn_duplicate_rootmaps() -> None:
+    """Warn as ``TInterpreter::ReadRootmapFile`` does when two rootmaps map a class differently."""
+    from ...pyroot.core.messages import message
+
+    seen: dict[str, str] = {}
+    for place in search_directories():
+        for file in sorted(place.glob(f"*{ROOTMAP_SUFFIX}")):
+            label = f"./{file.name}" if place == Path(".") else str(file)
+            for cls, lib in _rootmap_classes(file):
+                prev = seen.get(cls)
+                if prev is None:
+                    seen[cls] = lib
+                elif prev != lib:
+                    message(
+                        "Warning",
+                        "TInterpreter::ReadRootmapFile",
+                        f"While processing {label}, class {cls} was found to be associated to "
+                        f"{lib} although it is already associated to {prev}",
+                    )
+
+
+def autoload_header(header: str) -> bool:
+    """Autoload the library a ``.rootmap`` maps ``header`` to on ``#include``."""
+    short = Path(str(header)).name
+    loaded_any = False
+    for place in search_directories():
+        for file in sorted(place.glob(f"*{ROOTMAP_SUFFIX}")):
+            table = _rootmap_headers(file)
+            lib = table.get(str(header)) or table.get(short)
+            if lib and load(lib) >= 0:
+                loaded_any = True
+    return loaded_any
 
 
 def parse_rootmap(text: str, *, qualified: bool = False) -> dict[str, str]:

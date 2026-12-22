@@ -7,6 +7,7 @@ delimiter may come as a one-letter string or as a C ``char``'s number.
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 import numpy as np
@@ -14,9 +15,10 @@ import numpy as np
 from ...rdf.csvsource import CsvOptions, from_csv
 from ...rdf.sqlitesource import from_sqlite
 from ...rdf.tabular import Columns
-from ..core.messages import Warning
+from ..core.messages import Info, Warning
+from .readers import RDataSource
 
-__all__ = ["RCsvDS", "csv_source", "lazy_source", "sqlite_source"]
+__all__ = ["RCsvDS", "RSqliteDS", "RLazyDS", "csv_source", "lazy_source", "sqlite_source"]
 
 
 def _char(value: Any) -> str:
@@ -59,15 +61,28 @@ def csv_source(fileName: Any, readHeaders: Any = True, delimiter: Any = ",",
     if isinstance(readHeaders, CsvOptions):
         options = readHeaders
         options.fDelimiter = _char(options.fDelimiter)
+        options.fComment = _char(options.fComment)
         options.fColumnTypes = _types(options.fColumnTypes)
     else:
         options = CsvOptions(fHeaders=bool(readHeaders), fDelimiter=_char(delimiter),
                              fLinesChunkSize=int(linesChunkSize), fColumnTypes=_types(colTypes))
     _by_keyword(options, rest)
     source = from_csv(str(fileName), options)
-    if source.warning:
-        Warning("RCsvDS", "%s", source.warning)
+    source.report = _csv_report
     return source
+
+
+def _csv_report(chunk: int, rows: int, warning: str | None) -> None:
+    """Send diagnostics to the handler in effect when the loop starts."""
+    if warning:
+        Warning("RCsvDS", "%s", warning)
+    if os.environ.get("ROOTDEBUG", "0") == "0":
+        return
+    what = f"chunk of {chunk} lines of CSV file" if chunk > 0 else "entire CSV file"
+    size = chunk if chunk > 0 else rows
+    for start in range(0, rows + size, size):
+        Info("GetEntryRanges", "Attempted to read %s into memory, %d lines read",
+             what, max(0, min(size, rows - start)))
 
 
 def sqlite_source(fileName: Any, query: Any) -> Columns:
@@ -91,7 +106,59 @@ def lazy_source(*pairs: Any) -> Columns:
     return Columns(columns, kinds, "RLazyDS", "LazyDS")
 
 
-class RCsvDS:
-    """``ROOT::RDF::RCsvDS``: here, the home of ``ROptions``."""
+class RCsvDS(RDataSource):
+    """Keep chunk boundaries for an event loop consuming a CSV source directly."""
 
     ROptions = CsvOptions
+    _files_count = 1
+
+    def __init__(self, fileName: Any, readHeaders: Any = True, delimiter: Any = ",",
+                 linesChunkSize: int = -1, colTypes: Any = None, **rest: Any) -> None:
+        super().__init__(csv_source(fileName, readHeaders, delimiter, linesChunkSize,
+                                    colTypes, **rest))
+        self._chunk = int(getattr(readHeaders, "fLinesChunkSize", linesChunkSize))
+
+
+class RSqliteDS(RDataSource):
+    """Each call advances the SQLite statement by one row."""
+
+    _files_count = 1
+    _chunk = 1
+
+    def __init__(self, fileName: Any, query: Any) -> None:
+        super().__init__(sqlite_source(fileName, query))
+
+    def SetNSlots(self, slots: int) -> None:
+        if slots > 1:
+            Warning("SetNSlots", "Currently the SQlite data source faces performance "
+                    "degradation in multi-threaded mode. Consider turning off IMT.")
+        super().SetNSlots(slots)
+
+
+class RLazyDS(RDataSource):
+    """Expose Take results by name, delaying the loop until the first read."""
+
+    def __class_getitem__(cls, kinds: Any) -> type[RLazyDS]:
+        """The Take actions carry the same template arguments as the source."""
+        return cls
+
+    def __init__(self, *pairs: Any) -> None:
+        super().__init__()
+        self._pairs = [(str(name), result) for name, result in pairs]
+        self._declared = {name: result._kinds[0] for name, result in self._pairs
+                          if getattr(result, "_kinds", ())}
+
+    def _types(self) -> dict[str, str]:
+        if len(self._declared) == len(self._pairs):
+            return self._declared
+        return self._xrd.types
+
+    @property
+    def _xrd(self) -> Columns:
+        if self._data is None:
+            data = lazy_source(*self._pairs)
+            if any(len(values) != len(data) for values in data.columns.values()):
+                raise RuntimeError("All columns in a lazy data source must have the same length.")
+            data.types.update(self._declared)
+            self._data = data
+        return self._data

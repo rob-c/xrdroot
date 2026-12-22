@@ -92,7 +92,7 @@ class Kind:
         return self.cast(bin + weight)
 
     def combine(self, bin: Any, other: Any) -> Any:
-        return self.cast(bin + other)
+        return self.cast(bin + (float(other) if isinstance(other, RBinWithError) else other))
 
     def scale(self, bin: Any, factor: float) -> Any:
         return self.cast(bin * factor)

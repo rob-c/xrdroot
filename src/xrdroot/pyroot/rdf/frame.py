@@ -23,25 +23,28 @@ from ... import rdf as _rdf
 from ...cppstd.containers import string as StdString
 from ...errors import UnsupportedFeatureError
 from ...hist import Histogram
+from ...rdf.report import Display as RDisplay
 from ...rdf.tabular import Columns
 from ...rdf.types import Description as _Description
 from ...stdio import unflushed
-from ...tree import Jagged
+from ...tree import Group, Jagged, TTree
 from ..binding import bind, bind_result
+from ..core.objects import typed
 from ..stl import is_vector
 from ..trees import hooks
 from . import naming
 from .asnumpy import AsNumpyResult, column
-from .datasources import RCsvDS, csv_source, lazy_source, sqlite_source
+from .datasources import RCsvDS, RLazyDS, RSqliteDS, csv_source, lazy_source, sqlite_source
 from .entrywise import overloaded, per_entry
 from .experimental import Experimental
 from .helpers import Not, PassAsVec
 from .histmodels import MODELLED, of_histogram, weighted_by_type
 from .jitted import retried
+from .readers import UNBOUNDED, RDataSource, RNTupleDS, RTrivialDS
 from .savegraph import save_graph
 from .snapshot import ESnapshotOutputFormat, RSnapshotOptions
 
-__all__ = ["RDataFrame", "RResultPtr", "RDF"]
+__all__ = ["RDataFrame", "RResultPtr", "RDisplay", "RDF"]
 
 
 def _unwrapped(value: Any) -> Any:
@@ -57,9 +60,31 @@ def _unwrapped(value: Any) -> Any:
     return value
 
 
+def _file_count(source: Any) -> int:
+    """Count the input paths without opening files or booking an event loop."""
+    from ...rdf.patchwork import Patched
+    from ...rdf.sources import Joined, Table
+
+    source = getattr(source, "main", source)
+    if isinstance(source, Joined):
+        return len(source.targets)
+    if isinstance(source, Patched):
+        return len(source.parts)
+    if isinstance(source, Table):
+        if hasattr(source.table, "files"):
+            return len(source.table.files)
+        return int(source._file() != "<file>")
+    return int(source.data_source in ("RCsv", "RSqliteDS"))
+
+
 class RDFDescription(_Description):
     """``RDFDescription``: what ``Describe`` gives, whose ``Print`` writes to ``std::cout`` and
     ends no line with ``std::endl``: its text waits for whatever flushes the stream next."""
+
+    _nfiles = 0
+
+    def GetNFiles(self) -> int:
+        return self._nfiles
 
     @classmethod
     def _of(cls, plain: _Description) -> RDFDescription:
@@ -93,23 +118,108 @@ def _vector_of(values: Any, kinds: tuple[str, ...] = ()) -> Any:
     answer - the ``Jagged`` a row arrives in is a NumPy array, whose ``size`` is a number and
     not a call.
     """
+    if kinds and isinstance(values, (list, Jagged)):
+        return _typed_rows(values, kinds[0])
+    if not isinstance(values, np.ndarray):
+        return values
+    if kinds and values.ndim > 1:
+        return _typed_rows(list(values), kinds[0])
+    return _numeric_vector(values)
+
+
+def _numeric_vector(values: Any) -> Any:
     from ..stl import std
 
-    if kinds and isinstance(values, Jagged):
-        inner = std.vector[values.content.dtype]
-        return std.vector[inner]([inner(row) for row in values])
-    if isinstance(values, np.ndarray) and values.ndim == 1:
+    if values.ndim == 1:
         if values.dtype.kind in "biuf":
             return std.vector[values.dtype](values)
         if values.dtype.kind in "OUS" and all(isinstance(v, str) for v in values):
-            return std.vector["string"](values)  # a column of strings, not of rows
+            return std.vector["string"](values)
     return values
+
+
+def _typed_rows(values: Any, cxx: str) -> Any:
+    """Restore a typed row for each entry, including vectors of records."""
+    from ..stl import std
+    from .rvec import RVec
+
+    if isinstance(values, list):
+        from ..ntuple.fields import field_type
+
+        if values and not isinstance(values[0], (list, dict, np.ndarray, str, StdString, bytes)):
+            return values
+        kind = field_type(cxx)
+        return std.vector[kind.cxx]([kind.value(row) for row in values])
+    factory = RVec if "RVec" in cxx else std.vector
+    inner = factory[values.content.dtype]
+    return std.vector[inner]([inner(row) for row in values])
 
 
 class OfResults:
     """What compares with a result pointer as one thing at a result does with another, and
     never with the pointer's value: an ``RResultHandle`` (see :mod:`.handles`), which C++
     makes of the pointer before it compares the two."""
+
+
+def _source_branch(graph: Any, column: Any) -> Any:
+    """Follow an alias to its branch without mistaking a redefinition for the original."""
+    from ...rdf.graph import SourceColumn, plain
+
+    source = plain(column)
+    if not isinstance(source, SourceColumn):
+        return None
+    tree = _rdf._schema(getattr(graph.source, "table", None))
+    if isinstance(tree, TTree):
+        return tree.branches.get(tree.qualified.get(source.name, source.name))
+    return None
+
+
+def _check_take(result: Any) -> None:
+    """A column reader copies the rows of a split clones array into its result vector."""
+    from ..core.messages import Warning
+
+    for argument in getattr(getattr(result, "_action", None), "inputs", ()):
+        branch = _source_branch(result._graph, argument)
+        element = getattr(getattr(branch, "record", None), "element", None)
+        if element and element[5] == 31:
+            Warning("RTreeColumnReader::Get",
+                    "Branch %s hangs from a non-split branch. A copy is being performed "
+                    "in order to properly read the content.", branch.name)
+
+
+def _check_histogram_types(result: Any, kinds: tuple[str, ...]) -> None:
+    """A typed tree reader checks its scalar arguments when the event loop starts."""
+    from ..stl import element_type
+
+    if not kinds or getattr(getattr(result, "_action", None), "kind", None) != "Histo1D":
+        return
+    for kind, argument in zip(kinds, result._action.inputs, strict=False):
+        branch = _source_branch(result._graph, argument)
+        requested = element_type(kind)
+        if branch is None or not isinstance(requested, np.dtype):
+            continue
+        stored = branch.typename
+        if stored and re.fullmatch(r"bool|(?:u?int|float)\d+", stored) and requested != stored:
+            _wrong_reader_type(branch.name, stored, kind)
+
+
+def _wrong_reader_type(name: str, stored: str, requested: str) -> None:
+    from ..core.messages import message
+
+    actual = {
+        "int8": "signed char", "uint8": "unsigned char", "int16": "short",
+        "uint16": "unsigned short", "int32": "int", "uint32": "unsigned int",
+        "int64": "long long", "uint64": "unsigned long long", "float32": "float",
+        "float64": "double", "bool": "bool",
+    }[stored]
+    text = (f"The branch {name} contains data of type {actual}. "
+            f"It cannot be accessed by a TTreeReaderValue<{requested}>")
+    message("Error", "TTreeReaderValueBase::CreateProxy()", text)
+    raise RuntimeError(text)
+
+
+def _operand(value: Any) -> Any:
+    return value.GetValue() if isinstance(value, RResultPtr) else value
 
 
 class RResultPtr:
@@ -168,7 +278,11 @@ class RResultPtr:
         ``gStyle``'s attributes, as ``TH1``'s constructor gives the one ROOT fills. A null
         pointer has none, and says so in the words of ROOT's ``std::runtime_error``."""
         if not self._given:
-            self._given.append(self._shown(self._booked().GetValue()))
+            result = self._booked()
+            _check_histogram_types(result, self._kinds)
+            if self._taken:
+                _check_take(result)
+            self._given.append(self._shown(result.GetValue()))
             bind(type(self._given[0]))
         return self._given[0]
 
@@ -180,6 +294,8 @@ class RResultPtr:
     def _shown(self, value: Any) -> Any:
         """What the loop made, as the PyROOT object of the type that was booked."""
         found = _as_named(self._inner, self._kinds, value)
+        if isinstance(found, RDisplay):
+            _display_types(found, self._inner, self._kinds)
         return presented(_vector_of(found, self._kinds) if self._taken else found)
 
     #: ``RResultPtr::kOnce``: a callback for one call, before the loop has read an entry.
@@ -226,11 +342,48 @@ class RResultPtr:
     def __int__(self) -> int:
         return int(self.GetValue())
 
+    def __add__(self, other: Any) -> Any:
+        return self.GetValue() + _operand(other)
+
+    def __radd__(self, other: Any) -> Any:
+        return _operand(other) + self.GetValue()
+
+    def __sub__(self, other: Any) -> Any:
+        return self.GetValue() - _operand(other)
+
+    def __rsub__(self, other: Any) -> Any:
+        return _operand(other) - self.GetValue()
+
+    def __mul__(self, other: Any) -> Any:
+        return self.GetValue() * _operand(other)
+
+    def __rmul__(self, other: Any) -> Any:
+        return _operand(other) * self.GetValue()
+
+    def __truediv__(self, other: Any) -> Any:
+        return self.GetValue() / _operand(other)
+
+    def __rtruediv__(self, other: Any) -> Any:
+        return _operand(other) / self.GetValue()
+
+    def __mod__(self, other: Any) -> Any:
+        return self.GetValue() % _operand(other)
+
+    def __rmod__(self, other: Any) -> Any:
+        return _operand(other) % self.GetValue()
+
+    def __floordiv__(self, other: Any) -> Any:
+        return self.GetValue() // _operand(other)
+
+    def __rfloordiv__(self, other: Any) -> Any:
+        return _operand(other) // self.GetValue()
+
     def __index__(self) -> int:
         return int(self.GetValue())
 
     def __iter__(self) -> Iterator[Any]:
-        return iter(self.GetValue())
+        values: Iterable[Any] = self.GetValue()
+        return iter(values)
 
     def __len__(self) -> int:
         return len(self.GetValue())
@@ -377,6 +530,26 @@ def _check_script_signature(name: str, frame: Any, given: list[Any]) -> None:
         _probe_column_type(defined, col)
 
 
+def _display_types(display: RDisplay, result: Any, kinds: tuple[str, ...]) -> None:
+    """C strings print without quotes, and a null smart pointer needs its booked type."""
+    display.types.update(zip(display.columns, kinds, strict=False))
+    for argument in result._action.inputs:
+        branch = _source_branch(result._graph, argument)
+        if branch is not None and branch.record.title.endswith("/C"):
+            display.types[argument.name] = "char*"
+
+
+def _display_columns(frame: Any, given: list[Any]) -> None:
+    """Default displays list each friend branch once under its qualified name."""
+    friends = _friend_tables(frame)
+    if not friends or given:
+        return
+    names = frame._names(None, None, "Display")
+    for alias, tree in friends:
+        names.extend(f"{alias}.{col}" for col in tree.readable())
+    given.append(names)
+
+
 class _Method:
     """A frame's method, called with PyROOT's objects; ``m['double']`` - a macro's C++ template
     arguments - is the same method, since a column's type is read from the data."""
@@ -390,8 +563,10 @@ class _Method:
         arguments = _bound_extra(arguments, options.pop("extra_args", None))
         given = weighted_by_type(self.name, _given(self.name, arguments), self.types)
         frame = getattr(self.found, "__self__", None)
+        if self.name == "Display" and "columnList" not in options and "columns" not in options:
+            _display_columns(frame, given)
         _check_script_signature(self.name, frame, given)
-        given = per_entry(self.name, overloaded(self.name, frame, given))
+        given = per_entry(self.name, overloaded(self.name, frame, given), frame)
         renamed = KEYWORDS.get(self.name, {})
         keywords = {renamed.get(key, key): _unwrapped(value) for key, value in options.items()}
         try:
@@ -411,6 +586,8 @@ class _Method:
             found.typed = found.typed or bool(self.types)
             bind_result(self.name, self.types)
             return RResultPtr(found, taken=self.name == "Take", kinds=self.types)
+        if self.name == "Snapshot" and isinstance(found, _rdf.RDataFrame):
+            return _SnapshotFrame._of(found)
         return _wrapped(found)
 
     def __getitem__(self, types: Any) -> _Method:
@@ -504,6 +681,21 @@ class RDataFrame:
         given = [special] if special is not None else [_unwrapped(each) for each in arguments[:3]]
         self._inner = _with_entry_list(_rdf.RDataFrame(*given, **options), arguments)
 
+    def GetColumnType(self, name: str) -> str:
+        """Split objects retain their class even when only the file describes it."""
+        text = str(name)
+        kind = str(self._inner.GetColumnType(text))
+        if kind.startswith("ROOT::RNTupleCardinality<"):
+            from .readers import ntuple_column_type
+
+            return ntuple_column_type(kind)
+        if kind == "std::string":
+            branch = _source_branch(self._inner._graph, self._inner._columns[text])
+            if isinstance(branch, Group) and branch.record.branches:
+                # A base branch names its enclosing class. Its children name the base.
+                return str(branch.record.branches[0].classname or kind)
+        return kind
+
     @classmethod
     def _of(cls, inner: Any) -> RDataFrame:
         made: RDataFrame = cls.__new__(cls)
@@ -522,13 +714,40 @@ class RDataFrame:
 
         return (_Named if name in naming.CHECKS else _Method)(name, found)
 
+    def GetColumnNames(self) -> list[str]:
+        """Each call returns a fresh vector that translated code can extend."""
+        from .treeutils import ColumnNames_t
+
+        return ColumnNames_t(self._inner.GetColumnNames())
+
+    def GetDatasetTopLevelFieldNames(self) -> Any:
+        """List the physical fields before definitions, aliases and member projections."""
+        from ..stl import std
+
+        source = self._inner._graph.source
+        source = getattr(source, "main", source)
+        table = _rdf._schema(getattr(source, "table", None))
+        if hasattr(table, "records"):
+            names = [branch.name for branch in table.records]
+        else:
+            names = [name for name in source.names() if "." not in name]
+        return std.vector["string"](sorted(names))
+
+    def GetNFiles(self) -> int:
+        return _file_count(self._inner._graph.source)
+
+    def Describe(self) -> RDFDescription:
+        description: RDFDescription = _wrapped(self._inner.Describe())
+        description._nfiles = self.GetNFiles()
+        return description
+
     def Snapshot(
         self, treename: Any, filename: Any, columnNameRegexp: Any = "", options: Any = None,
         **keywords: Any,
     ) -> Any:
         """``Snapshot``: as xrdroot's, with ROOT's ``RSnapshotOptions`` as the fourth argument
         and its column list as a list, a tuple, a vector or a regular expression."""
-        from .snapshot import keywords_of
+        from .snapshot import keywords_of, rvec_branch, storage_options, warn_format, watch_lazy
 
         columns = _unwrapped(columnNameRegexp)
         if isinstance(columns, tuple):
@@ -537,10 +756,21 @@ class RDataFrame:
         inner = self._inner
         if columns is None:
             inner, columns = _snapshot_with_friends(inner)
+        if isinstance(options, (tuple, list)):
+            options = RSnapshotOptions(*options)
         given = {**keywords_of(options), **keywords}
+        if options is not None:
+            storage_options(options, given)
+        if options is None or options.fVector2RVec:
+            given["vector_factory"] = rvec_branch
+        from .snapshot import tree_fields
+
+        columns = tree_fields(inner, columns, given)
+        warn_format(inner, options, given)
         bind_result("Snapshot", ())
-        return _Method("Snapshot", inner.Snapshot)(str(treename), str(filename), columns,
-                                                   **given)  # fmt: skip
+        result = _Method("Snapshot", inner.Snapshot)(str(treename), str(filename), columns, **given)
+        watch_lazy(result, given)
+        return result
 
     def Vary(self, *arguments: Any, **keywords: Any) -> RDataFrame:
         """``Vary(column, expression, ...)``: other values for a column, one for each tag,
@@ -572,11 +802,12 @@ class RDataFrame:
 
         return _Method("HistoNSparseD", functools.partial(book, self._inner, "HistoNSparseD"))
 
-    def Hist(self, *arguments: Any) -> Any:
+    @typed
+    def Hist(self, kinds: Any, *arguments: Any) -> Any:
         """``Hist``: a ROOT 7 ``RHist`` of columns, booked (see :mod:`..histv7.frames`)."""
         from ..histv7.frames import book
 
-        return book(self, arguments)
+        return book(self, arguments, kinds)
 
     def AsNumpy(self, columns: Any = None, exclude: Any = None, lazy: bool = False) -> Any:
         """Every column asked for, as a dict of NumPy arrays: read now, or - ``lazy`` - an
@@ -585,6 +816,18 @@ class RDataFrame:
         bind_result("AsNumpy", ())  # its columns' ``Take``s
         made = AsNumpyResult(lambda: inner.AsNumpy(names, left_out), columns_of)
         return made if lazy else made.GetValue()
+
+
+class _SnapshotFrame(RDataFrame):
+    """An eager snapshot can be used directly or accessed through its ready result."""
+
+    def GetValue(self) -> RDataFrame:
+        return self
+
+    GetPtr = GetValue
+
+    def IsReady(self) -> bool:
+        return True
 
 
 def _friend_tables(inner: Any) -> list[tuple[str, Any]]:
@@ -674,16 +917,7 @@ def _from_pandas(frames: Any) -> RDataFrame:
     )
 
 
-class RTrivialDS:
-    """``ROOT::RDF::RTrivialDS``: demonstration data source with a ``col0`` counter column."""
-
-    def __init__(self, size: int, skipEvenEntries: bool = False) -> None:
-        numbers = np.arange(int(size), dtype=np.uint64)
-        held = {"col0": numbers[1::2] if skipEvenEntries else numbers}
-        self._xrd = Columns(held, {"col0": "ULong64_t"}, "TrivialDS")
-
-
-def _trivial(size: int, skipEvenEntries: bool = False) -> RDataFrame:
+def _trivial(size: int = UNBOUNDED, skipEvenEntries: bool = False) -> RDataFrame:
     """``RDF.MakeTrivialDataFrame``: ROOT's demonstration source, one column ``col0`` of each
     entry's number - the odd entries only, when the even ones are skipped."""
     return RDataFrame(RTrivialDS(size, skipEvenEntries))
@@ -721,7 +955,11 @@ def _run_graphs(results: Iterable[Any]) -> int:
 
         return RunGraphs(results)
     given = [_unwrapped(each) for each in results]
-    return int(_rdf.RunGraphs([part for each in given for part in _parts(each)]))
+    count = int(_rdf.RunGraphs([part for each in given for part in _parts(each)]))
+    for each in given:
+        if hasattr(type(each), "booked"):
+            each.GetValue()
+    return count
 
 
 def _parts(result: Any) -> list[Any]:
@@ -746,8 +984,13 @@ class _RDF:
     MakeLazyDataFrame = staticmethod(_from_results)
     MakeTrivialDataFrame = staticmethod(_trivial)
     MakeSqliteDataFrame = staticmethod(_from_sqlite)
+    RDisplay = RDisplay
+    RDataSource = RDataSource
+    RLazyDS = RLazyDS
+    RSqliteDS = RSqliteDS
     RCsvDS = RCsvDS
     RTrivialDS = RTrivialDS
+    RNTupleDS = RNTupleDS
     TH1DModel = staticmethod(_model)
     TH2DModel = staticmethod(_model)
     TH3DModel = staticmethod(_model)

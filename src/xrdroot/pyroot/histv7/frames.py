@@ -38,6 +38,7 @@ class BookedHist:
 
     #: What C++'s ``GetPtr()`` points at, and ``*booked`` is: the histogram, filled.
     GetPtr = GetValue
+    GetSharedPtr = GetValue
     #: ``*booked`` reads ``value``, as the translator reads through a cell.
     _cint_cell = True
 
@@ -58,27 +59,35 @@ class BookedHist:
         return getattr(self.GetValue(), name)
 
 
-def _made(args: tuple[Any, ...]) -> tuple[RHist | RHistEngine, list[str], str | None]:
-    """The histogram a ``Hist`` call fills, its columns, and its weight's column."""
+def _made(args: tuple[Any, ...], kinds: Any) -> tuple[RHist | RHistEngine, list[str], str | None]:
+    """Choose the bin content type when booking from axes, or keep an existing histogram."""
     from . import Experimental
 
-    if isinstance(args[0], (int, np.integer)):
-        hist: Any = Experimental.RHist["double"](int(args[0]), args[1])
-        return hist, [str(args[2])], (str(args[3]) if len(args) > 3 else None)
-    columns = [str(name) for name in ([args[1]] if isinstance(args[1], str) else args[1])]
-    weight = str(args[2]) if len(args) > 2 else None
-    if isinstance(args[0], (RHist, RHistEngine)):
-        return args[0], columns, weight
-    axes = list(args[0])
-    if len(axes) != len(columns):
+    given = args[0]
+    axes: tuple[Any, ...]
+    if isinstance(given, (int, np.integer)):
+        axes = (int(given), args[1])
+        names = args[2:]
+    else:
+        axes = (given,)
+        names = args[1:]
+    columns = [str(name) for name in ([names[0]] if isinstance(names[0], str) else names[0])]
+    weight = str(names[1]) if len(names) > 1 else None
+    if isinstance(given, (RHist, RHistEngine)):
+        return given, columns, weight
+    content = kinds[0] if isinstance(kinds, tuple) else kinds
+    if content is None:
+        content = "double" if weight is None else "RBinWithError"
+    return Experimental.RHist[content](*axes), columns, weight
+
+
+def book(frame: Any, args: tuple[Any, ...], kinds: Any = None) -> BookedHist:
+    """Reject a dimension mismatch before any action has been booked on the frame."""
+    hist, columns, weight = _made(args, kinds)
+    dimensions = hist.GetNDimensions()
+    if dimensions != len(columns):
         raise ValueError(f"Wrong number of columns for the specified number of histogram axes: "
-                         f"expected {len(axes)}, got {len(columns)}")  # fmt: skip
-    return Experimental.RHist["double"](axes), columns, weight
-
-
-def book(frame: Any, args: tuple[Any, ...]) -> BookedHist:
-    """``frame.Hist(args...)``: the histogram booked on the frame."""
-    hist, columns, weight = _made(args)
+                         f"expected {dimensions}, got {len(columns)}")  # fmt: skip
     taken = [frame.Take(name) for name in columns]
     return BookedHist(hist, taken, None if weight is None else frame.Take(weight))
 

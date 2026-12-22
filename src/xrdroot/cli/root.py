@@ -257,7 +257,9 @@ def _session(given: Options, argv: list[str]) -> int:
         sys.stdout.write(banner() + "\n")
     with started(["root.exe", *argv]), _windows(given.batch):
         from ..pycint.interactive import Interpreter
+        from ..pycint.library.loading import warn_duplicate_rootmaps
 
+        warn_duplicate_rootmaps()
         prompt = Interpreter(exit_on_error=given.exit_on_error)
         logons = () if given.no_logon else (LOGON, LOGOFF)
         for name in logons[:1]:

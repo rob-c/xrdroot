@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any, cast
 
@@ -441,7 +441,8 @@ class CurrentDirectory:
         return self._session.directory[name]
 
     def __iter__(self) -> Iterator[str]:
-        return iter(self._session.directory)
+        names: Iterable[str] = self._session.directory
+        return iter(names)
 
     def __len__(self) -> int:
         return len(self._session.directory)

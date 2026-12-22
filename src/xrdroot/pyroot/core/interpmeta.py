@@ -34,6 +34,8 @@ CLASS_SHARED_LIBS: dict[str, str] = {}
 
 #: Dictionary attribute maps attached to classes (from genreflex XML or ``CreateAttributeMap``).
 CLASS_ATTRIBUTES: dict[str, TDictAttributeMap] = {}
+#: Dictionary attribute maps attached to class data members (from genreflex ``<field>`` XML).
+MEMBER_ATTRIBUTES: dict[tuple[str, str], TDictAttributeMap] = {}
 
 #: Matches a top-level C++ function definition head: ``ret name(params) { ...``.
 _FUNC_DEF = re.compile(
@@ -64,14 +66,24 @@ def get_class_shared_libs(classname: Any) -> str | None:
     return CLASS_SHARED_LIBS.get(str(classname).strip())
 
 
+def _store_attributes(target: TDictAttributeMap, mapping: dict[str, str]) -> None:
+    for key, value in mapping.items():
+        target.AddProperty(key, value)
+
+
 def note_class_attributes(attributes: dict[str, dict[str, str]]) -> None:
-    """Install genreflex XML class attributes onto each class's :class:`TDictAttributeMap`."""
+    """Install genreflex XML class and field attributes onto their :class:`TDictAttributeMap`."""
     for classname, mapping in attributes.items():
         if not mapping:
             continue
-        target = CLASS_ATTRIBUTES.setdefault(classname, TDictAttributeMap())
-        for key, value in mapping.items():
-            target.AddProperty(key, value)
+        if classname.startswith("__member__:"):
+            cls_name, field_name = classname.removeprefix("__member__:").rsplit(":", 1)
+            target = MEMBER_ATTRIBUTES.setdefault((cls_name, field_name), TDictAttributeMap())
+        elif classname.startswith("__"):
+            continue
+        else:
+            target = CLASS_ATTRIBUTES.setdefault(classname, TDictAttributeMap())
+        _store_attributes(target, mapping)
 
 
 def class_attributes(classname: str, *, create: bool = False) -> TDictAttributeMap | None:
@@ -79,6 +91,17 @@ def class_attributes(classname: str, *, create: bool = False) -> TDictAttributeM
     found = CLASS_ATTRIBUTES.get(classname)
     if found is None and create:
         found = CLASS_ATTRIBUTES[classname] = TDictAttributeMap()
+    return found
+
+
+def member_attributes(
+    classname: str, membername: str, *, create: bool = False
+) -> TDictAttributeMap | None:
+    """Return a data member's :class:`TDictAttributeMap`, creating one if ``create`` is set."""
+    key = (classname, membername)
+    found = MEMBER_ATTRIBUTES.get(key)
+    if found is None and create:
+        found = MEMBER_ATTRIBUTES[key] = TDictAttributeMap()
     return found
 
 
@@ -334,22 +357,32 @@ class TMethodCall(TNamed):
     """``TMethodCall``: a bound method call invoked through ROOT's reflection API."""
 
     def __init__(self, klass: Any = None, method: Any = "", params: Any = "") -> None:
+        from .reflection import TMethod
+
+        self._descriptor = klass if isinstance(klass, TMethod) else None
+        if self._descriptor is not None:
+            method, klass = klass.GetName(), klass.GetClass()
         super().__init__(str(method), str(params))
         self._klass = klass
         self._params = str(params)
 
     def InitWithPrototype(self, klass: Any, method: Any, proto: Any = "") -> None:
+        self._descriptor = None
         self._klass = klass
         self._name = str(method)
         self._params = str(proto)
 
     def IsValid(self) -> bool:
-        return bool(self._name) and _resolve_callable(self._klass, self._name) is not None
+        return self._descriptor is not None or (
+            bool(self._name) and _resolve_callable(self._klass, self._name) is not None
+        )
 
     def GetMethodName(self) -> str:
         return self._name
 
     def GetMethod(self) -> Any:
+        if self._descriptor is not None:
+            return self._descriptor
         if self._klass is not None and hasattr(self._klass, "GetMethodAny"):
             return self._klass.GetMethodAny(self._name)
         return None
@@ -363,6 +396,8 @@ class TMethodCall(TNamed):
         - ``Execute(obj, params)``: parse C++ argument string ``params`` and call on ``obj``.
         - ``Execute(obj, params, ret_cell)``: call on ``obj`` and store the return value.
         """
+        if self._descriptor is not None and not self._valid_call(args):
+            return None
         if not args:
             return self._call_target(None, self._params, None)
         if len(args) == 1:
@@ -375,6 +410,27 @@ class TMethodCall(TNamed):
             return self._call_target(None, self._params, arg0)
         ret = args[2] if len(args) >= 3 else None
         return self._call_target(args[0], str(args[1]), ret)
+
+    def _valid_call(self, args: tuple[Any, ...]) -> bool:
+        """Check a reflected instance call before dispatch to the Python binding."""
+        from .messages import message
+        from .reflection import kIsStatic
+
+        method = self._descriptor
+        assert method is not None
+        if method.Property() & kIsStatic:
+            return True
+        if not args or args[0] is None:
+            text = f"The method {self._name} is called without an object."
+        else:
+            minimum = method.GetNargs() - method.GetNargsOpt()
+            given = len(_parse_arg_string(str(args[1]) if len(args) > 1 else self._params))
+            if given >= minimum:
+                return True
+            text = (f"Not enough arguments provided for {self._name} "
+                    f"({given} instead of the minimum {minimum})")
+        message("Error", "TClingCallFunc::exec", text)
+        return False
 
     def _call_target(self, obj: Any, params: str, ret: Any) -> Any:
         parsed = _parse_arg_string(params)
@@ -492,6 +548,13 @@ _EXTRA_TYPEDEFS: dict[str, str] = {
     "KeySym_t": "unsigned long",
     "TBuffer::CacheList_t": "vector<TVirtualArray*>",
 }
+#: Typedefs declared by loaded dictionaries and libraries.
+REGISTERED_TYPEDEFS: dict[str, str] = {}
+
+
+def note_typedefs(aliases: dict[str, str]) -> None:
+    """Register typedef aliases from a loaded dictionary for ``gROOT->GetListOfTypes()``."""
+    REGISTERED_TYPEDEFS.update(aliases)
 
 #: Matches ``[std::]vector<T>::(value_type|reference)``.
 _VEC_TYPEDEF = re.compile(r"^(?:std::)?vector<(.+)>::(value_type|reference)$")
@@ -517,7 +580,9 @@ def _resolve_typedef(name: str) -> Any:
     if name in by_name:
         code, size = by_name[name]
         return TDataType(name, code, size)
-    target = ROOT_TYPEDEFS.get(name) or _EXTRA_TYPEDEFS.get(name)
+    target = (
+        ROOT_TYPEDEFS.get(name) or _EXTRA_TYPEDEFS.get(name) or REGISTERED_TYPEDEFS.get(name)
+    )
     if target is not None:
         code, size = by_name.get(target, (0, 0))
         return TDataType(name, code, size, type_name=target)

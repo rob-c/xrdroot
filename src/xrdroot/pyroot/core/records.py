@@ -22,7 +22,7 @@ from collections.abc import Callable
 from typing import Any
 
 from ...writer import Record
-from .wrapping import from_members, register_members, unwrap, wrap
+from .wrapping import from_members, register, register_members, unwrap, wrap
 
 __all__ = ["process_index", "recorded", "tobject_members", "user_list"]
 
@@ -63,7 +63,17 @@ def _objstring(obj: Any, writer: Any) -> dict[str, Any]:
 
 
 def _held(obj: Any, writer: Any) -> list[Any]:
-    return [recorded(item, writer) for item in obj]
+    from ...buffer import Listed
+
+    # TObjArray iteration skips vacant slots, which are part of its on-file layout.
+    memo: dict[int, Any] = {}
+    for item in obj._items:
+        if id(item) not in memo:
+            memo[id(item)] = recorded(item, writer)
+    items = [memo[id(item)] for item in obj._items]
+    if hasattr(obj, "option_of"):
+        return Listed(items, [obj.option_of(item) for item in obj])
+    return items
 
 
 def _slots(obj: Any, writer: Any) -> list[Any]:
@@ -116,6 +126,38 @@ def _lorentz(obj: Any, writer: Any) -> dict[str, Any]:
     return {"TObject": tobject_members(obj, writer), "fP": space, "fE": obj.E()}
 
 
+def _entrylist(obj: Any, writer: Any) -> dict[str, Any]:
+    return dict(obj._members(_named(obj, writer), tobject_members(obj, writer)))
+
+
+def _eventlist(obj: Any, writer: Any) -> dict[str, Any]:
+    return dict(obj._members(_named(obj, writer)))
+
+
+def _poly(obj: Any, writer: Any) -> dict[str, Any]:
+    from ..polyrecords import poly_members
+
+    return poly_members(obj, tobject_members(obj, writer))
+
+
+def _polybin(obj: Any, writer: Any) -> dict[str, Any]:
+    from ..polyrecords import polybin_members
+
+    return polybin_members(obj, tobject_members(obj, writer))
+
+
+def _profile_poly(obj: Any, writer: Any) -> dict[str, Any]:
+    from ..polyrecords import profile_members
+
+    return profile_members(obj, tobject_members(obj, writer))
+
+
+def _profile_polybin(obj: Any, writer: Any) -> dict[str, Any]:
+    from ..polyrecords import profilebin_members
+
+    return profilebin_members(obj, tobject_members(obj, writer))
+
+
 #: How each class is made into members, by the name ROOT gives it.
 MEMBERS: dict[str, Callable[[Any, Any], Any]] = {
     "TObject": tobject_members,
@@ -130,6 +172,12 @@ MEMBERS: dict[str, Callable[[Any, Any], Any]] = {
     "TMacro": _macro,
     "TVector3": _vector3,
     "TLorentzVector": _lorentz,
+    "TEntryList": _entrylist,
+    "TEventList": _eventlist,
+    "TH2Poly": _poly,
+    "TH2PolyBin": _polybin,
+    "TProfile2Poly": _profile_poly,
+    "TProfile2PolyBin": _profile_polybin,
 }
 #: The classes that, written, need a file to say which of its processes they name.
 PROCESSED = ("TRef", "TRefArray", "TFoam")
@@ -259,8 +307,17 @@ def _called(held: Any, items: Any) -> Any:
 def _list_from(cls: Any) -> Any:
     def made(items: Any) -> Any:
         held = _called(cls(), items)
-        for entry in _entries(items):
-            held.Add(entry)
+        named = getattr(items, "classes", None) or [""] * len(items)
+        options = getattr(items, "options", None) or [""] * len(items)
+        memo: dict[int, Any] = {}
+        for item, classname, option in zip(items, named, options, strict=True):
+            if id(item) not in memo:
+                memo[id(item)] = _entry(item, classname)
+            entry = memo[id(item)]
+            if option:
+                held.link(entry, option)
+            else:
+                held.Add(entry)
         return held
 
     return made
@@ -300,6 +357,30 @@ def _profile_poly_from(members: Any) -> Any:
     return profile_from(members)
 
 
+def _polybin_from(members: Any) -> Any:
+    from ..polyrecords import polybin_from
+
+    return polybin_from(members)
+
+
+def _profile_polybin_from(members: Any) -> Any:
+    from ..polyrecords import profilebin_from
+
+    return profilebin_from(members)
+
+
+def _entrylist_from(source: Any) -> Any:
+    from ..trees.entrylist import TEntryList
+
+    return _identity(TEntryList._from_engine(source), source.members.get("TNamed", {}))
+
+
+def _eventlist_from(source: Any) -> Any:
+    from ..trees.entrylist import TEventList
+
+    return _identity(TEventList._from_engine(source), source.members.get("TNamed", {}))
+
+
 def _geometry_from(members: Any) -> Any:
     """A ``TGeoManager`` record, made into the geometry it describes, as ROOT reads one: by
     the geometry part of the kit, loaded only when a file holds a geometry."""
@@ -323,7 +404,11 @@ def _register() -> None:
     register_members("TGeoManager", _geometry_from)
     register_members("ROOT::Experimental::REveGeoShapeExtract", _extract_from)
     register_members("TH2Poly", _poly_from)
+    register_members("TH2PolyBin", _polybin_from)
     register_members("TProfile2Poly", _profile_poly_from)
+    register_members("TProfile2PolyBin", _profile_polybin_from)
+    register("TEntryList", factory=_entrylist_from)
+    register("TEventList", factory=_eventlist_from)
     register_members("TNamed", _named_from)
     register_members("TObjString", _objstring_from)
     register_members("TObject", _tobject_from)

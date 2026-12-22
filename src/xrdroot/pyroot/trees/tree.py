@@ -26,10 +26,11 @@ from .addresses import Collection, Map, Vector, address_of, members_of
 from .branches import TBranch, TBranchRef
 from .cache import TTreeCache
 from .copying import clone
+from .layout import from_store
 from .leaflist import Leaf, parse
 from .objects import object_slot
 from .player import MAX_ENTRIES, _Player
-from .store import AUTO_FLUSH, AUTO_SAVE, INTEGERS, Slot
+from .store import AUTO_FLUSH, AUTO_SAVE, INTEGERS, SCALAR, Slot, Store
 
 __all__ = ["TTree"]
 
@@ -120,6 +121,25 @@ def _declared(address: Any, name: str) -> list[Leaf]:
     if not code or code not in CODES:
         _undeclared(address, name)
     return [_sized_leaf(name, address, code)]
+
+
+def _single_leaf(address: Any, what: str, leaf: Leaf) -> Any:
+    """A signed or unsigned byte leaf may use the entire character buffer, including NULs."""
+    from ...cppstd.buffers import CharBuffer
+
+    if isinstance(address, CharBuffer) and leaf.code in ("b", "B"):
+        import numpy as np
+
+        address = np.asarray(address)
+    if hasattr(type(address), "_cxx_layout_") and hasattr(address, leaf.name):
+        return members_of(address, [leaf.name], [leaf.size], what)[0]
+    return address_of(address, what, leaf.code == "C")
+
+
+def _named_members(address: Any, leaves: list[Leaf]) -> bool:
+    """A named struct can disambiguate duplicate leaf names through its branch."""
+    typed = hasattr(type(address), "_cxx_layout_") or len({leaf.code for leaf in leaves}) == 1
+    return typed and all(hasattr(address, leaf.name) for leaf in leaves)
 
 
 def _slot(branch: str, leaf: Leaf, address: Any, title: str | None) -> Slot:
@@ -335,6 +355,11 @@ class TTree(_Player):
         for leaf, one in zip(leaves, addresses, strict=False):
             self._check_counter(leaf, name)
             slot = _slot(name, leaf, one, title if len(leaves) == 1 else None)
+            if slot.name in store.slots and len(leaves) > 1:
+                slot.name = f"{name}.{leaf.name}"
+            slot.typed_member = (
+                hasattr(type(address), "_cxx_layout_") and hasattr(address, leaf.name)
+            )
             slot.split, slot.basket_size = splitlevel, bufsize
             store.add(slot)
             # A tree filled in memory is read back into the same address it was filled from, as
@@ -362,6 +387,13 @@ class TTree(_Player):
     def _added(self, name: str) -> TBranch:
         """The branch just added, now that the tree knows of it."""
         self._changed()
+        # A scalar has no child branches. Building the entire tree for every new
+        # column makes wide schemas quadratic. TBranch queries live basket sizes later.
+        slot = self._writable("Branch").slots.get(name)
+        if slot is not None and slot.kind == SCALAR and slot.own is not None:
+            single = Store()
+            single.add(slot)
+            return TBranch(self, from_store(single)[0])
         branch = self.GetBranch(name)
         assert branch is not None
         return branch
@@ -388,10 +420,10 @@ class TTree(_Player):
 
     def _addressed(self, address: Any, leaves: list[Leaf], what: str) -> list[Any]:
         if len(leaves) == 1:
-            return [address_of(address, what)]
-        taken = [slot.name for slot in self._writable("Branch").slots.values()]
+            return [_single_leaf(address, what, leaves[0])]
+        taken = self._writable("Branch").slots
         clash = [leaf.name for leaf in leaves if leaf.name in taken]
-        if clash:
+        if clash and not _named_members(address, leaves):
             raise ValueError(
                 f"{what} has leaves {', '.join(clash)}, which this tree has already; a leaf "
                 f"list is written a leaf to a column, so its leaves' names have to be new"
@@ -546,7 +578,25 @@ class TTree(_Player):
     def Reset(self, option: str = "") -> None:
         """Forget every entry, keeping the branches and their addresses."""
         self._writable("Reset").reset()
+        self._index = None
         self._changed()
+
+    def SetEntries(self, n: int = -1) -> int:
+        """Give a branchless tree an entry count, or infer it from filled branches."""
+        from ...errors import UnsupportedFeatureError
+
+        store = self._writable("SetEntries")
+        count = int(n)
+        if count < 0:
+            count = store.entries if store.slots else 0
+        if store.slots and count != store.entries:
+            raise UnsupportedFeatureError(
+                "Changing the entry count of filled branches is unsupported. "
+                "Use Fill to append entries or CopyTree to select a range."
+            )
+        store.entries = count
+        self._changed()
+        return count
 
     def GetNbranches(self) -> int:
         """``GetNbranches()``: how many top-level branches this tree holds."""
@@ -564,17 +614,37 @@ class TTree(_Player):
         """Reset transient ``MakeClass`` state when ``delete tree`` runs in translated C++."""
         self._make_class = 0
 
+    def Merge(self, target: Any, option: str = "", /) -> int:
+        """Append the collection in order, returning the total number of entries."""
+        for tree in target:
+            if isinstance(tree, TTree) and tree is not self:
+                self.CopyEntries(tree, -1, option)
+        return int(self.GetEntries())
+
     def CopyEntries(self, tree: Any, nentries: int = -1, option: str = "") -> int:
         """``CopyEntries(tree[, nentries, option])``: copy entries from ``tree`` into this tree."""
         from .copying import copy_entries
 
         return copy_entries(self, tree, int(nentries), str(option))
 
+    def Clone(self, newname: str = "") -> TTree:
+        """``Clone([newname])``: a copy of this tree in the current directory, renamed if asked."""
+        made = self.CloneTree()
+        if newname:
+            made.SetName(str(newname))
+        return made
+
     def CloneTree(self, nentries: int = -1, option: str = "") -> TTree:
         """A tree of the same branches, reading this one's, with its first ``nentries`` entries."""
         total = self.GetEntries()
         stop = total if nentries < 0 else min(int(nentries), total)
-        return clone(self, self._copy_to_fill(), 0, stop, None)  # type: ignore[no-any-return]
+        made: TTree = clone(self, self._copy_to_fill(), 0, stop, None)
+        if self._index is not None and stop:
+            from .friends import TTreeIndex
+
+            index = self._index
+            made.SetTreeIndex(TTreeIndex(index.major, index.minor, index.keys[:stop], tree=made))
+        return made
 
     def _copy_to_fill(self) -> TTree:
         """The empty tree a copy is filled into: of this one's class, as ROOT's ``Clone`` is,
@@ -792,6 +862,12 @@ class TTree(_Player):
     def GetCacheSize(self) -> int:
         """``GetCacheSize``: the size of the cache this tree reads through, 0 for none."""
         return int(self._cache_size)
+
+    def PrintCacheStats(self, option: str = "") -> None:
+        """``PrintCacheStats``: print statistics for the attached ``TTreeCache``, if any."""
+        cache = self._read_cache(create=False)
+        if cache is not None:
+            cache.Print(option)
 
     def _cacheable(self) -> bool:
         """Whether this tree can attach a ``TTreeCache`` (backed by a file or chain)."""

@@ -11,12 +11,22 @@ when it fills; a reader writes into them when it loads an entry.
 
 from __future__ import annotations
 
+from functools import cache
 from typing import Any, cast
 
 import numpy as np
 
 from ...errors import UnsupportedFeatureError
-from ...rntuple.writer import CXX, ArraySpec, CollectionSpec, LowPrecisionSpec, RecordSpec
+from ...rntuple.writer import (
+    CXX,
+    ArraySpec,
+    CollectionSpec,
+    LowPrecisionSpec,
+    RecordSpec,
+    StreamerSpec,
+    VariantSpec,
+    WrapperSpec,
+)
 from ..stl import _spelled, _split_arguments, element_type, std, string
 
 __all__ = ["FieldType", "RFieldPtr", "field_type"]
@@ -44,9 +54,12 @@ class FieldType:
         item: FieldType | None = None,
         precision: LowPrecisionSpec | None = None,
         array_size: int = 0,
+        choices: tuple[FieldType, ...] = (),
     ) -> None:
         self.cxx, self.dtype, self.vector = cxx, dtype, vector
         self.array_size = int(array_size)
+        self.choices = choices
+        self.nullable = cxx.startswith(("std::optional<", "std::unique_ptr<"))
         #: For a float or a double told to be stored in fewer bits, how it is stored;
         #: ``None`` for every other field, which keeps its own type's precision.
         self.precision = precision
@@ -66,16 +79,25 @@ class FieldType:
         #: For a record of a class the dictionary knows, its version and checksum, which
         #: ROOT writes on the class's field; ``None`` for a ``std::pair`` and the rest.
         self.stamp: tuple[int, int] | None = None
+        #: An opaque ROOT record takes the place of the individual member columns.
+        self.streamed = False
+        #: Atomic fields keep a scalar value in their sole child.
+        self.atomic = cxx.startswith("std::atomic<")
 
     @property
     def collection(self) -> bool:
         """Whether this is a set or a map: a field whose value is its items'."""
-        return self.item is not None and not self.array_size
+        return self.item is not None and not self.array_size and not self.nullable
 
     @property
     def array(self) -> bool:
         """Whether this is a fixed-size ``std::array<T, N>``."""
         return self.array_size > 0
+
+    @property
+    def product(self) -> bool:
+        """Pairs and tuples store numbered fields and expose positional values."""
+        return self.cxx.startswith(("std::pair<", "std::tuple<"))
 
     @property
     def record(self) -> bool:
@@ -104,12 +126,21 @@ class FieldType:
         items, a set or a map of its, and a record as an object of its class - the class
         the interpreter declared, whose members are the ones the file keeps.
         """
+        if self.choices or self.nullable:
+            return _selected(self, data)
         if self.record:
             return _record_value(self, data)
         if self.array_size and self.item is not None:
             return _array_value(self, data)
         if self.item is not None:
             return _collection_value(self, data)
+        return self._leaf_value(data)
+
+    def _leaf_value(self, data: Any) -> Any:
+        if self.atomic:
+            held = self.holder()
+            held.store(_scalar_value(self, data))
+            return held
         if self.vector:
             return _vector_value(self, data)
         if self.bits:
@@ -117,6 +148,11 @@ class FieldType:
         return _scalar_value(self, data)
 
     def zero(self) -> Any:
+        if self.nullable:
+            return None
+        if self.choices:
+            held = self.choices[0].holder()
+            return (0, held.value if isinstance(held, RFieldPtr) else held)
         if self.bits:
             return std.bitset[self.bits]()
         return "" if self.dtype is None else self.dtype.type(0).item()
@@ -131,11 +167,8 @@ CPP_ITEMS = {"float32": "float", "float64": "double", "bool": "bool", "int8": "s
 
 def _refusal(whole: str) -> UnsupportedFeatureError:
     return UnsupportedFeatureError(
-        f"an RNTuple field of type {whole} is not supported: xrdroot's RNTuple writer and "
-        f"entries hold numbers, std::string and std::vector of a number, whose layout is "
-        f"beyond doubt; records, nested collections and variants are not written, and a "
-        f"class type would need the dictionary that describes its members to be read, "
-        f"which xrdroot does not do."
+        f"An RNTuple field of type {whole} is not supported. "
+        "Use a supported field type or declare the record and its member types first."
     )
 
 
@@ -188,7 +221,14 @@ def _record_value(kind: FieldType, data: Any) -> Any:
     """A record as an object of its class, its members under their names - or, where no
     dictionary here declares the class, the members' values alone, as a ``dict``. A base
     class's members are the object's own, as C++ lays a derived object out."""
+    if isinstance(data, bytes):
+        from ..core.declared import made_from
+        from .streaming import unpack
+
+        return made_from(kind.cxx, unpack(kind.cxx, data))
     assert kind.members is not None
+    if kind.product:
+        return _product_value(kind, data)
     members = {
         name: member.value(data[key])
         for name, member in kind.members
@@ -231,6 +271,18 @@ def part(held: Any, name: str) -> Any:
     """A record's member of an object: the object itself for a base class, which C++ lays
     out inside it, and the attribute of that name for any other."""
     return held if is_base(name) else getattr(held, name)
+
+
+def _selected(kind: FieldType, data: Any) -> Any:
+    """Retain the discriminator when two alternatives have the same Python type."""
+    if data is None:
+        return None
+    if kind.item is not None:
+        return kind.item.value(data)
+    index, item = data
+    if not isinstance(index, (int, np.integer)) or not 0 <= index < len(kind.choices):
+        raise ValueError(f"Invalid alternative {index!r} for {kind.cxx}.")
+    return int(index), kind.choices[index].value(item)
 
 
 def _collection_value(kind: FieldType, data: Any) -> Any:
@@ -314,6 +366,17 @@ def _bitset(text: str) -> int | None:
 VECTORS = ("vector<", "ROOT::VecOps::RVec<", "ROOT::RVec<", "RVec<")
 
 
+#: Shorthand names used in translated declarations and nested fields.
+_RVEC_TYPES = {
+    prefix + "RVec" + suffix: f"ROOT::RVec<{item}>"
+    for prefix in ("", "ROOT::", "ROOT::VecOps::")
+    for suffix, item in (("I", "int"), ("F", "float"), ("D", "double"),
+                         ("B", "bool"), ("L", "long"), ("C", "char"),
+                         ("U", "unsigned int"), ("UL", "unsigned long"),
+                         ("LL", "long long"), ("ULL", "unsigned long long"))
+}
+
+
 def _record_width(members: tuple[tuple[str, FieldType], ...]) -> int | None:
     """Total fixed byte width of a record's members, or ``None`` if any varies."""
     widths = [member.width for _name, member in members]
@@ -323,7 +386,7 @@ def _record_width(members: tuple[tuple[str, FieldType], ...]) -> int | None:
 def _field_width(kind: FieldType) -> int | None:
     """Fixed byte width of ``kind``, or ``None`` for variable-length fields."""
     if kind.members is not None:
-        return _record_width(kind.members)
+        return None if kind.streamed else _record_width(kind.members)
     if kind.array_size and kind.item is not None:
         inner = kind.item.width
         return None if inner is None else inner * kind.array_size
@@ -342,6 +405,10 @@ def _item_spec(kind: FieldType) -> Any:
 
 def _field_spec(kind: FieldType) -> Any:
     """Convert a :class:`FieldType` into the declaration ``WritableFile.rntuple`` takes."""
+    if kind.streamed:
+        return StreamerSpec(kind.cxx, kind.stamp)
+    if kind.choices:
+        return VariantSpec(*(option.spec for option in kind.choices))
     if kind.precision is not None:
         return kind.precision
     if kind.record:
@@ -349,35 +416,90 @@ def _field_spec(kind: FieldType) -> Any:
         return RecordSpec(kind.cxx, [(n, m.spec) for n, m in kind.members], kind.stamp)
     if kind.item is not None:
         return _item_spec(kind)
+    return _leaf_spec(kind)
+
+
+def _leaf_spec(kind: FieldType) -> Any:
+    if kind.atomic:
+        assert kind.leaf is not None
+        return WrapperSpec(kind.cxx, kind.leaf.spec)
     if kind.leaf is not None and kind.leaf.precision is not None:
         return [kind.leaf.precision]
     return kind.cxx if (kind.bits or kind.dtype is not None) else str
 
 
+def _product_value(kind: FieldType, data: Any) -> Any:
+    members = kind.members or ()
+    values = tuple(m.value(v) for (_, m), v in zip(members, data, strict=True))
+    if kind.cxx.startswith("std::pair<"):
+        return std.pair[members[0][1].cxx, members[1][1].cxx](*values)
+    return values
+
+
+def _product_holder(kind: FieldType) -> Any:
+    fields = kind.members or ()
+    if kind.cxx.startswith("std::pair<"):
+        return std.pair[fields[0][1].cxx, fields[1][1].cxx]()
+    held = RFieldPtr(kind)
+    items = [item.holder() for _, item in fields]
+    held.value = tuple(v.value if isinstance(v, RFieldPtr) else v for v in items)
+    return held
+
+
+@cache
+def _vector_storage(item: str) -> type:
+    """An entry owns the vector. Assignment through GetPtr keeps that vector in place."""
+    vector = std.vector[item]
+    return type(vector.__name__, (vector,), {"_assign": vector.assign, "__slots__": ()})
+
+
+class _ChoiceVector(list[Any]):
+    """A vector over a tagged field keeps the alternative index with every element."""
+
+    push_back = list.append
+
+    def size(self) -> int:
+        return len(self)
+
+
 def _field_holder(kind: FieldType) -> Any:
     """Construct a fresh default entry holder for ``kind``."""
     if kind.record:
-        assert kind.members is not None
-        made = _default_object(kind.cxx)
-        if made is not None and all(_has(made, name) for name, _ in kind.members):
-            return made
-        return {name: _member_holder(name, member, made) for name, member in kind.members}
+        return _record_holder(kind)
+    if kind.nullable:
+        return RFieldPtr(kind)
     if kind.item is not None:
+        if not kind.cxx:
+            return []
+        if _choice_vector(kind):
+            return _ChoiceVector()
         return (
             _array_holder(kind.item, kind.array_size)
             if kind.array_size
             else _container_class(kind.cxx)()
         )
+    if kind.atomic:
+        return std.atomic[CPP_ITEMS[str(kind.dtype)]]()
     if kind.vector:
-        return std.vector[CPP_ITEMS[str(kind.dtype)]]()
+        return _vector_storage(CPP_ITEMS[str(kind.dtype)])()
     return RFieldPtr(kind)
+
+
+def _record_holder(kind: FieldType) -> Any:
+    if kind.product:
+        return _product_holder(kind)
+    assert kind.members is not None
+    made = _default_object(kind.cxx)
+    if made is not None and all(_has(made, name) for name, _ in kind.members):
+        return made
+    return {name: _member_holder(name, member, made) for name, member in kind.members}
 
 
 def _array_holder(item: FieldType, size: int) -> Any:
     """A fresh ``std::array<T, N>`` holder for a fixed-size array field."""
     if item.dtype is not None and not item.vector:
         return std.array[CPP_ITEMS[str(item.dtype)], size]()
-    return [item.holder() for _ in range(size)]
+    return std.array[item.cxx, size]([item.holder() for _ in range(size)])
 
 
 def _array_value(kind: FieldType, data: Any) -> Any:
@@ -407,6 +529,11 @@ def field_type(cxx: Any, seen: frozenset[str] = frozenset()) -> FieldType:
     rather than descended into for ever.
     """
     text = _spelled(str(cxx))
+    text = _RVEC_TYPES.get(text, text)
+    if text.startswith(("variant<", "optional<", "unique_ptr<")):
+        return _alternative_type(text, seen)
+    if text.startswith("ROOT::RNTupleCardinality<") and text.endswith(">"):
+        return field_type(text.partition("<")[2][:-1], seen)
     bits = _bitset(text)
     if bits is not None:
         return FieldType(f"std::{BITSETS}{bits}>", None, False, bits=bits)
@@ -416,18 +543,69 @@ def field_type(cxx: Any, seen: frozenset[str] = frozenset()) -> FieldType:
         return FieldType(
             f"std::array<{item.cxx},{fixed[1]}>", None, False, item=item, array_size=fixed[1]
         )
+    return _structured_type(text, str(cxx), seen)
+
+
+def _structured_type(text: str, cxx: str, seen: frozenset[str]) -> FieldType:
+    if text.startswith("atomic<") and text.endswith(">"):
+        dtype = _number(text[7:-1], cxx)
+        if dtype is None:
+            raise _refusal(cxx)
+        scalar = CXX[dtype.name]
+        kind = FieldType(f"std::atomic<{scalar}>", dtype, False)
+        kind.leaf = FieldType(scalar, dtype, False)
+        return kind
+    if text.startswith(("pair<", "tuple<")) and text.endswith(">"):
+        return _product(text, seen)
     found = _collection(text)
     if found is not None:
         return _collection_type(*found, str(cxx), seen)
     if text.startswith(VECTORS) and text.endswith(">"):
         return _vector_type(text, str(cxx), seen)
+    return _plain_or_record(text, str(cxx), seen)
+
+
+def _choice_vector(kind: FieldType) -> bool:
+    while kind.cxx.startswith("std::vector<") and kind.item is not None:
+        kind = kind.item
+    return bool(kind.choices) or kind.nullable
+
+
+def _alternative_type(text: str, seen: frozenset[str]) -> FieldType:
+    head, _, rest = text.partition("<")
+    if not rest.endswith(">") or not rest[:-1]:
+        raise _refusal(text)
+    kinds = tuple(field_type(arg, seen) for arg in _split_arguments(rest[:-1]))
+    name = f"std::{head}<{','.join(kind.cxx for kind in kinds)}>"
+    if head == "variant":
+        return FieldType(name, None, False, choices=kinds)
+    if len(kinds) != 1:
+        raise _refusal(text)
+    return FieldType(name, None, False, item=kinds[0])
+
+
+def _plain_or_record(text: str, cxx: str, seen: frozenset[str]) -> FieldType:
+    if text == "byte":
+        return FieldType("std::byte", np.dtype("uint8"), False)
     try:
-        found = _number(text, str(cxx))
+        found = _number(text, cxx)
     except UnsupportedFeatureError:
         if not _is_class(text):
             raise
-        return _record(text, seen)
+        from ..core.reflection import dictionary_name
+
+        return _record(dictionary_name(text), seen)
     return FieldType("std::string" if found is None else CXX[found.name], found, False)
+
+
+def _product(text: str, seen: frozenset[str]) -> FieldType:
+    head, _, rest = text.partition("<")
+    items = _split_arguments(rest[:-1])
+    if head == "pair" and len(items) != 2:
+        raise _refusal(text)
+    members = [(f"_{at}", field_type(item, seen)) for at, item in enumerate(items)]
+    arguments = ",".join(item.cxx for _, item in members)
+    return FieldType(f"std::{head}<{arguments}>", None, False, members)
 
 
 def _vector_type(text: str, whole: str, seen: frozenset[str]) -> FieldType:
@@ -436,10 +614,11 @@ def _vector_type(text: str, whole: str, seen: frozenset[str]) -> FieldType:
     try:
         item = _number(inner, whole)
     except UnsupportedFeatureError:
-        if text.startswith("vector<") and inner.startswith(("std::vector<", "vector<")):
+        if inner in _RVEC_TYPES or inner.startswith((*VECTORS, "array<", "pair<", "tuple<",
+                                                    "variant<", "optional<", "unique_ptr<")):
             nested = field_type(inner, seen)
             return FieldType(f"std::vector<{nested.cxx}>", None, False, item=nested)
-        if not (text.startswith("vector<") and _is_class(inner)):
+        if not (_is_class(inner) and (text.startswith("vector<") or _declared(inner))):
             raise
         record = _record(inner, seen)
         return FieldType(f"std::vector<{record.cxx}>", None, False, item=record)
@@ -495,8 +674,20 @@ def _record(cxx: str, seen: frozenset[str]) -> FieldType:
             f"itself by value, which an RNTuple record cannot be laid out from, because "
             f"each member would have to be written as the record that holds it."
         )
+    from .streaming import requested
+
+    if requested(cxx):
+        return streamed_type(cxx)
     made = FieldType(cxx, None, False, _members(cxx, seen))
     made.stamp = _stamp(cxx)
+    return made
+
+
+def streamed_type(cxx: str) -> FieldType:
+    """Streamed objects have a dictionary and no native subfields."""
+    made = FieldType(cxx, None, False, ())
+    made.stamp = _stamp(cxx)
+    made.streamed = True
     return made
 
 
@@ -556,6 +747,12 @@ class RFieldPtr:
     def __init__(self, kind: FieldType) -> None:
         self.kind = kind
         self.value: Any = kind.zero()
+
+    def c_str(self) -> str:
+        return str(self.value)
+
+    def get(self) -> RFieldPtr:
+        return self
 
     def __repr__(self) -> str:
         return f"<shared_ptr<{self.kind.cxx}> holding {self.value!r}>"

@@ -44,6 +44,33 @@ NAMES = (
 __all__ = list(NAMES)
 
 
+class TClassRef:
+    """Resolve a class by name again when a file or dictionary supplies its definition."""
+
+    def __init__(self, name: Any = "") -> None:
+        self._name = str(name.GetName() if hasattr(name, "GetName") else name)
+
+    def GetName(self) -> str:
+        return self._name
+
+    def GetClass(self) -> Any:
+        from .reflection import FILE_INFOS, TClass
+
+        found = TClass.GetClass(self._name)
+        if found is None or not (found.IsLoaded() or self._name in FILE_INFOS):
+            return None
+        return found
+
+    def __getattr__(self, name: str) -> Any:
+        """A translated arrow follows the current dictionary, even after a reload."""
+        if name.startswith("_"):
+            raise AttributeError(name)
+        found = self.GetClass()
+        if found is None:
+            raise AttributeError(name)
+        return getattr(found, name)
+
+
 class Recorded:
     """What an interface, a handler or an iterator answers here: the names a macro sets."""
 

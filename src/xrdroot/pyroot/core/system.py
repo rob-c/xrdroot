@@ -120,6 +120,7 @@ RDF_UTILS = frozenset({
     "SelectColumns",
     "FindUnknownColumns",
     "TypeName2TypeID",
+    "TypeID2TypeName",
     "GetDatasetGlobalClusterBoundaries",
     "RColumnRegister",
     "ColumnNames_t",
@@ -132,7 +133,23 @@ class _RDFNamespace:
 
     Testing = _TestingNamespace()
 
+    @staticmethod
+    def GetBranchOrLeafTypeName(tree: Any, colName: Any) -> str:
+        """Object branches report their class, numeric branches their leaf type."""
+        name = str(colName)
+        branch = tree.GetBranch(name)
+        if branch is not None and branch.GetClassName():
+            return str(branch.GetClassName())
+        leaf = tree.GetLeaf(name)
+        if leaf is None:
+            raise RuntimeError(f"Cannot determine the type of column {name!r}.")
+        return str(leaf.GetTypeName())
+
     def __getattr__(self, name: str) -> Any:
+        if name == "RRootDS":
+            from ..rdf.readers import RRootDS
+
+            return RRootDS
         if name in CLONING:
             from ..rdf import cloning
 
@@ -152,6 +169,12 @@ class _TreeUtilsNamespace:
     """``ROOT::Internal::TreeUtils``: glob expansion and tree helpers."""
 
     @staticmethod
+    def GetTopLevelBranchNames(tree: Any) -> Any:
+        from ..stl import std
+
+        return std.vector["string"]([b.GetName() for b in tree.GetListOfBranches()])
+
+    @staticmethod
     def ExpandGlob(pattern: Any) -> list[str]:
         """Expand a local glob pattern, raising ``RuntimeError`` if its directory is missing."""
         import glob as _glob
@@ -168,6 +191,19 @@ class _Internal:
 
     RDF = _RDFNamespace()
     TreeUtils = _TreeUtilsNamespace()
+
+    @staticmethod
+    def GetDemangledTypeName(info: Any) -> str:
+        from .reflection import demangled_name
+
+        return demangled_name(str(info))
+
+    @staticmethod
+    def GetRenormalizedTypeName(info: Any) -> str:
+        """Use the RNTuple schema spelling for the type described by C++ type information."""
+        from ..ntuple.fields import field_type
+
+        return field_type(str(info)).cxx
 
     @staticmethod
     def GetCryptoRandom(buffer: Any, length: Any) -> int:
@@ -190,6 +226,10 @@ class _Internal:
             from ..rdf import treeutils
 
             return getattr(treeutils, name)
+        if name in ("RPageSourceFile", "RClusterPool", "ROnDiskPage"):
+            from ..ntuple import reading
+
+            return getattr(reading, name)
         raise AttributeError(f"ROOT has Internal.{name}; xrdroot.pyroot does not yet")
 
 

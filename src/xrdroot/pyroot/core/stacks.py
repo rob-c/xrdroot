@@ -80,8 +80,10 @@ class _Holder(TNamed):
 
     def _adopted(self, xrd: Any) -> None:
         _Holder.__init__(self, xrd.name, xrd.title)
-        for item in xrd:
-            self.Add(wrap(item))
+        options = getattr(xrd.members.get(self.HELD), "options", ())
+        for index, item in enumerate(xrd):
+            self.Add(wrap(item), options[index] if index < len(options) else "")
+        self._extremes = [xrd.members.get(key, UNSET) for key in ("fMinimum", "fMaximum")]
 
     @property
     def _xrd(self) -> Any:
