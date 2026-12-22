@@ -12,6 +12,7 @@ when it fills; a reader writes into them when it loads an entry.
 from __future__ import annotations
 
 import copy
+from collections.abc import Mapping
 from functools import cache
 from typing import Any, cast
 
@@ -111,6 +112,18 @@ class FieldType:
     def product(self) -> bool:
         """Pairs and tuples store numbered fields and expose positional values."""
         return self.cxx.startswith(("std::pair<", "std::tuple<"))
+
+    @property
+    def mapped(self) -> bool:
+        """Whether this is a map: a collection whose item is the ``std::pair`` of a key and
+        the value kept under it, rather than the element a set holds."""
+        return self.collection and _keyed(self.cxx)
+
+    @property
+    def multi(self) -> bool:
+        """Whether this is a multimap or a multiset: an item may be there more than once, so
+        one is inserted rather than assigned under a key."""
+        return "multi" in self.cxx.partition("<")[0]
 
     @property
     def record(self) -> bool:
@@ -340,12 +353,35 @@ def _optional_value(kind: FieldType, data: Any) -> Any:
 
 
 def _collection_value(kind: FieldType, data: Any) -> Any:
-    """A set's or a map's items in the container an entry holds them in."""
-    from .model import RField, _fill
+    """A collection's items in the container an entry holds them in.
 
+    A map's item is the ``std::pair`` of its key and its value, so a row of the file is a
+    key and the value kept under it; a set's or a vector's item is the element itself, put
+    in as a macro puts one in - inserted into a set, pushed back onto a vector. Each is
+    made a value of the field's own type - an object of the class a record is - because a
+    row of the file is the members' values, and what a view hands out is the object C++ would.
+    """
     held = kind.holder()
-    _fill(held, RField("", kind), data)
+    assert kind.item is not None
+    rows = data.items() if isinstance(data, Mapping) else data
+    if kind.mapped:
+        (_, key_field), (_, value_field) = kind.item.members or ()
+        for key, value in rows:
+            pair = (key_field.value(key), value_field.value(value))
+            if kind.multi:  # a key may come more than once: the pair is inserted
+                held.insert(pair)
+            else:
+                held[pair[0]] = pair[1]
+        return held
+    append = held.push_back if is_vector(kind.cxx) else held.insert
+    for item in rows:
+        append(kind.item.value(item))
     return held
+
+
+def _keyed(cxx: str) -> bool:
+    """Whether a set's or a map's name is a map's: it holds a key with its value."""
+    return COLLECTIONS.get(cxx.partition("<")[0].rpartition("::")[2], False)
 
 
 def _vector_value(kind: FieldType, data: Any) -> Any:
