@@ -1491,10 +1491,31 @@ class RFieldPtr:
         return value
 
     def __getattr__(self, name: str) -> Any:
-        """``p->name``: what the object pointed at answers - ``index()`` of a variant."""
+        """``p->name``: what the object pointed at answers - ``index()`` of a variant.
+
+        A pointer to a field of ``std::string`` points at the string itself, whose
+        ``assign`` writes its characters where they are - ``(*(*p))->assign("abc")``, a
+        pointer to a pointer to a string, stores the new text into the entry's own. It is
+        answered here rather than by a method of this class, because an ``assign`` that is
+        always there is the container-refilling protocol's to find, and a number's pointer
+        is no container.
+        """
         if name.startswith("_"):
             raise AttributeError(name)
+        if name == "assign" and self._is_text():
+            return self._assigned
         return getattr(self._value, name)
+
+    def _is_text(self) -> bool:
+        """Whether the value this points at is a ``std::string``'s text."""
+        return self.kind.dtype is None and self.kind.item is None and not (
+            self.kind.vector or self.kind.record or self.kind.choices or self.kind.nullable
+            or self.kind.bits
+        )
+
+    def _assigned(self, text: Any) -> None:
+        """``p->assign(text)``: the text the string holds, replaced by another."""
+        self._value = str(text)
 
     def c_str(self) -> str:
         return str(self.value)
