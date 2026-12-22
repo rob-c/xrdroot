@@ -2881,10 +2881,6 @@ class RFieldZero(RFieldBase):
     def GetSubFields(self) -> list[Any]:
         return list(self._children.values())
 
-    def _child_fields(self) -> list[Any]:
-        """The top-level fields: what a schema walk of the field zero hands out."""
-        return self.GetSubFields()
-
     def GetMutableSubfields(self) -> list[Any]:
         """``GetMutableSubfields()``: the top-level fields, to be told how they are written."""
         return self.GetSubFields()

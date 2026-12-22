@@ -62,18 +62,22 @@ def _opened(
     model of the file is to be made with, or neither, and then the RNTuple either by name
     and place or as the one a file handed out.
     """
-    rest = list(args)
-    made = RNTupleDescriptor.RCreateModelOptions
-    options = rest.pop(0) if rest and isinstance(rest[0], made) else None
-    model = rest[0] if rest and isinstance(rest[0], RNTupleModel) else None
-    if model is not None:
-        rest = rest[1:]
+    rest, options, model = _asked(list(args))
     if rest and hasattr(rest[0], "num_entries"):  # file->Get<ROOT::RNTuple>(name)
         return model, options, rest[0], None
     if len(rest) < 2:
         raise TypeError("RNTupleReader::Open takes a model or not, then the RNTuple's name and "
                         "the file it is in - or an RNTuple a file gave")  # fmt: skip
     return model, options, rest[0], rest[1]
+
+
+def _asked(args: list[Any]) -> tuple[list[Any], Any, Any]:
+    """The options and the model a reader was handed, and the RNTuple's name and place left."""
+    made = RNTupleDescriptor.RCreateModelOptions
+    options = args.pop(0) if args and isinstance(args[0], made) else None
+    if args and isinstance(args[0], RNTupleModel):
+        return args[1:], options, args[0]
+    return args, options, None
 
 
 def _ntuple(name: Any, place: Any) -> tuple[Any, Any]:
@@ -1312,14 +1316,10 @@ def _model_of(
     for name, kind in _readable(ntuple).items():
         if name in projected:
             continue
-        if _needs_emulation(kind):
-            if not emulate:
-                if strict:
-                    raise RException(_unknown_type(kind))
-                continue
-            top = _top_field(ntuple, name)
-            kind = _emulated_from_disk(ntuple, int(top.id))
-        field = RField(name, kind)
+        held = _held_kind(ntuple, name, kind, emulate=emulate, strict=strict)
+        if held is None:
+            continue
+        field = RField(name, held)
         field._column_reps = _representations(ntuple, name)
         field._principals = principals
         model.AddField(field)
@@ -1518,6 +1518,28 @@ def _unknown_types(ntuple: Any) -> list[str]:
     ]  # fmt: skip
 
 
+def _held_kind(
+    ntuple: Any, name: str, kind: FieldType, *, emulate: bool, strict: bool
+) -> FieldType | None:
+    """The type a model holds a field as, and nothing where it holds no field of it.
+
+    A type nothing here declared is no field of a model unless the model was told to
+    emulate it, which is the field rebuilt from the file's own description of it; a
+    descriptor's ``CreateModel`` refuses the file over it, and a reader - whose model ROOT
+    makes only when the model is asked for - leaves the field out and refuses then.
+    """
+    if not _needs_emulation(kind):
+        return kind
+    if not emulate:
+        if strict:
+            raise RException(_unknown_type(kind))
+        return None
+    top = _top_field(ntuple, name)
+    if top is None:
+        raise RException(_unknown_type(kind))
+    return _emulated_from_disk(ntuple, int(top.id))
+
+
 def _emulated_from_disk(ntuple: Any, ident: int) -> FieldType:
     """One field of a file's own description, rebuilt as the type it says it is.
 
@@ -1531,23 +1553,34 @@ def _emulated_from_disk(ntuple: Any, ident: int) -> FieldType:
     keeps the type its name spells and takes the item the file keeps under it; and a leaf's
     name is one this layer reads whole, so nothing is left to emulate there.
     """
+    schema = ntuple._store.schema
+    node = _fields_by_id(schema)[int(ident)]
+    kind = _named_kind(node)
+    if kind is None or _needs_emulation(kind):
+        return _rebuilt(ntuple, node, schema)
+    return kind
+
+
+def _named_kind(node: Any) -> FieldType | None:
+    """The type a field's name declares, and nothing where no dictionary here declares it."""
+    try:
+        return field_type(str(node.type))
+    except UnsupportedFeatureError:
+        return None
+
+
+def _rebuilt(ntuple: Any, node: Any, schema: Any) -> FieldType:
+    """A record, or a class the file writes as a collection, as the fields the file keeps."""
     from .descriptor import ENTupleStructure
 
-    schema = ntuple._store.schema
-    fields = _fields_by_id(schema)
-    node = fields[int(ident)]
-    try:
-        kind: FieldType | None = field_type(str(node.type))
-    except UnsupportedFeatureError:
-        kind = None
-    if kind is not None and not _needs_emulation(kind):
-        return kind
     described = RFieldDescriptor(node, schema.columns)
     links = [int(child) for child in described.GetLinkIds()]
-    if kind is not None and kind.item is not None and links:
-        kind.item = _emulated_from_disk(ntuple, links[0])
-        return kind
+    named = _named_kind(node)
+    if named is not None and named.item is not None and links:
+        named.item = _emulated_from_disk(ntuple, links[0])
+        return named
     if described.GetStructure() == ENTupleStructure.kRecord:
+        fields = _fields_by_id(schema)
         members = [(str(fields[child].name), _emulated_from_disk(ntuple, child)) for child in links]
         return _emulated(FieldType(str(node.type), None, False, members))
     if described.GetStructure() == ENTupleStructure.kCollection and links:
@@ -1557,8 +1590,14 @@ def _emulated_from_disk(ntuple: Any, ident: int) -> FieldType:
 
 
 def _emulated(kind: FieldType) -> FieldType:
-    """The type of a field ROOT emulated, which ``GetTraits`` reports of the field."""
-    kind.emulated = True
+    """The type of a field ROOT emulated, which ``GetTraits`` reports of the field.
+
+    The flag is set rather than passed because it is what a file's own description of a
+    field says and not what its type's name says: ``FieldType`` is a type name read into
+    members, and one rebuilt from a file is the same type name read from a file - the
+    difference is where it came from, which the field's traits report.
+    """
+    setattr(kind, "emulated", True)  # noqa: B010 - a flag on a type name, not a field
     return kind
 
 

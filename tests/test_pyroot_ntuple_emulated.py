@@ -20,6 +20,7 @@ from xrdroot.pyroot.ntuple.model import RFieldBase, RFieldZero
 from xrdroot.pyroot.ntuple.reading import (
     _emulated_from_disk,
     _needs_emulation,
+    _undeclared_name,
     _unknown_type,
     _unknown_types,
 )
@@ -135,6 +136,8 @@ def test_an_emulated_collection_keeps_the_files_name_and_takes_its_items() -> No
                       _Field(1, "_0", "TopStruct", 2, children=[2]),
                       _Field(2, "i", "std::int32_t", 0, parent=1)])  # fmt: skip
     kind = _emulated_from_disk(ntuple, 0)
+    assert kind.collection and getattr(kind, "emulated", False) is False
+    kind = _emulated_from_disk(ntuple, 0)
     assert (kind.cxx, kind.collection, kind.item.cxx) == (
         "std::vector<TopStruct>",
         True,
@@ -148,6 +151,75 @@ def test_a_field_the_file_describes_as_neither_a_record_nor_a_collection_is_refu
     ntuple = _Ntuple([_Field(0, "weird", "TopStruct", 4)])
     with pytest.raises(ROOT.RException, match="unknown type: TopStruct"):
         _emulated_from_disk(ntuple, 0)
+
+
+def test_a_vector_of_an_emulated_record_is_the_vectors_field_not_an_emulated_one() -> None:
+    """ROOT builds a vector of a class it has no dictionary for as its own vector field.
+
+    Only the record under it is emulated - ``ntuple_emulated.cxx``'s ``EmulatedFields_EmptyVec``
+    checks ``outer.GetTraits() & kTraitEmulatedField == 0`` for exactly this - because the
+    vector's class is ``std::vector``, which needs no dictionary at all.
+    """
+    ntuple = _Ntuple([_Field(0, "items", "std::vector<TopStruct>", 1, children=[1]),
+                      _Field(1, "_0", "TopStruct", 2, children=[2]),
+                      _Field(2, "i", "std::int32_t", 0, parent=1)])  # fmt: skip
+    field = ROOT.RField("items", _emulated_from_disk(ntuple, 0))
+    assert field.GetStructure() == ROOT.ENTupleStructure.kCollection
+    assert field.GetTraits() & RFieldBase.kTraitEmulatedField == 0
+    assert [one.GetFieldName() for one in field.GetConstSubfields()] == ["_0"]
+
+
+def test_an_emulated_collection_is_the_whole_of_what_its_field_reports() -> None:
+    """A class the file writes as a collection is one emulated field, its items under it."""
+    ntuple = _Ntuple([_Field(0, "proxy", "ProxyOfChar", 1, children=[1]),
+                      _Field(1, "_0", "char", 0, parent=0)])  # fmt: skip
+    field = ROOT.RField("proxy", _emulated_from_disk(ntuple, 0))
+    assert field.GetStructure() == ROOT.ENTupleStructure.kCollection
+    assert field.GetTraits() == RFieldBase.kTraitEmulatedField
+
+
+def test_a_class_the_file_calls_a_collection_is_one_of_the_items_under_it() -> None:
+    """A class with a collection proxy is written as a collection, its items under it."""
+    ntuple = _Ntuple([_Field(0, "proxy", "ProxyOfChar", 1, children=[1]),
+                      _Field(1, "_0", "char", 0, parent=0)])  # fmt: skip
+    kind = _emulated_from_disk(ntuple, 0)
+    assert (kind.cxx, kind.collection, kind.emulated) == ("ProxyOfChar", True, True)
+    assert kind.item.cxx == "char"
+
+
+def test_a_type_name_no_dictionary_declares_is_rebuilt_from_the_file_whole() -> None:
+    """A class this layer cannot even spell is the file's description of it, member by member."""
+    ntuple = _Ntuple([_Field(0, "f", "FancyClass", 2, children=[1]),
+                      _Field(1, "i", "std::int32_t", 0, parent=0)])  # fmt: skip
+    kind = _emulated_from_disk(ntuple, 0)
+    assert (kind.cxx, kind.emulated, kind.members[0][0]) == ("FancyClass", True, "i")
+
+
+def test_a_leaf_whose_type_name_nothing_spells_is_refused() -> None:
+    """A plain field's value is its type's, so a name nothing describes is no field at all."""
+    ntuple = _Ntuple([_Field(0, "f", "std::fancy_string", 0)])
+    with pytest.raises(ROOT.RException, match="unknown type: std::fancy_string"):
+        _emulated_from_disk(ntuple, 0)
+
+
+def test_a_type_with_no_undeclared_class_in_it_names_none() -> None:
+    from xrdroot.pyroot.ntuple.fields import field_type
+
+    assert _undeclared_name(field_type("std::vector<std::int32_t>")) is None
+
+
+def test_a_fields_subfields_are_its_own_members_and_the_walk_goes_deeper() -> None:
+    """ROOT hands out a record's own members, and walks the whole subtree to iterate it.
+
+    ``GetConstSubfields`` is what a program reads a member by name through - the field
+    ``ntuple_show`` reaches for a member of a member with - while ``for (auto &f : *field)``
+    is ``RFieldBase``'s schema iterator, which is depth first over the whole subtree.
+    """
+    event = ROOT.RFieldBase.Create("evt", "TLorentzVector").Unwrap()
+    assert [one.GetFieldName() for one in event.GetConstSubfields()] == ["fP", "fE"]
+    assert [one.GetFieldName() for one in event.GetMutableSubfields()] == ["fP", "fE"]
+    assert [one.GetQualifiedFieldName() for one in event] == [
+        "evt.fP", "evt.fP.fX", "evt.fP.fY", "evt.fP.fZ", "evt.fE"]
 
 
 def test_the_field_zero_hands_out_the_fields_it_holds() -> None:
