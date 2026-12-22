@@ -21,8 +21,8 @@ from typing import Any
 
 import numpy as np
 from pycxx.runtime.objects import held as held
-from pycxx.std.objects import DTYPES as _DTYPES
 from pycxx.std.containers import std as _std
+from pycxx.std.objects import DTYPES as _DTYPES
 
 from ...rntuple.checksum import checksum as _checksum
 from .model import ENTupleColumnType, _RValueError

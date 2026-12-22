@@ -2517,6 +2517,12 @@ def _cast(kind: FieldType, found: Any, disk: FieldType | None) -> Any:
     number read as a different family's is refused, since the file holds no value of
     the asked-for shape.
     """
+    if disk is not None and kind.cxx == disk.cxx:
+        #: The file keeps the field as the model holds it, so there is nothing to convert:
+        #: the value is only built into the model's own type - the same shortcut a view's
+        #: read makes, and the one an optional, a record or a vector of them needs, none of
+        #: which has a number of its own to be cast by.
+        return _plain(kind.value(found))
     if _collection_like(kind) or (disk is not None and _collection_like(disk)):
         return _cast_collection(kind, found, disk)
     if kind.dtype is None or (disk is not None and disk.dtype is None):

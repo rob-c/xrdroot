@@ -690,34 +690,32 @@ def _finish_all() -> None:
         writer._let_go()
 
 
-def _representation_columns(name: str, kind: FieldType) -> list[str]:
-    """The engine's name for each representation a field was told to be stored in.
+def _representation_columns(name: str, kind: FieldType) -> list[list[str]]:
+    """The engine's name for every column of every representation a field was told to be
+    stored in.
 
-    ``{kReal32}, {kReal16}`` on a ``float`` is one column either way, and the engine's
-    encodings carry ROOT's enumerator names without the ``k`` - so the representatives are
-    their names. A field of several columns per representation - a ``std::string``'s index
-    and characters, a vector's offsets and items - would need each of them said, which no
-    ROOT call asks for and this writer does not write.
+    ``{kReal32}, {kReal16}`` on a ``float`` is one column per representation, and the
+    engine's encodings carry ROOT's enumerator names without the ``k`` - so a representation
+    is their names. A field whose representation is more than one column - a
+    ``std::string``'s index and characters - keeps the groups as the program gave them: a
+    representation is all of the field's own columns, and each is written once per
+    representation, the other representations being suppressed in a cluster.
     """
     from .importer import COLUMN_TYPE_NAMES
 
     groups = []
     for group in kind.column_reps:
-        if len(group) != 1:
-            raise UnsupportedFeatureError(
-                f"the field {name!r} is told to be stored in the representations "
-                f"{group!r}, and each of them is {len(group)} columns: a representation of "
-                f"{kind.cxx} that is more than one column is not something this writer "
-                f"writes, and only a number's one-column representations are"
-            )
-        code = int(group[0])
-        if code not in COLUMN_TYPE_NAMES:
-            raise UnsupportedFeatureError(
-                f"the field {name!r} is told to be stored as column type {code}, which is "
-                f"not one of ROOT's encodings; its representations are "
-                f"{kind.column_reps!r}, and each is one of kBit, kReal32 and the rest"
-            )
-        groups.append(COLUMN_TYPE_NAMES[code])
+        names = []
+        for given in group:
+            code = int(given)
+            if code not in COLUMN_TYPE_NAMES:
+                raise UnsupportedFeatureError(
+                    f"the field {name!r} is told to be stored as column type {code}, which "
+                    f"is not one of ROOT's encodings; its representations are "
+                    f"{kind.column_reps!r}, and each is one of kBit, kReal32 and the rest"
+                )
+            names.append(COLUMN_TYPE_NAMES[code])
+        groups.append(names)
     return groups
 
 
