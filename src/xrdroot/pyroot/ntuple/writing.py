@@ -594,9 +594,38 @@ class _Sink:
             )
         self.lock = threading.Lock()
         self.names = list(specs)
-        #: What this RNTuple's writer counts, joined to nothing until asked to count.
+        #: What this RNTuple's writer counts, joined to nothing until asked to count - the
+        #: buffering sink's own set among it, which says whether the pages are compressed
+        #: by several threads at once.
         self.writer_metrics = WriterMetrics()
+        self.writer_metrics.metrics.ObserveMetrics(self._zipping_metrics())
         self._closed = False
+
+    def _zipping_metrics(self) -> RNTupleMetrics:
+        """The buffering sink's own counters, which the writer observes under its name.
+
+        ROOT's buffering sink counts one thing a writer's metrics stack does not otherwise
+        hold - whether the pages of a cluster are compressed by several threads at once -
+        and names it ``RNTupleWriter.RPageSinkBuf.ParallelZip``.
+        """
+        from .metrics import RNTuplePerfCounter
+
+        zipped = RNTuplePerfCounter(
+            "ParallelZip", "", "perform cluster compression in parallel", self._zips_in_parallel
+        )  # fmt: skip
+        return RNTupleMetrics("RPageSinkBuf", [zipped], [])
+
+    def _zips_in_parallel(self) -> int:
+        """``1`` when this file's pages are compressed by several threads at once.
+
+        Only an implicit multi-threading pool zips them so, and a writer has one when its
+        options ask for it or when the process enabled implicit multi-threading for all.
+        """
+        if self.options.GetUseImplicitMT() == RNTupleWriteOptions.EImplicitMT.kOn:
+            return 1
+        from ...rdf import frame
+
+        return 1 if frame.IsImplicitMTEnabled() else 0
 
     @property
     def closed(self) -> bool:

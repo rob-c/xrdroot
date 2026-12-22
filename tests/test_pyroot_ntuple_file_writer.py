@@ -633,3 +633,40 @@ def test_a_directory_with_nothing_new_writes_no_key_list_when_the_file_is_laid_o
     writer.Commit()
     writer.Commit()  # the anchor is written once
     writer._destruct()
+
+
+def test_a_writer_counts_whether_the_pages_of_a_cluster_are_zipped_by_several_threads() -> None:
+    """ROOT's buffering sink counts ``ParallelZip`` in the writer's metrics stack, and its
+    ``RPageSinkBuf`` tests ask for it by that name: a writer whose pages are compressed by
+    an implicit multi-threading pool answers one, and one without a pool answers zero."""
+    made = ROOT.RNTupleModel.Create()
+    made.MakeField["float"]("pt")
+    writer = ROOT.RNTupleWriter.Recreate(ROOT.std.move(made), "ntpl", "zipping.root")
+    writer.EnableMetrics()
+    counted = writer.GetMetrics().GetCounter("RNTupleWriter.RPageSinkBuf.ParallelZip")
+    expect((counted is not None, True), (counted.GetValueAsInt(), 0))
+    writer.CommitCluster()
+    expect((counted is not None, True), (counted.GetValueAsInt(), 0))
+    writer._let_go()
+
+    ROOT.EnableImplicitMT()
+    try:
+        made = ROOT.RNTupleModel.Create()
+        made.MakeField["float"]("pt")
+        pooled = ROOT.RNTupleWriter.Recreate(ROOT.std.move(made), "ntpl", "pooled.root")
+        pooled.EnableMetrics()
+        asked = pooled.GetMetrics().GetCounter("RNTupleWriter.RPageSinkBuf.ParallelZip")
+        expect((asked is None, False), (asked.GetValueAsInt(), 1))
+        pooled._let_go()
+    finally:
+        ROOT.DisableImplicitMT()
+
+    asked = ROOT.RNTupleWriteOptions()
+    asked.SetUseImplicitMT(writing.RNTupleWriteOptions.EImplicitMT.kOn)
+    made = ROOT.RNTupleModel.Create()
+    made.MakeField["float"]("pt")
+    told = ROOT.RNTupleWriter.Recreate(ROOT.std.move(made), "ntpl", "told.root", asked)
+    told.EnableMetrics()
+    counter = told.GetMetrics().GetCounter("RNTupleWriter.RPageSinkBuf.ParallelZip")
+    expect((counter is None, False), (counter.GetValueAsInt(), 1))
+    told._let_go()
