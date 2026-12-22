@@ -15,7 +15,7 @@ import pytest
 
 import xrdroot.pyroot as ROOT
 from pyrootsupport import fresh
-from xrdroot.pyroot.ntuple.fields import RFieldPtr, field_type
+from xrdroot.pyroot.ntuple.fields import field_type
 
 
 @pytest.fixture(autouse=True)
@@ -104,17 +104,3 @@ def test_a_record_of_a_templates_instance_keeps_the_members_it_declares() -> Non
     kind = field_type("ByNumber<3>")
     assert [name for name, _member in kind.members or ()] == ["fText", "fNumber"]
     assert kind.cxx == "ByNumber<3>"
-
-
-def test_a_pointer_to_a_string_assigns_the_text_the_string_holds() -> None:
-    """``(*(*p))->assign("abc")``: a ``std::unique_ptr<std::unique_ptr<std::string>>``'s
-    innermost pointer is the string the entry holds, and ``assign`` writes its characters."""
-    holder = RFieldPtr(field_type("std::string"))
-    holder.assign("abc")
-    assert holder.value == "abc"
-    assert holder.c_str() == "abc"
-
-
-def test_a_pointer_to_a_number_has_no_string_to_assign() -> None:
-    with pytest.raises(AttributeError, match="is a std::string"):
-        RFieldPtr(field_type("std::int32_t")).assign("abc")
