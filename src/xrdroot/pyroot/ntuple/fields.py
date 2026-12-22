@@ -783,6 +783,10 @@ def _field_holder(kind: FieldType) -> Any:
             return _ChoiceVector(_choice_item(kind))
         if kind.array_size:
             return _array_holder(kind.item, kind.array_size)
+        if not str(kind.cxx):
+            # A structural collection, which a file names no type for: its records are
+            # held as the list of them the reader reads them into.
+            return _ListHolder()
         if kind.item.bits:  # a bitset is a value of its own, not an element type
             return _ListHolder()
         return _container_class(kind.cxx)()

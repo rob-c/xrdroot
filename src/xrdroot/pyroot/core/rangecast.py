@@ -372,11 +372,34 @@ class TKeyMapNode:
         )
 
 
+class _DetailVecOps:
+    """``ROOT::Detail::VecOps``: what ROOT asks of an ``RVec``'s own storage.
+
+    ``IsSmall`` is whether the elements are still the vector's inline buffer and
+    ``IsAdopting`` whether the memory is one it was handed, which is what an ``RVec`` built
+    over a pointer and a count holds until it grows.
+    """
+
+    @staticmethod
+    def IsSmall(v: Any) -> bool:
+        """Whether the elements are still the ``RVec``'s inline buffer, as ROOT asks it."""
+        return bool(v.isSmall())
+
+    @staticmethod
+    def IsAdopting(v: Any) -> bool:
+        """Whether the memory is one the ``RVec`` adopted rather than one of its own."""
+        return not bool(v.Owns())
+
+    def __repr__(self) -> str:
+        return "<namespace ROOT::Detail::VecOps>"
+
+
 class Detail:
     """``ROOT::Detail::``: the namespace the range casts and RDF's action base are ROOT's under."""
 
     TKeyMapNode = TKeyMapNode
     TRangeStaticCast = TRangeStaticCast
+    VecOps = _DetailVecOps()
     TRangeDynCast = TRangeDynCast
     HasBeenDeleted = staticmethod(HasBeenDeleted)
     TStatusBitsChecker = TStatusBitsChecker

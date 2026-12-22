@@ -1475,8 +1475,16 @@ def _representations(ntuple: Any, name: str) -> list[list[int]]:
 
 
 def _undeclared(kind: FieldType) -> bool:
-    """Whether a record's class is one nothing here declared, so that no object holds it."""
-    return kind.record and isinstance(kind.holder(), dict)
+    """Whether a record's class is one nothing here declared, so that no object holds it.
+
+    A structural record - the one a collection's members are kept in - has no class of its
+    own, which is why a file names no type for it; a model holds it as the mapping of its
+    members, which is the shape ROOT gives it and not a class nothing declared. A class
+    nothing declared has a name: the name is what is undeclared.
+    """
+    if not kind.record or not isinstance(kind.holder(), dict):
+        return False
+    return bool(str(kind.cxx))
 
 
 def _needs_emulation(kind: FieldType) -> bool:
@@ -1488,6 +1496,10 @@ def _needs_emulation(kind: FieldType) -> bool:
     """
     if _undeclared(kind):
         return True
+    if kind.item is not None and not str(kind.cxx):
+        # A structural collection, which a file names no type for: the item it holds and
+        # the members of that are the file's own shape, which a model builds itself.
+        return False
     if kind.item is not None and _needs_emulation(kind.item):
         return True
     return any(_needs_emulation(member) for _name, member in kind.members or ())

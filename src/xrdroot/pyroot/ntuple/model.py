@@ -2081,8 +2081,16 @@ def _put_item(held: Any, kind: FieldType, item: Any) -> None:
     a record's row is its members' values and what the map keeps is the object C++ has.
     """
     assert kind.item is not None
-    if is_vector(kind.cxx):
-        convert = kind.item.product or isinstance(item, Mapping) or bool(kind.item.choices)
+    vector_like = is_vector(kind.cxx) or (kind.item is not None and not str(kind.cxx))
+    if vector_like:
+        # A structural collection - one a file names no type for - is held as the list its
+        # records are read into, so it is filled as a vector is: what its holder can take.
+        convert = (
+            kind.item.product
+            or kind.item.bits
+            or isinstance(item, Mapping)
+            or bool(kind.item.choices)
+        )
         held.push_back(kind.item.value(item) if convert else item)
     elif not kind.mapped:  # a set: the element itself, made a value of its own type
         held.insert(kind.item.value(item) if kind.item.record else item)
@@ -3466,7 +3474,12 @@ def _refuse_a_different_field(field: Any, described: Any, qualified: str) -> Non
             f" structural role {_structure_name(field.GetStructure())} vs. "
             f"{_structure_name(theirs)};"
         )
-    if not class_field and not _castable(kind, str(described.GetTypeName())):
+    if not class_field and str(described.GetTypeName()) and not _castable(
+        kind, str(described.GetTypeName())
+    ):
+        # A field the file names no type for is structural - a collection's own header, the
+        # cardinality it counts with - and the role comparison above is the whole of what
+        # ROOT asks of it: there is no type name to read a field as.
         reasons.append(f" incompatible on-disk type name {described.GetTypeName()};")
     repetitions = int(kind.array_size or 0)
     if repetitions and repetitions != _recorded_repetitions(described):
