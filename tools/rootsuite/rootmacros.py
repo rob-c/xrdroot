@@ -258,18 +258,29 @@ def _custom_command(self: Directory, args: list[str]) -> None:
                              ["COMMAND", "OUTPUT", "BYPRODUCTS", "DEPENDS",
                               "IMPLICIT_DEPENDS"])
     words = parsed.get("COMMAND", [])
-    tool = next((index for index, word in enumerate(words)
-                 if Path(word).name in GENERATORS), None)
+    tool = _generator(words)
     if tool is None:
         return
-    entry = dictgen.dictionary(Path(words[tool]).name, words[tool + 1:])
+    entry = _generated_dictionary(self, Path(words[tool]).name, words[tool + 1:])
+    for output in parsed.get("OUTPUT", []):
+        if output.endswith((".cxx", ".cpp", ".cc")):
+            self.registry.dictionaries.setdefault(self.relative_path(output), entry)
+
+
+def _generator(words: list[str]) -> int | None:
+    """Which word of a custom command runs a dictionary generator, or ``None`` if none does."""
+    return next((index for index, word in enumerate(words) if Path(word).name in GENERATORS),
+                None)
+
+
+def _generated_dictionary(self: Directory, tool: str, words: list[str]) -> Dictionary:
+    """The dictionary ``tool`` run with ``words`` writes, its paths made the tree's own."""
+    entry = dictgen.dictionary(tool, words)
     entry.directory, entry.includes = self.relative, self.includes()
     entry.headers = [self.relative_path(header) for header in entry.headers]
     entry.linkdef = self.relative_path(entry.linkdef) if entry.linkdef else ""
     entry.selection = self.relative_path(entry.selection) if entry.selection else ""
-    for output in parsed.get("OUTPUT", []):
-        if output.endswith((".cxx", ".cpp", ".cc")):
-            self.registry.dictionaries.setdefault(self.relative_path(output), entry)
+    return entry
 
 
 def _test_subdirectory(self: Directory, args: list[str]) -> None:
