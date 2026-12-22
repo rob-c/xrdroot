@@ -1299,14 +1299,20 @@ class RFieldPtr:
             return
         self._value = value
 
-    def reset(self) -> None:
-        """``p->reset()``: the pointer the field points at is let go - ``unique_ptr::reset``.
+    def reset(self, value: Any = None) -> None:
+        """``p->reset()``, or ``p->reset(q)``: ``unique_ptr::reset`` of a field's pointer.
 
         A macro writes ``fielduniqueptr->reset()`` for the pointer a field of
-        ``std::unique_ptr<T>`` holds, which is this holder's value; what it holds becomes
-        nothing, and the entry reads the field as empty until it is stored again.
+        ``std::unique_ptr<T>`` holds, which is this holder's value; what it is given becomes
+        what the field holds - nothing at all when it is given nothing - and the entry reads
+        the field as that until it is stored again.
         """
-        self._value = self.kind.zero()
+        if value is not None:
+            self._value = value
+            return
+        self._value = None if self.kind.nullable or self.kind.item is None else (
+            self.kind.item.zero()
+        )
 
     def assigned(self, value: Any) -> Any:
         """``*p = v`` where ``p`` points at a value that keeps its identity, as an atomic's.
@@ -1327,7 +1333,18 @@ class RFieldPtr:
     def c_str(self) -> str:
         return str(self.value)
 
-    def get(self) -> RFieldPtr:
+    def get(self) -> Any:
+        """``p.get()``: the pointer to the value an entry holds - or, for a field of a
+        ``std::unique_ptr<T>``, ROOT's ``p->get()``, which is the unique pointer's own
+        ``get``: the object it holds, or nothing while it holds none.
+
+        A macro writes both through the same call, because the holder is the pointer in
+        both cases: ``*p`` stores the number, and ``p->reset()`` or ``p->get()`` asks the
+        unique pointer the field holds.
+        """
+        if self.kind.nullable:
+            held = self._value
+            return held if not hasattr(held, "get") else held.get()
         return self
 
     def __repr__(self) -> str:

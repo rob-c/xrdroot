@@ -19,7 +19,7 @@ import pytest
 import xrdroot.pyroot as ROOT
 from pyrootsupport import fresh
 from xrdroot.pyroot.core import troot
-from xrdroot.pyroot.ntuple.fields import FieldType, field_type
+from xrdroot.pyroot.ntuple.fields import FieldType, RFieldPtr, field_type
 from xrdroot.pyroot.ntuple.model import RException
 from xrdroot.rntuple.writer import WrapperSpec
 
@@ -144,3 +144,21 @@ def test_a_wrapped_field_is_as_large_as_the_field_it_wraps() -> None:
     outer = FieldType("Wrap", inner.dtype, False)
     outer.wrapped = inner
     assert (outer.value_size, outer.alignment) == (1, 1)
+
+
+def test_a_unique_ptrs_holder_answers_its_own_get_and_reset() -> None:
+    """``p->get()`` and ``p->reset(q)`` are the unique pointer's, which the entry reaches
+    through the holder a macro writes ``*p`` through: the pointee, or nothing at all."""
+    holder = RFieldPtr(field_type("std::unique_ptr<int>"))
+    assert holder.get() is None
+    holder.reset(7)
+    assert holder.get() == 7
+    holder.reset()
+    assert holder.get() is None
+
+
+def test_a_numbers_holder_is_the_pointer_a_macro_stores_through() -> None:
+    holder = RFieldPtr(field_type("std::int32_t"))
+    assert holder.get() is holder
+    holder.value = 42
+    assert holder.get() is holder and holder.value == 42
