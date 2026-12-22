@@ -79,6 +79,11 @@ class FieldType:
         #: For a vector, the type of its items as a field of their own - made when the
         #: field is walked, and kept, so that the items can be stored in fewer bits.
         self.leaf: FieldType | None = None
+        #: For a field that has no column of its own around one other - ROOT's
+        #: ``REnumField``, whose ``_0`` holds the enumeration's underlying number, and its
+        #: ``RAtomicField`` around the number an atomic holds - the field under it;
+        #: ``None`` for every field whose own type holds the value.
+        self.wrapped: FieldType | None = None
         #: For a record of a class the dictionary knows, its version and checksum, which
         #: ROOT writes on the class's field; ``None`` for a ``std::pair`` and the rest.
         self.stamp: tuple[int, int] | None = None
@@ -436,9 +441,20 @@ def vector_head(text: str) -> str:
     return VECTOR_HEADS["rvec"] if "RVec" in head else VECTOR_HEADS["vector"]
 
 
+def _empty_base(name: str, member: FieldType) -> bool:
+    """Whether a record's member is a base class that holds nothing of its own.
+
+    C++ gives an empty base class no room in the object that derives from it - the
+    empty-base optimisation a standard layout type has had since C++11 - so it takes no
+    byte of ``sizeof``: ``TestEBO``'s ``EmptyStruct`` base beside a ``std::uint64_t``
+    member is eight bytes, not sixteen.
+    """
+    return is_base(name) and member.members == () and not member.bits and not member.dtype
+
+
 def _record_width(members: tuple[tuple[str, FieldType], ...]) -> int | None:
     """Total fixed byte width of a record's members, or ``None`` if any varies."""
-    widths = [member.width for _name, member in members]
+    widths = [member.width for name, member in members if not _empty_base(name, member)]
     return None if None in widths else sum(cast(list[int], widths))
 
 
@@ -507,7 +523,21 @@ def _layout(kind: FieldType) -> tuple[int, int]:
         inner = () if kind.item is None else (_layout(kind.item),)
         return _tagged_layout(list(inner), _TAGGED["std::optional"])
     if kind.members is not None:
-        return _struct_layout([_layout(member) for _name, member in kind.members])
+        return _record_layout(kind.members)
+    if kind.wrapped is not None:
+        return _layout(kind.wrapped)
+    return _leaf_layout(kind)
+
+
+def _record_layout(members: tuple[tuple[str, FieldType], ...]) -> tuple[int, int]:
+    """A record's members laid out as a struct's, an empty base class taking no room."""
+    return _struct_layout([_layout(member) for name, member in members
+                           if not _empty_base(name, member)])  # fmt: skip
+
+
+def _leaf_layout(kind: FieldType) -> tuple[int, int]:
+    """The layout of a field whose own type holds its value: an array, a bitset, a
+    container, a number, or a string."""
     if kind.array_size and kind.item is not None:
         size, align = _layout(kind.item)
         return size * kind.array_size, align
@@ -543,17 +573,12 @@ def _field_spec(kind: FieldType) -> Any:
 
 
 def _leaf_spec(kind: FieldType) -> Any:
-    if kind.cxx.startswith("std::atomic<"):
-        # ROOT writes an atomic as ``RAtomicField``: a field with no column of its own
-        # around the number's field ``_0``, named by the number it holds - so
-        # ``std::atomic<int>`` is ``std::atomic<std::int32_t>`` in the file.
-        if kind.dtype is None:
-            raise UnsupportedFeatureError(
-                f"an RNTuple field of type {kind.cxx} holds no number, and ROOT writes an "
-                "atomic only around a number. Declare the field as the type it wraps"
-            )
-        inner = FieldType(CXX[kind.dtype.name], kind.dtype, kind.vector, kind.members)
-        return WrapperSpec(f"std::atomic<{inner.cxx}>", _leaf_spec(inner))
+    if kind.wrapped is not None:
+        # A field with no column of its own around one other - ROOT's ``REnumField`` around
+        # the enumeration's number, its ``RAtomicField`` around an atomic's - is written as
+        # the wrapper it is: the field keeps its own name, and ``_0`` under it is the field
+        # the column belongs to.
+        return WrapperSpec(kind.cxx, kind.wrapped.spec)
     if kind.leaf is not None and kind.leaf.precision is not None:
         return [kind.leaf.precision]
     return kind.cxx if (kind.bits or kind.dtype is not None) else str
@@ -904,25 +929,41 @@ def field_type(cxx: Any, seen: frozenset[str] = frozenset()) -> FieldType:
     if text.startswith(("variant<", "optional<", "unique_ptr<")):
         return _alternative_type(text, seen)
     if text.startswith("ROOT::RNTupleCardinality<") and text.endswith(">"):
-        # A cardinality reads a collection's sizes: it keeps ROOT's type name, which is how a
-        # file records the field, and takes the number type of the count it holds.
-        counted = field_type(text.partition("<")[2][:-1], seen)
-        return FieldType(f"{CARDINALITY}{counted.cxx}>", counted.dtype, False)
+        return _cardinality_type(text, seen)
     if text.startswith(ATOMICS) and text.endswith(">"):
-        # ``std::atomic<T>`` is stored as T's column and keeps its own type name, so a
-        # file ROOT wrote is read as the number it holds.
-        inner = field_type(text.partition("<")[2][:-1], seen)
-        return FieldType(f"std::{text}", inner.dtype, inner.vector, inner.members)
+        return _atomic_type(text, seen)
     bits = _bitset(text)
     if bits is not None:
         return FieldType(f"std::{BITSETS}{bits}>", None, False, bits=bits)
     fixed = _fixed_array(text)
     if fixed is not None:
-        item = field_type(fixed[0], seen)
-        return FieldType(
-            f"std::array<{item.cxx},{fixed[1]}>", None, False, item=item, array_size=fixed[1]
-        )
+        return _array_type(fixed, seen)
     return _structured_type(text, str(cxx), seen)
+
+
+def _cardinality_type(text: str, seen: frozenset[str]) -> FieldType:
+    """A projected field that reads a collection's sizes: it keeps ROOT's type name, which
+    is how a file records the field, and takes the number type of the count it holds."""
+    counted = field_type(text.partition("<")[2][:-1], seen)
+    return FieldType(f"{CARDINALITY}{counted.cxx}>", counted.dtype, False)
+
+
+def _atomic_type(text: str, seen: frozenset[str]) -> FieldType:
+    """``std::atomic<T>``, stored as T's column and keeping its own type name - the
+    number's name normalised, since ROOT names the field by its subfield:
+    ``std::atomic<long>`` is ``std::atomic<std::int64_t>`` in the file."""
+    inner = field_type(text.partition("<")[2][:-1], seen)
+    made = FieldType(f"std::atomic<{inner.cxx}>", inner.dtype, False)
+    made.wrapped = inner
+    return made
+
+
+def _array_type(fixed: tuple[str, int], seen: frozenset[str]) -> FieldType:
+    """A ``std::array<T,N>``, written by the name its items make of it."""
+    item = field_type(fixed[0], seen)
+    return FieldType(
+        f"std::array<{item.cxx},{fixed[1]}>", None, False, item=item, array_size=fixed[1]
+    )
 
 
 def _structured_type(text: str, cxx: str, seen: frozenset[str]) -> FieldType:
@@ -972,16 +1013,53 @@ def _check_variant_alternatives(kinds: tuple[FieldType, ...]) -> None:
     )
 
 
+#: The byte-wide types that are not the integer of their width, by the spelling a macro
+#: wrote: ROOT gives a ``char`` a column of characters and a ``std::byte`` a column of
+#: bytes, where ``signed char`` and ``unsigned char`` resolve to ``std::int8_t`` and
+#: ``std::uint8_t`` and have the number's own columns. ``int8_t`` is one of those:
+#: resolving the typedef gives ``signed char``, so only the name written is a ``char``.
+BYTES = {
+    "byte": ("std::byte", np.dtype("uint8")),
+    "std::byte": ("std::byte", np.dtype("uint8")),
+    "char": ("char", np.dtype("int8")),
+    "Char_t": ("char", np.dtype("int8")),
+}  # fmt: skip
+
+
+def _byte(cxx: str) -> tuple[str, np.dtype[Any]] | None:
+    """The name and the NumPy type of a byte-wide type a macro wrote, or ``None``.
+
+    Read off the spelling as written and never off the type it resolves to: a ``Char_t``
+    is a ``char``, while ``int8_t`` resolves to ``signed char`` and is a ``std::int8_t``
+    - the one is the name of a type of ROOT's own, the other a typedef of an integer.
+    """
+    return BYTES.get(_squashed(str(cxx)))
+
+
+def _number_name(text: str, found: np.dtype[Any]) -> str:
+    """The name ROOT's files keep for the number spelled ``text``.
+
+    A ``char`` stays a ``char`` and a ``std::byte`` a byte - their columns are not the
+    integers' of that width - and every other number is the fixed-width name of its column.
+    """
+    kept = BYTES.get(text)
+    return kept[0] if kept is not None else CXX[found.name]
+
+
 def _plain_or_record(text: str, cxx: str, seen: frozenset[str]) -> FieldType:
-    if text == "byte":
-        return FieldType("std::byte", np.dtype("uint8"), False)
+    kept = _byte(cxx)
+    if kept is not None:
+        return FieldType(kept[0], kept[1], False)
     try:
         found = _number(text, cxx)
     except UnsupportedFeatureError:
+        enumerated = _enumeration(text, cxx, seen)
+        if enumerated is not None:
+            return enumerated
         if not _is_class(text):
             raise
         return _record(cxx, seen)
-    return FieldType("std::string" if found is None else CXX[found.name], found, False)
+    return FieldType("std::string" if found is None else _number_name(text, found), found, False)
 
 
 def _product(text: str, seen: frozenset[str]) -> FieldType:
@@ -1010,7 +1088,7 @@ def _vector_type(text: str, whole: str, seen: frozenset[str]) -> FieldType:
         return _collection_over(inner, seen, head)
     if item is None:  # a string's own field is the one under the collection
         return _collection_over(inner, seen, head)
-    return FieldType(f"{head}<{CXX[item.name]}>", item, True)
+    return FieldType(f"{head}<{_number_name(inner, item)}>", item, True)
 
 
 def _collection_over(inner: str, seen: frozenset[str], head: str = "std::vector") -> FieldType:
@@ -1056,6 +1134,52 @@ def _is_class(text: str) -> bool:
     where a name that is merely misspelt - ``flaot`` - is not."""
     head = text.split("<", 1)[0].rsplit("::", 1)[-1]
     return head[:1].isupper() and "*" not in head and "&" not in head
+
+
+#: The C++ name of each ``EDataType`` code a ``TEnum`` answers as its underlying type, by
+#: the field ROOT's ``REnumField`` makes of it - a ``Bool_t``, a ``Char_t``, an ``Int_t`` -
+#: which this module spells as the name the file keeps.
+ENUM_UNDERLYING = {
+    18: "bool",
+    1: "char",
+    11: "unsigned char",
+    2: "short",
+    12: "unsigned short",
+    3: "int",
+    13: "unsigned int",
+    4: "long",
+    14: "unsigned long",
+    16: "long long",
+    17: "unsigned long long",
+}  # fmt: skip
+
+
+def _enumeration(text: str, cxx: str, seen: frozenset[str]) -> FieldType | None:
+    """An enumeration the interpreter declares, as ROOT's ``REnumField`` holds it.
+
+    ROOT makes a field of an enumeration only after every other type has been tried, and
+    makes it a field with no column of its own around the number the enumeration is stored
+    as - so ``CustomEnumUInt32`` is a ``std::uint32_t`` column named by the enumeration. A
+    name no ``TEnum`` answers is not an enumeration, and the caller reads it as a class.
+    """
+    from ..core.troot import TEnum
+
+    found = TEnum.GetEnum(text)
+    if found is None:
+        found = TEnum.GetEnum(cxx)
+    if found is None:
+        return None
+    underlying = ENUM_UNDERLYING.get(int(found.GetUnderlyingType()))
+    if underlying is None:
+        from .model import RException
+
+        raise RException(
+            f"Unsupported underlying integral type for enum type {found.GetQualifiedName()}"
+        )
+    number = field_type(underlying, seen)
+    made = FieldType(str(found.GetQualifiedName()), number.dtype, False)
+    made.wrapped = number
+    return made
 
 
 def _record(cxx: str, seen: frozenset[str]) -> FieldType:
@@ -1110,8 +1234,21 @@ def _members(cxx: str, seen: frozenset[str]) -> list[tuple[str, FieldType]]:
     declared, bases = _class_members(cxx)
     inner = seen | {cxx}
     return [(f":_{at}", _record(base, inner)) for at, base in enumerate(bases)] + [
-        (str(name), field_type(spelled, inner)) for name, spelled, _comment, _dims in declared
+        (str(name), field_type(spelled, inner))
+        for name, spelled, comment, _dims in declared
+        if not _transient(comment)
     ]
+
+
+def _transient(comment: Any) -> bool:
+    """Whether a member's comment marks it ``//!``, which no file keeps.
+
+    ROOT's rule is the comment's: a ``!`` before the ``[`` of a dimension list says the
+    member is transient, so ``float b_f2 = 0.0; ///<!`` is a member a record has no
+    column for - and a reader leaves it the value its constructor gave it.
+    """
+    written = str(comment or "")
+    return "!" in written.split("[", 1)[0]
 
 
 def _declared(cxx: str) -> bool:
@@ -1321,6 +1458,12 @@ ROOT_SPELLINGS: dict[str, str] = {
     "Float16_t": "float",
     "std::string::value_type": "char",
     "string::value_type": "char",
+    # The fixed-width integers of one byte are ``signed char``/``unsigned char``, and only
+    # the names ``char`` and ``Char_t`` are the character type: the streamer layout's table
+    # of typedefs spells ``int8_t`` as ``char``, which is the same one byte and not the same
+    # type name, so the type name is kept apart here.
+    "int8_t": "signed char",
+    "uint8_t": "unsigned char",
 }
 
 #: The containers ROOT's files name with their ``std::``: a macro may write either.
