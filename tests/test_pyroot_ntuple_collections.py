@@ -15,7 +15,7 @@ import pytest
 
 import xrdroot.pyroot as ROOT
 from pyrootsupport import fresh
-from xrdroot.pyroot.ntuple.fields import field_type
+from xrdroot.pyroot.ntuple.fields import RFieldPtr, field_type
 
 
 @pytest.fixture(autouse=True)
@@ -50,6 +50,13 @@ def test_a_map_holds_each_key_with_the_value_written_under_it() -> None:
     held = field_type("std::map<std::int32_t,std::string>").value([(1, "one"), (2, "two")])
     assert held[1] == "one"
     assert held[2] == "two"
+
+
+def test_a_map_given_a_mapping_of_keys_and_values_holds_each_with_its_own() -> None:
+    """A program may hand a map a ``dict`` of key to value rather than the file's rows of
+    pairs; what the entry holds is the same map either way."""
+    held = field_type("std::map<std::int32_t,std::string>").value({1: "one", 2: "two"})
+    assert held[1] == "one" and held[2] == "two"
 
 
 def test_a_multimap_holds_a_key_as_often_as_the_row_gave_it() -> None:
@@ -104,3 +111,27 @@ def test_a_record_of_a_templates_instance_keeps_the_members_it_declares() -> Non
     kind = field_type("ByNumber<3>")
     assert [name for name, _member in kind.members or ()] == ["fText", "fNumber"]
     assert kind.cxx == "ByNumber<3>"
+
+
+def test_a_pointer_to_a_string_assigns_the_text_the_string_holds() -> None:
+    """``(*(*p))->assign("abc")``: the pointers a ``std::unique_ptr<std::unique_ptr<
+    std::string>>`` holds are the string the entry keeps, and ``assign`` writes its
+    characters where they are - however far down the chain of pointers it is asked."""
+    holder = RFieldPtr(field_type("std::string"))
+    holder.assign("abc")
+    assert holder.value == "abc"
+    assert holder.c_str() == "abc"
+    chained = RFieldPtr(field_type("std::unique_ptr<std::unique_ptr<std::string>>"))
+    chained.assign("de")
+    assert chained.value == "de"
+
+
+def test_a_pointer_to_a_number_has_no_string_to_assign() -> None:
+    """A number's pointer is no string, so ``assign`` is the number's own attribute lookup -
+    which no number answers."""
+    with pytest.raises(AttributeError, match="assign"):
+        RFieldPtr(field_type("std::int32_t")).assign("abc")
+    # A private name is the holder's own, never the value's: no object a macro points at
+    # answers one.
+    with pytest.raises(AttributeError, match="_private"):
+        assert RFieldPtr(field_type("std::int32_t"))._private is None
