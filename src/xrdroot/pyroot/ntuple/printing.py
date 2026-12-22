@@ -78,14 +78,25 @@ def _boxed(text: str) -> str:
     return f"* {text:<{WIDTH - 4}} *\n"
 
 
+def _shown_type(spelling: str) -> str:
+    """A field's type as ``PrintInfo`` writes it beside its name, in brackets, or nothing.
+
+    A projection, an untyped record and a collection made untyped - ROOT's
+    ``RVectorField::CreateUntyped`` over a record - have no C++ type of their own: the file
+    records none, and the writer here records the empty argument list a name would carry
+    one in, ``std::vector<>``, which is no type any C++ line could spell. Either way the
+    field is shown by its name alone, as ROOT shows it.
+    """
+    return "" if not spelling or spelling.endswith("<>") else f" ({spelling})"
+
+
 def _rows(fields: list[Any], ids: list[int], prefix: str, depth: int) -> list[tuple[str, str]]:
     """Each field under ``ids`` and its members: its label, and its name and type."""
     rows = []
     for at, field_id in enumerate(ids, start=1):
         field = fields[field_id]
         number = f"{prefix}{at}"
-        typed = f" ({field.type})" if field.type else ""  # an untyped record or collection
-        rows.append((f"{'  ' * depth}Field {number}", f"{field.name}{typed}"))
+        rows.append((f"{'  ' * depth}Field {number}", f"{field.name}{_shown_type(field.type)}"))
         children = [child for child in field.children if child != field_id]
         rows.extend(_rows(fields, children, f"{number}.", depth + 1))
     return rows
