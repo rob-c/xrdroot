@@ -230,6 +230,17 @@ def _field_name(name: str, convert: bool) -> str:
     return name.replace(".", "_")
 
 
+def _imported(leaf: Any) -> str:
+    """The type an imported leaf becomes, as ROOT's importer spells it.
+
+    A tree's one 8-bit signed leaf is ROOT's ``Char_t``, which ROOT's importer names
+    ``char`` - its own leaf type, which its field factory then keeps as declared - while
+    every other number keeps the ``<cstdint>`` spelling its factory normalises to. The
+    oracle at 6.40.04 writes exactly these, verified field by field.
+    """
+    return "char" if leaf == "int8" else str(CXX[leaf])
+
+
 def _field_type(name: str, branch: Any) -> str:
     """A TLeafC's length bounds the string buffer, not the number of strings."""
     leaf = branch.leaf
@@ -238,11 +249,11 @@ def _field_type(name: str, branch: Any) -> str:
             return "std::string"
         if leaf.typename in CXX:
             if leaf.length == 1:
-                return str(CXX[leaf.typename])
+                return _imported(leaf.typename)
             if leaf.typename.startswith(("int", "uint")):
-                return f"std::array<{CXX[leaf.typename]},{leaf.length}>"
+                return f"std::array<{_imported(leaf.typename)},{leaf.length}>"
         if branch.is_jagged and branch.typename in CXX and leaf.count is None:
-            return f"std::vector<{CXX[branch.typename]}>"
+            return f"std::vector<{_imported(branch.typename)}>"
     raise UnsupportedFeatureError(
         f"the branch {name!r} is not imported into an RNTuple. Supply a single numeric "
         "leaf, a string, a numeric vector, a fixed integer array or a leaf-counted array."
