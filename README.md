@@ -1,214 +1,310 @@
-# xrdroot
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/hero-dark.svg">
+  <img src="docs/assets/readme/hero-light.svg" alt="xrdroot: CERN ROOT's analysis toolkit, rebuilt in Python on NumPy. Beside it, a dimuon mass spectrum from 5 million CMS Open Data events, with the omega, phi, J/psi, psi(2S), Upsilon and Z peaks labelled.">
+</picture>
 
-The ROOT file format, in pure Python, read and written over any URL
-[xrdclient](https://github.com/rob-c/xrdclient) can open.
+Particle physics keeps its data, its statistics and thirty years of analysis
+code in [ROOT](https://root.cern), a large C++ framework. **xrdroot does ROOT's
+work in Python**: it reads and writes the files, makes the fits, sets the limits,
+draws the canvases, and runs existing PyROOT scripts and C++ macros. ROOT is
+never installed.
+
+    pip install git+https://github.com/rob-c/xrdroot
+
+[Same numbers](#the-same-numbers) ·
+[Your C++ macro, vectorised](#your-c-macro-vectorised) ·
+[xrdroot or ROOT?](#xrdroot-or-root) ·
+[What Python gains](#what-python-gains) ·
+[How much works](#how-much-of-root-works) ·
+[30 billion tokens](#what-30-billion-tokens-built) ·
+[Documentation](docs/root.md)
+
+## The same numbers
+
+Change one import and a PyROOT script runs on xrdroot:
+
+```python
+import xrdroot.pyroot as ROOT            # was: import ROOT
+
+x = ROOT.RooRealVar("x", "x", -10, 10)
+m = ROOT.RooRealVar("m", "m", 1, -10, 10)
+s = ROOT.RooRealVar("s", "s", 1, 0.1, 10)
+model = ROOT.RooGaussian("g", "g", x, m, s)
+model.fitTo(model.generate({x}, 10000))
+```
+
+The random events, the likelihood and the minimiser all follow ROOT's, so the
+answers do too. One script, run on both:
+
+| | ROOT 6.40.04 | xrdroot |
+|---|---|---|
+| RooFit mean | `1.0066473703554468` | `1.0066473703554468` |
+| RooFit mean, error | `0.009973600247382697` | `0.009973600247382697` |
+| RooFit width | `0.9973601795406735` | `0.9973601795406735` |
+| `gRandom->Rndm()`, after 10,000 Gaussian draws | `0.9045800643507391` | `0.9045800643507391` |
+| `TMath::KolmogorovProb(0.9)` | `0.39273070795172355` | `0.39273070795172355` |
+| `TH1::Fit("gaus")` mean | `0.011009104280`**`704144`** | `0.011009104280`**`146724`** |
+| `TH1::Fit("gaus")` width | `0.9985106011529`**`911`** | `0.9985106011529`**`777`** |
+| `TH1::Fit("gaus")` χ² | `60.281110417199`**`365`** | `60.281110417199`**`216`** |
+
+The histogram fit agrees to eleven digits or better, where two runs of a minimiser
+stop in very slightly different places. The gap is far below the fit's own error.
+
+The pictures follow as well. These are ROOT's own macros, run unmodified:
+
+![Six ROOT tutorial macros drawn by ROOT 6.40 and by xrdroot, side by side: a Feynman diagram, a 3-D tornado, a ratio plot with confidence bands, a RooFit surface, polar graphs and the charmonium spectrum](docs/assets/readme/gallery.png)
+
+We picked six that come out well. They are close rather than identical: look at
+the marker sizes and the missing titles on the polar graphs. Coloured 3-D
+surfaces and map projections do not match ROOT yet.
+
+## Your C++ macro, vectorised
+
+xrdroot translates C++ into Python you can read, and turns event loops into
+array operations where it recognises one it can convert. This macro:
+
+```cpp
+void m2() {
+   TH1F h("h", "lifetime;t [ns];events", 50, 0, 10);
+   TRandom3 rng(42);
+   for (int i = 0; i < 1000; ++i) h.Fill(rng.Exp(2.2));
+   std::cout << "mean " << h.GetMean() << std::endl;
+}
+```
+
+becomes this, shown by `xrdroot run --python m2.C`:
+
+```python
+def m2():
+    h = ROOT.TH1F('h', 'lifetime;t [ns];events', 50, 0, 10)
+    rng = ROOT.TRandom3(42)
+    count_1 = len(range(0, 1000))
+    h.Fill(rng.Exp(2.2, n=count_1))
+    cout << 'mean ' << h.GetMean() << endl
+```
+
+The loop has gone, and both ROOT and xrdroot print `mean 2.13912`. Whole
+programs work too, including `main()` and GoogleTest suites, and
+`xrdroot root -l` gives you a C++ prompt.
+
+## xrdroot or ROOT?
+
+| | xrdroot | ROOT |
+|---|---|---|
+| Install | `pip install` into any environment, Python 3.10 or later | A matched binary build from conda, a package manager or source |
+| Size on disk | 148 MB, with every required dependency | 2.3 GB for the conda-forge environment, 868 MB of it ROOT itself |
+| C++ macros | Translated to readable Python; no compiler | Compiled just in time by cling |
+| Columns come back as | NumPy arrays, or pandas, Polars, Arrow or Awkward | C++ objects, or NumPy through RDataFrame |
+| Use one part alone | Eighteen separate packages | One framework |
+| Reading the source | Python throughout, strictly typed | C++, with Python bindings |
+| When it cannot do something | Refuses by name and says why | Does it: this is the reference |
+
+**Stay with ROOT** for large compiled event loops, an experiment's own C++
+libraries, GPU work, or anything this project does not cover yet. ROOT is faster
+at compiled loops, more complete, and has decades of use behind it. We have not
+published a speed comparison. `import xrdroot` is light, but
+`import xrdroot.pyroot` takes about as long to load as `import ROOT`.
+
+**Reach for xrdroot** on a laptop, in a notebook, in CI, in a container, in
+teaching, or in any Python project that needs ROOT's files or methods and not
+ROOT's build.
+
+## What Python gains
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/bridge-dark.svg">
+  <img src="docs/assets/readme/bridge-light.svg" alt="On the left, what physics has: ROOT files, PyROOT scripts, C++ macros, grid storage and ROOT's conventions. They pass through xrdroot to what Python has: NumPy, pandas, Polars, Arrow, Awkward, hist, mplhep, matplotlib, plotly, bokeh, PyTorch and TensorFlow.">
+</picture>
+
+Python already has excellent physics libraries. [uproot](https://github.com/scikit-hep/uproot5)
+reads and writes ROOT files, and [Awkward](https://github.com/scikit-hep/awkward),
+[hist](https://github.com/scikit-hep/hist),
+[iminuit](https://github.com/scikit-hep/iminuit) and
+[pyhf](https://github.com/scikit-hep/pyhf) are the standard tools for their jobs.
+xrdroot hands data to several of them. What it adds is the rest of ROOT, with ROOT's
+behaviour: PyROOT scripts and C++ macros that run, RooFit and RooStats, TMVA,
+RDataFrame, TSpectrum, TFoam, geometry and the canvas.
+
+### From a URL to an answer
+
+Remote files are read a basket at a time, so you pay for the entries you ask for
+and not the whole file. The spectrum in the banner came from this pattern, over
+the network from CERN:
 
 ```python
 import xrdroot
 
-with xrdroot.open_root("root://eos.example.org//store/events.root") as f:
-    tree = f["Events"]
-    for batch in tree.iterate(["pt", "eta"], step=10_000):
-        analyse(batch)
+url = ("root://eospublic.cern.ch//eos/opendata/cms/derived-data/"
+       "AOD2NanoAODOutreachTool/Run2012BC_DoubleMuParked_Muons.root")
+with xrdroot.open_root(url) as f:                          # or https://, s3://, a path
+    for batch in f["Events"].iterate(["nMuon", "Muon_pt"], step=250_000):
+        analyse(batch)                                     # arrays, not objects
 ```
 
-No ROOT and no C++ — the format itself, decoded into NumPy. Every column comes
-back as an array, every histogram speaks the plotting protocol `hist` and
-`mplhep` share, and a tree is one keyword away from being a pandas, Awkward,
-Arrow or Polars table. Nothing is downloaded either: a tree is read a basket at
-a time through `xrdclient`, so a hundred-gigabyte file on the other side of the
-world is walked from a laptop and costs the entries you asked for rather than
-the file.
-
-## Spelling
-
-This project spells it **maths**, never *math* — and *behaviour*, *colour*,
-*centre*, *initialise* — in its prose, its docstrings and every new public name:
-`xrdroot.maths`, `xrdroot.mathscore`, `xrdroot.mathsmore`. ROOT's own spelling is
-quoted as it is (`ROOT::Math`, `libMathCore`), and the American names
-`xrdroot.math`, `xrdroot.mathcore` and `xrdroot.mathmore` are shims that
-re-export the same objects, so ROOT-style code keeps working. The full rule:
-[Spell it maths, never
-math](docs/rules/spell-it-maths-never-math-and-everything-else-british.md).
+Files convert to and from the rest of your stack:
 
 ```python
-frame = tree.arrays(["pt", "eta"], library="pd")    # or "ak", "pa", "pl"
-spectrum = f["h_pt"].to_hist()                       # a hist.Hist, flow and all
+with xrdroot.create("out.root") as f:
+    f["Events"] = {"pt": pt, "eta": eta}                   # arrays, or a DataFrame
+
+with xrdroot.open_root("out.root") as f:
+    frame = f["Events"].arrays(["pt", "eta"], library="pd")  # or "ak", "pa", "pl"
+    f["h_pt"].to_hist()                                    # a hist.Hist
+    f["h_pt"].plot()                                       # matplotlib, plotly or bokeh
 ```
+
+ROOT's declarative analysis runs lazily, in one pass, over NumPy batches:
+
+```python
+df = xrdroot.RDataFrame("Events", "out.root")
+central = df.Filter("pt > 20 && abs(eta) < 2.4", "acceptance").Define("pz", "pt * sinh(eta)")
+h = central.Histo1D(("pz", "p_{z};p_{z} [GeV]", 100, -200, 200), "pz")
+h.GetValue().plot(); print(central.Report().GetValue())
+```
+
+### Physics methods for everyone else
+
+Much of what ROOT holds was never only about particles. xrdroot is built from
+eighteen engines, each with its own repository, tests and documentation. None
+needs ROOT, and none imports xrdroot.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/engines-dark.svg">
+  <img src="docs/assets/readme/engines-light.svg" alt="The eighteen engines by group. Data: pyrootfile, pyrdf, pyhist, pyfitslite. Numbers: pyrandom, pymaths, pyformula, pyfoam. Inference: pyminuit, pyfit, pyroofit, pytmva. Pictures: pycanvas, pymultiplot, pydatabrowse, pygeom. And more: pyspectrum, pycxx.">
+</picture>
+
+| If you need to… | Take |
+|---|---|
+| find peaks on a background in any spectrum, or deconvolve one | [pyspectrum](https://github.com/rob-c/pyspectrum) |
+| draw samples from an awkward density in several dimensions | [pyfoam](https://github.com/rob-c/pyfoam) |
+| get asymmetric errors from a fit, with MINOS | [pyminuit](https://github.com/rob-c/pyminuit) |
+| build a likelihood from parts and set a limit with it | [pyroofit](https://github.com/rob-c/pyroofit) |
+| run C++ from Python with no compiler | [pycxx](https://github.com/rob-c/pycxx) |
+| reproduce ROOT's random streams bit for bit | [pyrandom](https://github.com/rob-c/pyrandom) |
+
+## How much of ROOT works
+
+We measure this with ROOT's own test suite, and publish what fails.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/parity-dark.svg">
+  <img src="docs/assets/readme/parity-light.svg" alt="Share of ROOT 6.40's tests that pass on xrdroot: roottest 67%, gtest 31%, pyunittests 76%, module tests 43%, stress programs 17%, tutorials 54%.">
+</picture>
+
+<details>
+<summary>The figures as a table</summary>
+
+| Kind | Passes | Fails, differs or times out | Refused as unsupported | Not run, or not comparable | Total |
+|---|---:|---:|---:|---:|---:|
+| roottest | 1,459 | 504 | 200 | 10 | 2,173 |
+| gtest | 110 | 179 | 61 | 0 | 350 |
+| pyunittests | 98 | 28 | 2 | 1 | 129 |
+| module tests | 47 | 3 | 59 | 0 | 109 |
+| `test/` | 10 | 6 | 43 | 0 | 59 |
+| tutorials | 626 | 163 | 41 | 334 | 1,164 |
+
+From the committed baselines of 10 December 2026:
+[`tools/rootsuite/baseline.json`](tools/rootsuite/baseline.json) and
+[`tools/tutorials/baseline.json`](tools/tutorials/baseline.json).
+
+</details>
+
+- **1,724 of 2,820 suite tests pass, or 61%.** A pass that is later lost fails the
+  ratchet, so the number only moves deliberately.
+- **A tutorial passes when what it prints and the files it writes match ROOT's.**
+  Most tutorials draw a canvas and never save it, and those pictures are not
+  compared. Some, such as `earth.C`, pass and still draw wrongly.
+- **A refusal is a sentence, not a guess.** Where xrdroot will not decode a column
+  or run a feature it says which and why, because a plausible misreading of
+  physics data is worse than an error.
+
+### What is covered
+
+| Area | What you get |
+|---|---|
+| Files | `TTree`, RNTuple, histograms, graphs and directories, read and written; ROOT's compression algorithms; `hadd`, `rootcp` and friends |
+| Histograms | `TH1`–`TH3`, profiles, efficiencies, sparse histograms, with ROOT's bookkeeping and comparison tests |
+| Fitting | `TH1::Fit` and `TGraph::Fit` with ROOT's options, Minuit, MINOS |
+| Statistics | RooFit, RooStats, HistFactory |
+| Analysis | RDataFrame with ROOT's C++ expressions, in one process or several |
+| Learning | TMVA; trees into PyTorch and TensorFlow |
+| Drawing | ROOT's canvas and TLatex, or matplotlib, plotly and bokeh |
+| Exploring | `xrdroot view`, a window for looking at trees that writes the macro for you (needs PySide6) |
+
+[`docs/root.md`](docs/root.md) covers each in detail, including what is refused.
+
+## What 30 billion tokens built
+
+xrdroot was written largely by AI coding agents, directed by its author, with
+ROOT itself as the examiner.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/tokens-dark.svg">
+  <img src="docs/assets/readme/tokens-light.svg" alt="About 30 billion tokens left 2,859 commits, 192 thousand lines of library, 204 thousand in the engines and 230 thousand lines of tests. Of the 27.4 billion in surviving logs, 26.7 billion were context read again from cache, 654 million new input and 45 million written. Passing ROOT suite tests rose from 857 on 13 November to 1,724 on 10 December 2026.">
+</picture>
+
+**What the number means.** Thirty billion is the author's estimate for the whole
+project. The logs that survive, from November 2026 on, hold 27.4 billion. About
+97% of those are agents re-reading context they had already seen; the models
+wrote 45 million.
+
+**Why you can check the result.** Nobody should trust this much generated code on
+its word, so the project is arranged to be tested by something that did not write
+it:
+
+- **ROOT is the oracle.** Output, files and saved images are compared with a real
+  ROOT 6.40.04, and many tests read files that ROOT itself wrote.
+- **19,983 tests** run in CI on Linux, Python 3.10 to 3.13, and on macOS. Line and branch
+  coverage must be 100%.
+- **Every function has a ceiling** on its complexity and size, the whole package
+  passes `mypy --strict`, and each component's imports are checked against a
+  declared graph.
+
+## Command line
+
+    xrdroot ls -t root://eos.example.org//store/events.root   # what is in a file
+    xrdroot run macro.C                                       # run a C++ macro
+    xrdroot root -l                                           # ROOT's C++ prompt
+    xrdroot view data.root                                    # explore a tree in a window
+    xrdroot hadd all.root run*.root                           # merge files
+    xrdroot diff before.root after.root && echo same          # compare two files
 
 ## Install
 
     pip install git+https://github.com/rob-c/xrdroot
 
-That brings `xrdclient` with it, which is where `root://`, `https://`,
-HEP WebDAV and `s3://` come from, and NumPy, which is what everything is read
-into. Nothing else is required. `matplotlib`, `plotly` or `bokeh` make things
-draw themselves (`mplhep` adds the experiments' styles); the `lz4` extra (`lz4` and `xxhash`) makes LZ4 some sixty
-times faster than the pure-Python codec that is always there, and `zstandard`
-reads zstd before Python 3.14. pandas, Awkward, pyarrow, Polars and `hist` are
-used when asked for and never required.
-
-## What it reads
-
-Keys, directories, trees, baskets and all four of ROOT's compression
-algorithms. Split C++ classes — member by member, or the whole object per
-entry as a dictionary — and unsplit ones walked straight out of the file's own
-layout. STL containers, `std::map`, both kinds of string, `TClonesArray`
-however it was told to write itself, `vector<pair>`, and the packed
-`Double32_t`/`Float16_t` floats.
-
-Beside the tree, the objects ROOT's own kit writes: a `TH1`, `TH2` or `TH3`
-comes back as a `Histogram` with its bins, edges and errors where you would
-look for them, and a graph — layered error bars and all — as a `Graph` you can
-walk a point at a time, inside another object as well as in a key. Profiles
-are a `Profile` of means, a `TEfficiency` an `Efficiency` with ROOT's
-confidence intervals worked out, a `THnSparse` a `SparseHistogram`, and a
-`TMultiGraph` or `THStack` the sequence of what it holds.
-
-Many files of one tree read as one with `xrdroot.chain`, a tree reads its
-friends — the ones ROOT recorded, or any added with `add_friend` — beside its
-own columns, and a `TEntryList` picks out the entries to read, costing only
-the baskets they are in.
-
-RNTuple, ROOT 7's columnar successor to the tree, reads the same way — every
-column encoding of its specification, records, collections, variants and all —
-and a table or a field-by-field declaration writes as one too.
-
-The few columns this reader will not decode are refused by name with the
-reason, because a plausible misreading of physics data is worse than a
-refusal.
-
-## What it writes
-
-`xrdroot.create` makes a new ROOT file anywhere the client can put bytes:
-trees, histograms of one, two and three dimensions in every storage ROOT has,
-profiles, efficiencies, graphs, strings and arrays of numbers, under every
-compression ROOT itself writes. Records go out as they
-are made, so a file far larger than memory is written in the memory of a
-basket per column.
-
-```python
-import xrdroot
-
-with xrdroot.create("root://eos.example.org//store/out.root") as f:
-    f["Events"] = {"pt": pt, "eta": eta, "p4": p4}    # arrays, or any DataFrame
-    f["h_pt"] = hist.Hist(...)                          # or numpy.histogram(...)
-```
-
-A dict of arrays, a pandas or Polars DataFrame or an Arrow table becomes a
-tree, packed in C a column at a time; `f.tree(...)` and `fill` write one entry
-at a time where that is the natural shape of the loop.
-
-A name with a `/` in it — `f["runs/4711/h_pt"]` — goes into ROOT directories,
-made on the way; a file past 2 GB takes ROOT's wide layout as ROOT does; and
-`xrdroot.update` opens a file that is already there, ROOT's or anyone's, to
-add to it, leaving it byte for byte as it was if the `with` block fails.
-
-`xrdroot.merge` is `hadd` — histograms added up, graphs gathered, trees
-concatenated with their baskets copied across byte for byte, flag for flag on
-the command line as `xrdroot merge` — and `xrdroot.copy` is `rootcp`, or
-`TTree::CopyTree` given a cut.
-
-## Histograms to fill
-
-A histogram is also something to fill and compute with, the way ROOT's `TH1`
-is, with ROOT's bookkeeping to the last bit:
-
-```python
-h = xrdroot.Histogram.book("pt", (100, 0.0, 200.0))    # TH1D("pt", "", 100, 0, 200)
-h.fill(pt, weight=w)                                   # arrays, not one at a time
-h.mean(), h.std(), h.integral(), h.rebin(4), h / other
-```
-
-Profiles and efficiencies book and fill the same way, and the arithmetic,
-rebinning and projections are ROOT's, errors and all. So are the tests that
-compare two histograms, and a histogram indexes the way `hist` does:
-
-```python
-data.chi2_test(mc, "UW"), data.kolmogorov_test(mc)     # Chi2Test, KolmogorovTest
-h[xrdroot.loc(10.0):xrdroot.loc(50.0)], h2[:, sum]    # UHI slicing, ROOT's bookkeeping
-h.cumulative(), h.quantiles([0.5]), h.smooth()         # GetCumulative, GetQuantiles, Smooth
-```
-
-The functions fits are made with are ROOT's too: a `TF1` read from a file,
-or hung on a histogram by a fit, is a `Function` in ROOT's formula language,
-evaluated over whole arrays, differentiated in its parameters and written
-back:
-
-```python
-f = xrdroot.Function("peak", "gaus(0) + pol1(3)", range=(0, 10))
-f(xs), f.gradient(xs), f.integral(0, 10)            # TF1::Eval, GradientPar, Integral
-h.attach(f); out["h"] = h                             # written with its fit
-```
-
-And fitting is ROOT's: `TH1::Fit` and `TGraph::Fit`, their options, their
-starting values and their chi-squares, Minuit through iminuit
-(`pip install xrdroot[fit]`) and polynomials by exact least squares, with the
-fit left on the histogram as ROOT's `TF1` records it; `FillRandom` and
-`GetRandom` draw ROOT's numbers from ROOT's seed:
-
-```python
-h.fill_random("gaus", 10_000)                          # h->FillRandom("gaus", 10000)
-r = h.fit("gaus", "L")                                 # h->Fit("gaus", "L")
-r.parameters, r.errors, r.chi2, r.ndf; print(r.summary())
-```
-
-## Analysis
-
-`RDataFrame` is ROOT's declarative analysis — ROOT's methods, ROOT's C++
-expressions with `ROOT::VecOps` — evaluated lazily, in one pass, over whole
-batches of entries with NumPy, and across worker processes with results that
-are the same to the last bit:
-
-```python
-df = xrdroot.RDataFrame("Events", "run*.root")
-pair = df.Filter("nMuon == 2", "two muons").Filter("Muon_charge[0] != Muon_charge[1]")
-m = pair.Define("m", "InvariantMass(Muon_pt, Muon_eta, Muon_phi, Muon_mass)")
-h = m.Histo1D(("m", "dimuon mass", 300, 0.25, 300), "m")
-h.GetValue().plot(); print(df.Report().GetValue())
-```
-
-## Drawing
-
-Everything drawable draws itself with ROOT's options, defaults and colours:
-`.plot()` onto matplotlib axes, a plotly or a bokeh figure (`backend=`), or
-into plain characters; `xrdroot.plot.ratio`, `compare` and `stack` make the
-plots of several things, in ROOT's style or an experiment's; and a notebook
-shows each as its picture, and a tree or file as a table. A `TCanvas` saved
-in a file draws the way it looked in ROOT - its pads, what each drew by its
-draw option, text in ROOT's `#` mathematics, legends and stats boxes, in
-ROOT's colours: `f["c1"].save("c1.png")`.
-
-## The shell and the command line
-
-`xrdroot f.root` is `root -l f.root`: a Python prompt with `_file0`, `gROOT`,
-`gDirectory` and ROOT's `.ls`, `.cd` and `.x` — IPython's if it is there — and
-`xrdroot ls`, `dump`, `diff`, `print`, `scan`, `draw` and `info` are ROOT's and
-go-hep's command-line kit, over any URL. `xrdroot root -l f.root` is the C++
-prompt, as cling's: C++ typed at `root [0]` is translated and run, values print
-as `(double) 1.0000000`, and `.x`, `.L` and `.ls` work.
-
-    xrdroot ls -t root://eos.example.org//store/events.root
-    xrdroot diff before.root after.root && echo same
-    echo 'TH1F h("h","h",10,0,1); h.Fill(.5); h.GetEntries()' | xrdroot root -l -b
+NumPy, the [xrdclient](https://github.com/rob-c/xrdclient) transport and the
+engines come with it. Everything else is optional, and xrdroot names the package
+to install when you ask for something that needs one. Useful extras are `plot`,
+`plotly`, `bokeh`, `hep`, `geom`, `tmva`, `lz4` and `zstd`. For the windows,
+`pip install PySide6`.
 
 ## Where this sits
 
     xrdclient    the XRootD protocol, files, copies, authentication
-      └─ xrdroot        the ROOT file format                    (this package)
+      └─ xrdroot        ROOT's files and ROOT's analysis           (this package)
            └─ xrdml     trees to tensors, a URL to a training loop
                 └─ xrddatasets   open data converted to ROOT, and the site that serves it
 
-## Tests
+## Contributing
 
-    pip install -e ".[dev]"
-    pytest -q
+    pip install -e ".[dev,zstd]"
+    pytest -q -n 4
 
-The format tests read files written by ROOT itself — the fixtures under
-`tests/data` come from [go-hep](https://github.com/go-hep/hep), under the
-licence kept beside them — because a reader checked only against its own
-writer proves nothing.
+[`AGENTS.md`](AGENTS.md) has the goal, the layout, the gates and the queue of
+what remains. The figures on this page are drawn by `python tools/readme_graphics.py`
+from the committed baselines and from
+[`tools/readme_facts.json`](tools/readme_facts.json).
 
-## Licence
+This project spells it **maths**, never *math*, and the rest in British English;
+ROOT's own names keep their spelling. The full rule:
+[Spell it maths, never math](docs/rules/spell-it-maths-never-math-and-everything-else-british.md).
+
+## Licence and credits
 
 LGPL-3.0-or-later. See [COPYING](COPYING) and [LICENSE](LICENSE).
+
+xrdroot is an independent project, not affiliated with or endorsed by CERN or the
+ROOT team, whose design, tests and tutorials it is measured against. Test fixtures
+under `tests/data` include files from [go-hep](https://github.com/go-hep/hep),
+under the licence kept beside them. The banner uses CMS Open Data.
