@@ -46,17 +46,24 @@ __all__ = ["RVec", "RVecB", "RVecC", "RVecD", "RVecF", "RVecI", "RVecL", "RVecLL
 class _RVec(np.lib.mixins.NDArrayOperatorsMixin, _Vector):  # type: ignore[misc]
     """An ``RVec`` of one element type: a vector that does NumPy's arithmetic."""
 
-    __slots__ = ()
+    __slots__ = ("_lent",)
+
+    def __init__(self, *arguments: Any) -> None:
+        #: Whether the elements were read through a pointer this vector was handed.
+        self._lent = False
+        super().__init__(*arguments)
 
     def _construct(self, first: Any, *rest: Any) -> None:
         """``RVec(pointer, n)`` is the memory it points at, not a copy: writing an element
         writes the array, until the ``RVec`` grows past it and has memory of its own."""
-        if not (isinstance(first, np.ndarray) and _is_count(rest)):
+        memory = first.data() if isinstance(first, _Vector) else first
+        if not (isinstance(memory, np.ndarray) and _is_count(rest)):
             super()._construct(first, *rest)
             return
-        lent = first.reshape(-1)[: rest[0]]
+        lent = memory.reshape(-1)[: rest[0]]
         self._data = lent if lent.dtype == self.dtype else lent.astype(self.dtype)
         self._size = len(self._data)
+        self._lent = self._data.base is not None
 
     def __repr__(self) -> str:
         return f"<{self.__cpp_name__} {self.data().tolist()!r}>"
@@ -88,6 +95,24 @@ class _RVec(np.lib.mixins.NDArrayOperatorsMixin, _Vector):  # type: ignore[misc]
             return _made(self.data()[index])
         return _Vector.__getitem__(self, index)
 
+    def isSmall(self) -> bool:
+        """ROOT's ``isSmall()``: whether the elements are still the vector's inline buffer.
+
+        An ``RVec`` keeps its first elements inside itself and allocates once it grows past
+        them, and it stays grown: the memory it allocated is not given back until it is
+        destroyed, so ``isSmall`` is false for good after the vector has grown - and false
+        for a vector reading through memory it was handed, which is not its own buffer.
+        """
+        return self.Owns() and len(self._data) <= inline_capacity(self.dtype)
+
+    def Owns(self) -> bool:
+        """ROOT's ``Owns()``: whether the memory is this vector's, and not one it adopted.
+
+        The buffer a pointer and a count were read through is the caller's - until the
+        vector grows, when it allocates memory of its own and the borrowed one is let go.
+        """
+        return not (self._lent and self._data.base is not None)
+
     def __eq__(self, other: object) -> Any:
         return _made(np.equal(self.data(), np.asarray(other)))
 
@@ -97,6 +122,28 @@ class _RVec(np.lib.mixins.NDArrayOperatorsMixin, _Vector):  # type: ignore[misc]
     #: An ``RVec``'s ``==`` answers the elementwise array NumPy makes of two, not a
     #: predicate a hash can agree with, so it stays what an unhashable value is.
     __hash__ = None  # type: ignore[assignment]
+
+
+#: ``R__HARDWARE_INTERFERENCE_SIZE`` and ``sizeof(SmallVectorBase)``, which ROOT's inline
+#: capacity of an ``RVec`` is worked out from: twelve ``int``s and eight ``double``s, as the
+#: x86-64 oracle measures them.
+INTERFERENCE = 64
+SMALL_BASE = 16
+
+
+def inline_capacity(kind: Any) -> int:
+    """How many elements of ``kind`` an ``RVec`` keeps inline before it allocates.
+
+    ROOT's ``RVecInlineStorageSize``: a cacheline less the small vector's base, but never
+    fewer than eight elements - unless eight of them would be over a kibibyte, and then none.
+    ``kind`` is a NumPy dtype, which is what an ``RVec``'s class carries: C++'s ``int`` is
+    four bytes where NumPy's ``int`` is the platform's longest, so a C++ spelling is not taken.
+    """
+    itemsize = np.dtype(kind).itemsize
+    per_line = (INTERFERENCE - SMALL_BASE) // itemsize
+    if per_line >= 8:
+        return per_line
+    return 0 if itemsize * 8 > 1024 else 8
 
 
 def _is_count(rest: tuple[Any, ...]) -> bool:

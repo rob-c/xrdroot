@@ -59,8 +59,13 @@ class FieldType:
         precision: LowPrecisionSpec | None = None,
         array_size: int = 0,
         choices: tuple[FieldType, ...] = (),
+        emulated: bool = False,
     ) -> None:
         self.cxx, self.dtype, self.vector = cxx, dtype, vector
+        #: Whether a file's own description of the field rebuilt this type, rather than a
+        #: dictionary: nothing here declared the class, so ROOT's field emulation stood in
+        #: for it and the field's traits say so - and a writer refuses a model of one.
+        self.emulated = bool(emulated)
         self.array_size = int(array_size)
         self.choices = choices
         self.nullable = cxx.startswith(("std::optional<", "std::unique_ptr<"))
@@ -475,8 +480,15 @@ def _container_class(cxx: str) -> Any:
     head, _sep, rest = cxx.partition("<")
     name = "vector" if "RVec" in head else head.rpartition("::")[2]
     template = getattr(std, HOLDERS[name])
-    arguments = [_resolved_type(one) for one in _split_arguments(rest[:-1])]
-    return template[arguments[0]] if len(arguments) == 1 else template[tuple(arguments)]
+    spelled = [one.strip() for one in _split_arguments(rest[:-1])]
+    arguments = [_resolved_type(one) for one in spelled]
+    try:
+        return template[arguments[0]] if len(arguments) == 1 else template[tuple(arguments)]
+    except TypeError:
+        # A class that is no stand-in of cppstd's - ROOT's own TObject, which the file keeps
+        # as the members it has - is held as the C++ name it was declared with, as a vector
+        # of pointers to a class is: what is pushed into it is the object itself.
+        return template[spelled[0]] if len(spelled) == 1 else template[tuple(spelled)]
 
 
 def _bitset(text: str) -> int | None:
@@ -1397,6 +1409,11 @@ def _declared(cxx: str) -> bool:
     return found is not None and found._cxx_fields() is not None
 
 
+def _is_character(value: Any) -> bool:
+    """Whether a value assigned to a field is a C++ ``char``, which a string takes as text."""
+    return isinstance(value, (int, np.integer)) and not isinstance(value, bool)
+
+
 class RFieldPtr:
     """``std::shared_ptr<T>`` to a number, a string or a variant an entry holds: ``*p`` is
     ``p.value``, and ``p->name`` asks the object pointed at.
@@ -1433,10 +1450,17 @@ class RFieldPtr:
         a copy that throws leaves the variant valueless. A ``std::byte`` keeps the number
         its column holds: C++ stores the byte object the macro assigned, and the
         one-byte column under it is the value - which is what a reader hands back and
-        what ROOT's own ``to_integer`` reads from it.
+        what ROOT's own ``to_integer`` reads from it. A ``std::string`` given a number takes
+        the one character it names, which is ``std::string::operator=(char)``.
         """
         if self.kind.cxx == "std::byte" and value is not None:
             self._value = int(value)
+            return
+        if self.kind.cxx == "std::string" and _is_character(value):
+            # ``std::string::operator=(char)``: a number stored into a string is the one
+            # character it names, cut to a ``char`` as C++ cuts it, so that a macro's
+            # ``*fieldFoo = (char)(i + 'A')`` fills the field with ``"A"`` and not with 65.
+            self._value = chr(int(value) & 0xFF)
             return
         if self.kind.choices:
             _store_variant(self.kind, self._value, value)

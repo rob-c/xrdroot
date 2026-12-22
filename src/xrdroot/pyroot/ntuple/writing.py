@@ -32,7 +32,15 @@ from ..stl import _Container, _Map, string
 from .context import Guarded
 from .fields import FieldType, RFieldPtr, part
 from .metrics import RNTupleMetrics, WriterMetrics
-from .model import REntry, RException, RNTupleModel, _location, _RValueError, _valid_name
+from .model import (
+    REntry,
+    RException,
+    RFieldBase,
+    RNTupleModel,
+    _location,
+    _RValueError,
+    _valid_name,
+)
 from .zip import RNTupleDecompressor
 
 __all__ = ["RNTupleWriteOptions", "RNTupleWriter", "RNTupleParallelWriter", "RNTupleFillContext",
@@ -558,6 +566,7 @@ class _Sink:
         self.options = options
         model.Freeze()
         fields = model.fields()
+        _check_no_emulated_fields(fields)
         _check_page_sizes(options, fields)
         specs = {field: made.kind().spec for field, made in fields.items()}
         #: The fields told to be stored in more than one column representation, as the engine
@@ -689,6 +698,24 @@ class _Sink:
             # goes there and then - which is what a program reading the file back in the same
             # run sees, before the ``TFile`` it wrote into is closed.
             self.owner.checkpoint()
+
+
+def _check_no_emulated_fields(fields: Mapping[str, Any]) -> None:
+    """ROOT's refusal of a model holding a class no dictionary declares.
+
+    Such a field was rebuilt from a file's own description of it, and nothing here holds a
+    value of the class it stands in for, so a model of one writes no page at all
+    (``RNTupleWriter::Create``).
+    """
+    for field in fields.values():
+        if field.GetTraits() & RFieldBase.kTraitEmulatedField:
+            raise RException(
+                "creating a RNTupleWriter from a model containing emulated fields is "
+                "currently unsupported: "
+                f"the field {field.GetFieldName()!r} is a type no dictionary declares, "
+                "which a reader rebuilt from the file. Read the file with a class the "
+                "program declares, or write the field from one"
+            )
 
 
 def _directory(place: Any, options: RNTupleWriteOptions) -> tuple[Any, Any, Any]:

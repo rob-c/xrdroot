@@ -976,6 +976,174 @@ def _file_title(reading: Any) -> str:
     return str(Key(Buffer(source.read(begin, min(nbytes, 512)))).title)
 
 
+#: The bytes of a file's own header a walk reads first: ``root``, the version, and where the
+#: first record, the last byte, the free segments and the streamer info lie.
+WALK_FRONT = 64
+
+#: What a walk reads at each record: one key header with its class name, name and title, and
+#: the start of the record after it - ``TKeyMapIterable::TIterator::Next``'s own buffer.
+WALK_HEADER = 512
+
+
+def _key_strings(chunk: bytes, at: int) -> list[str]:
+    """The three counted strings of a key, from ``at`` on in ``chunk``: class, name, title.
+
+    A length of ``0xFF`` introduces a longer string, whose length is the four bytes after
+    it - ``TString::ReadBuffer``'s own escape, which a long title needs - and a string that
+    would run past what was read is cut where the buffer ends, as ROOT cuts it.
+    """
+    found: list[str] = []
+    for _ in range(3):
+        if at >= len(chunk):
+            found.append("")
+            continue
+        length = chunk[at]
+        at += 1
+        if length == 0xFF:
+            length = int.from_bytes(chunk[at : at + 4], "little")
+            at += 4
+        length = max(0, min(length, len(chunk) - at))
+        found.append(chunk[at : at + length].decode("utf-8", "surrogateescape"))
+        at += length
+    return found
+
+
+class _TKeyWalk:
+    """``ROOT::Detail::TKeyMapIterable``: a file's own records, walked from its first byte.
+
+    A file is walked by its bytes rather than by the key lists they hold, which is how a
+    test finds a record no list names: ROOT reads a key header wherever one starts and
+    steps over the record it introduces, so an RNTuple's unlisted ``RBlob``s turn up, and so
+    does the room a deleted record left - stated on disk as a negative length, which a walk
+    reports as a gap of its size.
+    """
+
+    def __init__(self, handle: Any) -> None:
+        self._handle = handle
+        self._seek_free = -1
+        self._seek_info = -1
+        self._seek_keys = -1
+
+    def read(self, at: int, size: int) -> bytes:
+        """``size`` bytes of the file from ``at``, or fewer where the file has fewer."""
+        self._handle.seek(int(at))
+        return bytes(self._handle.read(int(size)))
+
+    def nodes(self) -> list[Any]:
+        """What the walk found, in the order it lies: keys, and the gaps between them."""
+        from .rangecast import TKeyMapNode
+
+        front = self.read(0, WALK_FRONT)
+        if len(front) < WALK_FRONT or not front.startswith(b"root"):
+            return []
+        begin, end = struct.unpack_from(">ii", front, 8)
+        self._seek_free = struct.unpack_from(">i", front, 16)[0]
+        self._seek_info = struct.unpack_from(">i", front, 37)[0]
+        self._seek_keys = self._keys_at(begin, struct.unpack_from(">i", front, 28)[0])
+        found: list[Any] = []
+        at = begin
+        while begin <= at < end:
+            chunk = self.read(at, self._step(at, end))
+            nbytes = int.from_bytes(chunk[0:4], "big", signed=True)
+            if nbytes == 0:
+                found.append(TKeyMapNode(at, TKeyMapNode.kError))
+                break
+            if nbytes < 0:
+                found.append(TKeyMapNode(at, TKeyMapNode.kGap, -nbytes))
+                at -= nbytes
+                continue
+            found.append(self._key(at, nbytes, chunk))
+            at += nbytes
+        return found
+
+    def _step(self, at: int, end: int) -> int:
+        """How much a walk reads at ``at``: a header's worth, or what is left of the file."""
+        if at + WALK_HEADER >= end:
+            return max(end - at - 1, 1)
+        return WALK_HEADER
+
+    def _keys_at(self, begin: int, nbytes_name: int) -> int:
+        """Where the top directory's key list lies: the ``fSeekKeys`` its own record keeps.
+
+        ROOT reads that record's payload - its version, its two timestamps, the sizes of the
+        key list and of the record's own name, then the three offsets - to know where the
+        keys are and, through that, to name the record holding them.
+        """
+        info = self.read(begin + nbytes_name, 40)
+        wide = int.from_bytes(info[0:2], "big", signed=True) > 1000
+        return int.from_bytes(info[34:42] if wide else info[26:30], "big", signed=True)
+
+    def _key(self, address: int, nbytes: int, chunk: bytes) -> Any:
+        """The key stated at ``address``, whose record takes ``nbytes`` bytes in all."""
+        from .rangecast import TKeyMapNode
+
+        node = TKeyMapNode(address, TKeyMapNode.kKey, nbytes)
+        node.fKeyVersion = int.from_bytes(chunk[4:6], "big", signed=True)
+        node.fObjLen = int.from_bytes(chunk[6:10], "big", signed=True)
+        node.fDatime = int.from_bytes(chunk[10:14], "big", signed=True)
+        node.fKeyLen = int.from_bytes(chunk[14:16], "big", signed=True)
+        node.fCycle = int.from_bytes(chunk[16:18], "big", signed=True)
+        wide = node.fKeyVersion > 1000
+        if wide:
+            node.fSeekKey = int.from_bytes(chunk[18:26], "big", signed=True)
+            node.fSeekPdir = int.from_bytes(chunk[26:34], "big", signed=True)
+        else:
+            node.fSeekKey = int.from_bytes(chunk[18:22], "big", signed=True)
+            node.fSeekPdir = int.from_bytes(chunk[22:26], "big", signed=True)
+        names = _key_strings(chunk, 34 if wide else 26)
+        node.fClassName, node.fKeyName, node.fKeyTitle = self._named(address, names)
+        return node
+
+    def _named(self, address: int, names: list[str]) -> list[str]:
+        """A key's class, name and title, with the names ROOT gives a file's own records.
+
+        The record holding the free segments, the streamer info or the key list is written
+        without a class name - ROOT makes a dummy key of its own there - so ROOT names each
+        by where it lies, which is what ``TFile::Map`` prints.
+        """
+        if address == self._seek_free:
+            names[0] = "FreeSegments"
+        elif address == self._seek_info:
+            names[0] = "StreamerInfo"
+        elif address == self._seek_keys:
+            names[0] = "KeysList"
+        return names
+
+
+class _TKeyMap:
+    """What ``TFile::WalkTKeys`` answers: the nodes a walk found, in the order it found them.
+
+    ROOT's is an input range, so a macro may iterate it or name its ``begin`` and ``end``;
+    both are here, the second as an iterator just past the last node.
+    """
+
+    def __init__(self, nodes: list[Any]) -> None:
+        self._nodes = list(nodes)
+
+    def __iter__(self) -> Any:
+        return iter(self._nodes)
+
+    def __len__(self) -> int:
+        return len(self._nodes)
+
+    def __getitem__(self, index: Any) -> Any:
+        return self._nodes[index]
+
+    def begin(self) -> Any:
+        """``begin``: the walk's first node, as an iterator over all of them."""
+        return iter(self._nodes)
+
+    def end(self) -> Any:
+        """``end``: the iterator just past the last node, as C++'s end iterator is."""
+        spent = iter(self._nodes)
+        for _ in spent:
+            continue
+        return spent
+
+    def __repr__(self) -> str:
+        return f"<ROOT::Detail::TKeyMapIterable of {len(self._nodes)}>"
+
+
 def _scanned(name: str) -> float:
     """``TFile::GetCompressionFactor`` of the file at ``name`` on disk, or 1 for none."""
     from ...file import Source, record_sizes, single
@@ -1087,6 +1255,8 @@ class TFile(TDirectoryFile):
         self._cache_reads: list[tuple[Any, Any]] = []
         self._zombie = False
         self._uuid: Any = None
+        #: ``fOffset``: where the next ``ReadBuffer`` reads, which ``Seek`` moves.
+        self._offset = 0
         #: ``fBytesWrite`` as the file was closed with it.
         self._bytes_written = 0
         self._apply_env_bits()
@@ -1276,6 +1446,89 @@ class TFile(TDirectoryFile):
     def GetEND(self) -> int:
         """``GetEND``: where the next record goes - the end of what is written, while it is."""
         return int(self._writing._out.size) if self._writing is not None else self.GetSize()
+
+    def WalkTKeys(self) -> Any:
+        """``WalkTKeys``: every record the file's bytes hold, in the order they lie.
+
+        A file is walked rather than listed, so what a key list does not name is found too:
+        an RNTuple's header, footer and pages are unlisted ``RBlob`` records, and a record
+        deleted from an ``UPDATE`` file leaves a gap the walk reports. ``TFile::Map`` prints
+        this walk, and a test that wants to know where a write put something - and what it
+        compressed it with - reads the bytes through it.
+        """
+        return _TKeyMap(self._walked_keys())
+
+    def _walked_keys(self) -> list[Any]:
+        """The nodes of one walk of this file's bytes, read where the file lies now."""
+        handle, owned = self._walk_handle()
+        try:
+            return _TKeyWalk(handle).nodes()
+        finally:
+            if owned:
+                handle.close()
+
+    def _walk_handle(self) -> tuple[Any, bool]:
+        """What a walk reads: the handle the file was opened through, and whether to close it.
+
+        A file opened for reading is read through the same bytes a tree of it is, so what a
+        walk sees is what a reader would; one that is not open on anything - a zombie - has
+        no bytes to walk.
+        """
+        source = getattr(self._reading, "_source", None)
+        if source is not None:
+            return source.handle, False
+        name = self.GetName()
+        if os.path.exists(name):
+            return open(name, "rb"), True
+        raise UnsupportedFeatureError(
+            f"walking the keys of {name} needs the file's bytes, and this file is not open "
+            "on any: open it with TFile.Open, and a URL is walked from what was fetched."
+        )
+
+    def Seek(self, offset: Any, pos: Any = 0) -> int:
+        """``Seek``: where the next ``ReadBuffer`` reads - ``kBeg`` 0, ``kCur`` 1, ``kEnd`` 2.
+
+        ROOT answers the new offset, and so does this, because a test that patches a file
+        where an anchor pointed seeks there and reads the bytes it finds.
+        """
+        start = {0: 0, 1: self._offset, 2: self.GetSize()}.get(int(pos))
+        if start is None:
+            raise ValueError(
+                f"Seek takes 0 for the beginning of the file, 1 for where it is now and 2 "
+                f"for its end, not {pos}"
+            )
+        self._offset = max(0, start + int(offset))
+        return self._offset
+
+    def ReadBuffer(self, buf: Any, *args: Any) -> bool:
+        """``ReadBuffer(buf, len)`` or ``(buf, pos, len)``: bytes of the file into ``buf``.
+
+        The answer is ROOT's: ``kTRUE`` - ``True`` - when the bytes could not be read, and
+        ``kFALSE`` when they were, so a caller tests it exactly as ROOT's callers do. The
+        read leaves the offset past the bytes, as ROOT's ``fOffset`` does.
+        """
+        if len(args) not in (1, 2):
+            raise TypeError(
+                "ReadBuffer takes a buffer and a length, or a buffer, a position and a length"
+            )
+        at, count = (self._offset, int(args[0])) if len(args) == 1 else (
+            int(args[0]), int(args[1]))  # fmt: skip
+        handle, owned = self._walk_handle()
+        try:
+            handle.seek(at)
+            data = bytes(handle.read(max(count, 0)))
+        finally:
+            if owned:
+                handle.close()
+        if len(data) != count:
+            message(
+                "Error", "TFile::ReadBuffer",
+                "error reading all requested bytes from file %s, got %d of %d",
+                self.GetName(), len(data), count,
+            )  # fmt: skip
+            return True
+        self._offset = at + count
+        return _stored(buf, data, "TFile::ReadBuffer")
 
     def GetVersion(self) -> int:
         return int(getattr(self._reading, "version", 64101))
@@ -2399,10 +2652,12 @@ class TWebFile(TFile):
         """``GetSize``: how many bytes the file holds, as the server said - or -1, as ROOT's."""
         return -1 if self._transport is None else self._transport.size
 
-    def Seek(self, offset: Any, pos: Any = 0) -> None:
+    def Seek(self, offset: Any, pos: Any = 0) -> int:
         """``Seek``: where the next ``ReadBuffer`` reads - ``kBeg`` 0, ``kCur`` 1, ``kEnd`` 2."""
-        if self._transport is not None:
-            self._transport.seek(int(offset), int(pos))
+        if self._transport is None:
+            return 0
+        self._transport.seek(int(offset), int(pos))
+        return int(self._transport.tell())
 
     # -- reading --------------------------------------------------------------------------
 

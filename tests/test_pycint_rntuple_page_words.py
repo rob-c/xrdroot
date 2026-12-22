@@ -57,7 +57,10 @@ def test_a_byte_swap_of_a_value_read_through_a_cell_is_the_swap_of_that_value() 
 
 #: Widths ``Byteswap.hxx`` has no word for, and a width only the instantiation can give.
 WIDTHS_WITH_NO_TYPE = r"""
-void a(void *p) { RByteSwap<3>::value_type *q = reinterpret_cast<RByteSwap<3>::value_type *>(p); (void)q; }
+void a(void *p) {
+   RByteSwap<3>::value_type *q = reinterpret_cast<RByteSwap<3>::value_type *>(p);
+   (void)q;
+}
 template <std::size_t N> void b(void *p)
 {
    RByteSwap<N>::value_type *q = reinterpret_cast<RByteSwap<N>::value_type *>(p);

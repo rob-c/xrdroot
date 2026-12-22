@@ -1572,6 +1572,19 @@ class RField(RFieldBase, metaclass=_FieldClass):
         self._low_precision(LowPrecisionSpec.quantized(bits, low, high, self._type.dtype))
 
 
+class RRealField(RField, metaclass=_FieldClass):
+    """``ROOT::RRealField<T>``: a field of one real number, which ``RField<T>`` already is.
+
+    ROOT keeps a field of one ``float`` or one ``double`` in a class of its own so that a
+    macro can cast the field to it -
+    ``dynamic_cast<RRealField<float> &>(model.GetMutableField("pt"))`` - and tell the writer
+    to keep fewer bits of the number. A field of one number is an
+    ``RField`` here whatever the number is, so the cast is answered by the field's own
+    type, as ``RField<float>`` is: the class names the template and holds no rules of its
+    own.
+    """
+
+
 class RSimpleField(RField, metaclass=_FieldClass):
     """``ROOT::RSimpleField<T>``: a field of one plain value, its column a subclass's to name.
 
@@ -2060,19 +2073,27 @@ def _fill(held: Any, field: RField, value: Any) -> None:
 def _put_item(held: Any, kind: FieldType, item: Any) -> None:
     """One item into a container: pushed back onto a vector - an object of its class, made
     from its members when those are given - inserted into a set, or for a map a key and
-    the value kept with it."""
+    the value kept with it.
+
+    Whether the items are a map's is the *field's* to say, not the holder's: every holder
+    here can be assigned into by a position, so a set of a class's objects would otherwise
+    be read as a key with a value. A map's value is made a value of its own type too, since
+    a record's row is its members' values and what the map keeps is the object C++ has.
+    """
     assert kind.item is not None
     if is_vector(kind.cxx):
         convert = kind.item.product or isinstance(item, Mapping) or bool(kind.item.choices)
         held.push_back(kind.item.value(item) if convert else item)
-    elif not kind.item.record:
-        held.insert(item)
-    elif hasattr(held, "__setitem__"):  # a map: the value kept under its key
+    elif not kind.mapped:  # a set: the element itself, made a value of its own type
+        held.insert(kind.item.value(item) if kind.item.record else item)
+    else:
         key, kept = item
-        held[key] = kept
-    else:  # a multimap: the pair inserted, so that a key may come more than once
-        key, kept = item
-        held.insert((key, kept))
+        (_, key_kind), (_, value_kind) = kind.item.members or ()
+        pair = (key_kind.value(key), value_kind.value(kept))
+        if kind.multi:  # a key may come more than once: the pair is inserted
+            held.insert(pair)
+        else:
+            held[pair[0]] = pair[1]
 
 
 def _bitset_value(size: int, value: Any) -> Any:

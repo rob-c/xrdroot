@@ -156,11 +156,20 @@ def _local_path(target: Any) -> str:
 class _Merger:
     """One merge in progress: the output, and what each name in it has come to so far."""
 
-    def __init__(self, out: WritableFile, fast: bool, keep: bool, trees: bool) -> None:
+    def __init__(
+        self, out: WritableFile, fast: bool, keep: bool, trees: bool, ntuple_mode: int = 0
+    ) -> None:
         self.out = out
         self.fast = fast
         self.keep = keep
         self.trees = trees
+        #: How an RNTuple whose fields are not the first one's is taken in, as ROOT's
+        #: merging mode numbers it - ``ntuples.FILTER``, ``STRICT`` or ``UNION``.
+        self.ntuple_mode = int(ntuple_mode)
+        #: The diagnostics ROOT's own merger prints while it merges, as its message system
+        #: spells them - ``(kind, where, text)`` - which hadd's driver is the one to print.
+        self.notices: list[tuple[str, str, str]] = []
+        self.said_experimental = False
         self.codes = normal_codes(out._codes)
         self.kinds: dict[str, str] = {}
         self.classes: dict[str, str] = {}
@@ -269,15 +278,29 @@ class _Merger:
         self.moved = Moved(*merging.moved)
 
     def _take_ntuple(self, directory: Directory, path: str, key: Key, label: str) -> None:
-        from .ntuples import NtupleMerge
+        from .ntuples import NtupleMerge, NtupleMergeRefusal
 
+        if not self.said_experimental:
+            self.said_experimental = True
+            self.notices.append(
+                ("Warning", "TFileMerger::MergeRecursive", "Merging RNTuples is experimental")
+            )
         ntuple = directory._read(key)
         merging = self.values.get(path)
         if merging is None:
             here, leaf = self.out._place(path)
-            merging = self.values[path] = NtupleMerge(here, leaf, ntuple)
+            merging = self.values[path] = NtupleMerge(here, leaf, ntuple, self.ntuple_mode)
             self.kinds[path] = "rntuple"
-        merging.add(ntuple, f"{path!r} in {label}")
+        try:
+            merging.add(ntuple, f"{path!r} in {label}")
+        except NtupleMergeRefusal as why:
+            # ROOT's RNTuple merger reports through its ``ROOT.NTuple.Merge`` log channel,
+            # and its ``TFileMerger`` says that the merge of the RNTuples gave up.
+            self.notices.append(("Error", "ROOT.NTuple.Merge", str(why)))
+            self.notices.append(
+                ("Error", "TFileMerger::MergeRecursive", "Could NOT merge RNTuples!")
+            )
+            raise
 
     def _carry(
         self, directory: Directory, path: str, keys: list[Key], in_place: bool
@@ -373,6 +396,8 @@ def merge(
     skip_errors: bool = False,
     trees: bool = True,
     title: str = "",
+    ntuple_mode: int = 0,
+    notices: list[tuple[str, str, str]] | None = None,
 ) -> Merged:
     """Merge ``inputs`` into one ROOT file at ``output``, as ``hadd output inputs...`` does.
 
@@ -402,7 +427,11 @@ def merge(
     (``hadd -L`` with ``-Ltype``); ``trees=False`` leaves the trees out
     (``hadd -T``). ``skip_errors`` passes over an input that will not open
     rather than stopping (``hadd -k``). ``title`` is a new output's own, as
-    ``TFile::Open`` gives one; ``hadd`` leaves it empty.
+    ``TFile::Open`` gives one; ``hadd`` leaves it empty. ``ntuple_mode`` is
+    ROOT's merging mode for an RNTuple whose fields are not the first one's -
+    :data:`.ntuples.FILTER`, ``STRICT`` or ``UNION`` - and ``notices``, where
+    given, collects the diagnostics ROOT's own merger prints as it goes, as
+    ``(kind, where, text)``: ``TFileMerger`` is what prints them.
 
     What was done comes back as a :class:`Merged`.
     """
@@ -413,15 +442,19 @@ def merge(
     algorithm, level = resolve_compression(compression, _first_codes(given, skip_errors))
     keep = compression is None if keep_compression is None else keep_compression
     out, appending = _open_output(output, algorithm, level, append, force, title)
-    with out:
-        merger = _Merger(out, fast, keep, trees)
-        skipped: list[str] = []
-        selection = _Selection(skip_keys, only_keys)
-        if appending:
-            _take_output(merger, output, selection)
-        for target in given:
-            _take_input(merger, target, selection, skip_errors, skipped)
-        merger.finish()
+    merger = _Merger(out, fast, keep, trees, ntuple_mode)
+    try:
+        with out:
+            skipped: list[str] = []
+            selection = _Selection(skip_keys, only_keys)
+            if appending:
+                _take_output(merger, output, selection)
+            for target in given:
+                _take_input(merger, target, selection, skip_errors, skipped)
+            merger.finish()
+    finally:
+        if notices is not None:
+            notices.extend(merger.notices)
     for note in merger.notes.values():
         warnings.warn(note, MergeWarning, stacklevel=2)
     return Merged(merger.kinds, merger.moved, merger.entries, skipped)
