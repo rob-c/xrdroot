@@ -71,6 +71,7 @@ class RNTupleWriteOptions:
     def __init__(self) -> None:
         self._compression = 505
         self._cluster = 128 << 20
+        self._max_cluster = 10 * self._cluster
         self._page = 1 << 20
         self._initial_page = 256
         self._page_buffer_budget = 0
@@ -100,23 +101,63 @@ class RNTupleWriteOptions:
         """``SetMaxKeySize``: the largest blob a key may hold, in bytes."""
         self._max_key_size = int(size)
 
+    def Clone(self) -> RNTupleWriteOptions:
+        """``Clone()``: a copy of these options, which a program is given as its own."""
+        return self._copied()
+
     def SetApproxZippedClusterSize(self, size: Any) -> None:
+        self._tunables(int(size), self._max_cluster, self._initial_page, self._page)
         self._cluster = int(size)
 
     def GetApproxZippedClusterSize(self) -> int:
         return self._cluster
 
+    def SetMaxUnzippedClusterSize(self, size: Any) -> None:
+        self._tunables(self._cluster, int(size), self._initial_page, self._page)
+        self._max_cluster = int(size)
+
+    def GetMaxUnzippedClusterSize(self) -> int:
+        return self._max_cluster
+
     def SetMaxUnzippedPageSize(self, size: Any) -> None:
+        self._tunables(self._cluster, self._max_cluster, self._initial_page, int(size))
         self._page = int(size)
 
     def GetMaxUnzippedPageSize(self) -> int:
         return self._page
 
     def SetInitialUnzippedPageSize(self, size: Any) -> None:
+        self._tunables(self._cluster, self._max_cluster, int(size), self._page)
         self._initial_page = int(size)
 
     def GetInitialUnzippedPageSize(self) -> int:
         return self._initial_page
+
+    @staticmethod
+    def _tunables(zipped: int, unzipped: int, initial: int, largest: int) -> None:
+        """``EnsureValidTunables``: the sizes four settings must keep among themselves.
+
+        ROOT refuses a cluster or a page of no size at all, and any order of them that would
+        have a cluster smaller than a page or a page smaller than the one it grows from -
+        which is what a program gets from setting one of the four in the wrong order.
+        """
+        if zipped == 0:
+            raise RException("invalid target cluster size: 0")
+        if initial == 0:
+            raise RException("invalid initial page size: 0")
+        if largest == 0:
+            raise RException("invalid maximum page size: 0")
+        if zipped > unzipped:
+            raise RException(
+                "compressed target cluster size must not be larger than maximum "
+                "uncompressed cluster size"
+            )
+        if initial > largest:
+            raise RException("initial page size must not be larger than maximum page size")
+        if largest > unzipped:
+            raise RException(
+                "maximum page size must not be larger than maximum uncompressed cluster size"
+            )
 
     def SetPageBufferBudget(self, size: Any) -> None:
         self._page_buffer_budget = int(size)
@@ -259,17 +300,15 @@ def _selected_value(held: Any, kind: FieldType) -> Any:
 def _items(held: Any, kind: FieldType | None) -> list[Any]:
     """A container's items as the collection field's writer takes them: a map's each a key
     with its value, a vector of a class's each the members of its object."""
-    if isinstance(held, _Map):
-        return [(_item(pair.first), _item(pair.second)) for pair in cast(Any, held)]
     if kind is not None and kind.item is not None and (kind.item.choices or kind.item.nullable):
         return [_selected_value(each, kind.item) for each in cast(Any, held)]
-    if (
-        kind is not None
-        and kind.item is not None
-        and kind.item.record
-        and is_vector(kind.cxx)
-    ):
+    if kind is not None and kind.item is not None and kind.item.members is not None:
+        # A record's item is written from the members under their names, whether the
+        # collection is a vector of a class, a set of one, or a map - whose item is the
+        # ``std::pair`` record of the key and the value.
         return [_record(each, kind.item) for each in cast(Any, held)]
+    if isinstance(held, _Map):
+        return [(_item(pair.first), _item(pair.second)) for pair in cast(Any, held)]
     return [_item(each) for each in cast(Any, held)]
 
 
@@ -379,6 +418,41 @@ class RNTupleFillStatus:
         return self._flush
 
 
+def _column_sizes(kind: FieldType) -> list[int]:
+    """The element width of each column a field is stored in, as ROOT connects them.
+
+    A page sink is asked for a page a column wide enough for at least one of its elements,
+    and the pages it has out at once are what the write buffer's budget pays for - so a
+    field's columns are what a program's cluster and page sizes are checked against.
+    """
+    if kind.members is not None:
+        return [size for _, member in kind.members for size in _column_sizes(member)]
+    if kind.choices:
+        return [4, *(size for choice in kind.choices for size in _column_sizes(choice))]
+    if kind.item is not None:
+        return [1, *_column_sizes(kind.item)] if kind.nullable else [8, *_column_sizes(kind.item)]
+    return [int(kind.width)] if kind.width is not None else [8]
+
+
+def _check_page_sizes(options: RNTupleWriteOptions, fields: Mapping[str, Any]) -> None:
+    """The page sizes a writer is given, before a file is made with them.
+
+    ROOT asks this of every column it connects: a page wide enough for an element, and the
+    pages the columns hold at once paid for out of the write buffer's budget - which is a
+    refusal rather than a writer that gathers less than it was told to.
+    """
+    initial = max(options.GetInitialUnzippedPageSize(), 1)
+    budget = options.GetPageBufferBudget()
+    taken = 0
+    for made in fields.values():
+        for size in _column_sizes(made.kind()):
+            if initial // size < 1:
+                raise RException("initial page size is too small for at least one element")
+            taken += (initial // size) * size
+    if budget and taken > budget:
+        raise RException("page buffer memory budget too small")
+
+
 def _plain_number(kind: FieldType) -> bool:
     """Is every value of ``kind`` one number, which its own column holds as it is?"""
     if kind.members is not None or kind.item is not None or kind.vector:
@@ -470,6 +544,7 @@ class _Sink:
         self.options = options
         model.Freeze()
         fields = model.fields()
+        _check_page_sizes(options, fields)
         specs = {field: made.kind().spec for field, made in fields.items()}
         #: The fields told to be stored in more than one column representation, as the engine
         #: names the columns - ``{"px": ["Real32", "Real16"]}`` - which the file records one
