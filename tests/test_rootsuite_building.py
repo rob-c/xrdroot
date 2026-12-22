@@ -385,3 +385,41 @@ def test_a_generator_xrdroot_cannot_run_says_so_rather_than_building(tmp_path: P
     directory = buildtree.launchers(tmp_path, "/usr/bin/python3", frozenset({"root"}))
     said = (directory / "genreflex").read_text()
     assert "no `xrdroot build` subcommand" in said
+
+
+def test_a_custom_commands_generator_line_is_the_dictionary_a_target_builds(tmp_path):
+    """ROOT's ``tree/ntuple/test`` writes SoAFieldXMLDict with a genreflex line of its own and
+    adds the object library to an executable that names no source of the dictionary's."""
+    write(tmp_path, {
+        "test/CMakeLists.txt": (
+            "set(command env genreflex)\n"
+            "add_custom_command(OUTPUT D.cxx D.pcm\n"
+            "                   COMMAND ${command} Header.h -o D.cxx -s Selection.xml\n"
+            "                   DEPENDS rootcling Header.h Selection.xml)\n"
+            "add_library(D OBJECT D.cxx)\n"
+            "ROOT_ADD_GTEST(prog prog.cxx LIBRARIES ROOTNTuple)\n"
+            "target_sources(prog PRIVATE $<TARGET_OBJECTS:D>)\n"),
+        "test/prog.cxx": "", "test/Header.h": "", "test/Selection.xml": ""})  # fmt: skip
+    entry = dictgen.dictionary("genreflex", ["Header.h", "-o", "D.cxx", "-s", "Selection.xml"])
+    assert (entry.name, entry.headers, entry.selection, entry.linkdef) == (
+        "D", ["Header.h"], "Selection.xml", "")
+    builds_for = by_id(tmp_path)["gtest/prog"].builds
+    assert builds_for == (
+        ("test", "dictionary", "--name", "D", "--selection", "<build>/test/Selection.xml",
+         "-I", "<build>/test", "--no-rootmap", "<build>/test/Header.h"),
+        ("test", "executable", "--name", "prog", "--library", "D", "-I", "<build>/test",
+         "<build>/test/prog.cxx"))  # fmt: skip
+
+
+def test_an_object_library_added_to_a_target_is_the_library_it_links(tmp_path):
+    """``$<TARGET_OBJECTS:x>`` is no source file: it is ``x``'s objects, so here ``x`` linked."""
+    write(tmp_path, {
+        "test/CMakeLists.txt": (
+            "add_library(D OBJECT D.cxx)\n"
+            "ROOT_ADD_GTEST(prog prog.cxx)\n"
+            "target_sources(prog PRIVATE $<TARGET_OBJECTS:D>)\n"),
+        "test/prog.cxx": "", "test/D.cxx": ""})
+    test = by_id(tmp_path)["gtest/prog"]
+    assert "test/prog.cxx" in test.files and "$<TARGET_OBJECTS:D>" not in test.files
+    assert ("test", "executable", "--name", "prog", "--library", "D", "-I", "<build>/test",
+            "<build>/test/prog.cxx") in test.builds  # fmt: skip

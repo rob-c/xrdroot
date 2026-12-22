@@ -24,9 +24,12 @@ that change nothing a translated dictionary holds (``-v``, ``--verbose``,
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-__all__ = ["GENERATORS", "dictionary_words"]
+from .model import Dictionary
+
+__all__ = ["GENERATORS", "Found", "dictionary", "dictionary_words"]
 
 #: The dictionary generators ROOT ships, run by name.
 GENERATORS = ("genreflex", "rootcling", "rootcint")
@@ -71,17 +74,36 @@ def _stem(path: str) -> str:
     return name[3:] if name.startswith("lib") and len(name) > 3 else name
 
 
-def _build(name: str, found: dict[str, list[str]], headers: list[str],
-           extra: list[str]) -> list[str]:
-    out = PurePosixPath(found.get("out", [""])[0]).parent.as_posix()
-    words = ["dictionary", "--name", name, *extra]
-    words += [w for directory in found.get("include", []) for w in ("-I", directory)]
+@dataclass
+class Found:
+    """What a generator's command line says a dictionary is, in the words it spelled there.
+
+    The paths are spelled from the directory the generator runs in; a caller
+    making them paths below ROOT's tree has the command's own directory.
+    """
+
+    name: str
+    headers: list[str] = field(default_factory=list)
+    linkdef: str = ""
+    selection: str = ""
+    includes: list[str] = field(default_factory=list)
+    extra: list[str] = field(default_factory=list)
+    #: The dictionary file itself, whose directory ``--out`` is.
+    out: str = ""
+    rootmap: bool = False
+
+
+def _words(found: Found) -> list[str]:
+    """:class:`Found` as the words after ``xrdroot build``: one dictionary, one spelling."""
+    out = PurePosixPath(found.out).parent.as_posix()
+    words = ["dictionary", "--name", found.name, *found.extra]
+    words += [w for directory in found.includes for w in ("-I", directory)]
     words += ["--out", out] if out not in ("", ".") else []
-    words += [] if found.get("rootmap") else ["--no-rootmap"]
-    return [*words, *headers]
+    words += [] if found.rootmap else ["--no-rootmap"]
+    return [*words, *found.headers]
 
 
-def _genreflex(words: Sequence[str]) -> list[str]:
+def _genreflex(words: Sequence[str]) -> Found:
     found = _parsed(words, _GENREFLEX)
     headers = found["files"]
     library = (found.get("library") or found.get("rootmap-lib") or [""])[0]
@@ -91,7 +113,9 @@ def _genreflex(words: Sequence[str]) -> list[str]:
     extra = ["--selection", selection[0]] if selection else []
     extra += ["--fail-on-warnings"] if "--fail_on_warnings" in words else []
     extra += ["--selection-syntax-only"] if "--selSyntaxOnly" in words else []
-    return _build(name, found, headers, extra)
+    return Found(name, headers, selection=selection[0] if selection else "",
+                 includes=found.get("include", []), extra=extra,
+                 out=output, rootmap=bool(found.get("rootmap")))
 
 
 def _linkdef(files: list[str]) -> tuple[str, list[str]]:
@@ -101,7 +125,7 @@ def _linkdef(files: list[str]) -> tuple[str, list[str]]:
     return "", files
 
 
-def _rootcling(words: Sequence[str]) -> list[str]:
+def _rootcling(words: Sequence[str]) -> Found:
     found = _parsed(words, _ROOTCLING)
     files = found["files"]
     if "out" not in found and files:  # rootcling OUT ..., without -f
@@ -111,9 +135,29 @@ def _rootcling(words: Sequence[str]) -> list[str]:
     name = _stem(library or found.get("out", ["dict"])[0])
     module = any(word.startswith("-cxxmodule") for word in words)
     extra = ["--linkdef", linkdef] if linkdef else [] if module else ["--selection-required"]
-    return _build(name, found, headers, extra)
+    return Found(name, headers, linkdef=linkdef, includes=found.get("include", []),
+                 extra=extra, out=found.get("out", [""])[0],
+                 rootmap=bool(found.get("rootmap")))
+
+
+def _found(tool: str, words: Sequence[str]) -> Found:
+    return _genreflex(words) if tool == "genreflex" else _rootcling(words)
 
 
 def dictionary_words(tool: str, words: Sequence[str]) -> list[str]:
     """The words after ``xrdroot build`` standing in for ``tool`` run with ``words``."""
-    return _genreflex(words) if tool == "genreflex" else _rootcling(words)
+    return _words(_found(tool, words))
+
+
+def dictionary(tool: str, words: Sequence[str]) -> Dictionary:
+    """The dictionary ``tool`` run with ``words`` writes, as a test directory records one.
+
+    A test may generate a dictionary with a custom command of its own rather
+    than with ``ROOT_GENERATE_DICTIONARY`` - an object library of a class the
+    file keeps, added to the executable's objects - and then the command line
+    is the whole of what building it says.
+    """
+    found = _found(tool, words)
+    return Dictionary(found.name, "", list(found.headers), linkdef=found.linkdef,
+                      selection=found.selection, includes=list(found.includes),
+                      rootmap=found.rootmap)
