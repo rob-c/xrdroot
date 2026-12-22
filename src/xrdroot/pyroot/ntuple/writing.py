@@ -255,15 +255,23 @@ def _snapshot(held: Any, kind: FieldType | None = None) -> Any:
     """A holder's value as it is now, copied so that refilling the holder leaves it be."""
     if kind is not None and (kind.choices or kind.nullable):
         return _selected_value(held, kind)
+    if kind is not None and kind.bits:
+        # A bitset is copied as the bits it holds now, so that flipping the bitset a macro
+        # holds afterwards - `p->flip()` between two fills - does not change the entry the
+        # batch already gathered: the batch outlives the fill, and a number per entry is
+        # what the bitset's column is written from.
+        return _bits_held(held.value if isinstance(held, RFieldPtr) else held)
     if isinstance(held, RFieldPtr):
         return _pointed_value(held)
     if isinstance(held, (Cell, AttrRef, ItemRef)):
         return _snapshot(held.value, kind)
-    if kind is not None and kind.bits:
-        # A bitset is written from the bitset itself, as a member of a record is: an array of
-        # one has no shape, and a bitset field is given a number per entry, not an array.
-        return held
     return _aggregate(held, kind)
+
+
+def _bits_held(value: Any) -> Any:
+    """The bits a bitset holds, as the number they make - what a batch keeps in place of the
+    bitset itself, which a macro may go on flipping; a bitset already copied is given back."""
+    return int(value.to_ulong()) if hasattr(value, "to_ulong") else value
 
 
 def _aggregate(held: Any, kind: FieldType | None) -> Any:
@@ -336,7 +344,7 @@ def _member(value: Any, kind: FieldType) -> Any:
         return _selected_value(value, kind)
     if kind.record or kind.vector or kind.collection or kind.array:
         return _snapshot(value, kind)
-    return value if kind.bits else kind.value(value)
+    return _bits_held(value) if kind.bits else kind.value(value)
 
 
 def _item(value: Any) -> Any:
@@ -1030,15 +1038,38 @@ class RNTupleWriter(Guarded, _Filling):
 class RPageSinkFile:
     """Initialise a file from a model, including a schema with no rows."""
 
-    def __init__(self, name: str, path: str, options: Any = None) -> None:
+    def __init__(self, name: str, path: str, options: Any = None, hidden: bool = False) -> None:
         self._name, self._path = name, path
         self._options = None if options is None else _options_copied(options)
         self._writer: RNTupleWriter | None = None
+        #: Whether this RNTuple's anchor is a key no directory lists - an attribute set's,
+        #: or one a test writes beside a listed RNTuple to find with ``WalkTKeys``.
+        self._hidden = bool(hidden)
 
     def Init(self, model: RNTupleModel) -> None:
         if self._writer is not None:
             raise RException("This RNTuple page sink is already initialised.")
-        self._writer = RNTupleWriter.Recreate(model, self._name, self._path, self._options)
+        self._writer = (
+            RNTupleWriter.Recreate(model, self._name, self._path, self._options)
+            if isinstance(self._path, (str, bytes)) or hasattr(self._path, "__fspath__")
+            else RNTupleWriter.Append(model, self._name, self._path, self._options)
+        )
+        if self._hidden:
+            self._writer._sink.ntuple._listed = False  # a key no key list names
+
+    def CloneAsHidden(self, name: Any, options: Any = None) -> RPageSinkFile:
+        """``CloneAsHidden(name, options)``: a second RNTuple in this sink's file, unlisted.
+
+        ROOT makes one per attribute set, and its own test makes two to check that both
+        are in the file - one in the directory's key list, one only in the bytes that
+        ``TFile::WalkTKeys`` walks the file for.
+        """
+        if self._writer is None:
+            raise RException(
+                "cannot clone an RPageSinkFile that was not initialised: the sink a clone "
+                "writes into the file of has to be writing there first"
+            )
+        return RPageSinkFile(str(name), self._path, options, hidden=True)
 
     def GetWriteOptions(self) -> Any:
         """``GetWriteOptions()``: the options the sink writes with, or ROOT's own when it was
