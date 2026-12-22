@@ -1458,6 +1458,16 @@ class RFieldPtr:
         self._text_only("empty")
         return not self._value
 
+    def assign(self, text: Any) -> None:
+        """``p->assign(text)``: the text the string holds, replaced by another.
+
+        A pointer to a field of ``std::string`` points at the string itself, whose
+        ``assign`` writes its characters where they are - so ``(*(*p))->assign("abc")``, a
+        pointer to a pointer to a string, stores the new text into the entry's own.
+        """
+        self._text_only("assign")
+        self._value = str(text)
+
     def _text_only(self, name: str) -> None:
         """The refusal C++ makes: ``empty`` and ``clear`` are the string's own members."""
         if self.kind.dtype is not None:
