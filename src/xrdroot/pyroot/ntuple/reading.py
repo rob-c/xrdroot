@@ -1047,6 +1047,76 @@ def _shape(kind: Any) -> str:
     return str(kind.cxx)
 
 
+def _check_versions(name: str, wanted: str, described: Any) -> None:
+    """ROOT's version half of ``EnsureMatchingOnDiskField``: a field of the file's own name.
+
+    The type name being the same, the layout may still not be: a class that declared a
+    field version or a type version other than the one the file was written with describes
+    other bytes under the same name. A class's own type version is the dictionary's, which
+    this layer holds elsewhere, so a record is left to :func:`~.model.ensure_matching_on_disk`.
+    """
+    if described is None or field_type(wanted).record:
+        return
+    reasons: list[str] = []
+    if int(described.GetFieldVersion()) != 0:
+        reasons.append(f" field version 0 vs. {int(described.GetFieldVersion())};")
+    if int(described.GetTypeVersion()) != 0:
+        reasons.append(f" type version 0 vs. {int(described.GetTypeVersion())};")
+    if reasons:
+        raise RException(
+            f"in-memory field {name} of type {wanted} is incompatible with on-disk field "
+            f"{described.GetFieldName()}:" + "".join(reasons)
+        )
+
+
+#: How many values a fixed-size field's type repeats, as the file's own record of the field
+#: counts them; ``None`` where the file's field says nothing of repetitions.
+def _recorded_repetitions(described: Any) -> int | None:
+    """The repetitions a field descriptor records, and nothing where it records none."""
+    if described is None:
+        return None
+    return int(getattr(described, "GetNRepetitions", lambda: 0)())
+
+
+def _incompatible(name: str, wanted: str, found: str, theirs: Any, described: Any) -> str:
+    """ROOT's sentence for a view whose type is not the field's, one clause per difference.
+
+    ROOT's ``EnsureMatchingOnDiskField`` names the differences it finds in the order its own
+    comparison reports them: how many values a fixed-size field repeats, and - for a field of
+    one value, where no number conversion covers the gap - the type name the file keeps. A
+    difference neither clause covers keeps this layer's own wording, which says which view
+    would have read the field.
+    """
+    mine = _repetitions_of(wanted)
+    recorded = _recorded_repetitions(described)
+    if mine is not None and recorded:
+        return (
+            f"in-memory field {name} of type {wanted} is incompatible with on-disk field "
+            f"{name}: repetition count {mine} vs. {recorded};"
+        )
+    if _leaf_shape(theirs):
+        return (
+            f"in-memory field {name} of type {wanted} is incompatible with on-disk field "
+            f"{name}: incompatible on-disk type name {found};"
+        )
+    return (
+        f"the field {name!r} is a {found}, which is not what a view of {wanted} reads"
+    )
+
+
+def _repetitions_of(name: str) -> int | None:
+    """How many values a type of that name repeats, and nothing for a type of one value."""
+    try:
+        return int(field_type(name).array_size) or None
+    except UnsupportedFeatureError:
+        return None
+
+
+def _leaf_shape(shape: Any) -> bool:
+    """Whether a shape is one value's - a number, a string, a bitset - and no structure's."""
+    return not str(shape).startswith(("array", "variant(")) and "," not in str(shape)
+
+
 def _readable(ntuple: Any) -> dict[str, FieldType]:
     """The type of every top field this layer can read a value of, by name."""
     found = {}
@@ -1054,8 +1124,45 @@ def _readable(ntuple: Any) -> dict[str, FieldType]:
         try:
             found[name] = field_type(cxx)
         except UnsupportedFeatureError:
-            continue  # a nested collection or a variant: read through views of its parts
+            described = _described(ntuple, name)
+            if described is None:
+                continue  # a nested collection or a variant: read through views of its parts
+            found[name] = described
     return found
+
+
+def _described(ntuple: Any, name: str) -> FieldType | None:
+    """The type a field's C++ name does not give but the file's own field tree does.
+
+    A collection made untyped - ROOT's ``RVectorField::CreateUntyped`` over a record, as an
+    RNTuple a test fills through a ``std::vector`` of a class it declares is - has no C++
+    type name of its own, so what an item is comes from the field kept under it: the record
+    the file describes, and the leaves below that. A name that is a type of its own - a
+    variant's, a nested collection's - is ``None`` here, read through views of its parts.
+    """
+    node = _top_field(ntuple, name)
+    if node is None or not node.children:
+        return None
+    spelled = node.type.strip()
+    if spelled and not spelled.endswith("<>"):
+        return None
+    fields = {field.id: field for field in ntuple._store.schema.fields}
+    return FieldType(node.type, None, False, item=_described_record(fields, node.children[0]))
+
+
+def _described_record(fields: dict[int, Any], ident: int) -> FieldType:
+    """A record as the file's field tree keeps it: its members, each a field of its own."""
+    node = fields[ident]
+    members = [(fields[child].name, _described_record(fields, child)) for child in node.children]
+    return FieldType(node.type, None, False, members=members)
+
+
+def _top_field(ntuple: Any, name: str) -> Any:
+    """The file's own description of a top-level field, by the name a reader asks for."""
+    for field in ntuple._store.schema.fields:
+        if field.top and field.name == name:
+            return field
+    return None
 
 
 def _model_of(ntuple: Any, *, bare: bool = False, projections: bool = False) -> RNTupleModel:
@@ -1665,16 +1772,31 @@ class RNTupleReader(Guarded):
         view of any number the field holds - ROOT converts a ``float`` to a ``double``, and
         a ``std::int8_t`` to a ``char`` - so only a type with no number to it is held to
         its name.
+
+        A field of the same name is held to its versions, which is ROOT's
+        ``EnsureMatchingOnDiskField``: a view's own field answers the versions its class
+        declares, and a file written by a class that declared others is refused, never
+        read as if the classes agreed.
         """
+        wanted = normalised_name(kind)
         found = self._field_type_name(name)
-        if found is None or found == normalised_name(kind):
+        if found is None:
             return
-        wanted, theirs = _shape(field_type(kind)), _shape_of(found)
-        if wanted != theirs:
-            raise RException(
-                f"the field {name!r} of RNTuple {self._ntuple.name!r} is a {found}, "
-                f"which is not what a view of {normalised_name(kind)} reads"
-            )
+        described = self._field_descriptor(name)
+        if found == wanted:
+            _check_versions(name, wanted, described)
+            return
+        theirs = _shape_of(found)
+        if _shape(field_type(kind)) != theirs:
+            raise RException(_incompatible(name, wanted, found, theirs, described))
+
+    def _field_descriptor(self, name: str) -> Any:
+        """The file's own record of a field by name, and nothing where it keeps none."""
+        descriptor = self.GetDescriptor()
+        field_id = descriptor.FindFieldId(name)
+        if field_id == kInvalidDescriptorId:
+            return None
+        return descriptor.GetFieldDescriptor(field_id)
 
     def _field_type_name(self, name: str) -> str | None:
         """The type name of a field by name - a record's member by its dotted name too.

@@ -40,9 +40,11 @@ class Recorded:
         children: tuple[Recorded, ...] = (),
         repetitions: int = 0,
         type_version: int = 0,
+        field_version: int = 0,
     ) -> None:
         self.name, self.type_name, self.role = name, type_name, role
         self.children, self.repetitions, self.type_version = children, repetitions, type_version
+        self.field_version = field_version
         self.id = 0
 
     def GetId(self) -> int:
@@ -65,6 +67,9 @@ class Recorded:
 
     def GetTypeVersion(self) -> int:
         return self.type_version
+
+    def GetFieldVersion(self) -> int:
+        return self.field_version
 
 
 class Descriptor:
@@ -292,3 +297,67 @@ def test_a_model_field_of_a_class_is_a_record_and_one_of_a_variant_a_variant():
     fields = made.fields()
     assert fields["r"].GetStructure() == ENTupleStructure.kRecord
     assert fields["v"].GetStructure() == ENTupleStructure.kVariant
+
+
+def test_a_view_of_a_field_the_file_wrote_with_another_field_version_is_refused():
+    """ROOT's ``EnsureMatchingOnDiskField`` compares the versions before any value is read:
+    a class that declared another field version describes other bytes under the same name,
+    which is what ``ntuple_evolution_type``'s ``RNewStringField`` writes."""
+    from xrdroot.pyroot.ntuple import reading
+
+    described = Recorded("f1", "std::string", field_version=137)
+    with pytest.raises(RException, match=r"field version 0 vs\. 137"):
+        reading._check_versions("f1", "std::string", described)
+
+
+def test_a_view_of_a_field_the_file_wrote_with_another_type_version_is_refused():
+    from xrdroot.pyroot.ntuple import reading
+
+    described = Recorded("f2", "std::string", type_version=138)
+    with pytest.raises(RException, match=r"type version 0 vs\. 138"):
+        reading._check_versions("f2", "std::string", described)
+
+
+def test_a_record_is_left_to_the_models_own_reconciliation_and_not_held_to_a_version():
+    """A class's type version is its dictionary's, which is read where the model is made."""
+    from xrdroot.pyroot.ntuple import reading
+
+    described = Recorded("f", "R2OnDisk", RECORD, type_version=2)
+    reading._check_versions("f", "R2OnDisk", described)
+
+
+def test_a_view_of_another_name_for_a_number_is_named_as_the_file_keeps_it():
+    """A field of one value that the file keeps under another name is ROOT's own refusal,
+    worded with the name the file keeps - which is what a class that renamed its type
+    meets when nothing converts one name to the other."""
+    from xrdroot.pyroot.ntuple import reading
+
+    sentence = reading._incompatible(
+        "f", "std::string", "std::fancy_string", "std::fancy_string", Recorded("f", "std::x")
+    )
+    assert "incompatible on-disk type name std::fancy_string;" in sentence
+
+
+def test_a_view_of_a_structure_of_another_shape_keeps_the_wording_of_this_layer():
+    """A record asked for as a collection is no name's difference, so the refusal says which
+    view would have read the field."""
+    from xrdroot.pyroot.ntuple import reading
+
+    sentence = reading._incompatible(
+        "f", "R2OnDisk", "std::vector<int>", "array<number>", Recorded("f", "std::x")
+    )
+    assert "which is not what a view of R2OnDisk reads" in sentence
+
+
+def test_a_view_of_an_array_the_file_repeats_otherwise_is_worded_as_root_words_it():
+    from xrdroot.pyroot.ntuple import reading
+
+    sentence = reading._incompatible(
+        "f",
+        "std::array<char,3>",
+        "std::array<char,2>",
+        "array2<number>",
+        Recorded("f", "std::array<char,2>", PLAIN, repetitions=2),
+    )
+    assert sentence.startswith("in-memory field f of type std::array<char,3>")
+    assert "repetition count 3 vs. 2;" in sentence

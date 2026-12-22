@@ -889,6 +889,81 @@ class RFieldBase:
     #: ``fOnDiskId``: the field number the file gives this field, zero until told.
     _on_disk = -1
 
+    def __init__(self, name: Any = "", type_name: Any = "", structure: Any = 0,
+                 is_simple: bool = False) -> None:  # fmt: skip
+        """``RFieldBase(name, typeName, structure, isSimple)``: what a field class of a
+        program's own calls from its constructor.
+
+        A class deriving from ROOT's field base itself rather than from ``RField<T>`` -
+        ``ntuple_evolution_type``'s ``RNewStringField`` is one - constructs its values and
+        says which columns they become, so what the base keeps is the name and the type name
+        a file records of the field; the size, the alignment and the version are the
+        deriving class's to answer. A type nothing here knows is kept by its name alone,
+        as ROOT keeps the name its class declared.
+        """
+        self._walked: list[RField] | None = None
+        self._callbacks: list[Any] = []
+        self._alias = ""
+        self._name = str(name)
+        self._description = ""
+        self._parent = ""
+        #: The type as the deriving class declared it, which a file records and a record of
+        #: the class's members does not change: ``std::fancy_string`` stays that name.
+        self._type_name = str(type_name)
+        try:
+            self._type = field_type(self._type_name)
+        except UnsupportedFeatureError:
+            self._type = FieldType(self._type_name, None, False)
+        self._structure = int(structure or 0)
+        self._is_simple = bool(is_simple)
+
+    def GetFieldName(self) -> str:
+        """``GetFieldName()``: the name the field was made with, as a macro's ``string_view``."""
+        return MemberString(self._name)
+
+    def GetQualifiedFieldName(self) -> str:
+        """``GetQualifiedFieldName()``: the name from the top field down, dotted."""
+        return f"{self._parent}.{self._name}" if self._parent else self._name
+
+    def GetTypeName(self) -> str:
+        """``GetTypeName()``: the type as ROOT's files keep it, which a class of a
+        program's own passes to its constructor rather than reading off a dictionary."""
+        return getattr(self, "_type_name", self._type.cxx)
+
+    def kind(self) -> FieldType:
+        """The type of this field's values, as the format's own description of it."""
+        return self._type
+
+    def GetFieldVersion(self) -> int:
+        """``GetFieldVersion()``: the version of this field's *layout*, which a class of a
+        program's own overrides and ROOT's base answers zero for."""
+        return 0
+
+    def GetTypeVersion(self) -> int:
+        """``GetTypeVersion()``: the version of the C++ type the field holds, which a
+        class of a program's own overrides and ROOT's base answers zero for."""
+        return 0
+
+    def Clone(self, name: Any) -> Any:
+        """``Clone(newName)``: a copy of this field under another name.
+
+        ROOT's base checks the name and leaves the copy to the class's ``CloneImpl``, which
+        is the one call a field class of a program's own makes of itself: a writer clones
+        every field of the model it is given, so the copy is how the model the program still
+        holds stays the one it made.
+        """
+        _check_field_name(str(name))
+        return self.CloneImpl(name)
+
+    def CloneImpl(self, name: Any) -> Any:
+        """``CloneImpl(newName)``: the copy the class's own makes, which every field class
+        ROOT makes of itself declares - and a class that does not is refused here."""
+        raise UnsupportedFeatureError(
+            f"the field class {type(self).__name__} makes no copy of itself: ROOT's "
+            "CloneImpl is what a field class implements, and a writer clones every field "
+            "of the model it is given"
+        )
+
     #: ``fDescription``: the free text a program may set on a field, empty until it does.
     _description = ""
 
