@@ -11,7 +11,7 @@ from xrdroot.pyroot import stl
 from xrdroot.pyroot.core.objects import typed
 from xrdroot.pyroot.ntuple import fields
 from xrdroot.pyroot.ntuple.fields import RFieldPtr, _default_object, field_type
-from xrdroot.pyroot.ntuple.model import RFieldBase, RResult
+from xrdroot.pyroot.ntuple.model import RFieldBase, RResult, RSimpleField
 from xrdroot.rntuple.writer import RecordSpec
 
 
@@ -690,3 +690,41 @@ def test_a_collection_of_a_record_a_program_made_answers_the_calls_a_vector_take
     held.emplace_back({"myShort": 1, "myFloat": 10.0})
     held.push_back({"myShort": 2, "myFloat": 20.0})
     assert held.size() == 2 and held.at(0)["myShort"] == 1 and len(held) == 2
+
+
+def test_a_simple_field_is_one_plain_value_whose_column_its_class_names() -> None:
+    """``ROOT::RSimpleField<T>`` is what a program derives its own field from: ``class
+    RFieldTestIndexColumn : public RSimpleField<RColumnIndex>`` says how its column is
+    stored - ``ntuple_packing``'s index columns are - and the base makes the field of the
+    value, its size, its alignment and the trivial type C++ gives it."""
+    made = RSimpleField["ROOT::Internal::RColumnIndex"]
+
+    class RFieldTestIndexColumn(made):
+        def __init__(self, name):
+            made.__init__(self, name, "ROOT::Internal::RColumnIndex")
+
+        def GetColumnRepresentations(self):
+            return RFieldBase.RColumnRepresentations(
+                [[ROOT.ENTupleColumnType.kSplitIndex64],
+                 [ROOT.ENTupleColumnType.kSplitIndex32]],
+                [],
+            )
+
+    field = RFieldTestIndexColumn("index32")
+    assert field.GetFieldName() == "index32"
+    assert field.GetTypeName() == "ROOT::Internal::RColumnIndex"
+    assert field.GetTraits() == RFieldBase.kTraitTrivialType
+    assert field.GetColumnRepresentatives() == [[ROOT.ENTupleColumnType.kSplitIndex64]]
+    field.SetColumnRepresentatives([[ROOT.ENTupleColumnType.kSplitIndex32]])
+    assert field.GetColumnRepresentatives() == [[ROOT.ENTupleColumnType.kSplitIndex32]]
+    cloned = field.Clone("index64")
+    assert cloned.GetFieldName() == "index64"
+    assert cloned.GetTypeName() == field.GetTypeName()
+
+
+def test_a_simple_field_made_by_its_class_names_the_type_its_argument_gives() -> None:
+    """``RSimpleField['ROOT::Internal::RColumnSwitch'](name)`` is a field of that type, the
+    template argument being the spelling the derived class would otherwise pass."""
+    field = RSimpleField["ROOT::Internal::RColumnSwitch"]("switch")
+    assert field.GetTypeName() == "ROOT::Internal::RColumnSwitch"
+    assert field.kind().record

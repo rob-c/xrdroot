@@ -60,6 +60,7 @@ __all__ = [
     "RArrayField",
     "RArrayAsRVecField",
     "RSetField",
+    "RSimpleField",
     "RMapField",
     "RRecordField",
     "RResult",
@@ -1159,7 +1160,16 @@ class RField(RFieldBase, metaclass=_FieldClass):
             self._alias = str(alias) or name._alias
             return
         self._name = str(name)
-        self._type = kind if isinstance(kind, FieldType) else field_type(kind or self.kind_name)
+        try:
+            self._type = (
+                kind if isinstance(kind, FieldType) else field_type(kind or self.kind_name)
+            )
+        except UnsupportedFeatureError as why:
+            # ROOT's ``RFieldBase::Create`` answers an error rather than throwing, and every
+            # way a program asks a field of a type name - ``Create``, ``MakeField<T>`` - goes
+            # through ``Unwrap`` or the model, which throw ``ROOT::RException``. A type name
+            # ROOT refuses is that exception, not a gap in what xrdroot can do.
+            raise RException(str(why)) from None
         self._description = str(description)
         #: The qualified name of the field this one is a subfield of; empty at the top.
         self._parent = parent
@@ -1422,6 +1432,60 @@ class RField(RFieldBase, metaclass=_FieldClass):
         """
         low, high, bits = _quantized_arguments(args)
         self._low_precision(LowPrecisionSpec.quantized(bits, low, high, self._type.dtype))
+
+
+class RSimpleField(RField, metaclass=_FieldClass):
+    """``ROOT::RSimpleField<T>``: a field of one plain value, its column a subclass's to name.
+
+    ROOT's own fields of the built-in types derive from it - ``RField<float>`` is an
+    ``RSimpleField<float>`` - and so does a program's field for a type of its own: it says
+    how its column is stored and leaves the value, its size and its alignment to this
+    class. A field of a trivial type is what C++ makes of it - made from any bit pattern
+    and freed by doing nothing - which is the trait the class exists for.
+
+    ``RSimpleField<T>(name, typeName)`` is how a derived field's constructor names itself;
+    ``RSimpleField.Create`` is not here, since ROOT makes these fields of a type the
+    program's own class names rather than of a spelling a file holds.
+    """
+
+    def __init__(self, name: Any, type_name: Any = None) -> None:
+        self._walked: list[RField] | None = None
+        self._callbacks: list[Any] = []
+        self._alias = ""
+        self._name = str(name)
+        self._description = ""
+        self._parent = ""
+        written = self.kind_name if type_name is None else str(type_name)
+        self._type = field_type(written)
+
+    #: The C++ type an ``RSimpleField<T>`` made by ``RSimpleField[T]`` is of.
+    kind_name = "double"
+
+    def __class_getitem__(cls, kind: Any) -> type:
+        """``RSimpleField<T>``: the class of ROOT's field of that type, made when asked."""
+        return _FieldClass(
+            f"RSimpleField<{kind}>", (cls,), {"kind_name": str(kind), "_typed": True}
+        )
+
+    def kind(self) -> FieldType:
+        return self._type
+
+    def GetTraits(self) -> int:
+        """``GetTraits()``: a simple field's type is trivially made and trivially freed.
+
+        ROOT's ``RSimpleField`` sets ``kTraitTrivialType`` in its constructor, whatever its
+        column representations are; a subclass that knows more - a class's checksum, a
+        mappable layout - adds to that itself.
+        """
+        return self.kTraitTrivialType
+
+    def Clone(self, name: Any) -> RSimpleField:
+        """``Clone(newName)``: a field of the same type under another name."""
+        _check_field_name(str(name))
+        made = RSimpleField(name, self._type.cxx)
+        made._type = self._type
+        made._alias = self._alias
+        return made
 
 
 def _column_count(kind: FieldType) -> int:
