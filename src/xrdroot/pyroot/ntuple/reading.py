@@ -756,6 +756,15 @@ class RColumnDescriptor:
         """Whether the column starts partway through the file, its first elements zero."""
         return bool(int(getattr(self._column, "flags", 0)) & 0x01)
 
+    def IsDeferredColumn(self) -> bool:
+        """``IsDeferredColumn()``: ROOT's spelling of a column that begins after element zero.
+
+        ROOT answers it by the column's first element index rather than by a flag: a field
+        the schema gained partway through a file begins at the entry it was added at, and
+        every element before that one reads as its type's default.
+        """
+        return self.GetFirstElementIndex() != 0
+
     def IsAliasColumn(self) -> bool:
         """Whether this column is a projected field's name for another field's pages.
 
@@ -822,6 +831,15 @@ class RClusterDescriptor:
     def GetPageRange(self, column: int | str) -> RPageRange:
         """The pages of one column in this cluster, by the column's name as well as its number."""
         return RPageRange(self._cluster, self._column_id(column))
+
+    def Clone(self) -> RClusterDescriptor:
+        """``Clone()``: the same cluster's page lists under a descriptor of their own.
+
+        A test clones a cluster out of the descriptor guard it was read from so that the
+        cluster stays readable after the guard has gone - here the clone holds the same
+        pages, which the reader's own store keeps alive for the source's lifetime.
+        """
+        return RClusterDescriptor(self._cluster, self._columns, self._schema, self._id)
 
     def _column_id(self, column: Any) -> int:
         if isinstance(column, str):
@@ -1110,6 +1128,60 @@ def _repetitions_of(name: str) -> int | None:
         return int(field_type(name).array_size) or None
     except UnsupportedFeatureError:
         return None
+
+
+#: The two type names ROOT lets a view reach across: ``EnsureMatchingTypePrefix`` of a pair's
+#: reconcile accepts a tuple's of its own and the other way round, and what tells them apart
+#: then is how many subfields the file kept.
+_PRODUCTS = frozenset({"std::pair", "std::tuple"})
+
+
+def _product_subfields_mismatch(wanted: str, found: str, described: Any) -> str | None:
+    """ROOT's sentence for a pair or tuple read as the other, and nothing where it allows it.
+
+    A ``GetView<std::tuple<char>>`` of a field the file kept as a ``std::pair<char,float>``
+    passes ROOT's prefix check - both are written ``std::pair<`` or ``std::tuple<`` - and
+    then ``RPairField`` and ``RTupleField`` throw on the count of subfields the file kept,
+    which is the sentence the class's own reconcile says. Only when neither name is one of
+    those two is the difference another one's to explain.
+    """
+    if _product_of(wanted) is None or _product_of(found) is None:
+        return None
+    on_disk = len(described.GetLinkIds()) if described is not None else 0
+    if _product_of(wanted) == "std::pair":
+        # ``RPairField`` is always two values, so only the file's count can be wrong.
+        return None if on_disk == 2 else f"invalid number of on-disk subfields for std::pair {on_disk}"
+    count = _product_count(wanted)
+    return (
+        None
+        if on_disk == count
+        else f"invalid number of on-disk subfields for std::tuple {on_disk} vs. {count}"
+    )
+
+
+def _product_of(name: str) -> str | None:
+    """``std::pair`` or ``std::tuple`` for a name of one of those, and nothing for another."""
+    head = name.split("<")[0]
+    return head if head in _PRODUCTS else None
+
+
+def _product_count(name: str) -> int:
+    """How many subfields a pair's or tuple's type name lists, nesting counted not at all."""
+    inside = name[name.find("<") + 1 : name.rfind(">")]
+    return 1 + sum(
+        1 for depth, char in _nested(inside) if char == "," and depth == 0
+    )
+
+
+def _nested(text: str) -> Iterator[tuple[int, str]]:
+    """Each character of a type's arguments with how deep inside an argument it is."""
+    depth = 0
+    for char in text:
+        if char == "<":
+            depth += 1
+        elif char == ">":
+            depth -= 1
+        yield depth, char
 
 
 def _leaf_shape(shape: Any) -> bool:
@@ -1788,7 +1860,8 @@ class RNTupleReader(Guarded):
             return
         theirs = _shape_of(found)
         if _shape(field_type(kind)) != theirs:
-            raise RException(_incompatible(name, wanted, found, theirs, described))
+            raise RException(_product_subfields_mismatch(wanted, found, described)
+                             or _incompatible(name, wanted, found, theirs, described))
 
     def _field_descriptor(self, name: str) -> Any:
         """The file's own record of a field by name, and nothing where it keeps none."""

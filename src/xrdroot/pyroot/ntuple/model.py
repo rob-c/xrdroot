@@ -998,9 +998,16 @@ class RFieldBase:
         return None
 
     def GetStructure(self) -> int:
-        """``GetStructure()``: what this field's value is made of, as a file records it."""
+        """``GetStructure()``: what this field's value is made of, as a file records it.
+
+        A field class of a program's own says so in its constructor, and that answer is
+        the one a file records; a field the kit made answers by what its type is.
+        """
         from .descriptor import ENTupleStructure
 
+        declared = int(getattr(self, "_structure", 0) or 0)
+        if declared:
+            return declared
         kind = self.kind()
         if kind.choices:
             return ENTupleStructure.kVariant
@@ -2793,6 +2800,16 @@ class RFieldZero(RFieldBase):
     """
 
     def __init__(self) -> None:
+        """``RFieldZero()``: ROOT's synthetic root field, a record of no name and no type.
+
+        A descriptor builder asked for one - ``RFieldDescriptorBuilder::FromField(
+        ROOT::RFieldZero())`` - asks the base for the names, the structure and the traits a
+        field of the file is written from, so the zero field is one of the base's like any
+        other and simply has no name.
+        """
+        from .descriptor import ENTupleStructure
+
+        RFieldBase.__init__(self, "", "", int(ENTupleStructure.kRecord), False)
         self._children: dict[str, Any] = {}
 
     def GetFieldName(self) -> str:
