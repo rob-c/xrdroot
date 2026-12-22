@@ -82,3 +82,25 @@ def test_a_set_of_a_class_holds_an_object_for_each_element() -> None:
     ROOT.gInterpreter.Declare(WITH_MEMBER)
     held = field_type("std::set<SimpleMember>").value([{"a": 1.0, "v": []}])
     assert [one.a for one in held] == [1.0]
+
+
+#: A class template whose argument is an integer, which a dictionary registers by its
+#: argument list rather than as a class of its own.
+BY_NUMBER = """
+template <int I>
+class ByNumber {
+public:
+   std::string fText;
+   int fNumber;
+};
+"""
+
+
+def test_a_record_of_a_templates_instance_keeps_the_members_it_declares() -> None:
+    """``EdmHash<1>`` in ``ntuple_type_name``: an instance whose argument is an integer is
+    made by the interpreter when its name is asked for, and its declaration is where its
+    members are - a dictionary registers the template, not every instance of it."""
+    ROOT.gInterpreter.Declare(BY_NUMBER)
+    kind = field_type("ByNumber<3>")
+    assert [name for name, _member in kind.members or ()] == ["fText", "fNumber"]
+    assert kind.cxx == "ByNumber<3>"

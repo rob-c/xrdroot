@@ -402,6 +402,22 @@ def _bits(data: Any) -> int:
     return sum(int(bool(bit)) << at for at, bit in enumerate(data))
 
 
+def _class_object(cxx: str) -> Any:
+    """The class this session's interpreter makes of a C++ name, or ``None`` for no class.
+
+    ROOT asks cling for the class a type name declares, which is how an instance of a
+    template no dictionary registered - ``EdmHash<1>``, whose argument is an integer - is
+    made on demand, and it is that class which says what the record's members are.
+    """
+    from ..stl import _resolve_root_type
+
+    try:
+        found = _resolve_root_type(cxx)
+    except Exception:  # a name no class here answers, or one whose template no resolver knows
+        return None
+    return found if isinstance(found, type) else None
+
+
 def _default_object(cxx: str) -> Any:
     """An object of a class the interpreter declared, default-constructed - or ``None``.
 
@@ -409,11 +425,11 @@ def _default_object(cxx: str) -> Any:
     the object one is filled from, so what the file holds of a class nobody declared
     here is its members' zeros alone.
     """
-    from ..stl import _resolve_root_type
-
+    found = _class_object(cxx)
+    if found is None:
+        return None
     try:
-        found = _resolve_root_type(cxx)
-        return None if not isinstance(found, type) else found()
+        return found()
     except Exception:  # a class with no constructor a dictionary here gives: no object
         return None
 
@@ -894,7 +910,34 @@ def _class_members(cxx: str) -> tuple[list[Any], list[str]]:
         bases = [] if found is None else [b for b in found._base_names() if _declared(b)]
     except Exception:  # a dictionary xrdroot cannot read: no member of it is known
         return [], []
+    if not declared and not bases:
+        return _made_members(cxx)
     return list(declared), list(bases)
+
+
+def _made_members(cxx: str) -> tuple[list[Any], list[str]]:
+    """The members of a class the interpreter makes on demand, or nothing for no such class.
+
+    A template's instance that a dictionary registered no class for - ``EdmHash<1>`` - is
+    made by the interpreter when the name is asked for, and its translation is where its
+    members are: ROOT answers them from cling, which has the same declaration.
+    """
+    made = _class_object(cxx)
+    layout = getattr(made, "_cxx_layout_", None)
+    if layout is None:
+        return [], []
+    _own, bases, fields = layout
+    if any(_squashed(str(spelled)) in _parameters(cxx) for _n, spelled, _c, _d in fields):
+        # The translation under the name is the template's own, its members still the
+        # parameters' names - no instance of it - and a parameter is no type a field is.
+        return [], []
+    return [tuple(one) for one in fields], [str(base) for base in bases if _declared(str(base))]
+
+
+def _parameters(cxx: str) -> frozenset[str]:
+    """The names a class template declares its parameters by, and none for a plain class."""
+    declared = template_defaults(cxx.split("<", 1)[0])
+    return frozenset(declared[0]) if declared is not None else frozenset()
 
 
 def _member_spellings(cxx: str) -> list[tuple[str, str]]:
