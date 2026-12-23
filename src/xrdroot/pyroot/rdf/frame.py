@@ -16,9 +16,10 @@ import glob
 import inspect
 import os
 import re
+import time
 from collections.abc import Callable, Iterable, Iterator
 from typing import Any, NoReturn
-from weakref import WeakSet
+from weakref import WeakKeyDictionary
 
 import numpy as np
 
@@ -2009,26 +2010,21 @@ def _model(*parts: Any) -> Any:
 
 
 #: The frames ROOT draws a progress bar for (see ``ROOT.RDF.Experimental.AddProgressBar``),
-#: by the graph whose next loop draws it: a bar is drawn once, as ROOT draws one per run.
-PROGRESS: WeakSet[Any] = WeakSet()
+#: by the graph whose next loop draws it, with the moment it was asked for - as ROOT's
+#: ``ProgressHelper`` keeps its ``fBeginTime``. A bar is drawn once, as ROOT draws one per run.
+PROGRESS: WeakKeyDictionary[Any, float] = WeakKeyDictionary()
 
-#: How wide a bar's filled part may be, as ROOT's is: seventy cells, then the counts.
-BAR = 70
+#: How wide a bar's filled part is, as ROOT's is where nobody watches: a quarter of its
+#: fifty columns.
+BAR = 12
 
 
 def progress_bar(graph: Any) -> None:
     """Note that the loops of ``graph`` are drawn with a bar, as ROOT's are on ``std::cout``:
-    the line such a run ends with - a full bar and the entries - is printed when its first
-    result is computed, which is all a run nobody watches on a terminal needs."""
-    PROGRESS.add(graph)
-
-
-def draws_progress(graph: Any) -> bool:
-    """Whether this frame's next loop is to end with a line of progress - which is drawn once,
-    as ROOT's bar is one run's."""
-    found = graph in PROGRESS
-    PROGRESS.discard(graph)
-    return found
+    the run's line - a full bar, how long it took, the entries and their rate - is printed
+    when its first result is computed, in the shape of the lines ROOT's own bar prints as
+    a loop goes."""
+    PROGRESS[graph] = time.monotonic()
 
 
 #: What a file name may name and a disk may not have: ROOT's own error says the file is not
@@ -2253,22 +2249,41 @@ def _refused_shape(action: Any, why: Exception) -> Exception:
     )
 
 
-def _drawn_bar(entries: int) -> str:
-    """The line ROOT's bar leaves on the terminal when a run of ``entries`` entries ends."""
-    return f"[{'=' * BAR}] {100.0 if entries else 0.0:6.2f}% ({entries}/{entries})\n"
+def _drawn_bar(entries: int, elapsed: float) -> str:
+    """The line ROOT's bar prints of a run of ``entries`` entries that took ``elapsed``
+    seconds: the bar, the time, the entries and their rate, in ``ProgressHelper``'s own
+    shape, with nothing left to wait for."""
+    rate = entries / elapsed if elapsed > 0.0 else 0.0
+    return (
+        f"|{'=' * BAR}|   [Elapsed: {_pretty(int(elapsed))}  files: 1 / 1  "
+        f"events: {entries} / {entries}  {rate:.2e} evt/s  remaining ca.: {_pretty(0)}]\n"
+    )
+
+
+def _pretty(seconds: int) -> str:
+    """``RDFHelpers.cxx``'s ``prettyPrint``: minutes and zero-filled seconds as ``1:05m``,
+    with hours before them as ``1:02:05h`` when there are any."""
+    hours, rest = divmod(seconds, 3600)
+    minutes, moments = divmod(rest, 60)
+    if hours:
+        return f"{hours}:{minutes:02d}:{moments:02d}h"
+    return f"{minutes}:{moments:02d}m"
 
 
 def _draw_progress(result: Any) -> None:
     """The end of a run ROOT has been asked to draw a bar for, on ``std::cout`` as ROOT's is -
     which a macro's ``std::cout.rdbuf(...)`` captures, as the ROOT tests' does."""
     graph = getattr(result, "_graph", None)
-    if graph is None or not draws_progress(graph):
+    if graph is None:
+        return
+    begun = PROGRESS.pop(graph, None)
+    if begun is None:
         return
     from ...cppstd.streams import cout
 
     source = getattr(graph, "source", None)
     entries = len(source) if source is not None and hasattr(source, "__len__") else 0
-    cout << _drawn_bar(entries)
+    cout << _drawn_bar(entries, time.monotonic() - begun)
 
 
 def _warn_ready(results: list[Any]) -> None:

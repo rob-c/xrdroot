@@ -480,8 +480,9 @@ class _Experimental:
         """``Experimental::AddProgressBar``: a progress bar for a frame's event loops.
 
         ROOT draws a bar as the loop goes, on a terminal; a run nobody watches has one line
-        at the end of it - the full bar and the entries - printed on ``std::cout`` when the
-        frame's first result is computed, which is what a macro capturing ``std::cout`` reads.
+        of it at the end - the bar, how long the run took, the entries and their rate -
+        printed on ``std::cout`` when the frame's first result is computed, which is what a
+        macro capturing ``std::cout`` reads.
         """
         from .frame import progress_bar
 

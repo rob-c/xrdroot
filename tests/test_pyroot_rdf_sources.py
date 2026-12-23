@@ -165,8 +165,9 @@ def test_a_frame_is_built_from_a_pandas_data_frame() -> None:
 
 def test_a_progress_bar_ends_a_frames_run_with_a_full_bar_on_cout() -> None:
     """``Experimental::AddProgressBar``: ROOT draws its bar on ``std::cout`` as the loop goes,
-    so a run nobody watches prints the line it ends with, which a macro capturing
-    ``std::cout`` reads - and one line only, as one bar is one run's."""
+    so a run nobody watches prints the line it ends with, in the shape of the lines the bar
+    itself prints - bar, elapsed time, entries, rate - which a macro capturing ``std::cout``
+    reads, and one line only, as one bar is one run's."""
     std = ROOT.std
     frame = ROOT.RDF.FromNumpy({"x": np.array([1.0, 2.0])})
     assert ROOT.RDF.Experimental.AddProgressBar(frame) is None
@@ -174,7 +175,27 @@ def test_a_progress_bar_ends_a_frames_run_with_a_full_bar_on_cout() -> None:
     before = std.cout.rdbuf(taken.rdbuf())
     assert frame.Count().GetValue() == 2 and frame.Sum("x").GetValue() == 3.0
     std.cout.rdbuf(before)
-    assert taken.str() == f"[{'=' * 70}] 100.00% (2/2)\n"
+    assert re.fullmatch(
+        r"\|={12}\|   \[Elapsed: [0-9]+:[0-9]{2}m  files: 1 / 1  events: 2 / 2  "
+        r"[0-9]+\.[0-9]{2}e[+-][0-9]{2} evt/s  remaining ca\.: 0:00m\]\n",
+        taken.str(),
+    )
+
+
+def test_a_long_runs_bar_says_its_hours_and_a_result_without_a_bar_says_nothing() -> None:
+    """``prettyPrint`` puts a run's hours before its minutes when it has any, as
+    ``RDFHelpers.cxx`` does, and a result whose frame was never asked for a bar
+    prints nothing of one."""
+    from types import SimpleNamespace
+
+    from xrdroot.pyroot.rdf.frame import _draw_progress, _pretty
+
+    class Frame:
+        """A frame's graph, weakly held as the bar's table holds one."""
+
+    expect((_pretty(0), "0:00m"), (_pretty(65), "1:05m"), (_pretty(3725), "1:02:05h"))
+    _draw_progress(SimpleNamespace())  # no graph: nothing printed
+    _draw_progress(SimpleNamespace(_graph=Frame()))  # no bar asked for: nothing printed
 
 
 def test_threads_per_th3_is_a_setting_about_how_the_filling_is_split() -> None:
