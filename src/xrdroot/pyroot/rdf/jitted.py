@@ -87,6 +87,10 @@ NOT_COMPILED = (
     "should be considered in an invalid state."
 )
 
+#: ``#var`` in a jitted expression: ROOT's spelling of the column counting a collection's
+#: elements, which is ``R_rdf_sizeof_var`` - no C++ expression holds a ``#``.
+SHORT_NAME = re.compile(r"#([A-Za-z_]\w*)")
+
 
 def translatable(why: Exception) -> bool:
     """Is ``why`` the batch evaluator refusing C++, which a translation could still run?"""
@@ -124,14 +128,28 @@ def _argument_type(frame: Any, name: str) -> str:
     return ntuple_column_type(kind) if frame._graph.source.data_source == "RNTupleDS" else kind
 
 
+def _expand_short_names(frame: Any, text: str) -> str:
+    """``text`` with ``#var`` written out as the column a data source counts collections in.
+
+    ROOT's frame resolves ``#jets`` to ``R_rdf_sizeof_jets`` before it compiles an
+    expression, so ``Define("n", "#jets")`` is a function of the counting column.
+    """
+    return SHORT_NAME.sub(
+        lambda found: (f"R_rdf_sizeof_{found.group(1)}"
+                       if frame.HasColumn(f"R_rdf_sizeof_{found.group(1)}")
+                       else found.group(0)),
+        text)
+
+
 def jitted(frame: Any, text: str) -> tuple[Any, list[str]]:
     """The C++ ``text`` as a function of the frame's columns it names, and those columns."""
     from .batched import compiled
 
     run_source = plugins.require("interpreter.run_source")
+    stated = text
+    text = _expand_short_names(frame, text)
 
     spelling, _renamed = expanded(frame, text)
-    stated = text
     used, parameters, expression = _parameters(frame, spelling)
     source = f"auto rdf_jitted({parameters}) {{\n{_body(expression)}\n}}\n"
     try:

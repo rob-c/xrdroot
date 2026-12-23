@@ -41,7 +41,6 @@ from .asnumpy import AsNumpyResult, column
 from .datasources import (
     RCsvDS,
     RLazyDS,
-    RNTupleDS,
     RSqliteDS,
     csv_source,
     lazy_source,
@@ -52,6 +51,7 @@ from .experimental import Experimental
 from .helpers import Not, PassAsVec
 from .histmodels import MODELLED, is_braces, of_braces, of_histogram, weighted_by_type
 from .jitted import JIT_METHODS, early, refused_assignment, refused_undictionaried, retried
+from .ntuplesource import RNTupleDS
 from .readers import UNBOUNDED, RDataSource, RTrivialDS
 from .savegraph import save_graph
 from .snapshot import ESnapshotOutputFormat, RSnapshotOptions
@@ -180,6 +180,7 @@ def _file_count(source: Any) -> int:
     """Count the input paths without opening files or booking an event loop."""
     from ...rdf.patchwork import Patched
     from ...rdf.sources import Joined, Table
+    from .ntuplesource import RNTupleSource
 
     source = getattr(source, "main", source)
     if isinstance(source, Joined):
@@ -190,6 +191,8 @@ def _file_count(source: Any) -> int:
         if hasattr(source.table, "files"):
             return len(source.table.files)
         return int(source._file() != "<file>")
+    if isinstance(source, RNTupleSource):
+        return len(source.boundaries()) - 1
     return int(source.data_source in ("RCsv", "RSqliteDS"))
 
 
@@ -1221,6 +1224,19 @@ def _programs_own(source: Any) -> bool:
     return not type(source).__module__.startswith("xrdroot.")
 
 
+def _with_size_columns(given: list[Any]) -> list[Any]:
+    """``(name, files)`` as the source a frame reads, with ROOT's counting columns if it is an
+    RNTuple: ``RNTupleDS`` offers ``R_rdf_sizeof_var`` for every collection and ``#var`` for
+    it to be asked for by, and a frame of a ``TTree`` has neither."""
+    from ...rdf.sources import holds_ntuple
+
+    if not holds_ntuple(str(given[0]), given[1]):
+        return given
+    from .ntuplesource import rntuple_source
+
+    return [rntuple_source(given[0], given[1])]
+
+
 def _program_source(source: Any) -> Any:
     """A frame's source for a ``ROOT::RDF::RDataSource`` a macro declared itself, which ROOT's
     loop drives through the protocol of that source's own (see :mod:`.programsource`)."""
@@ -1272,6 +1288,8 @@ class RDataFrame:
         missing = _not_there(given[1]) if named else None
         if missing is not None and not isinstance(given[1], list):
             raise _unopened(missing)
+        if named:
+            given = _with_size_columns(given)
         try:
             inner = _rdf.RDataFrame(*given, **options)
         except (KeyError, AttributeError) as why:  # the file holds no tree of that name
@@ -1306,13 +1324,18 @@ class RDataFrame:
         left out. ROOT hides them: ``#var`` is a way of asking for the size of the collection,
         and a ``Snapshot`` of every column writes the collection, never a count of its rows.
         """
-        found = [_listed(name) for name in self._inner.GetColumnNames()]
-        return [name for name in found if name is not None]
+        from ..stl import std
 
-    def GetDefinedColumnNames(self) -> list[str]:
+        found = [_listed(name) for name in self._inner.GetColumnNames()]
+        return std.vector("string")([name for name in found if name is not None])
+
+    def GetDefinedColumnNames(self) -> Any:
         """The columns a ``Define``, ``Redefine`` or ``Alias`` made, ``tdfDummy_`` left out."""
+        from ..stl import std
+
         found = self._inner.GetDefinedColumnNames()
-        return [name for name in (str(each) for each in found) if name != DUMMY_COLUMN]
+        return std.vector("string")([name for name in (str(each) for each in found)
+                                     if name != DUMMY_COLUMN])
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):
@@ -1338,6 +1361,10 @@ class RDataFrame:
         table = _rdf._schema(getattr(source, "table", None))
         if hasattr(table, "records"):
             names = [branch.name for branch in table.records]
+        elif hasattr(source, "readable"):
+            # A data source's counting columns are no field of the file, and a dotted name is
+            # a member of a record rather than a field at the top of it.
+            names = [name for name in source.readable() if "." not in name]
         else:
             names = [name for name in source.names() if "." not in name]
         return std.vector["string"](sorted(names))
@@ -2126,6 +2153,7 @@ class _RDF:
     MakeSqliteDataFrame = staticmethod(_from_sqlite)
     RDisplay = RDisplay
     RDataSource = RDataSource
+    RNTupleDS = RNTupleDS
     RLazyDS = RLazyDS
     RSqliteDS = RSqliteDS
     RCsvDS = RCsvDS

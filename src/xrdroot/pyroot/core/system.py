@@ -142,6 +142,17 @@ class _RDFNamespace:
         return int(GetThreadPoolSize()) if IsImplicitMTEnabled() else 1
 
     @staticmethod
+    def TypeID2TypeName(kind: Any) -> str:
+        """``TypeID2TypeName``: the name ROOT's dictionary gives the type of a ``typeid``.
+
+        A ``typeid`` here is the type's own name, which normalising spells as a field's
+        type is spelt - ``ROOT::VecOps::RVec<float>`` for an ``RVec`` of floats.
+        """
+        from ..ntuple.fields import normalised_name
+
+        return normalised_name(str(kind))
+
+    @staticmethod
     def GetBranchOrLeafTypeName(tree: Any, colName: Any) -> str:
         """Object branches report their class, numeric branches their leaf type."""
         name = str(colName)

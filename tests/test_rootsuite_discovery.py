@@ -75,6 +75,35 @@ def tree(tmp_path: Path) -> Path:
     })
 
 
+def test_a_gtest_builds_the_test_libraries_of_its_own_directory_it_links_none_of(
+    tmp_path: Path,
+) -> None:
+    """ROOT's build tree holds every test library, and a library's rootmap autoloads the
+    class a program asks for: datasource_ntuple links only ROOTDataFrame and still writes a
+    field of libNTupleStruct's Electron."""
+    root = write(tmp_path, {
+        "CMakeLists.txt": "add_subdirectory(tree)\n",
+        "tree/CMakeLists.txt": "add_subdirectory(test)\n",
+        "tree/test/CMakeLists.txt": (
+            "ROOT_STANDARD_LIBRARY_PACKAGE(NTupleStruct NO_INSTALL_HEADERS "
+            "HEADERS NTupleStruct.hxx SOURCES NTupleStruct.cxx "
+            "LINKDEF NTupleStructLinkDef.h)\n"
+            "ROOT_ADD_GTEST(datasource_n datasource_n.cxx LIBRARIES ROOTDataFrame)\n"
+            "ROOT_GENERATE_DICTIONARY(ClassWithArraysDict ClassWithArrays.h "
+            "MODULE datasource_n LINKDEF ClassWithArraysLinkDef.h)\n"),
+        "tree/test/NTupleStruct.hxx": "struct Electron { float pt; };\n",
+        "tree/test/NTupleStruct.cxx": "",
+        "tree/test/NTupleStructLinkDef.h": "#pragma link C++ class Electron + ;\n",
+        "tree/test/ClassWithArrays.h": "",
+        "tree/test/ClassWithArraysLinkDef.h": "",
+        "tree/test/datasource_n.cxx": "#include <NTupleStruct.hxx>\n",
+    })
+    builds = by_id(root)["gtest/tree/datasource_n"].builds
+    assert [step[1] for step in builds] == ["dictionary", "library", "dictionary", "executable"]
+    assert [step[3] for step in builds] == [
+        "NTupleStruct", "NTupleStruct", "ClassWithArraysDict", "datasource_n"]
+
+
 def test_the_walk_follows_modules_to_their_test_directories_and_into_roottest(tree):
     found = by_id(tree)
     assert "gtest/hist/hist/testTH1" in found

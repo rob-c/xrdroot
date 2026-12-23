@@ -18,6 +18,7 @@ generated or an executable compiled.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from dataclasses import replace
 from pathlib import Path
@@ -172,6 +173,10 @@ def _with_program(registry: Registry, test: Test) -> Test:
     executable that writes; roottest's compiled executables are built by
     setup tests of their own, so they are only run. A command naming no
     program built here runs as written.
+
+    The test directory's other dictionary libraries whose headers it includes are
+    built as well: ROOT's build tree holds every one of them, and a class's
+    dictionary loads itself through its rootmap when a program asks for the class.
     """
     if not test.program or test.runner == "setup":
         return test
@@ -182,10 +187,45 @@ def _with_program(registry: Registry, test: Test) -> Test:
     launch = f"<build>/{target.directory}/{target.output}"
     if target.compiled:
         return replace(test, launch=launch)
-    if builds.closure(registry, target) or target.dictionary:
-        steps = builds.executable(registry, target, target.output)
+    beside = _beside(registry, target)
+    if builds.closure(registry, target) or target.dictionary or beside:
+        steps = [*beside, *builds.executable(registry, target, target.output)]
         return replace(test, builds=tuple(steps), launch=launch)
     return test
+
+
+def _beside(registry: Registry, target: Target) -> list[builds.Build]:
+    """The test directory's dictionary libraries whose headers the program includes.
+
+    ROOT's build tree holds every test library, and a class's dictionary loads
+    itself through its rootmap when a program asks for the class:
+    ``datasource_ntuple`` links only ``ROOTDataFrame``, ``#include`` s
+    ``NTupleStruct.hxx`` and writes a field of ``libNTupleStruct``'s
+    ``Electron``, so that library is built with it.
+    """
+    linked = set(builds.closure(registry, target))
+    included = _included(registry, target)
+    found: list[builds.Build] = []
+    for name, library in sorted(registry.libraries.items()):
+        headers = {Path(header).name for entry in library.dictionaries
+                   for header in entry.headers}
+        if library.directory == target.directory and name not in linked and headers & included:
+            found += builds.library(registry, library)
+    return found
+
+
+def _included(registry: Registry, target: Target) -> set[str]:
+    """The headers the program's own sources ``#include``, by their names."""
+    found: set[str] = set()
+    for name in target.files:
+        path = Path(registry.root) / name
+        if not path.is_file():
+            continue
+        for line in path.read_text(errors="replace").splitlines():
+            match = re.match(r'\s*#\s*include\s*[<"]([^>"]+)[>"]', line)
+            if match is not None:
+                found.add(Path(match.group(1)).name)
+    return found
 
 
 def _with_sources(registry: Registry, test: Test, target: Target) -> Test:

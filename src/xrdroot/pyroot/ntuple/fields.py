@@ -516,6 +516,13 @@ def _bitset(text: str) -> int | None:
 #: How a vector's C++ name starts, however it is spelled.
 VECTORS = ("vector<", "std::vector<", "ROOT::VecOps::RVec<", "ROOT::RVec<", "RVec<")
 
+#: ROOT's ``RVec.hxx`` typedefs of ``ROOT::VecOps::RVec``, by the name a macro writes: the
+#: dictionary resolves the typedef, so the field - and the file - keeps the template's name.
+RVEC_ALIASES = {"ROOT::RVecB": "bool", "ROOT::RVecC": "char", "ROOT::RVecD": "double",
+                "ROOT::RVecF": "float", "ROOT::RVecI": "int", "ROOT::RVecL": "std::int64_t",
+                "ROOT::RVecLL": "std::int64_t", "ROOT::RVecU": "unsigned int",
+                "ROOT::RVecUL": "std::uint64_t", "ROOT::RVecULL": "std::uint64_t"}  # fmt: skip
+
 #: The name a vector's field is written under. ROOT has a field class of its own for an
 #: ``RVec`` - ``RRVecField`` - so a file keeps the name the macro's type spells, and the
 #: two are read and written alike; what differs is only what the file says the field is.
@@ -1155,6 +1162,9 @@ def _structured_type(text: str, cxx: str, seen: frozenset[str]) -> FieldType:
         return kind
     if text.startswith(("pair<", "tuple<")) and text.endswith(">"):
         return _product(text, seen)
+    alias = RVEC_ALIASES.get(text)
+    if alias is not None:
+        return _vector_type(f"RVec<{alias}>", str(cxx), seen)
     found = _collection(text)
     if found is not None:
         return _collection_type(*found, str(cxx), seen)
