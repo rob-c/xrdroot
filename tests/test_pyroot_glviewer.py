@@ -139,6 +139,14 @@ def test_a_picture_is_saved_at_a_width_a_height_a_scale_or_as_a_gif(
         assert wide.size == (287, 322) and half.size == (287, 322)
     drawn.SetPictureFileName(str(tmp_path / "named.jpg"))
     assert drawn.GetPictureFileName().endswith("named.jpg") and drawn.SavePicture()
+
+
+def test_a_picture_is_saved_as_a_gif(
+    drawn: TGLViewer,
+    tmp_path: Path,
+) -> None:
+    from PIL import Image
+
     assert drawn.SavePicture(str(tmp_path / "a.gif"))
     with Image.open(tmp_path / "a.gif") as gif:
         assert gif.format == "GIF"

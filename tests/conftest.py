@@ -66,6 +66,21 @@ def _no_fitted_standard_functions():
 
 
 @pytest.fixture(autouse=True)
+def _no_streamer_infos():
+    """Never let one test's ``TStreamerInfo::GetNumber`` entries leak into the next.
+
+    ``TStreamerInfo::GetNumber`` registers each info in ``gROOT.GetListOfStreamerInfo()`` for
+    the session; a test that asserts the list starts empty must not see another test's entries.
+    """
+    yield
+    import sys
+
+    troot = sys.modules.get("xrdroot.pyroot.core.troot")
+    if troot is not None:
+        troot.gROOT.GetListOfStreamerInfo().Clear()
+
+
+@pytest.fixture(autouse=True)
 def _no_macro_variables():
     """Never let one test's macro leave its variables to the next.
 
