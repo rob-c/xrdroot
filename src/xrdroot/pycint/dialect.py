@@ -844,6 +844,7 @@ ROOT = Dialect(
                      "TIter", "RNTupleWriter", "RFieldObject", "RFile",
                      "RPageSourceFile", "RPageSinkFile", "ROOT::Internal::RPageRef",
                      "RNTupleParallelWriter", "RNTupleFillContext",
+                     "RNTupleView", "RNTupleViewBase",  # whose scope's end lets a field go
                      "TServerSocket", "TTaskGroup", "TThread", "ROOT::Experimental::TTaskGroup",
                      "TList", "THashList", "TObjArray",  # which delete what they own
                      "ofstream", "std::ofstream"}),  # TIter deletes the iterator it holds

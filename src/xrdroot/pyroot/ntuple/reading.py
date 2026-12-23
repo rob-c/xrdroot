@@ -2648,6 +2648,13 @@ class RNTupleView:
     def __repr__(self) -> str:
         return f"<RNTupleView of {self._name!r}>"
 
+    def _destruct(self) -> None:
+        """A view destroyed at its scope's end: its field's column is let go, as the scope
+        of a macro is how it tells the reader it is no longer interested in the field -
+        ntpl005's own words - so the pages the pool says it holds are the fields' that
+        are still read."""
+        self._reader._metrics.detach(self._name)
+
     def value_at(self, entry: Any) -> Any:
         """``entry``'s value, for a bulk read: what this view hands out at that number."""
         return self(entry)

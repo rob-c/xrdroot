@@ -166,6 +166,24 @@ def test_metrics_count_each_partial_cluster_a_field_is_read_from() -> None:
     assert len(lines) == 19
 
 
+def test_a_view_destroyed_lets_its_pages_go_and_the_cluster_it_read_stays() -> None:
+    """A view's scope is how a macro tells the reader it is no longer interested in its
+    field: the field's page leaves the pool while the cluster it read stays cached, as
+    ntpl005's two loops end with one cluster and the one page of the field still read."""
+    _write()
+    reader = ROOT.RNTupleReader.Open("events", "d.root")
+    reader.EnableMetrics()
+    counter = reader.GetMetrics().GetCounter
+    pools = "RNTupleReader.RPageSourceFile"
+    view = reader.GetView["std::int32_t"]("n")
+    assert [view(0), view(1)] == [1, 2]
+    assert counter(f"{pools}.RClusterPool.nCluster").GetValueAsInt() == 1
+    assert counter(f"{pools}.RPagePool.nPage").GetValueAsInt() == 1
+    view._destruct()
+    assert counter(f"{pools}.RClusterPool.nCluster").GetValueAsInt() == 1
+    assert counter(f"{pools}.RPagePool.nPage").GetValueAsInt() == 0
+
+
 def test_a_counter_outside_the_set_or_unknown_to_it_is_none() -> None:
     made = RNTupleMetrics("Outer", [], [RNTupleMetrics("Inner", [], [])])
     assert made.GetCounter("Other.nRead") is None

@@ -774,6 +774,13 @@ class ReaderMetrics:
         entry the view is given is unsealed for all of them, as ROOT's page source does."""
         self._active.add(name)
 
+    def detach(self, name: str) -> None:
+        """A view destroyed: its field is no longer read, so the pool holds its pages no
+        longer, as ROOT's view lets the reader know at its scope's end."""
+        self._active.discard(name)
+        self.cached["nPage"] = len({column for held in self._active
+                                    for column in _columns_of(self._store.schema, held)})
+
     def reach(self, name: str, entry: int) -> None:
         """Count what a view's reading of ``entry`` costs the page source.
 
@@ -838,6 +845,13 @@ class ReaderMetrics:
             for page in pages:
                 self._pool[(found, page[5])] = page
             self._loaded(pages)
+        # what the pool holds now, as its counters report it: the cluster stays cached when
+        # the reading moves on, as ROOT's cluster pool keeps it, and the pages the reading
+        # holds are one a column the active fields read - the entry's own, which ROOT's page
+        # pool keeps until the next entry's take its place
+        self.cached["nCluster"] = len(self._resident)
+        self.cached["nPage"] = len({column for name in self._active
+                                    for column in _columns_of(self._store.schema, name)})
 
     def _pages_at(self, cluster: Any) -> list[tuple[int, int, bool, Any, int, int]]:
         """The pages of every active field's columns in one cluster, by where they lie - each
