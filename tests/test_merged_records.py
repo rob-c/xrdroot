@@ -108,6 +108,8 @@ def test_pair_members_agree_with_the_registered_streamer(types, width, offset):
     assert cls.GetDataMember("second").GetOffset() == info.GetElement(1).GetOffset() == offset
     assert ROOT.gROOT.GetListOfStreamerInfo().At(info.GetNumber()) is info
     assert info.GetNumber() == info.GetNumber()
+    other = ROOT.TClass.GetClass("pair<int,int>").GetStreamerInfo()
+    assert other.GetNumber() != info.GetNumber() and other.GetNumber() == other.GetNumber()
 
 
 def test_an_incomplete_pair_cannot_supply_a_size():
