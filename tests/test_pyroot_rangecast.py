@@ -103,6 +103,16 @@ def test_the_wrapper_is_the_object_for_everything_the_macro_asks_of_it():
     expect((hasattr(named, "marker"), False))
 
 
+def test_a_wrapper_subscripts_as_the_object_it_holds_does():
+    """``v[i]`` on a range's element: the element the object itself gives, which C's own
+    subscript would read - FITS_tutorial5's rows of a table's column arrive wrapped."""
+    vector = ROOT.TVectorD(2)
+    vector[0] = 24.768
+    vector[1] = 23.215
+    one = TypedElement(vector, ROOT.TObject)
+    expect((one[0], 24.768), (one[1], 23.215), (one.GetNoElements(), 2))
+
+
 def test_a_cast_naming_a_pointer_type_casts_to_the_class_the_pointer_names():
     base = ROOT.TBaseClass("b", ROOT.TNamed.Class())
     expect(

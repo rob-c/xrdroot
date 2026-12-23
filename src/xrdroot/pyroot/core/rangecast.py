@@ -82,6 +82,10 @@ class TypedElement:
     def __bool__(self) -> bool:
         return bool(self._object)
 
+    def __getitem__(self, index: Any) -> Any:
+        """``v[i]``: the element the object itself holds, as C++'s own subscript does."""
+        return self._object[index]
+
 
 def _unwrapped(other: object) -> Any:
     """What another wrapper of these holds, so two wrappers of one object compare as it does."""
