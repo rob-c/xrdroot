@@ -75,8 +75,10 @@ def test_an_any_holds_one_value_with_the_type_it_was_made_as():
 
 
 def test_a_cast_of_a_value_that_is_not_an_any_converts_what_it_is_given():
-    """``std::any_cast<int>(a)`` converts, so one made here from a number reads back as one."""
-    assert ROOT.std.any_cast["int"](ROOT.std.make_any["double"](2.5)) == 2
+    """``std::any_cast<T>(a)`` checks the held type strictly, raising ``bad_any_cast``."""
+    assert ROOT.std.any_cast["double"](ROOT.std.make_any["double"](2.5)) == 2.5
+    with pytest.raises(ROOT.std.bad_any_cast):
+        ROOT.std.any_cast["int"](ROOT.std.make_any["double"](2.5))
     assert ROOT.std.any_cast["string"]("text") == "text"
     held = ROOT.std.make_any["vector<int]"]([1, 2])
     assert ROOT.std.any_cast["vector<int]"](held) == [1, 2]  # a type with no converter

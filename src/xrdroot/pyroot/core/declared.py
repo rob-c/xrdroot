@@ -28,6 +28,7 @@ import numpy as np
 from pycxx.native import Object as NativeObject
 
 from ...cppstd.containers import _Pair, std
+from ...cppstd.containers import string as StdString
 from ...cppstd.objects import ObjectArray, Pair
 from ...errors import UnsupportedFeatureError
 from ...pycxx.runtime.namespace import DECLARED
@@ -1228,6 +1229,14 @@ def converted(value: Any, found: Spelled, current: Any) -> Any:
     return _held(value, found, current)
 
 
+class _PointedString(StdString):
+    """A ``std::string *`` read back from a file: both a ``std::string`` and a cell's ``.value``."""
+
+    @property
+    def value(self) -> str:
+        return str(self)
+
+
 def _pointed_at(value: Any, found: Spelled, current: Any) -> Any:
     """A member a pointer is, as the type it points at holds it.
 
@@ -1240,7 +1249,7 @@ def _pointed_at(value: Any, found: Spelled, current: Any) -> Any:
     if found.name in TYPES or found.name in WIDTHS:
         return _array_of(value, found.name)
     if found.name == "string" and isinstance(value, str):
-        return std.string(value)  # an object, which a macro follows the pointer to
+        return _PointedString(value)  # an object, which a macro follows the pointer to
     if found.name in STL_KINDS and found.stars == 1 and isinstance(value, (list, Mapping)):
         return _container_pointed_at(value, found._replace(stars=0), current)
     return _pointed(value, found, current)

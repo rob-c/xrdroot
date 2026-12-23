@@ -170,7 +170,9 @@ def test_lazy_snapshots_keep_compression_and_the_physical_column_layout():
         with pytest.raises(IndexError):
             cluster.GetColumnRange(-1)
         assert cluster.GetPageRange(-1).GetNPages() == 0
-    assert RColumnRange(0, SimpleNamespace(suppressed=True)).GetCompressionSettings() is None
+    assert RColumnRange(
+        0, SimpleNamespace(columns={0: SimpleNamespace(suppressed=True)})
+    ).GetCompressionSettings() is None
 
 
 def _check_column(col):

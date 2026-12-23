@@ -283,10 +283,6 @@ class _Internal:
             from ..rdf import treeutils
 
             return getattr(treeutils, name)
-        if name in ("RPageSourceFile", "RClusterPool", "ROnDiskPage"):
-            from ..ntuple import reading
-
-            return getattr(reading, name)
         raise AttributeError(f"ROOT has Internal.{name}; xrdroot.pyroot does not yet")
 
 

@@ -65,15 +65,12 @@ def _objstring(obj: Any, writer: Any) -> dict[str, Any]:
 def _held(obj: Any, writer: Any) -> list[Any]:
     from ...buffer import Listed
 
-    # TObjArray iteration skips vacant slots, which are part of its on-file layout.
     memo: dict[int, Any] = {}
     for item in obj._items:
         if id(item) not in memo:
             memo[id(item)] = recorded(item, writer)
     items = [memo[id(item)] for item in obj._items]
-    if hasattr(obj, "option_of"):
-        return Listed(items, [obj.option_of(item) for item in obj])
-    return items
+    return Listed(items, [obj.option_of(item) for item in obj])
 
 
 def _slots(obj: Any, writer: Any) -> list[Any]:
@@ -130,10 +127,6 @@ def _entrylist(obj: Any, writer: Any) -> dict[str, Any]:
     return dict(obj._members(_named(obj, writer), tobject_members(obj, writer)))
 
 
-def _eventlist(obj: Any, writer: Any) -> dict[str, Any]:
-    return dict(obj._members(_named(obj, writer)))
-
-
 def _poly(obj: Any, writer: Any) -> dict[str, Any]:
     from ..polyrecords import poly_members
 
@@ -173,7 +166,6 @@ MEMBERS: dict[str, Callable[[Any, Any], Any]] = {
     "TVector3": _vector3,
     "TLorentzVector": _lorentz,
     "TEntryList": _entrylist,
-    "TEventList": _eventlist,
     "TH2Poly": _poly,
     "TH2PolyBin": _polybin,
     "TProfile2Poly": _profile_poly,

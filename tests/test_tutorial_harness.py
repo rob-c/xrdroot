@@ -1004,7 +1004,12 @@ def test_xrdroot_is_without_the_packages_roots_python_has_not(harness, monkeypat
     harness.oracle = Oracle(root="root", version="v", python=sys.executable, modules=has)
     env = harness._xrdroot_env()
     tried = "import sys; import tensorflow"
-    done = subprocess.run([sys.executable, "-c", tried], env=env, capture_output=True, text=True)
+    done = subprocess.run(
+        [sys.executable, "-c", tried],
+        env=env | {"PYTHON_COLORS": "0"},
+        capture_output=True,
+        text=True,
+    )
     assert done.stderr.endswith("ModuleNotFoundError: No module named 'tensorflow'\n")
     withheld = harness._withheld_packages()
     assert sorted(one.name for one in withheld.glob("*.py")) == ["keras.py", "tensorflow.py"]

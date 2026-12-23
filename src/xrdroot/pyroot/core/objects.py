@@ -18,6 +18,7 @@ from __future__ import annotations
 import copy
 import inspect
 import weakref
+from numbers import Integral
 from typing import Any
 
 from ...rootobject import TObjectBase
@@ -495,13 +496,18 @@ class TObject(TObjectBase):
         self._unique_id = int(uid)
 
     @property
-    def fBits(self) -> int:
+    def fBits(self) -> Any:
         """``TObject::fBits``, the public member ``TestBits`` and ``SetBit`` work on."""
+        if "fBits" in self.__dict__:
+            return self.__dict__["fBits"]
         return self._bitword()
 
     @fBits.setter
-    def fBits(self, bits: int) -> None:
-        self._store_bits(int(bits))
+    def fBits(self, bits: Any) -> None:
+        if isinstance(bits, Integral):
+            self._store_bits(int(bits))
+        else:
+            self.__dict__["fBits"] = bits
 
     # -- copies -----------------------------------------------------------------
 

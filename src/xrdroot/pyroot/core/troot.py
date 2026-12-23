@@ -1069,15 +1069,16 @@ class TInterpreter:
         from .stringmembers import keep_strings
 
         record_declared_sources(str(code))
+        before = dict(DECLARED)
+        declared = running(str(code), "<Declare>", call=False)
         # cling keeps a ``#define`` a declaration carried for every translation after it, as
         # ``gROOT.ProcessLine`` already does: a macro that declares its own macros - ROOT's
         # own dataframe tests do, through ``gInterpreter.Declare("#define RDF_DO_FILTER 1")``
-        # - then reads them in the code it processes next.
+        # - then reads them in the code it processes next. Record them after running ``code``
+        # so an include guard (``#ifndef GUARD`` / ``#define GUARD``) does not suppress itself.
         define_fn = _translator("define")
         if define_fn is not None:
             define_fn(str(code))
-        before = dict(DECLARED)
-        declared = running(str(code), "<Declare>", call=False)
         note_declarations(str(code), declared)
         keep_strings([one for name, one in DECLARED.items() if before.get(name) is not one])
         _publish_declared(running, declared)

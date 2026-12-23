@@ -171,14 +171,17 @@ def test_an_import_keeps_record_members_and_flattens_collection_indices():
     importer.SetConvertDotsInBranchNames(True)
     importer.SetMaxEntries(-1)
     importer.Import()
-    reader = ROOT.RNTupleReader.Open("events", "out.root")
-    assert reader.GetView["int"]("point.x")(1) == 7
-    assert reader.GetView["std::string"]("label")(1) == "two"
-    assert reader.GetView["ROOT::RNTupleCardinality<std::uint32_t>"]("hit_n")(1) == 2
-    view = reader.GetCollectionView("_collection0")
-    assert view(0) == 1 and view(1) == 2
-    assert list(view.GetCollectionRange(1)) == [1, 2]
-    assert view.GetView["float"]("_0.hit_pt")(2) == 3
+    with ROOT.RNTupleReader.Open("events", "out.root") as reader:
+        assert reader.GetView["int"]("point.x")(1) == 7
+        assert reader.GetView["std::string"]("label")(1) == "two"
+        assert reader.GetView["ROOT::RNTupleCardinality<std::uint32_t>"]("hit_n")(1) == 2
+        view = reader.GetCollectionView("_collection0")
+        assert view(0) == 1 and view(1) == 2
+        assert list(view.GetCollectionRange(1)) == [
+            ROOT.RNTupleLocalIndex(0, 1),
+            ROOT.RNTupleLocalIndex(0, 2),
+        ]
+        assert view.GetView["float"]("_0.hit_pt")(2) == 3
 
 
 def test_a_record_cannot_have_two_members_with_the_same_converted_name(monkeypatch):

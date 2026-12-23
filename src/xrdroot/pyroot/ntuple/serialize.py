@@ -1475,8 +1475,6 @@ def DeserializeField(buffer: Any, bufsize: Any, builder: Any) -> Any:
     builder.ParentId(inside.u32())
     structure = _Number()
     found = DeserializeFieldStructure(inside._memory.read(inside.at, inside.left()), structure)
-    if not found:
-        return found
     inside.advance(int(found.Unwrap()))
     builder.Structure(int(structure.value))
     flags = inside.u16()
@@ -1505,8 +1503,6 @@ def DeserializeColumn(buffer: Any, bufsize: Any, builder: Any) -> Any:
     inside = left.inside(start, end)
     kind = _Number()
     found = DeserializeColumnType(memory.read(inside.at, inside.left()), kind)
-    if not found:
-        return found
     inside.advance(int(found.Unwrap()))
     bits = inside.u16()
     field_id = inside.u32()
@@ -1555,8 +1551,6 @@ def DeserializeExtraTypeInfo(buffer: Any, bufsize: Any, builder: Any) -> Any:
     inside = left.inside(start, end)
     kind = _Number()
     found = DeserializeExtraTypeInfoId(memory.read(inside.at, inside.left()), kind)
-    if not found:
-        return found
     inside.advance(int(found.Unwrap()))
     builder.ContentId(int(kind.value))
     builder.TypeVersion(inside.u32())
@@ -1761,8 +1755,6 @@ def _field_records(memory: _Memory, left: _Left, builder: Any) -> Any:
         field_id = first + at
         made = RFieldDescriptorBuilder()
         found = DeserializeField(memory.read(inside.at, inside.left()), inside.left(), made)
-        if not found:
-            return found
         inside.advance(int(found.Unwrap()))
         if field_id == made.GetParentId():
             made.ParentId(kZeroFieldId)
@@ -1805,8 +1797,6 @@ def _column_records(memory: _Memory, left: _Left, builder: Any) -> Any:
     for at in range(count):
         made = RColumnDescriptorBuilder()
         found = DeserializeColumn(memory.read(inside.at, inside.left()), inside.left(), made)
-        if not found:
-            return found
         inside.advance(int(found.Unwrap()))
         made.Index(_next_column_index(builder, made.GetFieldId(), made.GetRepresentationIndex()))
         made.LogicalColumnId(first + at)
@@ -1833,8 +1823,6 @@ def _alias_records(memory: _Memory, left: _Left, builder: Any) -> Any:
         physical, field = _Number(), _Number()
         found = DeserializeAliasColumn(memory.read(inside.at, inside.left()), inside.left(),
                                        physical, field)  # fmt: skip
-        if not found:
-            return found
         inside.advance(int(found.Unwrap()))
         stored = builder.GetDescriptor().GetColumnDescriptor(int(physical.value))
         made = RColumnDescriptorBuilder()
@@ -1846,10 +1834,7 @@ def _alias_records(memory: _Memory, left: _Left, builder: Any) -> Any:
         made.Type(stored.GetType())
         made.RepresentationIndex(stored.GetRepresentationIndex())
         made.Index(_next_column_index(builder, made.GetFieldId(), made.GetRepresentationIndex()))
-        descriptor = made.MakeDescriptor()
-        if not descriptor:
-            return descriptor
-        found = builder.AddColumn(descriptor.Unwrap())
+        found = builder.AddColumn(made.MakeDescriptor().Unwrap())
         if not found:
             return found
     left.move_to(end)
@@ -1867,12 +1852,8 @@ def _extra_type_info_records(memory: _Memory, left: _Left, builder: Any) -> Any:
         made = RExtraTypeInfoDescriptorBuilder()
         found = DeserializeExtraTypeInfo(memory.read(inside.at, inside.left()),
                                          inside.left(), made)  # fmt: skip
-        if not found:
-            return found
         inside.advance(int(found.Unwrap()))
-        descriptor = made.MoveDescriptor()
-        if descriptor:
-            builder.AddExtraTypeInfo(descriptor.Unwrap())
+        builder.AddExtraTypeInfo(made.MoveDescriptor().Unwrap())
     left.move_to(end)
     return RResult(True)
 
@@ -1888,7 +1869,7 @@ def DeserializePageListRaw(buffer: Any, bufsize: Any, group: Any, desc: Any) -> 
     if not found:
         return found
     left.advance(int(found.Unwrap()))
-    if left.left() < 8:
+    if left.left() < 8 + _POSTSCRIPT:
         return RResult(error="page list too short")
     if left.u64() != desc.GetOnDiskHeaderXxHash3():
         return RResult(error="XxHash-3 mismatch between header and page list")
@@ -1972,9 +1953,7 @@ def _one_column(memory: _Memory, columns: _Left, builder: Any, physical: int, cl
             return RResult(error="unexpected non-empty page list")
         builder.MarkSuppressedColumnRange(physical)
     else:
-        found = builder.CommitColumnRange(physical, offset, inside.u32(), pages)
-        if not found:
-            return found
+        builder.CommitColumnRange(physical, offset, inside.u32(), pages)
     columns.move_to(end)
     return RResult(True)
 

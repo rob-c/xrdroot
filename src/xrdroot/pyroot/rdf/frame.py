@@ -460,8 +460,9 @@ def _take_nested(values: Any, kinds: tuple[str, ...], std: Any) -> Any:
         # container of the containers its elements are, which one level does not give - and
         # ``row.size()`` and ``row[0].size()`` both answer only then.
         dtype = _nested_dtype(values)
-        rows = _row_type(kinds[0], dtype)
-        return _container(kinds, std)[rows]([_as_run(kinds[0], row, dtype) for row in values])
+        if dtype.kind != "O":
+            rows = _row_type(kinds[0], dtype)
+            return _container(kinds, std)[rows]([_as_run(kinds[0], row, dtype) for row in values])
     if kinds[0] in ("std::string", "string") and isinstance(values, list):
         # A frame over a tree gives its strings as a plain list, which is no ROOT value:
         # Take<std::string> of one is the vector of strings ROOT's is, `.size()` and all.
@@ -1753,6 +1754,7 @@ def _keyword_define(inner: Any, sized: tuple[Any, ...]) -> tuple[Any, ...]:
     """Allow a C++ keyword column name such as ``Define('int', '1')`` as ROOT does."""
     from ...rdf import frame as _rdf_frame
     from ...rdf.expression import Scope
+    from ...rdf.values import Value
 
     name = str(sized[0])
     keywords: Any = getattr(_rdf_frame, "CPP_KEYWORDS", ())
@@ -1764,9 +1766,7 @@ def _keyword_define(inner: Any, sized: tuple[Any, ...]) -> tuple[Any, ...]:
 
     def evaluate(*columns: Any) -> Any:
         entries = columns[-1]
-        if callable(compute):
-            return compute(*columns[:-1])
-        data = dict(zip(col_names, columns[:-1], strict=True))
+        data = {k: Value(v) for k, v in zip(col_names, columns[:-1], strict=True)}
         out = compute.evaluate(Scope(data.__getitem__, len(entries), entries)).data
         if isinstance(out, np.ndarray) and out.ndim == 0:
             return np.full(len(entries), out.item(), dtype=out.dtype)
@@ -1839,21 +1839,11 @@ def _cached_frame(
     # argument alone: a column's own answer is what its values are, which a cache keeps but
     # does not name - an ``int`` column of a cache would say ``double``.
     types = {name: declared or frame.GetColumnType(name) for name in names}
-    taken = {name: inner.Take(_taken_column(inner, name)) for name in names}
+    taken = {name: inner.Take(name) for name in names}
     made = _rdf.RDataFrame(_CacheSource(taken, types))
     #: A data source of columns already read holds no branch to write the columns back into.
     made._graph.whole = False
     return made
-
-
-def _taken_column(inner: Any, name: str) -> str:
-    """The column a cache takes for the name it was asked for: an alias carries the name of
-    the column it points at, so a ``Take`` of the alias alone would find no column."""
-    from ...rdf.graph import plain
-
-    if name in inner._columns:
-        return name
-    return str(getattr(plain(inner._columns[name]), "name", name))
 
 
 class _Cached(_Method):

@@ -332,6 +332,8 @@ TEMPLATES = frozenset({"vector", "array", "deque", "list", "set", "pair"})
 #: member of one - ``LOAD_METHOD`` is what 3.11 compiles ``ROOT.RVecI(…)`` into.
 LOADED = ("LOAD_GLOBAL", "LOAD_NAME", "LOAD_FAST", "LOAD_DEREF")
 ATTRIBUTE = ("LOAD_ATTR", "LOAD_METHOD")
+#: The call opcodes across Python 3.10 (``CALL_FUNCTION`` / ``CALL_METHOD``) and 3.11+ (``CALL``).
+CALLED = ("CALL", "CALL_FUNCTION", "CALL_METHOD")
 
 
 def _callee(ops: list[Any]) -> str | None:
@@ -348,7 +350,7 @@ def _callee(ops: list[Any]) -> str | None:
             spelled.append(str(ins.argval))
         elif ins.opname in ATTRIBUTE and spelled:
             spelled[-1] = f"{spelled[-1]}.{ins.argval}"
-        elif ins.opname == "CALL":
+        elif ins.opname in CALLED:
             return spelled[0] if spelled else None
     return None
 

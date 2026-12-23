@@ -92,7 +92,7 @@ def fill_tree_counted(
     last = [rule.cell.value for rule in rules]
     for start in range(0, count, BULK_CHUNK):
         columns = _chunk(counter[start : start + BULK_CHUNK], rules, named, last)
-        if columns is None or tree._fill_bulk(columns) is None:
+        if tree._fill_bulk(columns) is None:
             return None
     return tuple(last)
 
@@ -135,14 +135,12 @@ def _chunk(
     plan: tuple[TreeWritePlan, ...],
     named: list[Any],
     last: list[Any],
-) -> dict[str, Any] | None:
+) -> dict[str, Any]:
     """One chunk of every branch's values, from the value the turn before it left, and the
     value the chunk's last turn leaves - kept in ``last``."""
     columns: dict[str, Any] = {}
     for index, rule in enumerate(plan):
         column, last[index] = _column(rule, counter, last[index], named[index].dtype)
-        if column is None:
-            return None
         columns[named[index].name] = column
     return columns
 

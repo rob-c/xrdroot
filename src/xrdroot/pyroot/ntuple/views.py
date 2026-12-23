@@ -269,13 +269,12 @@ class RNTupleCollectionView:
         """Refuse a name this collection has no field of - its own items being ``_0``."""
         if name == "_0" and self._is_collection():
             return
-        try:
-            self.reader._ntuple[f"{self.name}.{name}"]
-        except KeyError:
-            raise RException(
-                f"no field named '{name}' in collection '{self.name}' of RNTuple "
-                f"'{self.reader._ntuple.name}'"
-            ) from None
+        if self.reader.GetDescriptor().FindFieldId(f"{self.name}.{name}") != kInvalidDescriptorId:
+            return
+        raise RException(
+            f"no field named '{name}' in collection '{self.name}' of RNTuple "
+            f"'{self.reader._ntuple.name}'"
+        )
 
     def _is_collection(self) -> bool:
         """Whether the field is one whose items are fields: a vector, a set or a map."""
