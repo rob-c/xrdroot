@@ -444,9 +444,10 @@ def test_a_basket_key_says_how_many_entries_it_holds_and_how_big_one_is():
     raw = data[seek : seek + nbytes]
     keylen = _keylen("TBasket", "x", "events", extra=19) + WIDER  # wide, as ROOT's are
     version, buffer_size, nevsize, nev, last, flag = struct.unpack_from(">hiiiiB", raw, keylen - 19)
-    # ROOT's own flag for a basket whose entries follow its key and need no table of
-    # where each begins: ten for the entries being here, two for there being no table.
-    assert (version, nevsize, nev, flag) == (3, 8, 4, 12)
+    # A basket on file of its own carries nought: its entries and its table - if it has
+    # one - are the key's own payload, laid out as the head says, and ROOT's reader takes
+    # any other flag as saying the bytes are laid out some other way and refuses them.
+    assert (version, nevsize, nev, flag) == (3, 8, 4, 0)
     assert buffer_size == 32_000
     assert last == keylen + 32
     assert raw[keylen:] == struct.pack(">4d", 0.0, 1.0, 2.0, 3.0)

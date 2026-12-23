@@ -100,11 +100,16 @@ MIN_OFFSET_LEN = 10
 #: sizes of a counted leaf come from the counter's own values.
 GENERATE_OFFSET_MAP = 1
 
-#: What ``TBasket``'s flag byte holds, digit by digit, as ROOT writes it: the ten says the
-#: entries' bytes follow the key in this record, a two says the entries need no table of where
-#: each begins, and a one says the table is there after them; eighty more says the table was left
-#: out for a reader to work out.
-_BUFFERED, _TABLED, _SIZED, _GENERATED = 10, 1, 2, 80
+#: What ``TBasket``'s flag byte holds, as ROOT writes it: a basket on file of its own -
+#: its bytes and the table of where its entries begin following its head - carries nought,
+#: and eighty alone says the table was left out for a reader to work out. The digits ROOT
+#: gives a basket streamed inside a branch record - a two for no table of its own, a one
+#: with it, a ten more for bytes of its own - are what ``Basket.inline`` reads there; this
+#: writer puts no basket in a branch record, so it never writes them.
+#: ``TBasket::Streamer``, reading a basket on file, looks for the table where ``fLast``
+#: says the entries end - which is where a basket of ROOT's own carries it - and a flag
+#: that says the bytes are laid out some other way is refused, however they lie.
+_GENERATED = 80
 
 #: What ROOT calls a column of each :mod:`array` type code: the leaf class,
 #: the letter a branch title spells the type with, how wide one value is, and
@@ -2100,13 +2105,12 @@ class WritableTree:
         keylen = self._basket_keylen(column)
         payload = column.payload(keylen)
         table = b"" if generate else column.table(keylen)
-        flag = _BUFFERED + (_TABLED if table else _SIZED)
         head = struct.pack(">hii", BASKET_VERSION, column.basket_size,
                            -column.nevbuf_size if bits else column.nevbuf_size)  # fmt: skip
         if bits:
             head += struct.pack(">B", bits)
         head += struct.pack(">iiB", column.pending, keylen + len(payload),
-                            _GENERATED + flag if generate else flag)  # fmt: skip
+                            _GENERATED if generate else 0)  # fmt: skip
         seek, nbytes = (column.home or self._file)._put(
             "TBasket",
             column.name,
