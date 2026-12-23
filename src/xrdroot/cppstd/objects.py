@@ -35,6 +35,9 @@ from pycxx.std.objects import (
     Candidate as Candidate,
 )
 from pycxx.std.objects import (
+    CArray as CArray,
+)
+from pycxx.std.objects import (
     CharBuffer as CharBuffer,
 )
 from pycxx.std.objects import (
@@ -244,6 +247,7 @@ __all__ = [
     "CHARACTERS",
     "CONVERTED",
     "Candidate",
+    "CArray",
     "CharBuffer",
     "CppException",
     "CppInvalidArgument",
