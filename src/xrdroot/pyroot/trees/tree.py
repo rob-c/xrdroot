@@ -360,7 +360,14 @@ class TTree(_Player):
         if self._branch_taken(name):
             # ROOT makes a second branch beside one of the same name, and a read of the tree
             # finds the first by name - so this store, which keeps one branch per name, hands
-            # back the branch already there rather than writing one address twice.
+            # back the branch already there rather than writing one address twice. The address
+            # is bound to it as ROOT's own fills end up bound: a branch's fill address outlives
+            # its macro's scope there, and the storage a called function's locals take is what
+            # the next call's takes, so the branch a second call makes reads the new address
+            # however it was passed - without the binding, a second fill of the same name would
+            # keep reading the first call's dead address and fill one value over and over.
+            if address is not None:
+                self.SetBranchAddress(name, address, None)
             return self._added(name)
         address, leaflist, bufsize, splitlevel = _arranged(address, leaflist, bufsize, splitlevel)
         return self._branch_from(name, address, leaflist, int(splitlevel), bufsize)

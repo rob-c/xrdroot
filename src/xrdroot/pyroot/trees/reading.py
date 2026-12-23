@@ -301,9 +301,16 @@ class _Reading(_TreeCore):
         self._own_addresses[column] = address
 
     def _rebind(self, column: str, address: Any) -> None:
-        """A tree being filled reads the same address it is read into, as ROOT's does."""
+        """A tree being filled reads the same address it is read into, as ROOT's does.
+
+        The fill's fast path keeps each slot's address bound once, so a new binding
+        rearms it: without that, a branch made a second time with a new address would
+        go on filling from the first one's, dead at its macro's scope end.
+        """
         if self._store is not None and column in self._store.slots:
             self._store.slots[column].address = address
+            self._store._plain = None
+            self._store._rearm()
 
     def ResetBranchAddresses(self) -> None:
         self._addresses.clear()

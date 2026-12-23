@@ -16,6 +16,7 @@ from array import array
 
 import numpy as np
 import pytest
+from pycxx.std.cells import Cell
 
 import xrdroot.pyroot as ROOT
 from xrdroot.file import open_root
@@ -138,6 +139,37 @@ def test_a_branch_named_by_a_cpp_string_branches_the_address_it_is_given(tmp_pat
     assert [b.GetName() for b in back.GetListOfBranches()] == ["x", "y_brunch"]
     assert back._xrd["y_brunch"].array().tolist() == [42, 42, 42]
     read.Close()
+
+
+def test_a_branch_made_a_second_time_binds_the_new_address_it_is_given():
+    """``Branch(name, &var)`` of a name the tree has: the fill reads the new address.
+
+    A branch's fill address outlives its macro's scope in ROOT - the storage a called
+    function's locals take is what the next call's takes, so the branch a second call
+    makes reads the new address however it was passed. TMVACrossValidationApplication's
+    helper fills its tree from two scopes, and without the binding every entry of the
+    second fill read the first scope's dead address over and over.
+    """
+    t = TTree("t", "t")
+    first = Cell(0.0, "float")
+    t.Branch("x", first, "x/F")
+    for value in (1.0, 2.0):
+        first.value = value
+        t.Fill()
+    second = Cell(0.0, "float")
+    t.Branch("x", second, "x/F")
+    for value in (30.0, 40.0):
+        second.value = value
+        t.Fill()
+    t.ResetBranchAddresses()
+    read = Cell(0.0, "float")
+    t.SetBranchAddress("x", read)
+    values = []
+    for entry in range(int(t.GetEntries())):
+        t.GetEntry(entry)
+        values.append(read.value)
+    assert values == [1.0, 2.0, 30.0, 40.0]
+    assert t.Branch("x") is not None  # with no address: the branch already there, as it was
 
 
 def test_write_marks_no_cluster_and_an_autoflush_is_the_trees_own(tmp_path):
