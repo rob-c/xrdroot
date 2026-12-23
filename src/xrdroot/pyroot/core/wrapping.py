@@ -93,11 +93,26 @@ def register_members(classname: str, factory: Callable[[Any], Any]) -> None:
 def from_members(classname: str, members: Any) -> Any:
     """The object ``factory`` makes of a record's members, or ``None`` if none is registered.
     A drawing is read as an object that keeps them, :mod:`xrdroot.canvas`'s own."""
-    factory = FROM_MEMBERS.get(classname)
+    factory = FROM_MEMBERS.get(classname) or _late_registered(classname)
     if factory is None:
         return None
     held = members if isinstance(members, (dict, list)) else getattr(members, "members", None)
     return factory(held) if isinstance(held, (dict, list)) else None
+
+
+def _late_registered(classname: str) -> Callable[[Any], Any] | None:
+    """The factory a class's own module registers, imported now that a file names the class.
+
+    A key's class is read before the macro touches it: ``TGeometry *n =
+    (TGeometry*)gROOT->FindObject(...)`` reads the object first and casts after, so the
+    module that registers how a ``TGeometry`` is made - imported when the cast names the
+    class - is too late for the reading unless the reading asks for the class itself.
+    """
+    import xrdroot.pyroot as namespace  # asked for a name, it gathers the module holding it
+
+    if getattr(namespace, classname, None) is None:
+        return None
+    return FROM_MEMBERS.get(classname)
 
 
 def flat_members(members: Any) -> dict[str, Any]:
