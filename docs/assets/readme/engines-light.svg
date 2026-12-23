@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 706" width="1200" height="706" role="img"><title>The eighteen standalone engines xrdroot is built from</title>
+<rect x="0.0" y="0.0" width="1200.0" height="706.0" rx="14" fill="#ffffff" stroke="none"/>
+<text x="40.0" y="52.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="25" font-weight="700" text-anchor="start" fill="#191919">Eighteen engines, each its own package</text>
+<text x="40.0" y="82.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="17" font-weight="400" text-anchor="start" fill="#57606a">None imports xrdroot or needs ROOT. The figure on each card is its thousands of lines of Python.</text>
+<text x="40.0" y="166.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="18" font-weight="600" text-anchor="start" fill="#191919">Data</text>
+<rect x="146.0" y="108.0" width="246.0" height="104.0" rx="10" fill="#f6f8fa" stroke="#d8dee4"/>
+<text x="162.0" y="139.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="19" font-weight="700" text-anchor="start" fill="#191919">pyrootfile</text>
+<text x="378.0" y="139.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="400" text-anchor="end" fill="#57606a">19.1k</text>
+<text x="162.0" y="167.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#57606a">ROOT&#x27;s binary container, its</text>
+<text x="162.0" y="189.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#57606a">codecs and streamer info</text>
+<rect x="402.0" y="108.0" width="246.0" height="104.0" rx="10" fill="#f6f8fa" stroke="#d8dee4"/>
+<text x="418.0" y="139.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="19" font-weight="700" text-anchor="start" fill="#191919">pyrdf</text>
+<text x="634.0" y="139.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="400" text-anchor="end" fill="#57606a">9.2k</text>
+<text x="418.0" y="167.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#57606a">A lazy columnar data frame</text>
+<text x="418.0" y="189.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#57606a">over NumPy, pandas, RNTuple</text>
+<rect x="658.0" y="108.0" width="246.0" height="104.0" rx="10" fill="#f6f8fa" stroke="#d8dee4"/>
+<text x="674.0" y="139.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="19" font-weight="700" text-anchor="start" fill="#191919">pyhist</text>
+<text x="890.0" y="139.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="400" text-anchor="end" fill="#57606a">7.5k</text>
+<text x="674.0" y="167.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#57606a">Histograms, profiles, sparse</text>
+<text x="674.0" y="189.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#57606a">grids, goodness-of-fit tests</text>
+<rect x="914.0" y="108.0" width="246.0" height="104.0" rx="10" fill="#f6f8fa" stroke="#d8dee4"/>
+<text x="930.0" y="139.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="19" font-weight="700" text-anchor="start" fill="#191919">pyfitslite</text>
+<text x="1146.0" y="139.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="400" text-anchor="end" fill="#57606a">0.6k</text>
+<text x="930.0" y="167.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#57606a">A tiny reader for astronomy&#x27;s</text>
+<text x="930.0" y="189.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#57606a">FITS files</text>
+<text x="40.0" y="284.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="18" font-weight="600" text-anchor="start" fill="#191919">Numbers</text>
+<rect x="146.0" y="226.0" width="246.0" height="104.0" rx="10" fill="#f6f8fa" stroke="#d8dee4"/>
+<text x="162.0" y="257.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="19" font-weight="700" text-anchor="start" fill="#191919">pyrandom</text>
+<text x="378.0" y="257.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="400" text-anchor="end" fill="#57606a">2.3k</text>
+<text x="162.0" y="285.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#57606a">ROOT&#x27;s generators and</text>
+<text x="162.0" y="307.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#57606a">distributions, bit for bit</text>
+<rect x="402.0" y="226.0" width="246.0" height="104.0" rx="10" fill="#f6f8fa" stroke="#d8dee4"/>
+<text x="418.0" y="257.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="19" font-weight="700" text-anchor="start" fill="#191919">pymaths</text>
+<text x="634.0" y="257.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="400" text-anchor="end" fill="#57606a">5.2k</text>
+<text x="418.0" y="285.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#57606a">Statistical tails, elliptic</text>
+<text x="418.0" y="307.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#57606a">integrals, zeta, Lambert W</text>
+<rect x="658.0" y="226.0" width="246.0" height="104.0" rx="10" fill="#f6f8fa" stroke="#d8dee4"/>
+<text x="674.0" y="257.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="19" font-weight="700" text-anchor="start" fill="#191919">pyformula</text>
+<text x="890.0" y="257.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="400" text-anchor="end" fill="#57606a">3.1k</text>
+<text x="674.0" y="285.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#57606a">C-style expressions, compiled</text>
+<text x="674.0" y="307.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#57606a">once, run on whole columns</text>
+<rect x="914.0" y="226.0" width="246.0" height="104.0" rx="10" fill="#f6f8fa" stroke="#d8dee4"/>
+<text x="930.0" y="257.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="19" font-weight="700" text-anchor="start" fill="#191919">pyfoam</text>
+<text x="1146.0" y="257.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="400" text-anchor="end" fill="#57606a">2.2k</text>
+<text x="930.0" y="285.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#57606a">Adaptive sampling of any</text>
+<text x="930.0" y="307.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#57606a">many-dimensional density</text>
+<text x="40.0" y="402.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="18" font-weight="600" text-anchor="start" fill="#191919">Inference</text>
+<rect x="146.0" y="344.0" width="246.0" height="104.0" rx="10" fill="#f6f8fa" stroke="#d8dee4"/>
+<text x="162.0" y="375.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="19" font-weight="700" text-anchor="start" fill="#191919">pyminuit</text>
+<text x="378.0" y="375.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="400" text-anchor="end" fill="#57606a">7.2k</text>
+<text x="162.0" y="403.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#57606a">Minuit and Minuit2: MIGRAD,</text>
+<text x="162.0" y="425.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#57606a">HESSE, MINOS, contours</text>
+<rect x="402.0" y="344.0" width="246.0" height="104.0" rx="10" fill="#f6f8fa" stroke="#d8dee4"/>
+<text x="418.0" y="375.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="19" font-weight="700" text-anchor="start" fill="#191919">pyfit</text>
+<text x="634.0" y="375.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="400" text-anchor="end" fill="#57606a">7.4k</text>
+<text x="418.0" y="403.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#57606a">Formulae, graphs, binned and</text>
+<text x="418.0" y="425.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#57606a">unbinned fitting</text>
+<rect x="658.0" y="344.0" width="246.0" height="104.0" rx="10" fill="#f6f8fa" stroke="#d8dee4"/>
+<text x="674.0" y="375.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="19" font-weight="700" text-anchor="start" fill="#191919">pyroofit</text>
+<text x="890.0" y="375.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="400" text-anchor="end" fill="#57606a">44.8k</text>
+<text x="674.0" y="403.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#57606a">Composite PDFs, limits,</text>
+<text x="674.0" y="425.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#57606a">HistFactory templates</text>
+<rect x="914.0" y="344.0" width="246.0" height="104.0" rx="10" fill="#f6f8fa" stroke="#d8dee4"/>
+<text x="930.0" y="375.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="19" font-weight="700" text-anchor="start" fill="#191919">pytmva</text>
+<text x="1146.0" y="375.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="400" text-anchor="end" fill="#57606a">16.4k</text>
+<text x="930.0" y="403.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#57606a">BDT, MLP, Fisher, kNN and</text>
+<text x="930.0" y="425.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#57606a">likelihood classifiers</text>
+<text x="40.0" y="520.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="18" font-weight="600" text-anchor="start" fill="#191919">Pictures</text>
+<rect x="146.0" y="462.0" width="246.0" height="104.0" rx="10" fill="#f6f8fa" stroke="#d8dee4"/>
+<text x="162.0" y="493.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="19" font-weight="700" text-anchor="start" fill="#191919">pycanvas</text>
+<text x="378.0" y="493.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="400" text-anchor="end" fill="#57606a">9.9k</text>
+<text x="162.0" y="521.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#57606a">A canvas compositor with a</text>
+<text x="162.0" y="543.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#57606a">TLatex parser and font metrics</text>
+<rect x="402.0" y="462.0" width="246.0" height="104.0" rx="10" fill="#f6f8fa" stroke="#d8dee4"/>
+<text x="418.0" y="493.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="19" font-weight="700" text-anchor="start" fill="#191919">pymultiplot</text>
+<text x="634.0" y="493.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="400" text-anchor="end" fill="#57606a">4.7k</text>
+<text x="418.0" y="521.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#57606a">One plotting interface over</text>
+<text x="418.0" y="543.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#57606a">several plotting back ends</text>
+<rect x="658.0" y="462.0" width="246.0" height="104.0" rx="10" fill="#f6f8fa" stroke="#d8dee4"/>
+<text x="674.0" y="493.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="19" font-weight="700" text-anchor="start" fill="#191919">pydatabrowse</text>
+<text x="890.0" y="493.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="400" text-anchor="end" fill="#57606a">28.7k</text>
+<text x="674.0" y="521.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#57606a">A Qt workbench for looking</text>
+<text x="674.0" y="543.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#57606a">at scientific data</text>
+<rect x="914.0" y="462.0" width="246.0" height="104.0" rx="10" fill="#f6f8fa" stroke="#d8dee4"/>
+<text x="930.0" y="493.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="19" font-weight="700" text-anchor="start" fill="#191919">pygeom</text>
+<text x="1146.0" y="493.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="400" text-anchor="end" fill="#57606a">1.6k</text>
+<text x="930.0" y="521.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#57606a">Detector solids, placements,</text>
+<text x="930.0" y="543.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#57606a">GDML, meshes and views</text>
+<text x="40.0" y="638.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="18" font-weight="600" text-anchor="start" fill="#191919">And more</text>
+<rect x="146.0" y="580.0" width="246.0" height="104.0" rx="10" fill="#f6f8fa" stroke="#d8dee4"/>
+<text x="162.0" y="611.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="19" font-weight="700" text-anchor="start" fill="#191919">pyspectrum</text>
+<text x="378.0" y="611.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="400" text-anchor="end" fill="#57606a">4.3k</text>
+<text x="162.0" y="639.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#57606a">Peak search, backgrounds,</text>
+<text x="162.0" y="661.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#57606a">deconvolution, transforms</text>
+<rect x="402.0" y="580.0" width="246.0" height="104.0" rx="10" fill="#f6f8fa" stroke="#d8dee4"/>
+<text x="418.0" y="611.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="19" font-weight="700" text-anchor="start" fill="#191919">pycxx</text>
+<text x="634.0" y="611.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="400" text-anchor="end" fill="#57606a">29.9k</text>
+<text x="418.0" y="639.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#57606a">A C++ front end that emits</text>
+<text x="418.0" y="661.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#57606a">Python and runs it</text>
+</svg>

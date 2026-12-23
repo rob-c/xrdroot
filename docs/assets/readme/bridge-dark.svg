@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 572" width="1200" height="572" role="img"><title>xrdroot between ROOT&#x27;s files, scripts and macros and Python&#x27;s data tools</title>
+<rect x="0.0" y="0.0" width="1200.0" height="572.0" rx="14" fill="#0d1117" stroke="none"/>
+<text x="40.0" y="56.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="23" font-weight="700" text-anchor="start" fill="#efefef">What physics already has</text>
+<text x="788.0" y="56.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="23" font-weight="700" text-anchor="start" fill="#efefef">What Python gets</text>
+<path d="M412,130 C451.0,130 451.0,230 490,230" fill="none" stroke="#4b535d" stroke-width="2"/>
+<path d="M412,222 C451.0,222 451.0,272 490,272" fill="none" stroke="#4b535d" stroke-width="2"/>
+<path d="M412,314 C451.0,314 451.0,314 490,314" fill="none" stroke="#4b535d" stroke-width="2"/>
+<path d="M412,406 C451.0,406 451.0,356 490,356" fill="none" stroke="#4b535d" stroke-width="2"/>
+<path d="M412,498 C451.0,498 451.0,398 490,398" fill="none" stroke="#4b535d" stroke-width="2"/>
+<path d="M710,230 C749.0,230 749.0,130 788,130" fill="none" stroke="#4b535d" stroke-width="2"/>
+<path d="M710,272 C749.0,272 749.0,222 788,222" fill="none" stroke="#4b535d" stroke-width="2"/>
+<path d="M710,314 C749.0,314 749.0,314 788,314" fill="none" stroke="#4b535d" stroke-width="2"/>
+<path d="M710,356 C749.0,356 749.0,406 788,406" fill="none" stroke="#4b535d" stroke-width="2"/>
+<path d="M710,398 C749.0,398 749.0,498 788,498" fill="none" stroke="#4b535d" stroke-width="2"/>
+<rect x="40.0" y="92.0" width="372.0" height="76.0" rx="10" fill="#161b22" stroke="#30363d"/>
+<rect x="40.0" y="106.0" width="4.0" height="48.0" rx="0" fill="#e76624" stroke="none"/>
+<text x="62.0" y="125.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="20" font-weight="600" text-anchor="start" fill="#efefef">ROOT files</text>
+<text x="62.0" y="150.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#9ba5b0">TTree, RNTuple, histograms, workspaces</text>
+<rect x="40.0" y="184.0" width="372.0" height="76.0" rx="10" fill="#161b22" stroke="#30363d"/>
+<rect x="40.0" y="198.0" width="4.0" height="48.0" rx="0" fill="#e76624" stroke="none"/>
+<text x="62.0" y="217.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="20" font-weight="600" text-anchor="start" fill="#efefef">PyROOT scripts</text>
+<text x="62.0" y="242.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#9ba5b0">import xrdroot.pyroot as ROOT</text>
+<rect x="40.0" y="276.0" width="372.0" height="76.0" rx="10" fill="#161b22" stroke="#30363d"/>
+<rect x="40.0" y="290.0" width="4.0" height="48.0" rx="0" fill="#e76624" stroke="none"/>
+<text x="62.0" y="309.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="20" font-weight="600" text-anchor="start" fill="#efefef">C++ macros and programs</text>
+<text x="62.0" y="334.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#9ba5b0">.C files, main(), GoogleTest</text>
+<rect x="40.0" y="368.0" width="372.0" height="76.0" rx="10" fill="#161b22" stroke="#30363d"/>
+<rect x="40.0" y="382.0" width="4.0" height="48.0" rx="0" fill="#e76624" stroke="none"/>
+<text x="62.0" y="401.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="20" font-weight="600" text-anchor="start" fill="#efefef">Grid storage</text>
+<text x="62.0" y="426.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#9ba5b0">root://  https://  WebDAV  s3://</text>
+<rect x="40.0" y="460.0" width="372.0" height="76.0" rx="10" fill="#161b22" stroke="#30363d"/>
+<rect x="40.0" y="474.0" width="4.0" height="48.0" rx="0" fill="#e76624" stroke="none"/>
+<text x="62.0" y="493.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="20" font-weight="600" text-anchor="start" fill="#efefef">ROOT&#x27;s conventions</text>
+<text x="62.0" y="518.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#9ba5b0">seeds, binning, fit options, TLatex</text>
+<rect x="788.0" y="92.0" width="372.0" height="76.0" rx="10" fill="#161b22" stroke="#30363d"/>
+<rect x="788.0" y="106.0" width="4.0" height="48.0" rx="0" fill="#00a888" stroke="none"/>
+<text x="810.0" y="125.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="20" font-weight="600" text-anchor="start" fill="#efefef">NumPy</text>
+<text x="810.0" y="150.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#9ba5b0">every column, histogram and graph</text>
+<rect x="788.0" y="184.0" width="372.0" height="76.0" rx="10" fill="#161b22" stroke="#30363d"/>
+<rect x="788.0" y="198.0" width="4.0" height="48.0" rx="0" fill="#00a888" stroke="none"/>
+<text x="810.0" y="217.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="20" font-weight="600" text-anchor="start" fill="#efefef">pandas, Polars, Arrow, Awkward</text>
+<text x="810.0" y="242.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#9ba5b0">one keyword: library=&quot;pd&quot;</text>
+<rect x="788.0" y="276.0" width="372.0" height="76.0" rx="10" fill="#161b22" stroke="#30363d"/>
+<rect x="788.0" y="290.0" width="4.0" height="48.0" rx="0" fill="#00a888" stroke="none"/>
+<text x="810.0" y="309.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="20" font-weight="600" text-anchor="start" fill="#efefef">hist and mplhep</text>
+<text x="810.0" y="334.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#9ba5b0">the shared histogram protocol (UHI)</text>
+<rect x="788.0" y="368.0" width="372.0" height="76.0" rx="10" fill="#161b22" stroke="#30363d"/>
+<rect x="788.0" y="382.0" width="4.0" height="48.0" rx="0" fill="#00a888" stroke="none"/>
+<text x="810.0" y="401.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="20" font-weight="600" text-anchor="start" fill="#efefef">matplotlib, plotly, bokeh</text>
+<text x="810.0" y="426.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#9ba5b0">pick with backend=</text>
+<rect x="788.0" y="460.0" width="372.0" height="76.0" rx="10" fill="#161b22" stroke="#30363d"/>
+<rect x="788.0" y="474.0" width="4.0" height="48.0" rx="0" fill="#00a888" stroke="none"/>
+<text x="810.0" y="493.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="20" font-weight="600" text-anchor="start" fill="#efefef">PyTorch and TensorFlow</text>
+<text x="810.0" y="518.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15.5" font-weight="400" text-anchor="start" fill="#9ba5b0">a tree as a training set</text>
+<rect x="490.0" y="92.0" width="220.0" height="444.0" rx="14" fill="#efefef" stroke="none"/>
+<text x="600.0" y="146.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="32" font-weight="800" text-anchor="middle" fill="#0d1117">xrdroot</text>
+<text x="600.0" y="206.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="18" font-weight="400" text-anchor="middle" fill="#0d1117">Files and trees</text>
+<text x="600.0" y="237.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="18" font-weight="400" text-anchor="middle" fill="#0d1117">Histograms and graphs</text>
+<text x="600.0" y="268.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="18" font-weight="400" text-anchor="middle" fill="#0d1117">Fitting, Minuit</text>
+<text x="600.0" y="299.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="18" font-weight="400" text-anchor="middle" fill="#0d1117">RooFit, RooStats</text>
+<text x="600.0" y="330.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="18" font-weight="400" text-anchor="middle" fill="#0d1117">HistFactory</text>
+<text x="600.0" y="361.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="18" font-weight="400" text-anchor="middle" fill="#0d1117">RDataFrame</text>
+<text x="600.0" y="392.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="18" font-weight="400" text-anchor="middle" fill="#0d1117">TMVA</text>
+<text x="600.0" y="423.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="18" font-weight="400" text-anchor="middle" fill="#0d1117">TSpectrum, TFoam</text>
+<text x="600.0" y="454.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="18" font-weight="400" text-anchor="middle" fill="#0d1117">Geometry</text>
+<text x="600.0" y="485.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="18" font-weight="400" text-anchor="middle" fill="#0d1117">ROOT&#x27;s canvas</text>
+</svg>

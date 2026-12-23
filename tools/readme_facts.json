@@ -1,0 +1,439 @@
+{
+ "measured": "2026-12-13",
+ "dimuon": {
+  "source": "CMS Open Data, Run2012BC_DoubleMuParked_Muons.root (NanoAOD outreach)",
+  "entries_read": 5000000,
+  "entries_in_file": 61540413,
+  "pairs": 1867037,
+  "seconds": 64.5,
+  "low": 0.25,
+  "high": 300.0,
+  "counts": [
+   2364,
+   2432,
+   2427,
+   2400,
+   2509,
+   2441,
+   2414,
+   2395,
+   2425,
+   2392,
+   2280,
+   2352,
+   2216,
+   2324,
+   2356,
+   2320,
+   2349,
+   2383,
+   2402,
+   2427,
+   2440,
+   2746,
+   2683,
+   2746,
+   2732,
+   2785,
+   3117,
+   3150,
+   3450,
+   3731,
+   3886,
+   5969,
+   6946,
+   4396,
+   4230,
+   4353,
+   4385,
+   4632,
+   5257,
+   9665,
+   6375,
+   5603,
+   5871,
+   6056,
+   6331,
+   6557,
+   6961,
+   7020,
+   7264,
+   7738,
+   7653,
+   7907,
+   8163,
+   8436,
+   8792,
+   9225,
+   9219,
+   9707,
+   10183,
+   10028,
+   10315,
+   10606,
+   10961,
+   10740,
+   10592,
+   10328,
+   10073,
+   10149,
+   10215,
+   12271,
+   91405,
+   72908,
+   7346,
+   5643,
+   5105,
+   9238,
+   6270,
+   3460,
+   3315,
+   3331,
+   3296,
+   3325,
+   3425,
+   3525,
+   3630,
+   3791,
+   3971,
+   4033,
+   4120,
+   4235,
+   4414,
+   4426,
+   4508,
+   4428,
+   4470,
+   4383,
+   4373,
+   4325,
+   4342,
+   4463,
+   4577,
+   6650,
+   19208,
+   9096,
+   12641,
+   8076,
+   5272,
+   5342,
+   5624,
+   5497,
+   5775,
+   5988,
+   6211,
+   6443,
+   6661,
+   6841,
+   7042,
+   7227,
+   7390,
+   7677,
+   8116,
+   8046,
+   8611,
+   9436,
+   10732,
+   12680,
+   15141,
+   17728,
+   20783,
+   22634,
+   24116,
+   25125,
+   25709,
+   25833,
+   25490,
+   25102,
+   24299,
+   23610,
+   22664,
+   21144,
+   20392,
+   19249,
+   18345,
+   17095,
+   15971,
+   15006,
+   14029,
+   13104,
+   11950,
+   11158,
+   10407,
+   9586,
+   9082,
+   8386,
+   7807,
+   7523,
+   7116,
+   6960,
+   6935,
+   7099,
+   7491,
+   8809,
+   11253,
+   15976,
+   30449,
+   94413,
+   162570,
+   50142,
+   13911,
+   6607,
+   3972,
+   2740,
+   2150,
+   1687,
+   1318,
+   1168,
+   926,
+   826,
+   681,
+   592,
+   503,
+   466,
+   386,
+   379,
+   306,
+   300,
+   262,
+   199,
+   190,
+   177,
+   138,
+   149,
+   118,
+   87,
+   108,
+   104,
+   89,
+   79,
+   63,
+   66
+  ]
+ },
+ "tokens": {
+  "claimed": 30000000000.0,
+  "logged": 27370000000.0,
+  "cached": 26676000000.0,
+  "fresh": 653800000.0,
+  "written": 45200000.0
+ },
+ "work": {
+  "commits": 2859,
+  "first_commit": "2026-08-01",
+  "library_lines": 192350,
+  "test_lines": 230526,
+  "tests": 19983,
+  "engine_lines": 204023
+ },
+ "install": {
+  "xrdroot_mb": 148,
+  "root_env_mb": 2336,
+  "root_base_mb": 868
+ },
+ "suite_history": [
+  [
+   "2026-11-13",
+   857
+  ],
+  [
+   "2026-11-14",
+   1185
+  ],
+  [
+   "2026-11-20",
+   1195
+  ],
+  [
+   "2026-11-21",
+   1438
+  ],
+  [
+   "2026-11-22",
+   1485
+  ],
+  [
+   "2026-11-23",
+   1545
+  ],
+  [
+   "2026-11-24",
+   1584
+  ],
+  [
+   "2026-11-25",
+   1588
+  ],
+  [
+   "2026-11-26",
+   1611
+  ],
+  [
+   "2026-11-27",
+   1619
+  ],
+  [
+   "2026-11-29",
+   1630
+  ],
+  [
+   "2026-12-01",
+   1624
+  ],
+  [
+   "2026-12-04",
+   1629
+  ],
+  [
+   "2026-12-06",
+   1654
+  ],
+  [
+   "2026-12-08",
+   1672
+  ],
+  [
+   "2026-12-09",
+   1697
+  ],
+  [
+   "2026-12-10",
+   1724
+  ]
+ ],
+ "engines": [
+  [
+   "Data",
+   [
+    [
+     "pyrootfile",
+     "ROOT's binary container, its",
+     "codecs and streamer info",
+     19074
+    ],
+    [
+     "pyrdf",
+     "A lazy columnar data frame",
+     "over NumPy, pandas, RNTuple",
+     9220
+    ],
+    [
+     "pyhist",
+     "Histograms, profiles, sparse",
+     "grids, goodness-of-fit tests",
+     7496
+    ],
+    [
+     "pyfitslite",
+     "A tiny reader for astronomy's",
+     "FITS files",
+     608
+    ]
+   ]
+  ],
+  [
+   "Numbers",
+   [
+    [
+     "pyrandom",
+     "ROOT's generators and",
+     "distributions, bit for bit",
+     2283
+    ],
+    [
+     "pymaths",
+     "Statistical tails, elliptic",
+     "integrals, zeta, Lambert W",
+     5205
+    ],
+    [
+     "pyformula",
+     "C-style expressions, compiled",
+     "once, run on whole columns",
+     3104
+    ],
+    [
+     "pyfoam",
+     "Adaptive sampling of any",
+     "many-dimensional density",
+     2203
+    ]
+   ]
+  ],
+  [
+   "Inference",
+   [
+    [
+     "pyminuit",
+     "Minuit and Minuit2: MIGRAD,",
+     "HESSE, MINOS, contours",
+     7233
+    ],
+    [
+     "pyfit",
+     "Formulae, graphs, binned and",
+     "unbinned fitting",
+     7389
+    ],
+    [
+     "pyroofit",
+     "Composite PDFs, limits,",
+     "HistFactory templates",
+     44777
+    ],
+    [
+     "pytmva",
+     "BDT, MLP, Fisher, kNN and",
+     "likelihood classifiers",
+     16402
+    ]
+   ]
+  ],
+  [
+   "Pictures",
+   [
+    [
+     "pycanvas",
+     "A canvas compositor with a",
+     "TLatex parser and font metrics",
+     9868
+    ],
+    [
+     "pymultiplot",
+     "One plotting interface over",
+     "several plotting back ends",
+     4697
+    ],
+    [
+     "pydatabrowse",
+     "A Qt workbench for looking",
+     "at scientific data",
+     28730
+    ],
+    [
+     "pygeom",
+     "Detector solids, placements,",
+     "GDML, meshes and views",
+     1588
+    ]
+   ]
+  ],
+  [
+   "And more",
+   [
+    [
+     "pyspectrum",
+     "Peak search, backgrounds,",
+     "deconvolution, transforms",
+     4257
+    ],
+    [
+     "pycxx",
+     "A C++ front end that emits",
+     "Python and runs it",
+     29889
+    ]
+   ]
+  ]
+ ]
+}
