@@ -11,5 +11,7 @@ import sys
 
 from pyntuple import columns
 from pyntuple.columns import ENCODINGS as ENCODINGS
+from pyntuple.columns import decode as decode
+from pyntuple.columns import encode as encode
 
 sys.modules[__name__] = columns

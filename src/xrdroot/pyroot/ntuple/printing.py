@@ -119,24 +119,8 @@ def _kind(node: Any) -> Any:
     return None if node is None else getattr(node, "kind", None)
 
 
-def _value(value: Any, stream: ostream, node: Any = None) -> str:
-    """One value as ROOT's JSON writes it on one line, as an item of a collection is: a
-    record's members in braces, a collection's items in brackets.
-
-    ``node`` is the field's type where it is known, which is what tells a ``std::byte``
-    from the number it holds - ROOT's visitor writes a byte in hexadecimal, ``0x89`` - a
-    ``std::bitset`` from the flags it holds, which ROOT writes as the bit string it is -
-    and a map from the record it is stored as, which ROOT writes as its pairs.
-    """
-    kind = _kind(node)
-    if value is None:  # a std::unique_ptr that holds nothing shows as JSON's null
-        return "null"
-    if getattr(kind, "cxx", "") == "std::byte":
-        return f"0x{int(value) & 0xFF:02x}"
-    if getattr(kind, "bits", 0):
-        #: A reader hands the bits over lowest first, as the column stores them; ROOT
-        #: prints a ``std::bitset``'s text with the highest bit first.
-        return '"' + "".join("1" if flag else "0" for flag in reversed(value)) + '"'
+def _scalar_value(value: Any, stream: ostream) -> str | None:
+    """Format a JSON scalar (bool, number or string), or ``None`` for containers."""
     if isinstance(value, (bool, np.bool_)):
         return "true" if value else "false"
     if isinstance(value, (float, np.floating)):
@@ -145,6 +129,11 @@ def _value(value: Any, stream: ostream, node: Any = None) -> str:
         return stream.format(int(value))
     if isinstance(value, str):
         return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return None
+
+
+def _container_value(value: Any, stream: ostream, node: Any, kind: Any) -> str:
+    """Format a record, map or sequence on one JSON line."""
     if isinstance(value, Mapping):
         if _is_pairs(kind):
             return _pairs(value, stream, kind)
@@ -155,6 +144,30 @@ def _value(value: Any, stream: ostream, node: Any = None) -> str:
         return "{" + inside + "}"
     under = getattr(kind, "item", None) or getattr(kind, "leaf", None)
     return "[" + ", ".join(_value(item, stream, under) for item in value) + "]"
+
+
+def _value(value: Any, stream: ostream, node: Any = None) -> str:
+    """One value as ROOT's JSON writes it on one line, as an item of a collection is: a
+    record's members in braces, a collection's items in brackets.
+
+    ``node`` is the field's type where it is known, which is what tells a ``std::byte``
+    from the number it holds - ROOT's visitor writes a byte in hexadecimal, ``0x89`` - a
+    ``std::bitset`` from the flags it holds, which ROOT writes as the bit string it is -
+    and a map from the record it is stored as, which ROOT writes as its pairs.
+    """
+    if value is None:  # a std::unique_ptr that holds nothing shows as JSON's null
+        return "null"
+    kind = _kind(node)
+    if getattr(kind, "cxx", "") == "std::byte":
+        return f"0x{int(value) & 0xFF:02x}"
+    if getattr(kind, "bits", 0):
+        #: A reader hands the bits over lowest first, as the column stores them; ROOT
+        #: prints a ``std::bitset``'s text with the highest bit first.
+        return '"' + "".join("1" if flag else "0" for flag in reversed(value)) + '"'
+    scalar = _scalar_value(value, stream)
+    if scalar is not None:
+        return scalar
+    return _container_value(value, stream, node, kind)
 
 
 def _is_pairs(kind: Any) -> bool:

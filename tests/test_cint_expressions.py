@@ -102,7 +102,6 @@ def test_a_methods_members_are_its_objects(source: str, fragment: str) -> None:
         ("std::ifstream in[2]; if (in[0] >> x) {}", "from a stream that is not a variable"),
         ("int x = f()++;", "changing this in the middle of an expression"),
         ("int x = gCount++;", "changing this in the middle of an expression"),
-        ("h->~TH1F();", "calling the destructor ~TH1F by hand"),
         ("int n = sizeof(TUnlaidOut);", "sizeof of a type whose size"),
         ("int a = (delete p, 0);", "delete inside an expression"),
         ("char *p = text(); p[0] *= 2;", r"changing a character through a char\* with \*="),
@@ -113,6 +112,10 @@ def test_a_methods_members_are_its_objects(source: str, fragment: str) -> None:
 def test_what_has_no_python_that_does_the_same_is_refused(source: str, why: str) -> None:
     with pytest.raises(Refusal, match=why):
         body(source)
+
+
+def test_an_explicit_destructor_call_on_a_library_object_deletes_it() -> None:
+    assert "delete(ROOT.h)" in body("h->~TH1F();")
 
 
 def test_a_character_of_a_string_passed_by_value_is_refused() -> None:

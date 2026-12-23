@@ -102,7 +102,8 @@ def test_merge_options_naming_a_mode_are_kept(inputs) -> None:
     merger.AddFile(f"{inputs}/in2.root")
     merger.SetMergeOptions(ROOT.TString("rntuple.MergingMode=Union"))
     assert merger.Merge() is True
-    assert merger.GetMergeOptions() == TFileMerger.kAll
+    assert merger.GetMergeOptions() == "rntuple.MergingMode=Union"
+    assert merger._options == TFileMerger.kAll
 
 
 def test_the_flags_a_merge_takes_are_read_as_a_number_or_as_words() -> None:

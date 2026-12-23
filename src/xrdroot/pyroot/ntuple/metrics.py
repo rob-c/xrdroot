@@ -719,11 +719,13 @@ class ReaderMetrics:
         self.metrics = RNTupleMetrics("RNTupleReader", [], [source])
 
     def _kept(self, name: str, unit: str, description: str) -> RNTuplePerfCounter:
-        return RNTuplePerfCounter(name, unit, description, lambda: self.values[name])
+        values = self.values
+        return RNTuplePerfCounter(name, unit, description, lambda: values[name])
 
     def _cache(self, name: str, what: str) -> RNTuplePerfCounter:
+        cached = self.cached
         return RNTuplePerfCounter(name, "", f"number of currently cached {what}",
-                                  lambda: self.cached[name])  # fmt: skip
+                                  lambda: cached[name])  # fmt: skip
 
     def _worked_out(self) -> list[RNTuplePerfCounter]:
         """ROOT's bandwidths, in bytes per nanosecond times a thousand, and its ratios."""
@@ -816,6 +818,11 @@ class ReaderMetrics:
                 self._loaded(sorted(pages, key=lambda page: page[0]))
         self.cached = {"nCluster": 1, "nPage": len(columns)}
 
+    def _drop_prior_clusters(self, found: int) -> None:
+        """Evict resident clusters and pooled pages belonging to clusters before ``found``."""
+        self._resident = {at for at in self._resident if at >= found}
+        self._pool = {key: page for key, page in self._pool.items() if key[0] >= found}
+
     def _visit(self, found: int, cluster: Any) -> None:
         """Unseal the cluster being read into the page pool, reading the pages it lacks.
 
@@ -823,8 +830,7 @@ class ReaderMetrics:
         cluster whenever a page it wants is not in the pool, and the load counts once per
         call - so the pages already unsealed are the ones left out of the reading.
         """
-        self._resident = {at for at in self._resident if at >= found}
-        self._pool = {key: page for key, page in self._pool.items() if key[0] >= found}
+        self._drop_prior_clusters(found)
         pages = [page for page in self._pages_at(cluster)
                  if (found, page[5]) not in self._pool]  # fmt: skip
         if pages:

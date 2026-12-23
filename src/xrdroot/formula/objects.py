@@ -749,7 +749,7 @@ def learned(
 
 def _answered(
     samples: Mapping[str, Sequence[Any]],
-    both: Mapping[str, tuple[str, tuple[str, ...]]],
+    both: dict[str, tuple[str, tuple[str, ...]]],
     derived: Mapping[str, tuple[tuple[str, ...], str]],
     dims: dict[str, int],
     taken: Sequence[str],

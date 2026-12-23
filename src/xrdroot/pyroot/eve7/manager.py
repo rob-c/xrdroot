@@ -73,6 +73,10 @@ class REveManager(Rooted):
         viewer.AddScene(self.fGlobalScene)
         viewer.AddScene(self.fEventScene)
 
+    def __deepcopy__(self, memo: dict[int, Any]) -> REveManager:
+        """``gEve`` is a singleton pointer; ``auto m = gEve`` copies the pointer, not the object."""
+        return self
+
     @staticmethod
     def Create() -> REveManager:
         """``Create``: make the display, or give the one there is."""

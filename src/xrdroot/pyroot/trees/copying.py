@@ -529,6 +529,16 @@ def _directory(backing: Any) -> Any:
     return next((file for file in gROOT.files if file._source is source), None)
 
 
+def _grouped_columns(slot: Any, top: str | None, consumed: set[str]) -> set[str]:
+    """The columns read through a composite slot rather than directly from flat columns."""
+    grouped: set[str] = set()
+    if top is not None:
+        grouped.add(top)
+    if isinstance(slot, ClonedObject) and slot.members is None:
+        grouped |= consumed  # copied as its baskets hold it, so no column of it is read
+    return grouped
+
+
 def _slots(tree: Any, leaves: list[Any], backing: Any) -> tuple[list[Any], set[str]]:
     """A slot for each leaf the clone fills, and the split collections' top branches.
 
@@ -553,10 +563,7 @@ def _slots(tree: Any, leaves: list[Any], backing: Any) -> tuple[list[Any], set[s
         named.add(slot.name)
         slots.append(slot)
         inside |= consumed
-        if top is not None:
-            grouped.add(top)
-        if isinstance(slot, ClonedObject) and slot.members is None:
-            grouped |= consumed  # copied as its baskets hold it, so no column of it is read
+        grouped |= _grouped_columns(slot, top, consumed)
     return _count_slots(slots) + slots, grouped
 
 

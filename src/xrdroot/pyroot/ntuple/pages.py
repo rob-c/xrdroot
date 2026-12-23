@@ -403,7 +403,8 @@ def _bytes_of(source: Any, count: int) -> bytes:
     import numpy as np
 
     if isinstance(source, np.ndarray) and source.itemsize > 1:
-        return np.ascontiguousarray(source).reshape(-1).view(np.uint8)[: int(count)].tobytes()
+        raw = np.ascontiguousarray(source).reshape(-1).view(np.uint8)[: int(count)]
+        return bytes(raw.tobytes())
     return bytes(_byte_at(source, at) for at in range(int(count)))
 
 
@@ -447,6 +448,8 @@ class _Held:
 
     def __init__(self, kind: Any, bits: int, held: Any) -> None:
         self.type, self.bits, self.id = kind.code, bits, 0
+        self.low: float
+        self.high: float
         self.low, self.high = held or (0.0, 0.0)
 
 
@@ -455,7 +458,7 @@ def _packed(element: _GeneratedElement, values: Any) -> bytes:
     from ...rntuple import columns
 
     low, high = element.fValueRange or (0.0, 0.0)
-    return columns.encode(_kind_of(element), values, element.fBitsOnStorage, low, high)
+    return bytes(columns.encode(_kind_of(element), values, element.fBitsOnStorage, low, high))
 
 
 def _unpacked(element: _GeneratedElement, raw: bytes, count: int) -> bytes:
@@ -726,7 +729,8 @@ class RClusterGroupDescriptorBuilder:
     """``RClusterGroupDescriptorBuilder``: a group of clusters and the entries they span."""
 
     def __init__(self) -> None:
-        self._id, self._min, self._span, self._clusters, self._sorted = 0, 0, 0, 0, []
+        self._id, self._min, self._span, self._clusters = 0, 0, 0, 0
+        self._sorted: list[Any] = []
 
     def ClusterGroupId(self, value: Any) -> RClusterGroupDescriptorBuilder:
         self._id = int(value)

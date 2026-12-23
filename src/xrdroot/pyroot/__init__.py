@@ -296,12 +296,12 @@ def XXH3_64bits(source: _typing.Any, length: _typing.Any) -> int:
     ``Cell`` a macro handed out by address, or a ``str``.
     """
     from ..errors import UnsupportedFeatureError
-    from ..pyntuple.checksum import xxh3_64
+    from ..rntuple.checksum import xxh3_64
 
     count = int(length)
     memory = getattr(source, "value", source)  # a Cell's value is the number it holds
     if isinstance(memory, str):
-        return xxh3_64(memory.encode("latin-1")[:count])
+        return int(xxh3_64(memory.encode("latin-1")[:count]))
     try:
         raw = _as_bytes(memory)
     except (TypeError, ValueError):
@@ -310,14 +310,14 @@ def XXH3_64bits(source: _typing.Any, length: _typing.Any) -> int:
             "namespace can read bytes from; give the array, the Cell or the str a C "
             "pointer would name"
         ) from None
-    return xxh3_64(raw[:count])
+    return int(xxh3_64(raw[:count]))
 
 
 def _as_bytes(memory: _typing.Any) -> bytes:
     """The bytes of memory a pointer names, element by element as its dtype lays them out."""
     import numpy as np
 
-    return np.asarray(memory).view(np.uint8).tobytes()
+    return bytes(np.asarray(memory).view(np.uint8).tobytes())
 
 
 def _standard(name: str) -> _typing.Any:

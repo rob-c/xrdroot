@@ -524,10 +524,19 @@ class TBranch(_TObjectLike):
 
         held = self._tree._baskets_in_memory.get(self._info.name, {})
         record = self._tree._reader_record(self._info.name)
+        branch = self._tree._reader_branch(self._info.name)
         count = self._info.baskets if record is None else len(record.basket_seek)
-        return ListOf(
-            TBasket(held.get(index), self) if index in held else None for index in range(count)
-        )
+        out: list[Any] = []
+        for index in range(count):
+            if index not in held:
+                out.append(None)
+                continue
+            basket = held[index]
+            if basket is None:
+                assert branch is not None
+                basket = held[index] = branch.basket(index)
+            out.append(TBasket(basket, self))
+        return ListOf(out)
 
     def GetZipBytes(self) -> int:
         return self._info.zip_bytes

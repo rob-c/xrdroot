@@ -56,6 +56,23 @@ class TreeWritePlan:
     step_by: Any = None
 
 
+def _prepare_counted_fill(
+    tree: Any, count: int, turns: Any, plan: tuple[tuple[Any, ...], ...]
+) -> tuple[tuple[TreeWritePlan, ...], list[Any], np.ndarray[Any, Any]] | None:
+    """Validate a counted fill request and resolve its rules, branch slots and counter."""
+    if type(count) is not int or count < 1 or not plan:
+        return None
+    rules = tuple(TreeWritePlan(*one) for one in plan)
+    slots = _filled_slots(tree)
+    if slots is None:
+        return None
+    named = _named(slots, rules)
+    if named is None:
+        return None
+    counter = _counter(turns, count)
+    return None if counter is None else (rules, named, counter)
+
+
 def fill_tree_counted(
     tree: Any, count: int, turns: Any, plan: tuple[tuple[Any, ...], ...]
 ) -> tuple[Any, ...] | None:
@@ -68,18 +85,10 @@ def fill_tree_counted(
     must run as written: a tree that is not ROOT's own, a fill that cannot be handed over
     as arrays, or a cell that is not a branch of it.
     """
-    if type(count) is not int or count < 1 or not plan:
+    prepared = _prepare_counted_fill(tree, count, turns, plan)
+    if prepared is None:
         return None
-    rules = tuple(TreeWritePlan(*one) for one in plan)
-    slots = _filled_slots(tree)
-    if slots is None:
-        return None
-    named = _named(slots, rules)
-    if named is None:
-        return None
-    counter = _counter(turns, count)
-    if counter is None:
-        return None
+    rules, named, counter = prepared
     last = [rule.cell.value for rule in rules]
     for start in range(0, count, BULK_CHUNK):
         columns = _chunk(counter[start : start + BULK_CHUNK], rules, named, last)

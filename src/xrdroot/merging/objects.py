@@ -245,6 +245,8 @@ def mergeable(value: Any) -> Any:
     classname = getattr(value, "classname", None)
     if classname not in INFOS or classname == LAYERED:
         return None
+    if type(value) is Record and number_of(str(classname)) is None:
+        return None
     for kind, merger in MERGERS.items():
         if isinstance(value, kind):
             return merger

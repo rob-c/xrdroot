@@ -163,7 +163,7 @@ def test_storage_descriptors_are_only_entered_by_the_original_constructor(monkey
     assert vectorrows.rows(column, rvec._made) is None
     assert calls == []
     assert [v.data().tolist() for v in entrywise._entries(column)] == [[1., 2.], [3.]]
-    assert calls == ['dtype'] * 4
+    assert calls == ['dtype'] * 6
 
 
 def test_custom_specialization_objects_are_not_entered_during_eligibility(monkeypatch):

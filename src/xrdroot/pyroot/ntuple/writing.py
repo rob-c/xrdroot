@@ -267,16 +267,28 @@ def _pointed_value(held: RFieldPtr) -> Any:
 
 def _snapshot(held: Any, kind: FieldType | None = None) -> Any:
     """A holder's value as it is now, copied so that refilling the holder leaves it be."""
-    if kind is not None and kind.atomic:
+    if kind is not None:
+        return _special_snapshot(held, kind)
+    return _holder_snapshot(held, kind)
+
+
+def _special_snapshot(held: Any, kind: FieldType) -> Any:
+    """Snapshot an atomic, variant/optional or bitset holder, else unwrap the holder."""
+    if kind.atomic:
         return held.load()
-    if kind is not None and (kind.choices or kind.nullable):
+    if kind.choices or kind.nullable:
         return _selected_value(held, kind)
-    if kind is not None and kind.bits:
+    if kind.bits:
         # A bitset is copied as the bits it holds now, so that flipping the bitset a macro
         # holds afterwards - `p->flip()` between two fills - does not change the entry the
         # batch already gathered: the batch outlives the fill, and a number per entry is
         # what the bitset's column is written from.
         return _bits_held(held.value if isinstance(held, RFieldPtr) else held)
+    return _holder_snapshot(held, kind)
+
+
+def _holder_snapshot(held: Any, kind: FieldType | None) -> Any:
+    """Unwrap pointer or cell holders before snapshotting an aggregate or scalar value."""
     if isinstance(held, RFieldPtr):
         return _pointed_value(held)
     if isinstance(held, (Cell, AttrRef, ItemRef)):
@@ -328,17 +340,23 @@ def _selected_value(held: Any, kind: FieldType) -> Any:
 def _items(held: Any, kind: FieldType | None) -> list[Any]:
     """A container's items as the collection field's writer takes them: a map's each a key
     with its value, a vector of a class's each the members of its object."""
-    if kind is not None and kind.item is not None and (kind.item.choices or kind.item.nullable):
-        return [_selected_value(each, kind.item) for each in cast(Any, held)]
-    if kind is not None and kind.item is not None and kind.item.members is not None:
+    item = None if kind is None else kind.item
+    if item is not None and (item.choices or item.nullable):
+        return [_selected_value(each, item) for each in cast(Any, held)]
+    if item is not None and item.members is not None:
         # A record's item is written from the members under their names, whether the
         # collection is a vector of a class, a set of one, or a map - whose item is the
         # ``std::pair`` record of the key and the value.
-        return [_record(each, kind.item) for each in cast(Any, held)]
+        return [_record(each, item) for each in cast(Any, held)]
+    return _map_or_plain_items(held, item)
+
+
+def _map_or_plain_items(held: Any, item: FieldType | None) -> list[Any]:
+    """Snapshot a map's key-value pairs or a container's scalar or untyped elements."""
     if isinstance(held, _Map):
         return [(_item(pair.first), _item(pair.second)) for pair in cast(Any, held)]
-    if kind is not None and kind.item is not None:
-        return [_member(each, kind.item) for each in cast(Any, held)]
+    if item is not None:
+        return [_member(each, item) for each in cast(Any, held)]
     return [_item(each) for each in cast(Any, held)]
 
 
@@ -578,44 +596,14 @@ class _Sink:
         fields = model.fields()
         _check_no_emulated_fields(fields)
         _check_page_sizes(options, fields)
-        specs = {field: made.kind().spec for field, made in fields.items()}
-        #: The fields told to be stored in more than one column representation, as the engine
-        #: names the columns - ``{"px": ["Real32", "Real16"]}`` - which the file records one
-        #: column a representation for, and writes the live one of in each cluster.
-        representatives = {
-            name: _representation_columns(name, made.kind()) for name, made in fields.items()
-            if made.kind().column_reps
-        }
-        sizes = {"cluster_size": max(options.GetApproxZippedClusterSize(), 1),
-                 "page_size": max(options.GetMaxUnzippedPageSize(), 1)}  # fmt: skip
         #: How many bytes, unzipped, make a cluster full enough for a fill to say flush it.
-        self.cluster_bytes = sizes["cluster_size"]
-        self.ntuple = directory.rntuple(
-            str(name), specs, description=model.GetDescription(), allow_empty=True,
-            page_checksums=options.GetEnablePageChecksums(),
-            merge_pages=options.GetEnableSamePageMerging(),
-            representatives=representatives or None, **sizes,
-        )
-        #: The type alias a macro wrote and the description the model gave each field: ROOT
-        #: keeps both with the field, and the file records them, so that a reader is told
-        #: ``SG::sgkey_t`` where the field is a ``std::uint32_t``. One call, since a model
-        #: of a hundred thousand fields would otherwise be walked a hundred thousand times.
-        self.ntuple.declare_metadata(
-            {
-                name: (field.GetTypeAlias(), field.GetDescription())
-                for name, field in model.fields().items()
-            }
-        )
-        #: The fields that are another field's values; the file records which one each reads.
-        for projected, projection in model.projected().items():
-            self.ntuple.project(
-                projected, projection.field.GetTypeName(), projection.source_of_top()
-            )
+        self.cluster_bytes = max(options.GetApproxZippedClusterSize(), 1)
+        self.ntuple, self.names = self._create_ntuple(directory, str(name), model, fields, options)
+        self._register_schema(model)
         self.lock = threading.Lock()
-        self.names = list(specs)
         from .streaming import descriptions
 
-        self.infos = descriptions((key, field.kind()) for key, field in model.fields().items())
+        self.infos = descriptions((key, field.kind()) for key, field in fields.items())
         #: What this RNTuple's writer counts, joined to nothing until asked to count - the
         #: buffering sink's own set among it, which says whether the pages are compressed
         #: by several threads at once.
@@ -623,7 +611,58 @@ class _Sink:
         self.writer_metrics.metrics.ObserveMetrics(self._zipping_metrics())
         self._closed = False
         #: What a file that is sent on somewhere does once a dataset in it is whole.
-        self.committed: Any = getattr(place, "DatasetCommitted", None)
+        self.committed: Any = (
+            getattr(place, "DatasetCommitted", None)
+            if hasattr(type(place), "DatasetCommitted")
+            else None
+        )
+
+    def _create_ntuple(
+        self,
+        directory: Any,
+        name: str,
+        model: RNTupleModel,
+        fields: Mapping[str, Any],
+        options: RNTupleWriteOptions,
+    ) -> tuple[Any, list[str]]:
+        """Initialise the underlying RNTuple with its field specs and column representations."""
+        specs = {field: made.kind().spec for field, made in fields.items()}
+        #: The fields told to be stored in more than one column representation, as the engine
+        #: names the columns - ``{"px": ["Real32", "Real16"]}`` - which the file records one
+        #: column a representation for, and writes the live one of in each cluster.
+        representatives = {
+            key: _representation_columns(key, made.kind()) for key, made in fields.items()
+            if made.kind().column_reps
+        }
+        sizes = {
+            "cluster_size": self.cluster_bytes,
+            "page_size": max(options.GetMaxUnzippedPageSize(), 1),
+        }
+        ntuple = directory.rntuple(
+            name, specs, description=model.GetDescription(), allow_empty=True,
+            page_checksums=options.GetEnablePageChecksums(),
+            merge_pages=options.GetEnableSamePageMerging(),
+            representatives=representatives or None, **sizes,
+        )
+        return ntuple, list(specs)
+
+    def _register_schema(self, model: RNTupleModel) -> None:
+        """Record field aliases, descriptions and projected fields on the new RNTuple."""
+        #: The type alias a macro wrote and the description the model gave each field: ROOT
+        #: keeps both with the field, and the file records them, so that a reader is told
+        #: ``SG::sgkey_t`` where the field is a ``std::uint32_t``. One call, since a model
+        #: of a hundred thousand fields would otherwise be walked a hundred thousand times.
+        self.ntuple.declare_metadata(
+            {
+                key: (field.GetTypeAlias(), field.GetDescription())
+                for key, field in model.fields().items()
+            }
+        )
+        #: The fields that are another field's values; the file records which one each reads.
+        for projected, projection in model.projected().items():
+            self.ntuple.project(
+                projected, projection.field.GetTypeName(), projection.source_of_top()
+            )
 
     def _zipping_metrics(self) -> RNTupleMetrics:
         """The buffering sink's own counters, which the writer observes under its name.
@@ -1654,7 +1693,7 @@ def _rtf(buffer: bytearray, text: str) -> None:
 
 def _checksum(data: bytes) -> int:
     """The XXH3 a key's payload carries, as ROOT's files hold one."""
-    from pyntuple.checksum import checksum
+    from ...rntuple.checksum import checksum
 
     return int(checksum(data))
 

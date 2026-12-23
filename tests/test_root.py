@@ -236,7 +236,7 @@ def basket_bytes(payload: bytes, *, nevsize: int, nevbuf: int, last: int) -> byt
     tail = tstring("TBasket") + tstring("b") + tstring("")
     fields = (
         struct.pack(">hii", 4, 4096, -nevsize)
-        + record(1, b"\x00")
+        + b"\x00"
         + struct.pack(">ii", nevbuf, last)
         + b"\x00"
     )
@@ -265,7 +265,7 @@ def inline_basket_bytes(
     head = struct.pack(">iHiIhh", BASKET_KEYLEN, 4, 0, 0, BASKET_KEYLEN, 1)
     body = struct.pack(">hii", version, 4096, nevsize)
     if nevsize < 0:  # a negative size means feature bits follow
-        body += record(1, b"\x00")
+        body += b"\x00"
     body += struct.pack(">ii", nevbuf, last) + bytes([flag])
     if offsets:
         body += struct.pack(f">i{len(offsets)}i", len(offsets), *offsets)

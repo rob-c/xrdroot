@@ -88,7 +88,7 @@ def test_a_field_value_can_be_reset_and_checked_by_type():
         val.GetRef["int"]()
     assert ROOT.RFieldBase.Create("vec", "vector<int>").Unwrap().CreateValue().GetRef().size() == 0
     for spelling in ("variant<>", "optional<int", "unique_ptr<int,double>"):
-        with pytest.raises(UnsupportedFeatureError):
+        with pytest.raises(RException):
             ROOT.RFieldBase.Create("x", spelling)
     model = ROOT.RNTupleModel.Create()
     ptr = model.MakeField["variant<int,double>"]("x")

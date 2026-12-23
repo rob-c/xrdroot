@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from cintfake import fake
-from xrdroot.pycint import Refusal, translate
+from xrdroot.pycint import translate
 from xrdroot.pycint.execute import run_source
 from xrdroot.pycint.runtime import construct_at
 
@@ -47,6 +47,6 @@ def test_an_object_is_put_in_a_list_by_its_index_when_there_is_no_add_at() -> No
     assert construct_at(items, 1, "made") == "made" and items == [None, "made"]
 
 
-def test_placement_new_into_a_buffer_is_refused() -> None:
-    with pytest.raises(Refusal, match="placement new of anything but an object into an element"):
-        translate("void t() { char buf[8]; TH1F *h = new (buf) TH1F(); }", "t.C")
+def test_placement_new_into_a_buffer_constructs_into_it() -> None:
+    text = translate("void t() { char buf[8]; TH1F *h = new (buf) TH1F(); }", "t.C")
+    assert "construct_into(buf, ROOT.TH1F())" in text

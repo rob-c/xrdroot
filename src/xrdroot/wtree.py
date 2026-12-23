@@ -2018,11 +2018,6 @@ class WritableTree:
         over = np.flatnonzero(weights >= column.basket_size)
         return int(over[0]) + 1 if len(over) else len(sizes) + 1
 
-    def _per_basket(self, column: _Column) -> int:
-        """How many entries of one size close a basket of the column."""
-        room = column.basket_size - self._basket_keylen(column) - column.size
-        return max(1, -(-room // column.size))
-
     def _basket_keylen(self, column: _Column) -> int:
         """How long the key of each of a column's baskets is: the wide key ROOT gives them."""
         return self._basket_key(column.name, self._bits(column))
@@ -2159,7 +2154,7 @@ class WritableTree:
         for name, size in told.items():
             if self.optimised_at.get(name, -1) > self._last_told(name):
                 continue
-            column = self._columns.get(name)
+            column = self._columns.get(name) or self._counters.get(name)
             if column is not None:
                 column.basket_size = int(size)
 

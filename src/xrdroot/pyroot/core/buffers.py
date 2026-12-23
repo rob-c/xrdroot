@@ -56,11 +56,6 @@ class TBuffer(TObject):
     kRead, kWrite = 0, 1
     kInitialSize = 1024
 
-    class EMode:
-        """``TBuffer::EMode``: which way a buffer goes, which ``TBufferFile``'s maker takes."""
-
-        kRead, kWrite = 0, 1
-
     #: The element type of what a bulk read left at the offset, as a NumPy dtype: ROOT holds a
     #: ``void*`` that the caller ``reinterpret_cast``\ s to the branch's type, and the cast is
     #: done for it here, so ``GetCurrent`` can answer an array a caller indexes and slices.

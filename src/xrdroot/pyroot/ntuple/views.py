@@ -174,7 +174,8 @@ class RNTupleLocalRange:
 
 def _clusters(ntuple: Any) -> list[tuple[int, int, int]]:
     """Each cluster of an RNTuple: its number, its first entry and how many entries it holds."""
-    store, found = ntuple._store, []
+    store = ntuple._store
+    found: list[tuple[int, int, int]] = []
     for group in range(len(store.groups)):
         for cluster in store.clusters(group):
             found.append((len(found), int(cluster.first_entry), int(cluster.entries)))
@@ -248,7 +249,7 @@ class RNTupleCollectionView:
 
     def __call__(self, entry: Any) -> int:
         """The entry's size: how many items its vector holds."""
-        return self._sizes()[self._entry(entry)]
+        return int(self._sizes()[self._entry(entry)])
 
     def GetCollectionRange(self, entry: Any) -> RNTupleLocalRange:
         """The numbers of one entry's items, in the cluster its entry is in."""

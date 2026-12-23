@@ -25,6 +25,15 @@ from ..trees.rebuild import rebuilt
 __all__ = ["kinds"]
 
 
+def _vector_kind(classname: str) -> RecordVectors | None:
+    """Adapter for a ``vector<...>`` column holding declared records or nested vectors."""
+    normalised = classname.replace("ROOT::VecOps::RVec<", "vector<").replace("std::", "")
+    element = normalised[7:-1].strip()
+    if element.startswith("vector<"):
+        return _nested_vectors(normalised)
+    return RecordVectors(normalised, element) if _declared_class(element) else None
+
+
 def kinds(classname: str) -> FourVectors | DeclaredObjects | RecordVectors | None:
     """How a collection of ``classname`` or a declared C++ class is read and written."""
     from ...graph import GRAPHS
@@ -36,11 +45,7 @@ def kinds(classname: str) -> FourVectors | DeclaredObjects | RecordVectors | Non
     if _four_vectors(classname):
         return FourVectors(classname)
     if classname.startswith("vector<"):
-        classname = classname.replace("ROOT::VecOps::RVec<", "vector<").replace("std::", "")
-        element = classname[7:-1].strip()
-        if element.startswith("vector<"):
-            return _nested_vectors(classname)
-        return RecordVectors(classname, element) if _declared_class(element) else None
+        return _vector_kind(classname)
     cls = _declared_class(classname)
     if cls is not None:
         return DeclaredObjects(classname, cls)
@@ -131,9 +136,9 @@ class ShapedObjects(DeclaredObjects):
         return Whole(self.classname, object=True, split=0)
 
     def columns(self, name: str, values: Any) -> dict[str, Any]:
-        from ..trees.objects import Histogram
+        from ..trees.rootobjects import RootWhole
 
-        packer = Histogram()
+        packer = RootWhole(self.classname, (), split=-1)
         return {name: [packer.entry(each) for each in values]}
 
 
@@ -142,14 +147,14 @@ class StreamedObjects(DeclaredObjects):
 
     def spec(self, name: str) -> Any:
         from ...wbranch import Whole
-        from ..trees.objects import DESCRIBED
+        from ..trees.rootobjects import KEPT_WHOLE
 
-        return Whole(self.classname, object=self.classname not in DESCRIBED, split=0)
+        return Whole(self.classname, object=self.classname not in KEPT_WHOLE, split=0)
 
     def columns(self, name: str, values: Any) -> dict[str, Any]:
-        from ..trees.objects import Histogram
+        from ..trees.rootobjects import RootWhole
 
-        packer = Histogram()
+        packer = RootWhole(self.classname, (), split=0)
         return {name: [packer.entry(each) for each in values]}
 
 

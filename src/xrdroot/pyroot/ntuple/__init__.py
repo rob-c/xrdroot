@@ -174,7 +174,6 @@ __all__ = [
     "RRecordField",
     "RResult",
     "RSimpleField",
-    "RStreamerField",
     "RFieldPtr",
     "RFieldToken",
     "RNTupleWriter",

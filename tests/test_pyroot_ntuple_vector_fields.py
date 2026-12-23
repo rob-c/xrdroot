@@ -51,6 +51,6 @@ def test_a_vector_of_arrays_is_a_collection_over_the_array_field() -> None:
 
 
 def test_an_rvec_of_a_record_is_the_std_vector_field_of_the_same_items() -> None:
-    """``ROOT::RVec<T>`` is the field ``std::vector<T>`` is: the kit writes one name for
-    both, so the file keeps the type either is read by."""
-    assert field_type("ROOT::RVec<TVector3>").cxx == "std::vector<TVector3>"
+    """``ROOT::RVec<T>`` keeps ROOT's ``ROOT::VecOps::RVec<T>`` field name, matching
+    ``RRVecField`` while storing its items in the same collection layout."""
+    assert field_type("ROOT::RVec<TVector3>").cxx == "ROOT::VecOps::RVec<TVector3>"

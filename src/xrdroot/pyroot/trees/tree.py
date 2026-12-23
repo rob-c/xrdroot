@@ -35,11 +35,10 @@ from .addresses import (
 from .branches import TBranch, TBranchRef
 from .cache import TTreeCache
 from .copying import clone
-from .layout import from_store
 from .leaflist import Leaf, parse
 from .objects import object_slot
 from .player import MAX_ENTRIES, _Player
-from .store import AUTO_FLUSH, AUTO_SAVE, INTEGERS, SCALAR, Slot, Store
+from .store import AUTO_FLUSH, AUTO_SAVE, INTEGERS, Slot
 
 __all__ = ["TTree"]
 
@@ -423,7 +422,8 @@ class TTree(_Player):
             self._own(slot.name, one)
         if len(leaves) > 1:
             store.titles[name] = title
-        store.basket_sizes[name] = max(int(bufsize), SMALLEST_BASKET)
+        size = max(int(bufsize), SMALLEST_BASKET)
+        store.basket_sizes[name] = store.initial_sizes[name] = size
         return self._added(name)
 
     def Bronch(

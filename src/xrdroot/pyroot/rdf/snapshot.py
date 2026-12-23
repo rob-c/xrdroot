@@ -162,8 +162,11 @@ def _source_table(inner: Any) -> Any:
 
 def reads_an_ntuple(inner: Any) -> bool:
     """Does the frame read an RNTuple? ROOT's ``Snapshot`` asks its source, not the file."""
-    from pyrootfile.rntuple import RNTuple
+    from ...rntuple import RNTuple
 
+    source = getattr(getattr(inner, "_graph", None), "source", None)
+    if getattr(source, "data_source", "") == "RNTupleDS":
+        return True
     return isinstance(_source_table(inner), RNTuple)
 
 
@@ -235,22 +238,85 @@ def warn_format(frame: Any, options: Any, given: dict[str, Any]) -> None:
                 "that this current default behaviour might change in the future.")
 
 
-def watch_lazy(result: Any, given: dict[str, Any]) -> None:
+def watch_lazy(
+    result: Any, treename: str, filename: str, mode: str, given: dict[str, Any]
+) -> None:
     """Copies of a result share a booking, so watch the booking itself."""
     import weakref
 
-    if given.get("lazy"):
+    if given.get("lazy") and hasattr(result, "_inner"):
         booking = result._inner
-        finaliser = weakref.finalize(booking, _warn_untriggered, booking._written)
+        finaliser = weakref.finalize(
+            booking,
+            _warn_untriggered,
+            booking._written,
+            treename,
+            filename,
+            mode,
+            bool(given.get("rntuple")),
+        )
         finaliser.atexit = False
 
 
-def _warn_untriggered(written: Any) -> None:
+def _warn_untriggered(
+    written: Any, treename: str, filename: str, mode: str, rntuple: bool
+) -> None:
     """The last reference to a lazy snapshot can disappear before any event loop runs."""
-    from ..core.messages import Warning
+    from ..core.messages import message
+    from .frame import UNTRIGGERED_SNAPSHOT, UNTRIGGERED_SNAPSHOT_RNTUPLE
 
-    if not written.IsReady():
-        Warning("Snapshot", "A lazy Snapshot action was booked but never triggered.")
+    if written.IsReady():
+        return
+    if rntuple:
+        message("Warning", "Snapshot", UNTRIGGERED_SNAPSHOT_RNTUPLE)
+        return
+    created = "updated" if mode.lower() == "update" else "created"
+    message("Warning", "Snapshot", UNTRIGGERED_SNAPSHOT, treename, filename, created)
+
+
+def _record_value(spec: Any, value: Any) -> Any:
+    """Convert C++ record objects read through ``RNTupleSource`` back to writer mappings."""
+    from collections.abc import Mapping
+
+    from ...rntuple.writer import CollectionSpec, RecordSpec
+
+    if isinstance(spec, CollectionSpec):
+        return [_record_value(spec.item, item) for item in value]
+    if isinstance(spec, RecordSpec):
+        if isinstance(value, Mapping):
+            return {name: _record_value(sub, value[name]) for name, sub in spec.members}
+        return {name: _record_value(sub, getattr(value, name)) for name, sub in spec.members}
+    return value
+
+
+def _has_record(spec: Any) -> bool:
+    from ...rntuple.writer import CollectionSpec, RecordSpec
+
+    if isinstance(spec, RecordSpec):
+        return True
+    if isinstance(spec, CollectionSpec):
+        return _has_record(spec.item)
+    return False
+
+
+def ntuple_record_fields(frame: Any, columns: Any, options: dict[str, Any]) -> None:
+    """Supply dict converters for record columns read from an ``RNTupleSource``."""
+    from .ntuplesource import RNTupleSource
+
+    source = getattr(getattr(frame, "_graph", None), "source", None)
+    if not options.get("rntuple") or not isinstance(source, RNTupleSource):
+        return
+    names = frame._names(columns, None, "Snapshot")
+    fields = options.setdefault("ntuple_fields", {})
+    for name in names:
+        if name in fields:
+            continue
+        spec = source.ntuple_spec(name)
+        if spec is not None and _has_record(spec):
+            fields[name] = (
+                spec,
+                lambda rows, s=spec: [_record_value(s, row) for row in rows],
+            )
 
 
 def tree_fields(frame: Any, columns: Any, options: dict[str, Any]) -> Any:

@@ -1997,7 +1997,7 @@ def _record_payload(value: Record, origin: int = 0) -> tuple[str, bytes, tuple[s
     if value.classname == "TObject":  # TObject::Streamer: no byte count round it
         _write_tobject(buf, value.members)
     elif value.classname in LISTS:
-        buf.backrefs = True
+        buf.backrefs = bool(origin)
         _list(buf, value.classname, value.members, used, name=value.name)
     else:
         _record(buf, value.classname, value.members, used)

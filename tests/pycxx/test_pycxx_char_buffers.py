@@ -127,9 +127,16 @@ def test_a_char_written_through_a_pointer_to_text_fails_as_it_runs(
         run(tmp_path, capsys, body)
 
 
-def test_a_pointer_step_that_is_not_a_variables_is_refused() -> None:
-    with pytest.raises(Refusal, match=r"char\*\+\+ of a pointer that is not a variable"):
-        translation("struct S { char *p; };\nvoid f(S s) { char c = *s.p++; }", "t.cxx")
+def test_a_pointer_member_is_stepped_through_the_place_it_is(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``*s.p++`` steps the member ``s.p`` and reads the character it pointed at."""
+    body = """
+    struct S { char *p; };
+    void f(S s) { char c = *s.p++; char d = *s.p; printf("%c%c\\n", c, d); }
+    int main() { char buf[] = "hi"; S s{buf}; f(s); return 0; }
+    """
+    assert run(tmp_path, capsys, body) == "hi\n"
 
 
 def test_a_byte_array_and_a_new_array_of_rows_are_numbers_in_place(
@@ -296,10 +303,10 @@ def test_a_char_array_of_bytes_is_a_buffer_where_an_array_of_text_is_a_string() 
     bytes_array = translation("void f() { const char bits[] = {0, 1, 3, 127}; }", "t.cxx").python
     assert "bits = array('char', 4, [0, 1, 3, 127])" in bytes_array
     text = translation("void f() { char name[8] = {'a', 'b', 0}; }", "t.cxx").python
-    assert "name = 'ab'" in text
+    assert "name = c_text('ab', 8)" in text
     padded = translation("void f() { char name[4] = {'a', 0, 0, 0}; }", "t.cxx").python
-    assert "name = 'a'" in padded
+    assert "name = c_text('a', 4)" in padded
     control = translation("void f() { char odd[2] = {'a', 1}; }", "t.cxx").python
     assert "odd = array('char', 2, [97, 1])" in control
     spaces = translation("void f() { char line[3] = {'a', '\\n', 0}; }", "t.cxx").python
-    assert "line = 'a\\n'" in spaces
+    assert "line = c_text('a\\n', 3)" in spaces

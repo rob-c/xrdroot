@@ -57,12 +57,6 @@ def test_a_string_view_of_a_buffer_is_the_text_of_the_bytes_it_covers(
     assert output(capsys, source) == "abc abc 3\n"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="a string declared from a pointer and a count is the translator's own "
-    "fill constructor: std::string_view v(p, n) is emitted as chr(n) * p, which "
-    "pycxx's emit_vars._string_of does without asking what the second argument is",
-)
 def test_a_string_declared_from_a_buffer_is_the_text_of_the_bytes_it_covers(
     capsys: pytest.CaptureFixture[str],
 ) -> None:

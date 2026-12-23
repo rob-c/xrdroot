@@ -260,6 +260,11 @@ def test_a_basket_of_entries_of_different_lengths_says_where_each_begins() -> No
     back.Close()
 
 
+def _in_memory_nevbufs(branch) -> list[int]:
+    """Entry counts of the baskets currently held in memory for ``branch``."""
+    return [basket.GetNevBuf() for basket in branch.GetListOfBaskets() if basket]
+
+
 def test_the_baskets_a_read_leaves_in_memory_are_what_max_virtual_size_says() -> None:
     """``SetMaxVirtualSize`` and ``SetClusterPrefetch``: which baskets a read keeps."""
     holder = ROOT.TFile("kept.root", "RECREATE")
@@ -279,17 +284,17 @@ def test_the_baskets_a_read_leaves_in_memory_are_what_max_virtual_size_says() ->
     read.SetClusterPrefetch(False)
     read.SetMaxVirtualSize(0)
     branch.GetEntry(0)
-    assert [basket.GetNevBuf() for basket in branch.GetListOfBaskets() if basket] == [10]
+    assert _in_memory_nevbufs(branch) == [10]
     read.SetClusterPrefetch(True)
     branch.GetEntry(15)  # the cluster being read is brought in whole and the first let go
-    assert [basket.GetNevBuf() for basket in branch.GetListOfBaskets() if basket] == [10]
+    assert _in_memory_nevbufs(branch) == [10]
     read.SetMaxVirtualSize(-1)
     branch.GetEntry(25)  # the cluster before kept as well
-    assert len([basket for basket in branch.GetListOfBaskets() if basket]) == 2
+    assert len(_in_memory_nevbufs(branch)) == 2
     read.SetMaxVirtualSize(0)
     read.SetClusterPrefetch(False)
     branch.GetEntry(25)  # prefetching off, only the basket read is kept
-    assert [basket.GetNevBuf() for basket in branch.GetListOfBaskets() if basket] == [10]
+    assert _in_memory_nevbufs(branch) == [10]
     assert (read.GetMaxVirtualSize(), read.GetTotBytes() > 0) == (0, True)
     back.Close()
 

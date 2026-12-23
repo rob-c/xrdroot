@@ -114,23 +114,6 @@ class RootProxy(HostNamespace):
         else:
             held.write(value)
 
-    def __getattr__(self, name: str) -> Any:
-        """A ROOT name, remembered once it has been found with nothing else bound.
-
-        Dynamic session globals (``gRandom``, ``gPad`` …) and macro variables are never cached
-        because a script or macro may rebind them between calls.
-        """
-        value = super().__getattr__(name)
-        if (
-            not self._bound
-            and not name.startswith(("__", "g"))
-            and name not in VARIABLES
-            and name not in SESSION
-            and name in vars(self.namespace())
-        ):
-            object.__setattr__(self, name, value)
-        return value
-
 
 #: The Python a value of each kind of C++ arithmetic type is, by the type's name.
 CASTS: dict[str, Any] = {"float": float, "double": float, "long double": float, "bool": bool}

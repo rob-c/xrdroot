@@ -275,14 +275,8 @@ def a_written_file(desc):
     return context, header, pages, footer
 
 
-def test_a_footer_keeps_its_cluster_group_and_the_page_list_it_describes():
-    desc = a_descriptor_with_one_cluster().MoveDescriptor()
-    context, header, pages, footer = a_written_file(desc)
-
-    reader = a_builder("ntpl")
-    assert S.DeserializeHeader(header, context.GetHeaderSize(), reader)
-    assert S.DeserializeFooter(footer, len(footer), reader)
-    back = reader.MoveDescriptor()
+def _check_cluster_group(back):
+    """Verify the deserialised cluster group summary before its page list is loaded."""
     assert back.GetNClusterGroups() == 1
     group = back.GetClusterGroupDescriptor(0)
     assert (group.GetMinEntry(), group.GetEntrySpan(), group.GetNClusters()) == (0, 100, 1)
@@ -292,17 +286,19 @@ def test_a_footer_keeps_its_cluster_group_and_the_page_list_it_describes():
     assert back.GetNClusters() == 1
     assert back.GetNActiveClusters() == 0
 
-    assert S.DeserializePageList(pages, len(pages), 0, back, EDescriptorDeserializeMode.kForReading)
-    assert back.GetNActiveClusters() == 1
-    cluster = back.GetClusterDescriptor(0)
+
+def _check_cluster_window(cluster):
+    """Verify the deserialised cluster bounds and column range metadata."""
     assert (cluster.GetFirstEntryIndex(), cluster.GetNEntries()) == (0, 100)
     assert cluster.GetNBytesOnStorage() == 0
     assert cluster.GetColumnRangeIterable().size() == 1
     assert cluster.GetColumnRangeIterable().begin().GetPhysicalColumnId() == 0
     window = cluster.GetColumnRange(0)
     assert (window.GetNElements(), window.GetFirstElementIndex()) == (100, 0)
-    listed = cluster.GetPageRange(0).Clone()
-    infos = listed.GetPageInfos()
+
+
+def _check_page_infos(infos):
+    """Verify the page counts, storage positions and checksum flags of a page range."""
     assert len(infos) == 2
     assert (infos[0].GetNElements(), infos[0].GetLocator().GetPosition["std::uint64_t"]()) == (
         40,
@@ -314,6 +310,23 @@ def test_a_footer_keeps_its_cluster_group_and_the_page_list_it_describes():
         8000,
     )
     assert not infos[1].HasChecksum()
+
+
+def test_a_footer_keeps_its_cluster_group_and_the_page_list_it_describes():
+    desc = a_descriptor_with_one_cluster().MoveDescriptor()
+    context, header, pages, footer = a_written_file(desc)
+
+    reader = a_builder("ntpl")
+    assert S.DeserializeHeader(header, context.GetHeaderSize(), reader)
+    assert S.DeserializeFooter(footer, len(footer), reader)
+    back = reader.MoveDescriptor()
+    _check_cluster_group(back)
+
+    assert S.DeserializePageList(pages, len(pages), 0, back, EDescriptorDeserializeMode.kForReading)
+    assert back.GetNActiveClusters() == 1
+    cluster = back.GetClusterDescriptor(0)
+    _check_cluster_window(cluster)
+    _check_page_infos(cluster.GetPageRange(0).Clone().GetPageInfos())
 
 
 def test_a_footer_of_another_header_is_refused():
@@ -568,6 +581,20 @@ def test_a_groups_ids_are_the_clusters_its_page_list_brought_in_entry_order():
     assert desc.GetNClusters() == 1
 
 
+def _check_descriptor_reprs():
+    """Verify the human-readable representation prefixes of descriptor classes."""
+    assert repr(RClusterDescriptor.RColumnRange()).startswith("<RColumnRange")
+    assert repr(RClusterDescriptor.RPageInfo()).startswith("<RPageInfo")
+    assert repr(RClusterDescriptor.RPageRange()).startswith("<RPageRange")
+    assert repr(RClusterDescriptor()).startswith("<RClusterDescriptor")
+    assert repr(
+        RClusterGroupDescriptorBuilder().ClusterGroupId(1).MoveDescriptor().Unwrap()
+    ).startswith("<RClusterGroupDescriptor")
+    assert repr(
+        RExtraTypeInfoDescriptorBuilder().ContentId(1).MoveDescriptor().Unwrap()
+    ).startswith("<RExtraTypeInfoDescriptor")
+
+
 def test_a_window_of_a_column_compares_as_root_compares_one():
     assert RClusterDescriptor.RColumnRange(0, 0, 1, [], True) == RClusterDescriptor.RColumnRange(
         0, 0, 1, None, True
@@ -580,13 +607,4 @@ def test_a_window_of_a_column_compares_as_root_compares_one():
     assert RClusterDescriptor.RPageInfo(1, RNTupleLocator(), True) == RClusterDescriptor.RPageInfo(
         1, RNTupleLocator(), True
     )
-    assert repr(RClusterDescriptor.RColumnRange()).startswith("<RColumnRange")
-    assert repr(RClusterDescriptor.RPageInfo()).startswith("<RPageInfo")
-    assert repr(RClusterDescriptor.RPageRange()).startswith("<RPageRange")
-    assert repr(RClusterDescriptor()).startswith("<RClusterDescriptor")
-    assert repr(
-        RClusterGroupDescriptorBuilder().ClusterGroupId(1).MoveDescriptor().Unwrap()
-    ).startswith("<RClusterGroupDescriptor")
-    assert repr(
-        RExtraTypeInfoDescriptorBuilder().ContentId(1).MoveDescriptor().Unwrap()
-    ).startswith("<RExtraTypeInfoDescriptor")
+    _check_descriptor_reprs()

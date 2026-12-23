@@ -150,7 +150,8 @@ def test_a_thread_has_an_id_and_a_detached_or_empty_one_has_none() -> None:
     worker.detach()
     assert worker.get_id() == 0 and thread().get_id() == 0
     thread().join()
-    assert this_thread.get_id() == threading.get_ident()
+    assert this_thread.get_id() == thread.id(threading.get_ident())
+    assert this_thread.get_id() != thread.id()
     getattr(this_thread, "yield")()
 
 

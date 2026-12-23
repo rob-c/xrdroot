@@ -166,8 +166,8 @@ def test_dictionary_generators_run_as_xrdroot_build_dictionary(tmp_path, monkeyp
          "-f", "D.cxx", "-s", "libD.so", "-rmf", "D.rootmap", "-I<build>/inc", "D.h",
          "DLinkDef.h"), ctx)
     assert commands == {"build"}
-    assert argv[3:] == ("build", "dictionary", "--name", "D", "--linkdef", "DLinkDef.h", "-I",
-                        f"{ctx.work}/inc", "D.h")
+    assert argv[3:] == ("build", "dictionary", "--name", "D", "--linkdef", "DLinkDef.h",
+                        "--dict-source", "D.cxx", "-I", f"{ctx.work}/inc", "D.h")
     argv, _ = plan.command_line(("genreflex", "a.h", "--select=s.xml", "-o", "<build>/d/a_rflx.cpp",
                                  "-I", "x", "--verbose", "--debug"), ctx)
     assert argv[3:] == ("build", "dictionary", "--name", "a_rflx", "--selection", "s.xml",

@@ -71,6 +71,9 @@ def _parameters(frame: Any, text: str) -> tuple[list[str], str, str]:
     parameters = ", ".join(f"{_argument_type(frame, n)} {names[n]}" for n in used)
     return used, parameters, text
 
+#: An identifier token in a C++ string expression.
+NAME = re.compile(r"\b[A-Za-z_]\w*\b")
+
 #: A name assigned to: ``name = …`` and not the ``name ==``, ``name <=``, ``name +=`` of a
 #: comparison or a compound assignment, neither of which overwrites the name.
 ASSIGNMENT = re.compile(r"(?<![\w.>])(?<!::)([A-Za-z_]\w*)\s*=(?!=)")
@@ -237,6 +240,29 @@ def early(name: str, frame: Any, given: list[Any]) -> list[Any]:
     return _applied(name, given, at, function, used)
 
 
+def _two_part_id(tokens: list[re.Match[str]], at: int) -> tuple[str, str] | None:
+    """Return ``(head, leaf)`` if ``tokens[at]`` starts an isolated ``head.leaf`` pair."""
+    if tokens[at].lastgroup != "id" or (at and tokens[at - 1][0] in (".", "->", "::")):
+        return None
+    if at + 2 >= len(tokens) or tokens[at + 1][0] != "." or tokens[at + 2].lastgroup != "id":
+        return None
+    if at + 3 < len(tokens) and tokens[at + 3][0] == ".":
+        return None
+    return tokens[at][0], tokens[at + 2][0]
+
+
+def _is_sole_leaf(frame: Any, head: str, leaf_name: str) -> bool:
+    """Whether ``head`` is a single-leaf branch whose sole leaf is ``leaf_name``."""
+    from .frame import _source_branch
+
+    if not frame.HasColumn(head):
+        return False
+    node = getattr(frame, "_columns", {}).get(head)
+    branch = _source_branch(frame._graph, node)
+    leaves: Any = getattr(getattr(branch, "record", None), "leaves", ())
+    return len(leaves) == 1 and str(leaves[0].name) == leaf_name
+
+
 def leaf_paths(frame: Any, text: str) -> str:
     """``text`` with ``branch.leaf`` spelt as the column that leaf is read by.
 
@@ -247,20 +273,18 @@ def leaf_paths(frame: Any, text: str) -> str:
     leaves already names each of its columns ``branch.leaf``, so only a path whose leaf is
     alone on its branch is rewritten; any other is left for the translator to refuse.
     """
-    from .frame import _source_branch
+    from ...pycxx.tokens import PATTERN
 
-    def spelt(match: re.Match[str]) -> str:
-        head, *rest = match.group(0).split(".")
-        if len(rest) != 1 or not frame.HasColumn(head):
-            return match.group(0)
-        node = getattr(frame, "_columns", {}).get(head)
-        branch = _source_branch(frame._graph, node)
-        leaves = getattr(getattr(branch, "record", None), "leaves", ())
-        if len(leaves) != 1 or str(leaves[0].name) != rest[0]:
-            return match.group(0)
-        return head
-
-    return MEMBER_PATH.sub(spelt, text)
+    skip = ("space", "newline", "comment")
+    tokens = [m for m in PATTERN.finditer(text) if m.lastgroup not in skip]
+    edits: list[tuple[int, int, str]] = []
+    for at, token in enumerate(tokens):
+        pair = _two_part_id(tokens, at)
+        if pair is not None and _is_sole_leaf(frame, *pair):
+            edits.append((token.start(), tokens[at + 2].end(), pair[0]))
+    for start, stop, head in reversed(edits):
+        text = text[:start] + head + text[stop:]
+    return text
 
 
 def expanded(frame: Any, text: str) -> tuple[str, dict[str, str]]:

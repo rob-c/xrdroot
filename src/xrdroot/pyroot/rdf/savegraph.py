@@ -79,6 +79,23 @@ def _data(source: Source) -> str:
     return source.data_source
 
 
+def _fill_label(target: Any) -> str:
+    """Graph label for a ``Fill`` target: ROOT class and name, or custom action."""
+    if hasattr(target, "ClassName") or hasattr(target, "classname"):
+        return _called(target)
+    return "Fill custom object"
+
+
+def _action_label(action: Any) -> str:
+    """Graph label for a non-histogram, non-fill action."""
+    if action.kind == "Stats":
+        return "TStatistic\\n"
+    named = getattr(getattr(action, "helper", None), "GetActionName", None)
+    if named is not None:
+        return str(named())
+    return str(RENAMED.get(action.kind, action.kind))
+
+
 def _made(result: Any) -> str:
     """What a result makes: an object's class and name, else what the action is called."""
     action = result._action
@@ -92,16 +109,8 @@ def _made(result: Any) -> str:
         # its class and its name. A program's own helper has neither of ROOT's names, and ROOT
         # draws the custom action it makes one of with this label
         # (``RCustomActionBase::GetActionName``).
-        target = action.target
-        if hasattr(target, "ClassName") or hasattr(target, "classname"):
-            return _called(target)
-        return "Fill custom object"
-    if action.kind == "Stats":
-        return "TStatistic\\n"
-    named = getattr(getattr(action, "helper", None), "GetActionName", None)
-    if named is not None:
-        return str(named())
-    return str(RENAMED.get(action.kind, action.kind))
+        return _fill_label(action.target)
+    return _action_label(action)
 
 
 def _called(made: Any) -> str:

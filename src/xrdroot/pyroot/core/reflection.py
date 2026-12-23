@@ -21,7 +21,6 @@ from collections.abc import Mapping
 from typing import Any, ClassVar, cast
 from weakref import WeakKeyDictionary
 
-from ...cppstd import typenames
 from ...pycxx.runtime.namespace import DECLARED
 from ...wdeclared import ROOT_TYPEDEFS
 from ...winfo import INFOS, Element
@@ -1720,7 +1719,8 @@ class TClassTable(TObject):
     @staticmethod
     def GetClassAlternativeNames(name: Any) -> list[str]:
         """The C++ spellings associated with this dictionary by its selection rules."""
-        return _ALTERNATIVES.get(_known_as(str(name)), []).copy()
+        text = str(name)
+        return _ALTERNATIVES.get(text, _ALTERNATIVES.get(_known_as(text), [])).copy()
 
     @staticmethod
     def GetDictAny(name: Any) -> TClass | None:
@@ -3459,12 +3459,6 @@ class TStreamerInfo(TNamed):
     def GetClassVersion(self) -> int:
         return self._version
 
-    def GetNumber(self) -> int:
-        """``GetNumber()``: the slot this layout occupies in its class's array of them -
-        the version it lays out, which is the number a footer's streamer-info record
-        files it under."""
-        return self._version
-
     def GetCheckSum(self, code: int = 0) -> int:
         return self._checksum
 
@@ -4223,7 +4217,7 @@ def _autoload_shared_lib(text: str, load: bool, spelled: Any = None) -> None:
         from .system import gSystem
 
         gSystem.Load(lib)
-    elif "::" in text:
+    else:
         _autoload_qualified(text)
 
 

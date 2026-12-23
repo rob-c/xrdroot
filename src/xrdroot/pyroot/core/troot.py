@@ -87,6 +87,7 @@ _PROVIDED: dict[str, Callable[[], Any]] = {
     "process_line": lambda: plugins.lookup("interpreter.process_line"),
     "process_line_fast": lambda: plugins.lookup("interpreter.process_line_fast"),
     "run_source": lambda: plugins.lookup("interpreter.run_source"),
+    "define": lambda: plugins.lookup("interpreter.define"),
     "current_macro": lambda: plugins.lookup("interpreter.current_macro"),
     "load_library": lambda: plugins.lookup("interpreter.load_library"),
     "loaded_libraries": lambda: plugins.lookup("interpreter.loaded_libraries"),
@@ -1016,6 +1017,16 @@ def _name_declared(name: str, value: Any) -> None:
         setattr(pyroot, name, looked_up(value, name))
 
 
+def _publish_declared(running: Any, declared: dict[str, Any]) -> None:
+    """Expose newly declared C++ symbols on ``xrdroot.pyroot``, excluding prelude names."""
+    if not _PRELUDE:
+        _PRELUDE.update(running("", "<Declare>", call=False))
+    for name, value in declared.items():
+        ours = getattr(value, "__module__", None) == "__cint__" or name not in _PRELUDE
+        if ours and not name.startswith("_"):
+            _name_declared(name, value)
+
+
 class TInterpreter:
     """``gInterpreter``: C++ declared and run - by :mod:`xrdroot.pycint`, when it is there."""
 
@@ -1048,14 +1059,13 @@ class TInterpreter:
         As PyROOT makes ``ROOT.f`` of a function declared, the functions and
         classes the translation defines become names of ``xrdroot.pyroot``.
         """
-        from ...pycint import execute as _execute
-
         running = _translator("run_source")
         if running is None:
             _processor("gInterpreter.Declare")(str(code))
             return True
         from ...pycxx.runtime.namespace import DECLARED
         from .interpmeta import record_declared_sources
+        from .reflection import note_declarations
         from .stringmembers import keep_strings
 
         record_declared_sources(str(code))
@@ -1063,19 +1073,14 @@ class TInterpreter:
         # ``gROOT.ProcessLine`` already does: a macro that declares its own macros - ROOT's
         # own dataframe tests do, through ``gInterpreter.Declare("#define RDF_DO_FILTER 1")``
         # - then reads them in the code it processes next.
-        _execute.define(str(code))
+        define_fn = _translator("define")
+        if define_fn is not None:
+            define_fn(str(code))
         before = dict(DECLARED)
-        from .reflection import note_declarations
-
         declared = running(str(code), "<Declare>", call=False)
         note_declarations(str(code), declared)
         keep_strings([one for name, one in DECLARED.items() if before.get(name) is not one])
-        if not _PRELUDE:
-            _PRELUDE.update(running("", "<Declare>", call=False))
-        for name, value in declared.items():
-            ours = getattr(value, "__module__", None) == "__cint__" or name not in _PRELUDE
-            if ours and not name.startswith("_"):
-                _name_declared(name, value)
+        _publish_declared(running, declared)
         return True
 
     def LoadText(self, code: Any) -> None:

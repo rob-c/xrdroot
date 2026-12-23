@@ -39,7 +39,6 @@ def test_the_corners_of_the_grammar_are_read(source: str, fragment: str) -> None
     ("source", "why"),
     [
         ("goto end; end: ;", "a goto forward to a label, or across a loop's edge"),
-        ("char buf[8]; TH1F *h = new (buf) TH1F();", "placement new"),
         ("auto a = alignof(TNone);", "alignof of a type whose size this translator does not know"),
         ("bool b = noexcept(f());", "noexcept is not something"),
         ("Point p = {.x = 1};", r"a designated initialiser, \.name = value"),
@@ -81,6 +80,10 @@ def test_constructs_with_no_python_are_refused_by_name_at_their_line(source: str
     with pytest.raises(Refusal, match=why) as refused:
         body(source)
     assert refused.value.where is not None and refused.value.where.line == 2
+
+
+def test_placement_new_constructs_into_its_buffer() -> None:
+    assert "construct_into(buf, ROOT.TH1F())" in body("char buf[8]; TH1F *h = new (buf) TH1F();")
 
 
 @pytest.mark.parametrize(

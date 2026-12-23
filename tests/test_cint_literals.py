@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import datetime
 import types
 
 import pytest
@@ -28,20 +27,19 @@ def test_a_pad_length_is_made_by_roots_class_when_the_literal_is_evaluated() -> 
 
 
 @pytest.mark.parametrize(
-    ("suffix", "value", "duration"),
+    ("suffix", "value", "period"),
     [
-        ("ns", 1500, datetime.timedelta(microseconds=1.5)),
-        ("us", 100, datetime.timedelta(microseconds=100)),
-        ("ms", 20, datetime.timedelta(milliseconds=20)),
-        ("s", 2, datetime.timedelta(seconds=2)),
-        ("min", 3, datetime.timedelta(minutes=3)),
-        ("h", 1, datetime.timedelta(hours=1)),
+        ("ns", 1500, 1e-9),
+        ("us", 100, 1e-6),
+        ("ms", 20, 1e-3),
+        ("s", 2, 1.0),
+        ("min", 3, 60.0),
+        ("h", 1, 3600.0),
     ],
 )
-def test_a_chrono_literal_is_a_duration(
-    suffix: str, value: int, duration: datetime.timedelta
-) -> None:
-    assert user_literal(suffix, value) == duration
+def test_a_chrono_literal_is_a_duration(suffix: str, value: int, period: float) -> None:
+    made = user_literal(suffix, value)
+    assert made.count() == value and made.period == period
 
 
 def test_a_chrono_literal_is_translated_as_its_duration() -> None:

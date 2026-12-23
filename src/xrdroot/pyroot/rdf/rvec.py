@@ -143,7 +143,7 @@ def inline_capacity(kind: Any) -> int:
     itemsize = np.dtype(kind).itemsize
     per_line = (INTERFERENCE - SMALL_BASE) // itemsize
     if per_line >= 8:
-        return per_line
+        return int(per_line)
     return 0 if itemsize * 8 > 1024 else 8
 
 

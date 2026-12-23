@@ -79,10 +79,13 @@ class TTreeReaderFast(TTreeReader):
         One read of one basket, which is what makes a walk of the branch cheap: ROOT's own
         ``TTreeReaderFast`` reads the basket and hands out its entries in the same way.
         """
-        record = self._tree._reader_record(name)
-        branch = self._tree._reader_branch(name)
+        tree = self._tree
+        if tree is None:
+            raise KeyError(f"no tree is attached to this reader for branch {name!r}")
+        record = tree._reader_record(name)
+        branch = tree._reader_branch(name)
         if record is None or branch is None:
-            raise KeyError(f"the tree {self._tree.GetName()!r} has no branch called {name!r}")
+            raise KeyError(f"the tree {tree.GetName()!r} has no branch called {name!r}")
         starts = record.basket_entry
         found = int(np.searchsorted(np.asarray(starts, dtype=np.int64), entry, side="right")) - 1
         first, stop = int(starts[found]), int(starts[found + 1])

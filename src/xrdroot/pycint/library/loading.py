@@ -788,7 +788,7 @@ def _candidates() -> list[Path]:
 #: The names nothing on the search path provides, and the libraries that were there when it
 #: was asked: a name is looked for again only once the search path holds another library, so
 #: that a macro asking for a class nobody has does not list the directories again each time.
-UNPROVIDED: dict[str, tuple[str, ...]] = {}
+UNPROVIDED: dict[str, tuple[tuple[str, int], ...]] = {}
 
 
 #: The libraries being autoloaded now: a name their own Python looks up finds no other.
@@ -814,6 +814,17 @@ def autoload_enum(name: str) -> bool:
     return _providing_loaded(name) and find_enum(name) is not None
 
 
+def _autoload_from_searched(name: str, searched: tuple[tuple[str, int], ...]) -> bool:
+    """Scan indexed libraries in ``searched`` and autoload the first one providing ``name``."""
+    for key, _stamp in searched:
+        if not key.endswith(SUFFIX):
+            continue
+        library = None if key in LOADED or key in AUTOLOADING else _indexed(Path(key))
+        if library is not None and provides(library, name):
+            return _autoloaded(key, library)
+    return False
+
+
 def _providing_loaded(name: str) -> bool:
     """Load the library on the search path that provides ``name``; whether one was loaded."""
     if name.startswith("_"):
@@ -823,12 +834,8 @@ def _providing_loaded(name: str) -> bool:
     searched = _searched()
     if UNPROVIDED.get(name) == searched:
         return False
-    for key, _stamp in searched:
-        if not key.endswith(SUFFIX):
-            continue
-        library = None if key in LOADED or key in AUTOLOADING else _indexed(Path(key))
-        if library is not None and provides(library, name):
-            return _autoloaded(key, library)
+    if _autoload_from_searched(name, searched):
+        return True
     UNPROVIDED[name] = searched
     return False
 

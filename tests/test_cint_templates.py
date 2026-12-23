@@ -349,11 +349,22 @@ def test_a_call_the_specialisation_of_another_overload_would_convert_is_the_temp
 def test_a_spare_parameter_written_out_is_still_a_slot_the_argument_carries(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """A spare trailing parameter written as a type - ``std::allocator<T>``, not a bare
-    ``ALLOCATOR`` - is a slot the argument must carry, and this kit's one-argument
-    containers do not: the overload is refused as C++ refuses a deduction it cannot
-    finish, and the call is the generic's."""
-    source = """
+    """A spare trailing parameter written as a custom type - ``CustomAlloc<T>``, not a bare
+    ``ALLOCATOR`` and not ``std::allocator<T>`` - is a slot the argument must carry, and a
+    plain ``std::vector<int>`` does not: the overload is refused and the call is the
+    generic's.  Writing the standard ``std::allocator<T>`` names the same type as
+    ``std::vector<T>`` in C++, so that overload does match."""
+    custom = """
+    #include <vector>
+    template <class U> struct CustomAlloc {};
+    template <class T> bool same(const T &a, const T &b) { return a.size() == b.size(); }
+    template <class T>
+    bool same(const std::vector<T, CustomAlloc<T>> &a,
+              const std::vector<T, CustomAlloc<T>> &b) { return false; }
+    void t() { std::vector<int> v {1, 2}; printf("%d\\n", (int)same(v, v)); }
+    """
+    assert output(capsys, custom) == "1\n"
+    standard = """
     #include <vector>
     template <class T> bool same(const T &a, const T &b) { return a.size() == b.size(); }
     template <class T>
@@ -361,7 +372,7 @@ def test_a_spare_parameter_written_out_is_still_a_slot_the_argument_carries(
               const std::vector<T, std::allocator<T>> &b) { return false; }
     void t() { std::vector<int> v {1, 2}; printf("%d\\n", (int)same(v, v)); }
     """
-    assert output(capsys, source) == "1\n"
+    assert output(capsys, standard) == "0\n"
 
 
 def test_a_spare_parameter_the_body_names_is_not_spare(
@@ -457,10 +468,10 @@ def test_a_spare_parameter_a_declaration_of_the_body_names_is_not_spare(
 
 
 def test_a_call_whose_fitting_templates_deduces_none_of_keeps_the_run_s_choice() -> None:
-    """A template the arguments reach - one untypeable and one that leaves a parameter
-    unbound, with no default for it - is a fitting template no deduction finishes, so no
-    instance is made and the call keeps the dispatcher the run chooses with."""
-    source = """
+    """An untypeable argument binds a bare parameter to ``auto`` when the body never asks
+    for its type, and keeps the run's dispatcher when the body names the parameter inside
+    a type such as ``sizeof(A)``."""
+    auto_source = """
     #include <vector>
     template <class A, class B> const char *g(A a, B b) { return "template"; }
     void t() {
@@ -469,7 +480,17 @@ def test_a_call_whose_fitting_templates_deduces_none_of_keeps_the_run_s_choice()
         printf("%s\\n", g(*it, 1));
     }
     """
-    python = translate(source, "t.C")
+    assert "g__auto_int(deref(it), 1)" in translate(auto_source, "t.C")
+    typed_source = """
+    #include <vector>
+    template <class A, class B> int g(A a, B b) { return sizeof(A); }
+    void t() {
+        std::vector<int> v {1};
+        auto it = v.begin();
+        printf("%d\\n", g(*it, 1));
+    }
+    """
+    python = translate(typed_source, "t.C")
     assert "g(deref(it), 1)" in python
     assert "g__" not in python.split("def t")[1]
 

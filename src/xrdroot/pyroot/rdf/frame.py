@@ -44,7 +44,6 @@ from .datasources import (
     RSqliteDS,
     csv_source,
     lazy_source,
-    sqlite_source,
 )
 from .entrywise import overloaded, per_entry
 from .experimental import Experimental
@@ -101,16 +100,25 @@ def _accumulated(aggregator: Any) -> Any:
     """
 
     by_reference = "value" in getattr(getattr(aggregator, "__code__", None), "co_names", ())
+    signature: tuple[Any, ...] = getattr(aggregator, "__cpp_parameters__", ())
+    cxx = signature[1][0] if len(signature) == 2 else None
+
+    def _entry(value: Any) -> Any:
+        if cxx and isinstance(value, (dict, list)):
+            from ..ntuple.fields import field_type
+
+            return field_type(cxx).value(value)
+        return value
 
     def fold(acc: Any, values: Any) -> Any:
         if not by_reference:
             for value in values:
-                made = aggregator(acc, value)
+                made = aggregator(acc, _entry(value))
                 acc = acc if made is None else made
             return acc
         cell = _Accumulator(acc)
         for value in values:
-            made = aggregator(cell, value)
+            made = aggregator(cell, _entry(value))
             cell.value = cell.value if made is None else made
         return cell.value
 
@@ -183,6 +191,8 @@ def _file_count(source: Any) -> int:
     from .ntuplesource import RNTupleSource
 
     source = getattr(source, "main", source)
+    if isinstance(source, RNTupleSource):
+        return _file_count(source.source)
     if isinstance(source, Joined):
         return len(source.targets)
     if isinstance(source, Patched):
@@ -191,8 +201,6 @@ def _file_count(source: Any) -> int:
         if hasattr(source.table, "files"):
             return len(source.table.files)
         return int(source._file() != "<file>")
-    if isinstance(source, RNTupleSource):
-        return len(source.boundaries()) - 1
     return int(source.data_source in ("RCsv", "RSqliteDS"))
 
 
@@ -427,25 +435,26 @@ def _vector_of(values: Any, kinds: tuple[str, ...] = ()) -> Any:
     arrays arrives as one array per row and is given the same way, and ``Take<V,
     std::deque<V>>`` is a deque of those rows.
     """
-    if kinds and isinstance(values, (list, Jagged)):
+    converted = _numeric_vector(values, kinds)
+    if converted is not values:
+        return converted
+    if kinds and isinstance(values, list):
         return _typed_rows(values, kinds[0])
-    if not isinstance(values, np.ndarray):
-        return values
-    if kinds and values.ndim > 1:
-        return _typed_rows(list(values), kinds[0])
-    return _numeric_vector(values)
+    return values
 
 
-def _numeric_vector(values: Any) -> Any:
-    from ..stl import std
+def _row_dtype(values: Any) -> Any:
+    """Element dtype for a ``Jagged`` or 2-D array of collection rows, else ``None``."""
+    if isinstance(values, Jagged):
+        return values.content.dtype
+    if isinstance(values, np.ndarray) and values.ndim == 2:
+        return values.dtype
+    return None
 
-    if kinds and isinstance(values, Jagged):
-        rows = _row_class(kinds, values.content.dtype)
-        return _container(kinds, std)[rows]([rows(row) for row in values])
-    if isinstance(values, np.ndarray) and values.ndim == 2 and kinds:
-        rows = _row_class(kinds, values.dtype)
-        return _container(kinds, std)[rows]([rows(row) for row in values])
-    named = _element_of(kinds[0]) if kinds else None
+
+def _take_nested(values: Any, kinds: tuple[str, ...], std: Any) -> Any:
+    """Convert nested collection rows or string lists for a typed ``Take``."""
+    named = _element_of(kinds[0])
     if named is not None and _is_container(named[1]) and isinstance(values, list):
         # ``Take<RVec<RVecI>>`` of a column of collections of collections: each row is a
         # container of the containers its elements are, which one level does not give - and
@@ -453,15 +462,40 @@ def _numeric_vector(values: Any) -> Any:
         dtype = _nested_dtype(values)
         rows = _row_type(kinds[0], dtype)
         return _container(kinds, std)[rows]([_as_run(kinds[0], row, dtype) for row in values])
-    if isinstance(values, np.ndarray) and values.ndim == 1:
-        if values.dtype.kind in "biuf":
-            return std.vector[values.dtype](values)
-        if values.dtype.kind in "OUS" and all(isinstance(v, str) for v in values):
-            return std.vector["string"](values)  # a column of strings, not of rows
-    if kinds and kinds[0] in ("std::string", "string") and isinstance(values, list):
+    if kinds[0] in ("std::string", "string") and isinstance(values, list):
         # A frame over a tree gives its strings as a plain list, which is no ROOT value:
         # Take<std::string> of one is the vector of strings ROOT's is, `.size()` and all.
         return _container(kinds, std)["string"](values)
+    return values
+
+
+def _take_collection(values: Any, kinds: tuple[str, ...], std: Any) -> Any:
+    """Convert collection, nested-collection or string-list rows for a typed ``Take``."""
+    dtype = _row_dtype(values)
+    if dtype is not None:
+        rows = _row_class(kinds, dtype)
+        return _container(kinds, std)[rows]([rows(row) for row in values])
+    return _take_nested(values, kinds, std)
+
+
+def _vector_1d(values: np.ndarray[Any, Any], std: Any) -> Any:
+    """Convert a 1-D numeric or string NumPy array into a ``std::vector``."""
+    if values.dtype.kind in "biuf":
+        return std.vector[values.dtype](values)
+    if values.dtype.kind in "OUS" and all(isinstance(v, str) for v in values):
+        return std.vector["string"](values)  # a column of strings, not of rows
+    return values
+
+
+def _numeric_vector(values: Any, kinds: tuple[str, ...] = ()) -> Any:
+    from ..stl import std
+
+    if kinds:
+        converted = _take_collection(values, kinds, std)
+        if converted is not values:
+            return converted
+    if isinstance(values, np.ndarray) and values.ndim == 1:
+        return _vector_1d(values, std)
     return values
 
 
@@ -601,34 +635,10 @@ class RResultPtr:
         #: The C++ template arguments the booking named - ``Take['std::vector<bool>']`` - which
         #: say what shape the value is where the data alone would not.
         self._kinds: tuple[str, ...] = kinds
-        #: A lazy ``Snapshot``'s ``(tree, file, mode, rntuple)``, so that a result dropped
-        #: before the write is ever asked for can complain as ROOT's own helper does.
-        self._lazy: tuple[str, str, str, bool] | None = None
         if isinstance(inner, RResultPtr):
             # ``RResultPtr<TH1>(pointer)``: another pointer at the same result and object
             self._inner, self._given = inner._inner, inner._given
             self._taken, self._kinds = inner._taken, inner._kinds
-            self._lazy = inner._lazy
-
-    def __del__(self) -> None:
-        """A lazy ``Snapshot`` dropped without its write: ROOT's helper warns as it is
-        destroyed, naming the tree and file that were never made."""
-        pending = getattr(self, "_lazy", None)
-        if not pending or self._given or self._inner is None:
-            return
-        try:
-            if self._inner.IsReady():
-                return
-            from ..core.messages import message
-
-            tree, filename, mode, rntuple = pending
-            if rntuple:  # ROOT's RNTuple helper says only that the action was not triggered
-                message("Warning", "Snapshot", UNTRIGGERED_SNAPSHOT_RNTUPLE)
-                return
-            created = "updated" if mode.lower() == "update" else "created"
-            message("Warning", "Snapshot", UNTRIGGERED_SNAPSHOT, tree, filename, created)
-        except Exception:  # a pointer nothing can be asked of, or a teardown with no handler
-            return
 
     #: C++'s ``*booked`` reads its value through the macro runtime's cell protocol.
     _cint_cell = True
@@ -641,7 +651,6 @@ class RResultPtr:
         moved = RResultPtr(self)
         self._inner = None
         self._given = []
-        self._lazy = None
         return moved
 
     def __deepcopy__(self, memo: dict[int, Any]) -> RResultPtr:
@@ -672,6 +681,8 @@ class RResultPtr:
                 if isinstance(why, FileNotFoundError):
                     graph = getattr(result, "_graph", None)
                     raise _unread(why, getattr(graph, "source", None)) from why
+                if isinstance(why, LookupError):
+                    raise _missing_entry(getattr(result, "_action", None), why) from why
                 raise _refused_shape(getattr(result, "_action", None), why) from why
             self._given.append(self._shown(value))
             bind(type(self._given[0]))
@@ -1081,19 +1092,26 @@ class _Method:
     ) -> None:
         self.name, self.found, self.types = name, found, types
 
-    def __call__(self, *arguments: Any, **options: Any) -> Any:
-        arguments = _bound_extra(arguments, options.pop("extra_args", None))
+    def _prepare(
+        self, frame: Any, arguments: tuple[Any, ...], options: dict[str, Any]
+    ) -> list[Any]:
+        """Normalise arguments, apply method-specific defaults and validate column rules."""
         given = weighted_by_type(self.name, _given(self.name, arguments), self.types)
         if self.name == "Stats":
             _check_stats(self.types, given)
-        frame = getattr(self.found, "__self__", None)
-        if self.name == "Reduce" and len(given) == 2:
+        if self.name == "Reduce" and len(given) == 2 and frame is not None:
             kind = str(frame.GetColumnType(given[1]))
             given = [_folded(given[0], kind), given[1], _default_of(kind)]
         if self.name in SIZE_REFUSING:
             _refuse_size_columns(given)
         else:
             given = _sized(given, frame)
+        return self._prepare_calls(frame, given, options)
+
+    def _prepare_calls(
+        self, frame: Any, given: list[Any], options: dict[str, Any]
+    ) -> list[Any]:
+        """Apply JIT checks, Display defaults and entrywise callback wrapping."""
         if self.name in JIT_METHODS:
             refused_assignment(frame, self.name, given)
             refused_undictionaried(frame, self.name, given)
@@ -1101,7 +1119,12 @@ class _Method:
         if self.name == "Display" and "columnList" not in options and "columns" not in options:
             _display_columns(frame, given)
         _check_script_signature(self.name, frame, given)
-        given = per_entry(self.name, overloaded(self.name, frame, given), frame)
+        return per_entry(self.name, overloaded(self.name, frame, given), frame)
+
+    def __call__(self, *arguments: Any, **options: Any) -> Any:
+        arguments = _bound_extra(arguments, options.pop("extra_args", None))
+        frame = getattr(self.found, "__self__", None)
+        given = self._prepare(frame, arguments, options)
         renamed = KEYWORDS.get(self.name, {})
         keywords = {renamed.get(key, key): _unwrapped(value) for key, value in options.items()}
         try:
@@ -1122,7 +1145,7 @@ class _Method:
             bind_result(self.name, self.types)
             return RResultPtr(found, taken=self.name == "Take", kinds=self.types)
         if self.name == "Snapshot" and isinstance(found, _rdf.RDataFrame):
-            return _SnapshotFrame._of(found)
+            return SnapshotFrame._of(found)
         return _wrapped(found)
 
     def __getitem__(self, types: Any) -> _Method:
@@ -1157,6 +1180,12 @@ class _Named(_Method):
         inner = self.found.__self__  # type: ignore[attr-defined]
         sized = tuple(_sized(list(arguments), inner))  # ``#var`` resolved before a name is checked
         naming.CHECKS[self.name](inner, self.name, sized)
+        if self.name in ("FilterAvailable", "FilterMissing", "DefaultValueFor"):
+            handled = _missing_op(inner, self.name, sized)
+            if handled is not None:
+                return handled
+        if self.name == "Define" and len(sized) >= 2 and isinstance(sized[1], str):
+            sized = _keyword_define(inner, sized)
         if self.name.startswith("Redefine"):
             unvaried(inner, sized[0] if sized else None, self.name)
         return super().__call__(*sized, **options)
@@ -1169,17 +1198,24 @@ class _Named(_Method):
 KEPT = {"Aggregate": (3,)}
 
 
+def _normalise_first(name: str, first: Any) -> Any:
+    """Convert a leading histogram model, empty braces or single-column list for ``name``."""
+    if name in MODELLED and isinstance(first, Histogram):
+        return of_histogram(first)
+    if is_braces(first) and (model := of_braces(name)) is not None:
+        return model  # ``Histo2D({}, "x", "y")``: ROOT's model of no bins given
+    if name in ONE_COLUMN and isinstance(first, list) and len(first) == 1:
+        return first[0]  # ``Sum<double>({"x"})``: the braces make the string itself
+    return first
+
+
 def _given(name: str, arguments: tuple[Any, ...]) -> list[Any]:
     """A method's arguments as xrdroot takes them - a histogram that is its model as the
     model ROOT makes of one, which is its name, title and bins (see :mod:`.histmodels`)."""
     kept = KEPT.get(name, ())
     given = [each if at in kept else _unwrapped(each) for at, each in enumerate(arguments)]
-    if name in MODELLED and given and isinstance(given[0], Histogram):
-        given[0] = of_histogram(given[0])
-    if given and is_braces(given[0]) and of_braces(name) is not None:
-        given[0] = of_braces(name)  # ``Histo2D({}, "x", "y")``: ROOT's model of no bins given
-    if name in ONE_COLUMN and given and isinstance(given[0], list) and len(given[0]) == 1:
-        given[0] = given[0][0]  # ``Sum<double>({"x"})``: the braces make the string itself
+    if given:
+        given[0] = _normalise_first(name, given[0])
     return given
 
 
@@ -1245,6 +1281,115 @@ def _program_source(source: Any) -> Any:
     return ProgramSource(source, max(1, int(_rdf.GetThreadPoolSize())))
 
 
+def _existing_frame(arguments: tuple[Any, ...], options: dict[str, Any]) -> Any:
+    """Return the inner frame directly when wrapping an ``RDataFrame`` or ``RDatasetSpec``."""
+    if len(arguments) == 1 and isinstance(arguments[0], RDataFrame):  # RNode(node): itself
+        return arguments[0]._inner
+    from .experimental import RDatasetSpec
+
+    if arguments and isinstance(arguments[0], RDatasetSpec):
+        return arguments[0].frame(**options)
+    return None
+
+
+def _init_arguments(arguments: tuple[Any, ...]) -> list[Any]:
+    """Resolve special single-argument sources or unwrap positional frame arguments."""
+    if len(arguments) == 1:
+        from .treesource import source_of
+
+        special = source_of(arguments[0])
+        if special is not None:
+            return [special]
+        if _programs_own(arguments[0]):
+            return [_program_source(arguments[0])]
+    return [_unwrapped(each) for each in arguments[:3]]
+
+
+def _prepare_named(given: list[Any]) -> tuple[list[Any], str | None]:
+    """Expand file lists, check missing local files and wrap RNTuple size columns."""
+    given[1] = _as_files(given[1])
+    missing = _not_there(given[1])
+    if missing is not None and not isinstance(given[1], list):
+        raise _unopened(missing)
+    return _with_size_columns(given), missing
+
+
+def _build_inner(given: list[Any], named: bool, options: dict[str, Any]) -> Any:
+    """Construct the engine frame, translating missing-dataset errors into ROOT's message."""
+    try:
+        return _rdf.RDataFrame(*given, **options)
+    except (KeyError, AttributeError) as why:  # the file holds no tree of that name
+        if not named:
+            raise
+        raise _no_dataset(given[0], given[1], why) from None
+
+
+def _snapshot_options(inner: Any, options: Any, keywords: dict[str, Any]) -> dict[str, Any]:
+    """Resolve ``RSnapshotOptions`` and keyword arguments for ``Snapshot``."""
+    from .snapshot import (
+        ESnapshotOutputFormat,
+        keywords_of,
+        rvec_branch,
+        storage_options,
+        warn_of_default_format,
+        warn_of_unused,
+    )
+
+    if isinstance(options, (tuple, list)):
+        options = RSnapshotOptions(*options)
+    given = {**keywords_of(options), **keywords}
+    if options is not None:
+        storage_options(options, given)
+        warn_of_unused(options, bool(given.get("rntuple")))
+    warn_of_default_format(
+        inner,
+        int(options.fOutputFormat) if options is not None
+        else ESnapshotOutputFormat.kDefault,
+    )
+    if options is None or options.fVector2RVec:
+        given["vector_factory"] = rvec_branch
+    return given
+
+
+def _default_snapshot_columns(inner: Any, rntuple: bool) -> tuple[Any, list[str]]:
+    """Default column list for ``Snapshot``, including friends and omitting internal columns."""
+    from .snapshot import IsInternalColumn
+
+    inner, columns = _snapshot_with_friends(inner)
+    # ROOT's own columns are no tree's: ROOT writes none of them unless one is asked
+    # for by name (see ``IsInternalColumn``).
+    columns = [name for name in columns if not IsInternalColumn(name)]
+    if rntuple:
+        selected = set(columns)
+        columns = [
+            name for name in columns
+            if "." not in name or name.partition(".")[0] not in selected
+            or inner._made(name)
+        ]
+    return inner, columns
+
+
+def _snapshot_columns(inner: Any, column_spec: Any, given: dict[str, Any]) -> tuple[Any, Any]:
+    """Normalise the column specification, dots, size branches and record fields."""
+    from .snapshot import flat_braces, ntuple_record_fields, tree_fields
+
+    columns = flat_braces(_unwrapped(column_spec))
+    if isinstance(columns, tuple):
+        columns = list(columns)
+    columns = None if columns == "" else columns
+    if given.get("rntuple"):
+        columns = tree_fields(inner, columns, given)
+    if columns is None:
+        inner, columns = _default_snapshot_columns(inner, bool(given.get("rntuple")))
+    if not isinstance(columns, str):  # a regular expression is one name pattern, not names
+        columns = [str(name) for name in columns]
+        inner, columns = _without_dots(inner, columns)
+        columns = _counted_by(inner, columns)
+    ntuple_record_fields(inner, columns, given)
+    _refuse_unwritable(inner, columns)
+    return inner, columns
+
+
 class RDataFrame:
     """``ROOT.RDataFrame``, and every node a transformation of it makes."""
 
@@ -1267,35 +1412,16 @@ class RDataFrame:
         return super().__new__(cls)
 
     def __init__(self, *arguments: Any, **options: Any) -> None:
-        if len(arguments) == 1 and isinstance(arguments[0], RDataFrame):  # RNode(node): itself
-            self._inner = arguments[0]._inner
+        existing = _existing_frame(arguments, options)
+        if existing is not None:
+            self._inner = existing
             return
-        from .experimental import RDatasetSpec
-        from .treesource import source_of
-
-        if arguments and isinstance(arguments[0], RDatasetSpec):
-            self._inner = arguments[0].frame(**options)
-            return
-        special = source_of(arguments[0]) if len(arguments) == 1 else None
-        if special is None and len(arguments) == 1 and _programs_own(arguments[0]):
-            given = [_program_source(arguments[0])]
-        else:
-            given = [special] if special is not None else [
-                _unwrapped(each) for each in arguments[:3]]
+        given = _init_arguments(arguments)
         named = len(given) > 1 and isinstance(given[0], str)  # (treename, file or files)
+        missing: str | None = None
         if named:
-            given[1] = _as_files(given[1])
-        missing = _not_there(given[1]) if named else None
-        if missing is not None and not isinstance(given[1], list):
-            raise _unopened(missing)
-        if named:
-            given = _with_size_columns(given)
-        try:
-            inner = _rdf.RDataFrame(*given, **options)
-        except (KeyError, AttributeError) as why:  # the file holds no tree of that name
-            if not named:
-                raise
-            raise _no_dataset(given[0], given[1], why) from None
+            given, missing = _prepare_named(given)
+        inner = _build_inner(given, named, options)
         self._inner = _with_entry_list(inner, arguments)
         if missing is not None:  # a chain's member is found missing when the loop reads it
             self._inner._graph.source.missing_file = missing
@@ -1319,15 +1445,16 @@ class RDataFrame:
     def __repr__(self) -> str:
         return repr(self._inner)
 
-    def GetColumnNames(self) -> list[str]:
+    def GetColumnNames(self) -> Any:
         """Every column this frame can use, in ROOT's own order - a data source's size columns
-        left out. ROOT hides them: ``#var`` is a way of asking for the size of the collection,
-        and a ``Snapshot`` of every column writes the collection, never a count of its rows.
-        """
-        from ..stl import std
+        and single-leaf dotted aliases left out."""
+        from .treeutils import ColumnNames_t
 
-        found = [_listed(name) for name in self._inner.GetColumnNames()]
-        return std.vector("string")([name for name in found if name is not None])
+        raw = [
+            name for name in (_listed(n) for n in self._inner.GetColumnNames()) if name is not None
+        ]
+        hidden = _single_leaf_aliases(self._inner, raw)
+        return ColumnNames_t([name for name in raw if name not in hidden])
 
     def GetDefinedColumnNames(self) -> Any:
         """The columns a ``Define``, ``Redefine`` or ``Alias`` made, ``tdfDummy_`` left out."""
@@ -1345,12 +1472,6 @@ class RDataFrame:
             return found
 
         return (_Named if name in naming.CHECKS else _Method)(name, found)
-
-    def GetColumnNames(self) -> list[str]:
-        """Each call returns a fresh vector that translated code can extend."""
-        from .treeutils import ColumnNames_t
-
-        return ColumnNames_t(self._inner.GetColumnNames())
 
     def GetDatasetTopLevelFieldNames(self) -> Any:
         """List the physical fields before definitions, aliases and member projections."""
@@ -1412,50 +1533,10 @@ class RDataFrame:
     ) -> Any:
         """``Snapshot``: as xrdroot's, with ROOT's ``RSnapshotOptions`` as the fourth argument
         and its column list as a list, a tuple, a vector or a regular expression."""
-        from .snapshot import (
-            ESnapshotOutputFormat,
-            IsInternalColumn,
-            flat_braces,
-            keywords_of,
-            rvec_branch,
-            storage_options,
-            tree_fields,
-            warn_format,
-            warn_of_default_format,
-            warn_of_unused,
-            watch_lazy,
-        )
+        from .snapshot import watch_lazy
 
-        columns = flat_braces(_unwrapped(columnNameRegexp))
-        if isinstance(columns, tuple):
-            columns = list(columns)
-        columns = None if columns == "" else columns
-        inner = self._inner
-        if columns is None:
-            inner, columns = _snapshot_with_friends(inner)
-            # ROOT's own columns are no tree's: ROOT writes none of them unless one is asked
-            # for by name (see ``IsInternalColumn``).
-            columns = [name for name in columns if not IsInternalColumn(name)]
-        if not isinstance(columns, str):  # a regular expression is one name pattern, not names
-            columns = [str(name) for name in columns]
-            inner, columns = _without_dots(inner, columns)
-            columns = _counted_by(inner, columns)
-        if isinstance(options, (tuple, list)):
-            options = RSnapshotOptions(*options)
-        given = {**keywords_of(options), **keywords}
-        if options is not None:
-            storage_options(options, given)
-            warn_of_unused(options, bool(given.get("rntuple")))
-        warn_of_default_format(
-            inner,
-            int(options.fOutputFormat) if options is not None
-            else ESnapshotOutputFormat.kDefault,
-        )
-        if options is None or options.fVector2RVec:
-            given["vector_factory"] = rvec_branch
-        columns = tree_fields(inner, columns, given)
-        warn_format(inner, options, given)
-        _refuse_unwritable(inner, columns)
+        given = _snapshot_options(self._inner, options, keywords)
+        inner, columns = _snapshot_columns(self._inner, columnNameRegexp, given)
         bind_result("Snapshot", ())
         try:
             result = _Method("Snapshot", inner.Snapshot)(
@@ -1463,10 +1544,9 @@ class RDataFrame:
             )
         except OSError as why:  # a file the write could not make, as ROOT's TFile says it
             _unwritable(str(filename), why)
-        watch_lazy(result, given)
-        if given.get("lazy") and isinstance(result, RResultPtr):
-            result._lazy = (str(treename), str(filename), str(given.get("mode", "RECREATE")),
-                            bool(given.get("rntuple")))  # fmt: skip
+        watch_lazy(
+            result, str(treename), str(filename), str(given.get("mode", "RECREATE")), given
+        )
         return result
 
     def Aggregate(
@@ -1544,7 +1624,7 @@ class RDataFrame:
         return made if lazy else made.GetValue()
 
 
-class _SnapshotFrame(RDataFrame):
+class SnapshotFrame(RDataFrame):
     """An eager snapshot can be used directly or accessed through its ready result."""
 
     def GetValue(self) -> RDataFrame:
@@ -1611,9 +1691,110 @@ def _without_dots(inner: Any, columns: list[str]) -> tuple[Any, list[str]]:
                 f"exists. Please use Alias to select a new name for {text}"
             )
         message("Info", "Snapshot", "Column %s will be saved as %s", text, renamed)
-        inner = inner.Alias(renamed, text)
+        inner = inner.Define(renamed, _identity, [text])
         written[index] = renamed
     return inner, written
+
+
+def _identity(values: Any) -> Any:
+    """Pass a column's batch through unchanged under a dot-free snapshot name."""
+    return values
+
+
+def _missing_entry(action: Any, why: LookupError) -> LookupError:
+    """Format a missing-entry lookup error in ROOT's ``RDataFrame: Action (...)`` wording."""
+    found = re.match(r"entry (\d+) has no value of the column '([^']+)'", str(why))
+    if found is None:
+        return why
+    label = type(action).__name__ if action is not None else "Action"
+    entry, column = found.group(1), found.group(2)
+    return LookupError(
+        f"RDataFrame: Action ({label}) could not retrieve value for column '{column}' for entry "
+        f"{entry}. You can use the DefaultValueFor operation to provide a default value, or "
+        "FilterAvailable/FilterMissing to discard/keep entries with missing values instead."
+    )
+
+
+def _missing_op(inner: Any, op: str, sized: tuple[Any, ...]) -> Any:
+    """Handle ``FilterAvailable``, ``FilterMissing`` and ``DefaultValueFor`` for defined or
+    absent columns on data-backed frames, matching ROOT 6.40."""
+    if not sized:
+        return None
+    col = str(sized[0])
+    defined = col in inner.GetDefinedColumnNames()
+    present = col in inner._columns
+    if not defined and present:
+        return None
+    if op == "DefaultValueFor":
+        return _default_missing(inner, col, defined, sized)
+    keep_all = defined if op == "FilterAvailable" else not present
+    return RDataFrame._of(inner if keep_all else inner.Filter("false"))
+
+
+def _default_missing(inner: Any, col: str, defined: bool, sized: tuple[Any, ...]) -> Any:
+    if defined:
+        return RDataFrame._of(inner)
+    if len(sized) < 2:
+        return None
+    return RDataFrame._of(inner.Define(col, _constant(sized[1]), ["rdfentry_"]))
+
+
+def _constant(value: Any) -> Any:
+    """Batch callable returning ``value`` for every entry."""
+
+    def fill(entries: Any) -> Any:
+        return np.full(len(entries), value)
+
+    fill._rdf_compiled = True  # type: ignore[attr-defined]
+    return fill
+
+
+def _keyword_define(inner: Any, sized: tuple[Any, ...]) -> tuple[Any, ...]:
+    """Allow a C++ keyword column name such as ``Define('int', '1')`` as ROOT does."""
+    from ...rdf import frame as _rdf_frame
+    from ...rdf.expression import Scope
+
+    name = str(sized[0])
+    keywords: Any = getattr(_rdf_frame, "CPP_KEYWORDS", ())
+    if name not in keywords:
+        return sized
+    compute, inputs = inner._compute(sized[1], None, f"Define({name!r})")
+    col_names = list(inputs)
+    requested = [*col_names, "rdfentry_"]
+
+    def evaluate(*columns: Any) -> Any:
+        entries = columns[-1]
+        if callable(compute):
+            return compute(*columns[:-1])
+        data = dict(zip(col_names, columns[:-1], strict=True))
+        out = compute.evaluate(Scope(data.__getitem__, len(entries), entries)).data
+        if isinstance(out, np.ndarray) and out.ndim == 0:
+            return np.full(len(entries), out.item(), dtype=out.dtype)
+        return out
+
+    evaluate._rdf_compiled = True  # type: ignore[attr-defined]
+    return (sized[0], evaluate, requested, *sized[2:])
+
+
+def _single_leaf_aliases(inner: Any, names: list[str]) -> set[str]:
+    """Dotted aliases for a single-leaf branch (``s.a`` for ``s``) that ROOT omits from names."""
+    from ...rdf import _schema
+
+    source = getattr(getattr(inner, "_graph", None), "source", None)
+    schema = _schema(getattr(source, "table", None))
+    qualified = getattr(schema, "qualified", None)
+    branches = getattr(schema, "branches", None)
+    if not qualified or not branches:
+        return set()
+    present = set(names)
+    return {
+        alias
+        for alias, target in qualified.items()
+        if target in present
+        and alias.partition(".")[0] == target
+        and not isinstance(branches.get(target), Group)
+        and not inner._made(alias)
+    }
 
 
 def _friend_tables(inner: Any) -> list[tuple[str, Any]]:
@@ -2096,8 +2277,29 @@ def _draw_progress(result: Any) -> None:
     from ...cppstd.streams import cout
 
     source = getattr(graph, "source", None)
-    entries = len(source) if hasattr(source, "__len__") else 0
+    entries = len(source) if source is not None and hasattr(source, "__len__") else 0
     cout << _drawn_bar(entries)
+
+
+def _warn_ready(results: list[Any]) -> None:
+    """Warn if any handle passed to ``RunGraphs`` already holds a computed result."""
+    ready = sum(1 for each in results if isinstance(each, RResultPtr) and each.IsReady())
+    if ready:
+        message(
+            "Warning", "RunGraphs",
+            f"Got {len(results)} handles from which {ready} link to results which are "
+            "already ready.",
+        )  # fmt: skip
+
+
+def _run_local_graphs(results: list[Any]) -> int:
+    """Execute non-distributed result graphs and finalise booked custom results."""
+    given = [_unwrapped(each) for each in results]
+    count = int(_rdf.RunGraphs([part for each in given for part in _parts(each)]))
+    for each in given:
+        if hasattr(type(each), "booked"):
+            each.GetValue()
+    return count
 
 
 def _run_graphs(results: Iterable[Any]) -> int:
@@ -2110,23 +2312,12 @@ def _run_graphs(results: Iterable[Any]) -> int:
     if not results:
         message("Warning", "RunGraphs", "Got an empty list of handles, now quitting.")
         return 0
-    ready = sum(1 for each in results if isinstance(each, RResultPtr) and each.IsReady())
-    if ready:
-        message(
-            "Warning", "RunGraphs",
-            f"Got {len(results)} handles from which {ready} link to results which are "
-            "already ready.",
-        )  # fmt: skip
-    if results and "_distrdf" in type(results[0]).__module__:
+    _warn_ready(results)
+    if "_distrdf" in type(results[0]).__module__:
         from .._distrdf import RunGraphs
 
         return RunGraphs(results)
-    given = [_unwrapped(each) for each in results]
-    count = int(_rdf.RunGraphs([part for each in given for part in _parts(each)]))
-    for each in given:
-        if hasattr(type(each), "booked"):
-            each.GetValue()
-    return count
+    return _run_local_graphs(results)
 
 
 def _parts(result: Any) -> list[Any]:

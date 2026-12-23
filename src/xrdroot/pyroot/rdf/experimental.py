@@ -325,7 +325,8 @@ class RDatasetSpec:
             # which the frame's own source cannot say of itself - its chain is one of the files'
             # trees by then, and a friend of the whole dataset is no tree's friend. A
             # specification of RNTuples is ROOT's ``RNTupleDS``, whose own words are right.
-            source.root_description = self.root_description
+            target: Any = source
+            target.root_description = self.root_description
         begin, end = self._range
         entries = len(source)
         return whole, begin, entries if end is None else min(end, entries)

@@ -93,6 +93,25 @@ def _read_off_holder(address: Address) -> bool:
     return isinstance(address, Value) and not address.text
 
 
+def _is_plain_slot(slot: Slot) -> bool:
+    """Whether ``slot`` is a fixed-width scalar eligible for the fast fill path."""
+    return slot.kind == SCALAR and bool(slot.itemsize)
+
+
+def _slot_binding(slot: Slot, held: bool) -> tuple[Any, Any]:
+    """Pair ``slot.pending.append`` with either the address's holder or the address itself."""
+    source = getattr(slot.address, "holder", slot.address) if held else slot.address
+    return slot.pending.append, source
+
+
+def _uniform_length(columns: Mapping[str, Any]) -> int | None:
+    """Common positive length of every column in ``columns``, or ``None``."""
+    count = len(next(iter(columns.values())))
+    if count < 1 or any(len(values) != count for values in columns.values()):
+        return None
+    return count
+
+
 class Slot:
     """One leaf being filled: where its values come from, and what they have been.
 
@@ -284,12 +303,8 @@ class Slot:
         tail = kept[0] if len(kept) == 1 else concatenate(kept)
         return {self.name: take(tail, np.arange(held - count, held))}
 
-    def spec(self) -> Any:
-        """What :meth:`xrdroot.WritableDirectory.tree` is told this column is."""
-        if self.kind == TEXT:
-            from ...wtree import FixedText
-
-            return str if self.size <= 1 else FixedText(self.size)
+    def _container_spec(self) -> Any:
+        """Writer spec for a container column (``ROWS``, ``TEXTS``, or ``VECTOR``)."""
         if self.kind == ROWS:
             from ...wbranch import Pairs
 
@@ -299,9 +314,17 @@ class Slot:
             from ...wbranch import Texts
 
             return Texts(self.typename, split=self.split, basket_size=self.basket_size)
-        if self.kind == VECTOR:
-            return Vector(self.code, classname=self.typename, split=self.split,
-                          basket_size=self.basket_size)
+        return Vector(self.code, classname=self.typename, split=self.split,
+                      basket_size=self.basket_size)
+
+    def spec(self) -> Any:
+        """What :meth:`xrdroot.WritableDirectory.tree` is told this column is."""
+        if self.kind == TEXT:
+            from ...wtree import FixedText
+
+            return str if self.size <= 1 else FixedText(self.size)
+        if self.kind in (ROWS, TEXTS, VECTOR):
+            return self._container_spec()
         if self.kind == COUNTED:
             return (self.code, self.counter)
         if self.packed and self.kind in (SCALAR, FIXED):
@@ -413,6 +436,8 @@ class Store:
         #: ``TBranch::SetBasketSize``: a branch's own basket size, by branch - the last size
         #: told, which is what ``GetBasketSize`` answers.
         self.basket_sizes: dict[str, int] = {}
+        #: The basket size each branch was created with, before any mid-fill ``SetBasketSize``.
+        self.initial_sizes: dict[str, int] = {}
         #: Every ``SetBasketSize``, by branch, with the entry count it was told at: the size
         #: in force from that entry on. ROOT's baskets close where the size in force says, so
         #: a size told a hundred entries in changes where the baskets after it end, which is
@@ -435,11 +460,6 @@ class Store:
         self.live_next = 0
         #: Whether a ``Write`` finished the live tree, so that a later one is a new cycle.
         self.live_done = False
-        #: How many entries the fill holds back from the live tree between feeds, once it is
-        #: being fed at all: :meth:`_live_rows`, which is worked out where the tree is made -
-        #: it asks the file how long a basket's key is, which is not a thing to ask every
-        #: entry of a fill of millions.
-        self._live_every = 1
         #: Every slot's ``append`` and what hands it a value, when each leaf is one number -
         #: the fill :meth:`Store.fill` takes without working out the kind of every leaf; and
         #: ``None`` until a branch is added, and while some leaf is not such a number.
@@ -460,13 +480,16 @@ class Store:
     def initial_basket_sizes(self) -> dict[str, int]:
         """The basket size each branch had before its first entry.
 
-        A branch told a size while the tree was still empty is written with it from the
-        start; one told a size part way through the fill keeps the default it was made with
-        until then, which is where ROOT's own first basket stops being the size it was.
+        A branch told a size when it was made or before the first entry is written with it
+        from the start; one told a size part way through the fill keeps the size it was made
+        with until then, which is where ROOT's own first basket stops being the size it was.
         """
-        return {
-            name: told[0][1] for name, told in self.basket_starts.items() if told[0][0] == 0
-        }
+        sizes = dict(self.initial_sizes)
+        for name, told in self.basket_starts.items():
+            at_zero = [size for at, size in told if at == 0]
+            if at_zero:
+                sizes[name] = at_zero[-1]
+        return sizes
 
     def add(self, slot: Slot) -> None:
         self.slots[slot.name] = slot
@@ -541,33 +564,59 @@ class Store:
         values are read off addresses rather than out of holders, or a column that is not a
         name of one of its branches or not as long as the others.
         """
+        planned = self._bulk_plan(columns)
+        if planned is None:
+            return None
+        count, kept, repeat = planned
+        done = 0
+        while done < count:
+            step = self._bulk_step(count - done)
+            self._append_bulk_step(kept, repeat, done, step)
+            done += step
+        return count * self._plain_bytes
+
+    def _bulk_plan(
+        self, columns: Mapping[str, Any]
+    ) -> tuple[int, list[tuple[Slot, Any]], list[tuple[Slot, Any]]] | None:
+        """Validate ``columns`` and pair given columns with repeated scalar slots."""
         plain = self._plain if self._plain is not None else self._plain_slots()
         if plain is None or not self._held or not columns:
             return None
         given = self._bulk_columns(columns)
         if given is None:
             return None
-        count = len(next(iter(columns.values())))
-        if count < 1 or any(len(values) != count for values in columns.values()):
+        count = _uniform_length(columns)
+        if count is None:
             return None
-        kept = [(slot, values) for slot, values in given]
-        told = {id(slot) for slot, _ in kept}
-        repeat = [(slot, holder.value)
-                  for slot, (_, holder) in zip(self.slots.values(), plain, strict=False)
-                  if id(slot) not in told]
-        done = 0
-        while done < count:
-            step = self._bulk_step(count - done)
-            for slot, values in kept:
-                slot.pending.extend(_values_of(values, done, step))
-            for slot, value in repeat:
-                slot.pending.extend([value] * step)
-            self.entries += step
-            self.raw += step * self._plain_bytes
-            done += step
-            if self.entries >= self.stop:
-                self.look()
-        return count * self._plain_bytes
+        return count, given, self._bulk_repeats(plain, given)
+
+    def _bulk_repeats(
+        self, plain: list[tuple[Any, Any]], given: list[tuple[Slot, Any]]
+    ) -> list[tuple[Slot, Any]]:
+        """Scalar slots omitted from a bulk fill, paired with their current held value."""
+        told = {id(slot) for slot, _ in given}
+        return [
+            (slot, holder.value)
+            for slot, (_, holder) in zip(self.slots.values(), plain, strict=False)
+            if id(slot) not in told
+        ]
+
+    def _append_bulk_step(
+        self,
+        kept: list[tuple[Slot, Any]],
+        repeat: list[tuple[Slot, Any]],
+        done: int,
+        step: int,
+    ) -> None:
+        """Append ``step`` entries from ``done`` into every slot and check if a look is due."""
+        for slot, values in kept:
+            slot.pending.extend(_values_of(values, done, step))
+        for slot, value in repeat:
+            slot.pending.extend([value] * step)
+        self.entries += step
+        self.raw += step * self._plain_bytes
+        if self.entries >= self.stop:
+            self.look()
 
     def _bulk_columns(self, columns: Mapping[str, Any]) -> list[tuple[Slot, Any]] | None:
         """The slots a bulk fill's columns are, in the order given, or ``None`` when one is
@@ -603,13 +652,12 @@ class Store:
         NumPy memory, whose ``get`` is nothing an attribute read can be - keeps its ``get``.
         """
         slots = list(self.slots.values())
-        if not slots or any(slot.kind != SCALAR or not slot.itemsize for slot in slots):
+        if not slots or not all(_is_plain_slot(slot) for slot in slots):
             self._rearm()
             return None
         self._plain_bytes = sum(slot.itemsize for slot in slots)
         self._held = all(_read_off_holder(slot.address) for slot in slots)
-        kept = (slot.address.holder if self._held else slot.address for slot in slots)
-        self._plain = list(zip((slot.pending.append for slot in slots), kept, strict=True))
+        self._plain = [_slot_binding(slot, self._held) for slot in slots]
         self._rearm()
         return self._plain
 
@@ -682,7 +730,7 @@ class Store:
         """The first entry at which ROOT can write part of the tree: its autoflush's, or the
         one the entries pass it at, which for a tree of plain entries is arithmetic."""
         if self.live is not None:
-            return self.live_at + self._live_every
+            return self.live_next
         if self.auto_flush > 0:
             return int(self.auto_flush)
         wanted = -self.auto_flush / RAW_MARGIN - self.raw  # the bytes still to come
@@ -916,19 +964,12 @@ class Store:
         """
         live = self.live
         if live is None:
-            # The gate :meth:`_live_off` and :meth:`_live_now` make, as one test: a fill of
-            # millions comes here for every entry that has not reached the autoflush.
-            if (self.live_done or self.circular or self.only_at_cluster or self.clusters
-                    or self.flushes or self.auto_flush == 0):
-                return
-            reached = (self.entries >= self.auto_flush if self.auto_flush > 0
-                       else self.raw * RAW_MARGIN >= -self.auto_flush)
-            if not reached:
+            if self.live_done or self._live_off() or not self._live_now():
                 return
             self._born(directory, named)
         elif self.live_done or self._live_off():
             return
-        if self.entries - self.live_at >= self._live_every:
+        if self.entries >= self.live_next:
             self._live_feed()
             self.live_next = self.live_at + self._live_quiet()
 
@@ -947,14 +988,11 @@ class Store:
         Told how many entries to flush at, the tree knows from its first entry; left to ROOT's
         own thirty million compressed bytes, it says itself at which entry they passed -
         :attr:`xrdroot.wtree.WritableTree.crossed` - so nothing has to be laid out twice to
-        find out. Which also means the feed may hand over a basket's entries at a time
-        (:meth:`_live_rows`) rather than one, a basket's flush being the same wherever in the
-        batch of entries given it falls.
+        find out.
         """
         self.live = self._made(directory, *named, False)
         self.live.divert(self.files)
         self.live_dir = _bare(directory)
-        self._live_every = self._live_rows()
         if self.auto_flush > 0:
             self.live_first = self.live.auto_flush = int(self.auto_flush)
         else:
@@ -982,36 +1020,6 @@ class Store:
             return self.entries >= self.auto_flush
         return self.raw * RAW_MARGIN >= -self.auto_flush
 
-    def _live_rows(self) -> int:
-        """How many entries the fill may hold back from the tree in the file between feeds.
-
-        A basket goes out when it is full, which for entries all of one size is a fixed number
-        of them - so handing the live tree exactly that many entries at a time ends every feed
-        on a basket's last entry, and the basket goes out at the entry the file says it did
-        while a feed per entry would cost every entry a fresh column and a fresh basket check.
-        Once the autoflush has come the feeds are the clusters' own ends, which the tree in the
-        file splits for itself; a basket of entries that differ in size fills by bytes rather
-        than by count, and a cluster the program marked ends where it said, so those trees are
-        still fed an entry at a time.
-        """
-        if self.live is None or self.clusters or self.flushes:
-            return 1
-        rows = int(self.auto_flush) if self.auto_flush > 0 else 0
-        counted = self.counters()
-        sizes: dict[str, int] = {}
-        for slot in self.slots.values():
-            if slot.kind not in (SCALAR, FIXED) or slot.counter is not None:
-                return 1  # entries of no fixed size: a basket fills by its bytes
-            if slot.name in counted:
-                continue  # the counter is a column of the row, not a branch of its own
-            sizes[slot.branch] = sizes.get(slot.branch, 0) + max(1, slot.itemsize * slot.size)
-        for branch, size in sizes.items():
-            given = self.basket_sizes.get(branch)
-            room = int(given if given is not None else 32000) - self.live._basket_key(branch)
-            per = max(1, -(-(room - size) // size))
-            rows = per if not rows else min(rows, per)
-        return max(1, rows)
-
     def _live_feed(self) -> None:
         """Hand the entries the fill has held back to the tree in the file, saving it where
         ROOT saves it.
@@ -1022,24 +1030,28 @@ class Store:
         if base >= self.entries:
             return  # nothing filled since the tree was last fed
         columns = self.columns(self.entries - base)
-        self._clustered(self.live, columns, False, self.live_first, base, base)
-        self.live_at = self.entries
         if self.live_first is None:
-            self._live_crossed()
+            self._live_crossed(columns, base)
+        if self.live_first is not None:
+            self._clustered(self.live, columns, False, self.live_first, self.live_at, base)
+        self.live_at = self.entries
 
-    def _live_crossed(self) -> None:
-        """Note the entry the live tree's own baskets passed the autoflush at, and save it.
+    def _live_crossed(self, columns: dict[str, Any], base: int) -> None:
+        """Feed entries until the tree's own baskets pass the autoflush's bytes, if they do.
 
-        A basket that went out full says the entry it went out at however many entries came
-        with it, so the crossing ROOT finds after every ``Fill`` is the same one a batch of
-        entries finds when it comes to the basket that crossed.
+        ROOT looks at the bytes on file after every ``Fill``, and flushes at the entry that
+        made the baskets that went out pass the threshold: the tree is fed up to that one and
+        no further. ``columns`` hold the entries from ``base`` on.
         """
-        crossed = self.live.crossed
-        if crossed is None:
-            return
-        self.live_first = self.live.auto_flush = int(crossed)
-        self.live._flush_all()  # TTree::Fill flushes every basket before it resizes them
-        self._saved(self.live, self.live_first, self.live_first, self.live_first)
+        tree = self.live
+        rows = np.arange(self.live_at - base, self.entries - base)
+        self.live_at += tree.extend_watched(
+            {key: take(values, rows) for key, values in columns.items()}
+        )
+        if tree.crossed is not None:
+            self.live_first = tree.auto_flush = int(tree.crossed)
+            tree._flush_all()  # TTree::Fill flushes every basket before it resizes them
+            self._saved(tree, self.live_first, self.live_first, self.live_first)
 
     def _first_flush(
         self, directory: Any, named: tuple[str, str, str], columns: dict[str, Any]
@@ -1158,6 +1170,8 @@ class Store:
         # A tree already laid out in the file cannot be rewound: what it wrote stays there,
         # as ROOT's own baskets stay, and the entries filled from here are a tree of their own.
         self.live, self.live_done = None, True
+        self._plain = None
+        self._rearm()
 
 
 def _autosave(given: int, first: int, taken: int) -> int:
@@ -1172,19 +1186,6 @@ def _autosave(given: int, first: int, taken: int) -> int:
     if given >= 0:
         return first * (given // first)
     return max(first, first * ((-given // max(taken, 1)) // first))
-
-
-def _told(every: int, auto_save: int, zipped: int) -> int:
-    """``fAutoSave`` at the first autoflush for a tree the program told when to save.
-
-    ``TTree::SetAutoSave(n)`` with a positive ``n`` is kept as the largest multiple of the
-    entries the tree now flushes at that is no greater than ``n`` - ``fAutoFlush *
-    (fAutoSave / fAutoFlush)`` - so a tree told to save every ten entries and flushing at
-    ten saves at every ten. Left to ROOT's own default, the count is :func:`_autosave`'s.
-    """
-    if auto_save <= 0:
-        return _autosave(every, zipped)
-    return max(1, every * (auto_save // every))
 
 
 def _bare(directory: Any) -> Any:

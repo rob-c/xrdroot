@@ -246,7 +246,7 @@ def test_a_matrix_is_built_from_a_class_it_is_not_a_copy_of(capsys) -> None:
     """
     python = translate(source, "t.C")
     assert "ROOT.TMatrixD(Fixed(2))" in python
-    assert "assign_into(kept, Fixed(2))" in python
+    assert "assign_into(kept, ROOT.TMatrixD(Fixed(2)))" in python
     run_source(source, "t.C", root=ROOT)
     assert capsys.readouterr().out == "1 10\n11\n0.707107\n"
 

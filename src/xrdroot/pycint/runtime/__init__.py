@@ -65,7 +65,6 @@ __all__ = [
     "gathered",
     "last_drawn",
     "redrawn",
-    "print_value",
     "fill_ntuple_bulk",  # noqa: F405 - defined by __getattr__ above, not imported here
     "sum_view_entries",  # noqa: F405 - defined by __getattr__ above, not imported here
     "fill_tree_counted",  # noqa: F405 - defined by __getattr__ above, not imported here

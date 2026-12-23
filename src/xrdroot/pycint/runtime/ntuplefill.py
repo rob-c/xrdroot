@@ -268,6 +268,22 @@ def _cell_columns(writer: Any, cells: tuple[Any, ...]) -> list[str] | None:
     return found if sorted(found) == sorted(values) else None
 
 
+def _bulk_ntuple_names(
+    writer: Any, count: int, random: Any, draw: str, cells: tuple[Any, ...],
+    sums: tuple[Any, ...],
+) -> list[str] | None:
+    """Validate a bulk ntuple fill and return its field names, or ``None`` if ineligible."""
+    if type(count) is not int or count < 1:
+        return None
+    if draw != "Rndm" or not _random_array(random):
+        return None
+    with hfnative.checking():
+        if not _bulk_writer(writer):
+            return None
+        names = _cell_columns(writer, cells)
+    return None if names is None or len(sums) == 0 else names
+
+
 def fill_ntuple_bulk(
     writer: Any, count: int, random: Any, draw: str, cells: tuple[Any, ...],
     sums: tuple[Any, ...],
@@ -285,15 +301,8 @@ def fill_ntuple_bulk(
     anything is written, when the loop must run as written: a writer that is not ROOT's
     own, a field that is not one ``double``, or a draw this does not know the bulk form of.
     """
-    if type(count) is not int or count < 1:
-        return None
-    if draw != "Rndm" or not _random_array(random):
-        return None
-    with hfnative.checking():
-        if not _bulk_writer(writer):
-            return None
-        names = _cell_columns(writer, cells)
-    if names is None or len(sums) == 0:
+    names = _bulk_ntuple_names(writer, count, random, draw, cells, sums)
+    if names is None:
         return None
     totals = [float(total) for total in sums]
     last = 0.0
@@ -360,14 +369,19 @@ def sum_view_entries(view: Any, entries: Any, total: Any) -> float | None:
     return added
 
 
+def _view_is_plain(view: Any, reader: Any) -> bool:
+    """Whether ``view`` reads plain numbers directly without bound storage or metrics."""
+    if view._void or view._bound is not None or view._owned is not None:
+        return False
+    return not reader._metrics.metrics._enabled and view._plain is not None
+
+
 def _view_column(view: Any, entries: range) -> Any:
     """The whole column a view of one number reads, when the view hands out what it holds."""
     reader = view._reader
     if type(entries) is not range or entries != range(reader.GetNEntries()):
         return None
-    if view._void or view._bound is not None or view._owned is not None:
-        return None
-    if reader._metrics.metrics._enabled or view._plain is None:
+    if not _view_is_plain(view, reader):
         return None
     column = reader.column(view._name)
     return column if type(column) is np.ndarray and column.dtype.type is view._plain else None

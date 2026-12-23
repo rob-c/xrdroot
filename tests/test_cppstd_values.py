@@ -28,6 +28,7 @@ def test_interpreter_reference_exports_keep_the_generic_implementations() -> Non
     assert legacy.__all__ == [
         "assign_call", "assign_method", "assign_into", "store_through", "assign_vector",
         "store_reference", "increment_reference", "Tie", "tie", "IGNORE", "reinterpreted",
+        "forward_as_tuple",
     ]
     for name in references.__all__:
         assert getattr(legacy, name) is getattr(references, name)

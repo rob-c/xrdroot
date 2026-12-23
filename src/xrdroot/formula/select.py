@@ -27,7 +27,6 @@ import numpy as np
 from ..errors import UnsupportedFeatureError
 from ..jagged import Jagged, _bounds, take
 from ..library import convert
-from ..tree import _leaf_names
 from .formula import Formula, compile_formula
 from .objects import SAMPLE, Whole, _whole, learned
 from .ops import truth
@@ -38,6 +37,16 @@ Array = Any
 
 #: The bracketed sizes in a leaf's title, ``m[3][3]`` or ``x[N][3]``.
 SIZES = re.compile(r"\[([^\]]*)\]")
+
+
+def _leaf_names(title: str) -> set[str]:
+    """The names a leaf's title spells: its own, and those of a list of leaves."""
+    found: set[str] = set()
+    for part in str(title).split(":"):
+        name = part.split("[")[0].split("/")[0].strip()
+        if name:
+            found.add(name)
+    return found
 
 
 def _underlying(found: Any) -> Any:

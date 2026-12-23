@@ -122,8 +122,12 @@ def test_a_collection_branch_adds_to_a_tree_being_filled_as_every_branch_does():
     x.Add(TObjString("one"))
     tree.Branch(x)
     tree.Fill()
-    with pytest.raises(ValueError, match="already has 1 entries"):
-        tree.Branch(x)
+    assert tree.Branch(x) == 1
+    late = TObjArray()
+    late.SetName("late")
+    late.Add(TObjString("two"))
+    with pytest.raises(UnsupportedFeatureError, match="added after the tree had entries"):
+        tree.Branch(late)
 
 
 def test_a_row_of_a_tobjstring_makes_the_object_that_answers_its_name():

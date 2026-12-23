@@ -6,8 +6,8 @@ current row, while the entry passed to TryGet is the event loop's number.
 
 from __future__ import annotations
 
-from os import PathLike
 import re
+from os import PathLike
 from typing import Any
 
 import numpy as np

@@ -21,8 +21,9 @@ import numpy as np
 from pycxx.std.buffers import CharBuffer
 from pycxx.std.objects import DTYPES
 from pycxx.std.objects import array as _array
-from pyrootfile.compression import BLOCK, HEADER, METHODS, NUMBERED, TAGS, _packed, decompress
 
+from ...compression import BLOCK, HEADER, METHODS, NUMBERED, TAGS, _packed, decompress
+from ..core.compressions import R__getCompressionAlgorithm as R__getCompressionAlgorithm
 from .model import RException
 
 __all__ = [
@@ -240,20 +241,3 @@ MakeUninitArray = _MakeUninitArray()
 #: ``RZip.h``'s ``ROOT::Internal::kZipHeaderSize``: the bytes of one block's header - the
 #: algorithm's two characters, the method, and the body's and the whole block's lengths.
 kZipHeaderSize = HEADER
-
-#: What a block's header spells for each algorithm, and the enumerator ROOT answers with:
-#: ``ECompressionAlgorithm``'s ``kZLIB``, ``kLZMA``, ``kLZ4`` and ``kZSTD``.
-_ALGORITHMS = {TAGS["zlib"]: 1, TAGS["lzma"]: 2, TAGS["lz4"]: 4, TAGS["zstd"]: 5}
-
-
-def R__getCompressionAlgorithm(source: Any, size: Any) -> int:
-    """``R__getCompressionAlgorithm(buf, size)``: the algorithm a block's header spells.
-
-    A page that a writer stored raw is no block at all - ROOT reads the first two
-    characters of anything at least a header long, and answers a page shorter than one
-    with no algorithm - which is how a reader of a merged file tells what it holds.
-    """
-    raw = _raw(source, int(size))
-    if len(raw) < kZipHeaderSize:
-        return 0
-    return _ALGORITHMS.get(raw[:2], 0)

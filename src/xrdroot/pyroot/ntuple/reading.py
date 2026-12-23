@@ -11,6 +11,7 @@ whole column at a time, the first time a field is asked for.
 
 from __future__ import annotations
 
+import weakref
 from collections.abc import Iterator
 from typing import Any, NoReturn
 
@@ -19,7 +20,7 @@ import numpy as np
 from ...cppstd.cells import AttrRef, Cell, ItemRef
 from ...cppstd.streams import cout, ostream
 from ...errors import FormatError, UnsupportedFeatureError
-from ...rntuple import pages as _engine_pages
+from ...rntuple.pages import RPageSourceFile as _EnginePageSourceFile
 from ..core.objects import typed
 from ..stl import std
 from .context import Guarded
@@ -119,19 +120,26 @@ def _settled(place: Any) -> Any:
     is let go first, so that what was written is the file the reading side finds. What
     follows a read is a file open for reading, as a ``TMemFile`` is once written.
     """
-    reading = getattr(place, "_reading", None)
-    if reading is not None:
-        return reading
     writing, memory = getattr(place, "_writing", None), getattr(place, "_memory", None)
-    if writing is None or memory is None:
-        return None
-    from ...file import open_root
+    if writing is not None and memory is not None:
+        from ...file import open_root
 
-    writing.close()
-    place._writing = None
-    place._reading = reading = open_root(memory)
-    place._keys_from(reading)
-    return reading
+        if hasattr(writing, "checkpoint"):
+            writing.checkpoint()
+        else:
+            writing.close()
+            place._writing = None
+        place._reading = opened = open_root(memory)
+        place._keys_from(opened)
+        return opened
+    return getattr(place, "_reading", None)
+
+
+class _FieldLookupError(KeyError, IndexError):
+    """Missing field logical id: satisfies both ``KeyError`` and ``IndexError`` callers."""
+
+    def __str__(self) -> str:
+        return str(self.args[0]) if self.args else ""
 
 
 #: ``ROOT::kInvalidDescriptorId``: the number no field, column or cluster has.
@@ -534,7 +542,7 @@ class RNTupleDescriptor:
 
     def GetQualifiedFieldName(self, fieldId: Any) -> str:
         """``GetQualifiedFieldName(id)``: the field's name from the top field down, dotted."""
-        from .descriptor import kInvalidDescriptorId as _invalid
+        from .views import kInvalidDescriptorId as _invalid
 
         if int(fieldId) == _invalid:
             return ""
@@ -565,19 +573,12 @@ class RNTupleDescriptor:
         """
         from .descriptor import _HeaderExtension
 
-        schema = self._ntuple._store.schema
-        extended = [
-            field for field in schema.fields
-            if any(int(column) in _deferred_column_ids(schema)
-                   for group in field.columns for column in group)
-        ]  # fmt: skip
+        extended = _extended_fields(self._ntuple._store.schema)
         if not extended:
             return None
         made = _HeaderExtension()
         made.fields = [int(field.id) for field in extended]
-        made.columns = [
-            int(column) for field in extended for group in field.columns for column in group
-        ]
+        made.columns = [column for field in extended for column in _field_column_ids(field)]
         return made
 
     def GetOnDiskHeaderXxHash3(self) -> int:
@@ -639,12 +640,19 @@ class RNTupleDescriptor:
                     break
             return current
         if parent is None:
-            for field in self._ntuple._store.schema.fields:
-                if field.name == wanted:
-                    return int(field.id)
-            return kInvalidDescriptorId
+            return self._unparented_field_id(wanted)
         for field in self._ntuple._store.schema.fields:
             if field.name == wanted and int(field.parent) == int(parent):
+                return int(field.id)
+        return kInvalidDescriptorId
+
+    def _unparented_field_id(self, wanted: str) -> int:
+        fields = self._ntuple._store.schema.fields
+        for field in fields:
+            if field.name == wanted and int(field.parent) == int(field.id):
+                return int(field.id)
+        for field in fields:
+            if field.name == wanted:
                 return int(field.id)
         return kInvalidDescriptorId
 
@@ -700,7 +708,7 @@ class RNTupleDescriptor:
         for field in fields:
             if int(field.id) == int(which):
                 return self._field_descriptor(field)
-        raise KeyError(f"there is no field {which} in this RNTuple")
+        raise _FieldLookupError(f"there is no field with logical id {which} in this RNTuple")
 
     def GetColumnDescriptor(self, which: Any) -> RColumnDescriptor:
         """``GetColumnDescriptor(id)``: one physical column of the RNTuple, by its number."""
@@ -961,16 +969,20 @@ class RColumnRange:
         cluster has nothing of either."""
         if not self.IsSuppressed() or self._schema is None:
             return None
-        columns = self._schema.columns
-        field = columns[self._column].field
+        field = self._schema.columns[self._column].field
         groups = self._schema.fields[field].columns
+        at = self._representation_index(groups)
+        return None if at is None else self._live_at(groups, at)
+
+    def _representation_index(self, groups: Any) -> int | None:
+        """This column's slot within the representation group that contains it, if any."""
         for group in groups:
-            if self._column not in group:
-                continue
-            at = group.index(self._column)
-            break
-        else:
-            return None
+            if self._column in group:
+                return int(group.index(self._column))
+        return None
+
+    def _live_at(self, groups: Any, at: int) -> Any:
+        """The first unsuppressed sibling representation's pages at slot ``at``, or ``None``."""
         for group in groups:
             other = group[at] if at < len(group) else None
             if other is None or other >= len(self._cluster.columns):
@@ -1448,6 +1460,17 @@ def _deferred_column_ids(schema: Any) -> set[int]:
     }  # fmt: skip
 
 
+def _field_column_ids(field: Any) -> list[int]:
+    """Every column id of a field across all of its representations."""
+    return [int(column) for group in field.columns for column in group]
+
+
+def _extended_fields(schema: Any) -> list[Any]:
+    """The fields added after the header, identified by carrying a deferred column."""
+    deferred = _deferred_column_ids(schema)
+    return [field for field in schema.fields if deferred.intersection(_field_column_ids(field))]
+
+
 class _FileColumn:
     """``RFieldBase::fPrincipalColumn``: the column a field's values lie in.
 
@@ -1840,7 +1863,7 @@ class RNTupleReader(Guarded):
             emulate=self._options.GetEmulateUnknownTypes(),
         )  # fmt: skip
         self._model.Freeze()
-        self._model._bulk_source = self
+        self._model._bulk_source = weakref.ref(self)
         self._columns: dict[str, Any] = {}
         #: The plan an entry of the model is loaded by: the fields' types, the types the file
         #: keeps them as, and what each of them converts a value with - properties of the file
@@ -2202,7 +2225,7 @@ class RNTupleReader(Guarded):
         stream.write(json_text(values, stream, field_tree(self._ntuple)))
 
 
-class RPageSourceFile(_engine_pages.RPageSourceFile):
+class RPageSourceFile(_EnginePageSourceFile):
     """Access a file's descriptor and restrict reads to an entry range.
 
     ROOT's one class is both halves: a source a program asks for entries by range and
@@ -2252,10 +2275,10 @@ class RPageSourceFile(_engine_pages.RPageSourceFile):
             raise RException("invalid entry range for this page source")
         self._range = range(start, start + count)
 
-    def GetEntryRange(self) -> range:
+    def GetEntryRange(self) -> Any:
         return self._range
 
-    def GetSharedDescriptorGuard(self) -> RNTupleDescriptor:
+    def GetSharedDescriptorGuard(self) -> Any:
         return self._attached().GetDescriptor()
 
     def Close(self) -> None:
@@ -2278,10 +2301,7 @@ class RPageSourceFile(_engine_pages.RPageSourceFile):
 
         index = _local_index(index)
         ntuple = self._attached()._ntuple
-        cluster = int(index.GetClusterId())
-        raw, elements, summed = _sealed_page(
-            ntuple, cluster, int(columnId), int(index.GetIndexInCluster())
-        )
+        raw, elements, summed = _sealed_page(ntuple, int(columnId), index)
         _verified_sealed_page(int(columnId), raw, summed)
         sealedPage.SetNElements(elements)
         sealedPage.SetHasChecksum(summed)
@@ -2598,6 +2618,14 @@ class RNTupleView:
         reader._metrics.attach(name)
         self._void = type_name is not None or _is_void(kind)
         self._disk = _disk_type(reader, name, None)
+        if (
+            target is not None
+            and self._disk is not None
+            and bool(target.record) != bool(self._disk.record)
+        ):
+            raise RException(
+                f"Field {name} has type {self._disk.cxx}, incompatible with {target.cxx}."
+            )
         self._kind = (
             target if target is not None else (None if self._void else _held_as(reader, name, kind))
         )
@@ -2638,11 +2666,16 @@ class RNTupleView:
         entry = self._global(index)
         self._reader._metrics.reach(self._name, entry)
         raw = self._raw(entry)
-        found = self._converted(raw)
+        return self._deliver(raw, self._converted(raw))
+
+    def _deliver(self, raw: Any, found: Any) -> Any:
+        """Store a converted value into bound or owned memory and return the view's result."""
         if self._bound is not None:
             self._store(self._bound, found)
             self._reader._evolve(self._name, self._kind, raw, self._bound)
             self._value = found if not hasattr(self._bound, "assign") else self._bound
+            if self._kind is not None and self._kind.record and hasattr(self._bound, "__dict__"):
+                return self._bound
         elif self._owned is not None:
             self._store(self._owned, found)
             self._reader._evolve(self._name, self._kind, raw, self._owned)
@@ -2732,6 +2765,8 @@ class RNTupleView:
             target.assign(value)
         elif hasattr(target, "value"):
             target.value = value
+        elif hasattr(target, "__dict__") and hasattr(value, "__dict__"):
+            target.__dict__.update(value.__dict__)
         else:
             raise RException(f"cannot read '{self._name}' into {target!r}")
 
@@ -2879,6 +2914,11 @@ def _is_void(kind: Any) -> bool:
     return isinstance(kind, str) and kind in VOID_TYPES
 
 
+def _is_plain_scalar(kind: FieldType) -> bool:
+    """Whether ``kind`` is a single scalar rather than a vector, collection, record or product."""
+    return not (kind.vector or kind.item is not None or kind.members is not None or kind.product)
+
+
 def _same_type(held: Any, kind: FieldType | None, disk: FieldType | None) -> Any:
     """The conversion of a value the file keeps as the model holds it, or ``None``.
 
@@ -2891,8 +2931,7 @@ def _same_type(held: Any, kind: FieldType | None, disk: FieldType | None) -> Any
         return None
     mine = held.kind
     if (mine.cxx != disk.cxx or kind.dtype is None or kind.dtype != mine.dtype
-            or kind.vector or kind.item is not None or kind.members is not None
-            or kind.product or disk.dtype is None):  # fmt: skip
+            or disk.dtype is None or not _is_plain_scalar(kind)):  # fmt: skip
         return None
     dtype = kind.dtype
 
@@ -2932,27 +2971,47 @@ def _cast(kind: FieldType, found: Any, disk: FieldType | None) -> Any:
     if _collection_like(kind) or (disk is not None and _collection_like(disk)):
         return _cast_collection(kind, found, disk)
     if kind.dtype is None or (disk is not None and disk.dtype is None):
-        if kind.cxx == (disk.cxx if disk is not None else kind.cxx):
-            return _plain(found)
-        raise RException(
-            f"unexpected on-disk type {disk.cxx if disk is not None else '?'} for a view of "
-            f"<{kind.cxx}>: the file's field is not of the shape asked for"
-        )
+        return _cast_non_numeric(kind, found, disk)
+    return _cast_numeric(kind, found, disk)
+
+
+def _cast_non_numeric(kind: FieldType, found: Any, disk: FieldType | None) -> Any:
+    """Return an uncast non-numeric value when disk type is unknown, else refuse a mismatch."""
+    if disk is None:
+        return _plain(found)
+    raise RException(
+        f"unexpected on-disk type {disk.cxx} for a view of <{kind.cxx}>: the file's field is "
+        "not of the shape asked for"
+    )
+
+
+def _cast_numeric(kind: FieldType, found: Any, disk: FieldType | None) -> Any:
+    """Convert a scalar numeric value between ROOT's integer and floating-point families."""
+    assert kind.dtype is not None
     value = int(found) if isinstance(found, (int, np.integer)) else float(found)
-    real = disk is not None and disk.dtype is not None and disk.dtype.kind in "f"
-    if kind.dtype.kind in "iu" and real:
+    real = disk is not None and disk.dtype is not None and disk.dtype.kind == "f"
+    if kind.dtype.kind in "iu":
+        _check_integer_cast(kind, value, disk, real)
+    elif kind.dtype.kind == "f" and real:
+        _require_same_class(kind, disk, value)
+    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+        return kind.dtype.type(value).item()
+
+
+def _check_integer_cast(
+    kind: FieldType, value: int | float, disk: FieldType | None, real: bool
+) -> None:
+    """Refuse a real-to-integer read or an integer value outside the target width."""
+    assert kind.dtype is not None
+    if real and disk is not None:
         raise RException(
             f"unexpected on-disk type {disk.cxx} for a view of <{kind.cxx}>: a real number is "
             "not read as an integer"
         )
-    info = np.iinfo(kind.dtype) if kind.dtype.kind in "iu" else None
-    if info is not None and not info.min <= value <= info.max:
+    info = np.iinfo(kind.dtype)
+    if not info.min <= value <= info.max:
         letter = TYPE_LETTERS.get(kind.dtype.name, "?")
         raise RException(f"value out of range: {value} for type {letter}")
-    if kind.dtype.kind == "f" and real:
-        _require_same_class(kind, disk, value)
-    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
-        return kind.dtype.type(value).item()
 
 
 def _require_same_class(kind: FieldType, disk: FieldType | None, value: float) -> None:
@@ -2984,7 +3043,7 @@ def _class_name(value: float) -> str:
 
 def _collection_like(kind: FieldType) -> bool:
     """Whether a type holds items a column is read for: a vector, a set or a map."""
-    return bool(kind.vector or kind.item is not None)
+    return bool(kind.vector or (kind.item is not None and not kind.nullable))
 
 
 def _items_of(kind: FieldType) -> FieldType:
@@ -2996,22 +3055,19 @@ def _items_of(kind: FieldType) -> FieldType:
 
 
 def _cast_collection(kind: FieldType, found: Any, disk: FieldType | None) -> Any:
-    """A collection read as a collection of another number type, item by item."""
-    if (
-        disk is None
-        or not _collection_like(kind)
-        or not _collection_like(disk)
-        or kind.dtype is None
-        or disk.dtype is None
-    ):
+    """A collection read as a collection of another container or item type, item by item."""
+    if disk is None or not _collection_like(kind) or not _collection_like(disk):
         raise RException(
             f"unexpected on-disk type {disk.cxx if disk is not None else '?'} for a view of "
             f"<{kind.cxx}>: a collection and a single value do not cast"
         )
     mine, theirs = _items_of(kind), _items_of(disk)
+    items = [_cast(mine, value, theirs) for value in found]
     held = kind.holder()
-    held.assign([_cast(mine, value, theirs) for value in found])
-    return held
+    if hasattr(held, "assign"):
+        held.assign(items)
+        return held
+    return items
 
 
 def _same_view(view: RNTupleView) -> RNTupleView:

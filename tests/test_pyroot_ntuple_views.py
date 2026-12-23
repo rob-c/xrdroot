@@ -199,18 +199,24 @@ def test_a_descriptor_finds_its_fields_columns_and_clusters_by_name_and_by_numbe
     descriptor = reader.GetDescriptor()
     pt = descriptor.FindFieldId("pt")
     field = descriptor.GetFieldDescriptor(pt)
-    assert field.GetFieldName() == "pt" and field.GetTypeName() == "float"
-    assert field.GetLogicalId() == pt and field.GetParentId() == 0
-    assert not field.IsProjectedField()
+    assert (
+        field.GetFieldName(),
+        field.GetTypeName(),
+        field.GetLogicalId(),
+        field.GetParentId(),
+        field.IsProjectedField(),
+    ) == ("pt", "float", pt, 0, False)
     assert descriptor.GetFieldDescriptor("n").GetFieldName() == "n"
     assert descriptor.FindFieldId("nope") == ROOT.kInvalidDescriptorId
     column = descriptor.FindPhysicalColumnId(pt, 0, 0)
     assert column != ROOT.kInvalidDescriptorId
     assert descriptor.FindPhysicalColumnId(pt, 0, 5) == ROOT.kInvalidDescriptorId
-    assert descriptor.FindClusterId(column, 0) == 0
-    assert descriptor.FindClusterId(column, 9) == ROOT.kInvalidDescriptorId
+    assert (
+        descriptor.FindClusterId(column, 0),
+        descriptor.FindClusterId(column, 9),
+    ) == (0, ROOT.kInvalidDescriptorId)
     cluster = descriptor.GetClusterDescriptor(0)
-    assert cluster.GetNEntries() == 2 and cluster.GetPageRange(column).GetNPages() == 1
+    assert (cluster.GetNEntries(), cluster.GetPageRange(column).GetNPages()) == (2, 1)
     with pytest.raises(KeyError):
         descriptor.GetFieldDescriptor(999)
 
@@ -557,23 +563,35 @@ def test_a_fields_columns_are_found_by_representation_and_by_number() -> None:
     _scalars()
     descriptor = ROOT.RNTupleReader.Open("ntpl", "s.root").GetDescriptor()
     field = descriptor.GetFieldDescriptor(descriptor.FindFieldId("pt"))
-    assert field.GetColumnCardinality() == 1
-    assert field.GetColumnRepresentatives() == [[ROOT.ENTupleColumnType.kSplitReal32]]
+    assert (
+        field.GetColumnCardinality(),
+        field.GetColumnRepresentatives(),
+    ) == (1, [[ROOT.ENTupleColumnType.kSplitReal32]])
     column_id = field.GetLogicalColumnIds()[0]
-    assert field.GetLogicalColumnId(0) == column_id == field.GetPhysicalColumnId(0)
-    assert field.GetLogicalColumnId(1) == ROOT.kInvalidDescriptorId
-    assert descriptor.FindLogicalColumnId(descriptor.FindFieldId("pt")) == column_id
+    assert (
+        field.GetLogicalColumnId(0),
+        field.GetPhysicalColumnId(0),
+        field.GetLogicalColumnId(1),
+        descriptor.FindLogicalColumnId(descriptor.FindFieldId("pt")),
+    ) == (column_id, column_id, ROOT.kInvalidDescriptorId, column_id)
     column = descriptor.GetColumnDescriptor(column_id)
-    assert column.GetPhysicalId() == column.GetLogicalId() == column_id
-    assert column.GetFieldId() == field.GetLogicalId()
-    assert column.GetRepresentationIndex() == 0
-    assert column.GetType() == ROOT.ENTupleColumnType.kSplitReal32
-    assert column.GetBitsOnStorage() == 32 and column.GetElementSize() == 4
-    assert column.GetValueSize() == 4
-    assert column.IsDeferred() is False and column.IsSuppressed() is False
+    assert (
+        column.GetPhysicalId(),
+        column.GetLogicalId(),
+        column.GetFieldId(),
+        column.GetRepresentationIndex(),
+        column.GetType(),
+    ) == (column_id, column_id, field.GetLogicalId(), 0, ROOT.ENTupleColumnType.kSplitReal32)
+    assert (
+        column.GetBitsOnStorage(),
+        column.GetElementSize(),
+        column.GetValueSize(),
+        column.IsDeferred(),
+        column.IsSuppressed(),
+    ) == (32, 4, 4, False, False)
     assert repr(column) == f"<RColumnDescriptor {column_id} of type 0x15>"
     first = descriptor.GetClusterDescriptor(0).GetColumnRange(column.GetPhysicalId())
-    assert first.GetNElements() == 2 and first.IsSuppressed() is False
+    assert (first.GetNElements(), first.IsSuppressed()) == (2, False)
 
 
 def test_a_column_the_descriptor_does_not_hold_is_refused() -> None:

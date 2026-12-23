@@ -56,10 +56,9 @@ def test_find_if_over_roots_iterators_gives_what_it_found() -> None:
     assert find_if([1, stop, 9], stop, lambda x: x > 3) is None
 
 
-def test_find_if_over_a_container_is_refused() -> None:
+def test_find_if_over_a_container_returns_a_position() -> None:
     source = "void t() { std::vector<int> v; auto it = std::find_if(v.begin(), v.end(), f); }"
-    with pytest.raises(Refusal, match="std::find_if over a container"):
-        translate(source, "t.C")
+    assert "it = find_if_range(v, 0, None, ROOT.f, True)" in translate(source, "t.C")
 
 
 def test_a_word_read_into_a_string_class_of_the_dialect_is_that_class(

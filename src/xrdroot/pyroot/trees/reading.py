@@ -171,6 +171,21 @@ def _in_cluster(record: Any, clusters: list[int], which: int, total: int) -> lis
     return [index for index, start in enumerate(starts) if clusters[which] <= start < stop]
 
 
+def _evict_baskets(
+    held: dict[int, Any],
+    record: Any,
+    clusters: list[int],
+    keep: int | None,
+    low: int,
+    high: int,
+) -> None:
+    """Drop in-memory baskets outside clusters ``[low, high]``, keeping ``keep``."""
+    for index in [number for number in held if number != keep]:
+        there = _cluster_at(clusters, record.basket_entry[index])
+        if not low <= there <= high:
+            del held[index]
+
+
 def _columns_bound(name: str, branch: Any, leaf: Any, address: Any) -> dict[str, Any]:
     """What each column of a branch - or the one leaf asked for - is read into."""
     if branch is not None and is_object(branch):
@@ -190,6 +205,11 @@ def _bytes_of(value: Any) -> int:
     if isinstance(value, list):  # an array of its own length for every object of a collection
         return sum(int(np.asarray(one).nbytes) for one in value)
     return int(np.asarray(value).nbytes)
+
+
+def _value_nbytes(value: Any) -> int:
+    """Byte size reported by ``TTree::GetEntry`` for one read column value."""
+    return max(_bytes_of(value), 1)
 
 
 class _Reading(_TreeCore):
@@ -347,15 +367,20 @@ class _Reading(_TreeCore):
             cache._entry_read(entry)
         _being_read(self)
         wanted = self._columns() if columns is None else columns
-        directory = self.GetCurrentFile()
-        split_rows: dict[int, tuple[Any, dict[str, Any]]] = {}
         active = [column for column in wanted if self._active(column)]
-        with read_from(None if directory is None else directory.GetFile()):
-            nbytes = sum(self._put(column, entry, split_rows) for column in active)
-        _apply_split_rules(split_rows)
+        nbytes = self._read_active_columns(active, entry)
         self._settle_baskets(active, entry)
         if columns is None:
             self._load_friends(entry)
+        return nbytes
+
+    def _read_active_columns(self, active: list[str], entry: int) -> int:
+        """Read ``active`` columns for ``entry`` in the current file context and apply rules."""
+        directory = self.GetCurrentFile()
+        split_rows: dict[int, tuple[Any, dict[str, Any]]] = {}
+        with read_from(None if directory is None else directory.GetFile()):
+            nbytes = sum(self._put(column, entry, split_rows) for column in active)
+        _apply_split_rules(split_rows)
         return nbytes
 
     def _settle_baskets(self, columns: list[str], entry: int) -> None:
@@ -376,18 +401,20 @@ class _Reading(_TreeCore):
             branch = self._reader_branch(column)
             if branch is None:
                 continue
-            record = branch.record
-            held = self._baskets_in_memory.setdefault(record.name, {})
-            here = _basket_at(record, int(entry))
-            if here is not None:
-                held[here] = branch.basket(here)
-            if self._cluster_prefetch:
-                for index in _in_cluster(record, clusters, now, self.GetEntries()):
-                    held[index] = branch.basket(index)
-            for index in [number for number in held if number != here]:
-                there = _cluster_at(clusters, record.basket_entry[index])
-                if not now - before <= there <= now:
-                    del held[index]
+            self._settle_branch_baskets(branch.record, int(entry), clusters, now, before)
+
+    def _settle_branch_baskets(
+        self, record: Any, entry: int, clusters: list[int], now: int, before: int
+    ) -> None:
+        """Update the in-memory basket set for one branch after reading ``entry``."""
+        held = self._baskets_in_memory.setdefault(record.name, {})
+        here = _basket_at(record, entry)
+        if here is not None:
+            held.setdefault(here, None)
+        if self._cluster_prefetch:
+            for index in _in_cluster(record, clusters, now, self.GetEntries()):
+                held.setdefault(index, None)
+        _evict_baskets(held, record, clusters, here, now - before, now)
 
     def _put(
         self,
@@ -406,7 +433,7 @@ class _Reading(_TreeCore):
         if held is None or held.address is not address:
             address.put(plain)
         _record_split_field(split_rows, address, plain)
-        return max(_bytes_of(value), 1)
+        return _value_nbytes(value)
 
     def _load_friends(self, entry: int) -> None:
         """Read the same entry of every friend, or the entry its index matches."""

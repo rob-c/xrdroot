@@ -75,9 +75,6 @@ from pycxx.runtime.gtest.checks import (
     _strings_relation as _strings_relation,
 )
 from pycxx.runtime.gtest.checks import (
-    _thrown as _thrown,
-)
-from pycxx.runtime.gtest.checks import (
     _truth as _truth,
 )
 from pycxx.runtime.gtest.checks import (

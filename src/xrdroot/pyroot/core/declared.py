@@ -50,7 +50,6 @@ from ...winfo import INFOS
 from ...writer import WBuffer
 from .objects import HEAP_BITS, TNamed, TObject
 from .records import recorded, tobject_members
-from .reflection import NATIVE_CLASSES
 
 __all__ = [
     "declared_class",
@@ -131,7 +130,7 @@ def find_class(name: str) -> type | None:
     before they are compared - the bigevent roottest's ``Event::fTemplateMember``
     is reached only by the first and asked for only by the second.
     """
-    from .reflection import selected_names
+    from .reflection import NATIVE_CLASSES, selected_names
 
     name = selected_names(name)[1]
     if name == "TStatistic":

@@ -90,7 +90,7 @@ class TBulkBranchRead:
         raw = _entries(basket, count * native.itemsize)
         swapped = np.frombuffer(raw, dtype=native.newbyteorder(">")).astype(native, copy=False)
         self._fill(user_buffer, basket, swapped.tobytes(), native)
-        return count
+        return int(count)
 
     def GetEntriesSerialized(self, entry: Any, user_buffer: TBuffer,
                              count_buffer: TBuffer | None = None) -> int:
@@ -114,7 +114,7 @@ class TBulkBranchRead:
         if count_buffer is not None and counted is not None:
             if counted.GetBulkRead().GetEntriesSerialized(entry, count_buffer) < 0:
                 return -1  # ROOT's "Failed to read count leaf"
-        return count
+        return int(count)
 
     def _counted(self) -> Any:
         """The branch counting this leaf's values, or ``None`` for a leaf of one value."""

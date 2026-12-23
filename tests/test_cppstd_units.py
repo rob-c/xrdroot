@@ -2,31 +2,32 @@
 
 from __future__ import annotations
 
-import datetime
-
 import pytest
 
 from cppstdsupport import isolated
 
 
-@pytest.mark.parametrize(("suffix", "value", "expected"), [
-    ("ns", 1500, datetime.timedelta(microseconds=2)),
-    ("us", 25, datetime.timedelta(microseconds=25)),
-    ("ms", -2.5, datetime.timedelta(milliseconds=-2.5)),
-    ("s", 1.25, datetime.timedelta(seconds=1.25)),
-    ("min", 2, datetime.timedelta(minutes=2)),
-    ("h", 0.5, datetime.timedelta(minutes=30)),
+@pytest.mark.parametrize(("suffix", "value", "period"), [
+    ("ns", 1500, 1e-9),
+    ("us", 25, 1e-6),
+    ("ms", -2.5, 1e-3),
+    ("s", 1.25, 1.0),
+    ("min", 2, 60.0),
+    ("h", 0.5, 3600.0),
 ])
-def test_duration_literals_keep_all_units_and_timedelta_rounding(suffix, value, expected) -> None:
+def test_duration_literals_keep_all_units_as_durations(suffix, value, period) -> None:
     from xrdroot.cppstd import units
     from xrdroot.pycint.runtime import adapters
     from xrdroot.pycxx.runtime import units as legacy
 
     assert legacy.DURATIONS is units.DURATIONS
     assert legacy.duration_literal is units.duration_literal
-    assert units.duration_literal(suffix, value) == expected
-    assert legacy.user_literal(suffix, value) == expected
-    assert adapters.user_literal(suffix, value) == expected
+    for made in (
+        units.duration_literal(suffix, value),
+        legacy.user_literal(suffix, value),
+        adapters.user_literal(suffix, value),
+    ):
+        assert made is not None and made.count() == value and made.period == period
 
 
 def test_root_pad_literal_dispatch_remains_in_the_interpreter_adapter(monkeypatch) -> None:
@@ -50,10 +51,11 @@ def test_root_pad_literal_dispatch_remains_in_the_interpreter_adapter(monkeypatc
 
 def test_duration_literals_work_without_root_or_the_interpreter() -> None:
     isolated("""
-import datetime
 from xrdroot.cppstd.units import DURATIONS, duration_literal
 assert set(DURATIONS) == {'ns', 'us', 'ms', 's', 'min', 'h'}
-assert duration_literal('ms', 250) == datetime.timedelta(seconds=0.25)
-assert duration_literal('ns', 1500) == datetime.timedelta(microseconds=2)
+ms = duration_literal('ms', 250)
+assert ms is not None and ms.count() == 250 and ms.period == 1e-3
+ns = duration_literal('ns', 1500)
+assert ns is not None and ns.count() == 1500 and ns.period == 1e-9
 assert duration_literal('_normal', 0.25) is None
 """)

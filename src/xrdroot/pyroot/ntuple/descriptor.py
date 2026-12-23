@@ -15,7 +15,8 @@ from typing import Any
 from pycxx.std.objects import Position
 
 from ..core.objects import typed
-from .model import RException, RResult, _RValueError, normalised_name
+from .fields import normalised_name
+from .model import RException, RResult, _RValueError
 from .views import kInvalidDescriptorId
 
 #: ``ROOT::kInvalidNTupleIndex``: the number no entry, cluster or element index has.
@@ -75,7 +76,9 @@ class RNTupleLocator:
     def __init__(self) -> None:
         #: A locator made and not told what it is is a file's, as ROOT's compact encoding
         #: reads a zero word.
-        self._type, self._position, self._nbytes = self.kTypeFile, 0, 0
+        self._type = self.kTypeFile
+        self._position: int | RNTupleLocatorObject64 = 0
+        self._nbytes = 0
         self._reserved = 0
 
     def GetType(self) -> int:
@@ -1282,6 +1285,7 @@ class _HeaderExtension:
         #: representation. ROOT serialises those in the extension without their field.
         self.representations: list[int] = []
         self._physical = 0
+        self._descriptor: Any = None
 
     def MarkExtendedField(self, field: _BuiltField) -> None:
         self.fields.append(field.GetId())
@@ -1466,27 +1470,43 @@ class RNTupleDescriptorBuilder:
         if not found:
             return found
         field = self._fields[field_id]
+        error = self._column_error(field, column)
+        if error is not None:
+            return RResult(error=error)
+        if column.GetRepresentationIndex() <= 0:
+            field.cardinality = column.GetIndex() + 1
+        return self._record_column(field, column)
+
+    def _column_error(self, field: _BuiltField, column: Any) -> str | None:
+        """Why ``column`` cannot join ``field``, or ``None`` when its placement is valid."""
         if column.IsAliasColumn():
             physical = self._columns.get(int(column.GetPhysicalId()))
             if physical is None or physical.GetType() != column.GetType():
-                return RResult(error="alias column type mismatch")
-        if self._logical_of(field, column.GetIndex(), column.GetRepresentationIndex()) is not None:
-            return RResult(error="column index clash")
-        if column.GetIndex() > 0 and self._logical_of(
-            field, column.GetIndex() - 1, column.GetRepresentationIndex()
-        ) is None:  # fmt: skip
-            return RResult(error="out of bounds column index")
-        if column.GetRepresentationIndex() > 0:
-            if self._logical_of(field, 0, column.GetRepresentationIndex() - 1) is None:
-                return RResult(error="out of bounds representation index")
-            if column.GetIndex() >= field.cardinality:
-                return RResult(error="irregular column representations")
-        else:
-            field.cardinality = column.GetIndex() + 1
-        field.columns.append(int(column.GetLogicalId()))
+                return "alias column type mismatch"
+        index, rep = column.GetIndex(), column.GetRepresentationIndex()
+        if self._logical_of(field, index, rep) is not None:
+            return "column index clash"
+        if index > 0 and self._logical_of(field, index - 1, rep) is None:
+            return "out of bounds column index"
+        if rep > 0:
+            return self._representation_error(field, index, rep)
+        return None
+
+    def _representation_error(self, field: _BuiltField, index: int, rep: int) -> str | None:
+        """Validate a non-primary representation index against ``field``'s cardinality."""
+        if self._logical_of(field, 0, rep - 1) is None:
+            return "out of bounds representation index"
+        if index >= field.cardinality:
+            return "irregular column representations"
+        return None
+
+    def _record_column(self, field: _BuiltField, column: Any) -> RResult:
+        """Store a validated column on ``field`` and update physical and extension counts."""
+        logical = int(column.GetLogicalId())
+        field.columns.append(logical)
         if not column.IsAliasColumn():
             self._n_physical += 1
-        self._columns[int(column.GetLogicalId())] = column.Clone()
+        self._columns[logical] = column.Clone()
         if self._extension is not None:
             self._extension.MarkExtendedColumn(column)
         return RResult(True)
@@ -1799,14 +1819,19 @@ class _BuiltDescriptor:
         for cluster in held:
             if int(cluster.GetId()) in self._clusters:
                 return RResult(error="invalid attempt to re-populate existing cluster")
+        self._store_cluster_group_details(int(group_id), found, held)
+        return RResult(True)
+
+    def _store_cluster_group_details(self, group_id: int, found: Any, held: list[Any]) -> None:
+        """Record validated cluster details on ``found`` in ascending entry order."""
         by_entry = sorted(held, key=lambda cluster: cluster.GetFirstEntryIndex())
         for cluster in held:
             self._clusters[int(cluster.GetId())] = cluster
+        ids = [int(cluster.GetId()) for cluster in by_entry]
         made = RClusterGroupDescriptorBuilder.FromSummary(found)
-        made.AddSortedClusters([cluster.GetId() for cluster in by_entry])
-        self._groups[int(group_id)] = made.MoveDescriptor().Unwrap()
-        self._order = [int(cluster.GetId()) for cluster in by_entry]
-        return RResult(True)
+        made.AddSortedClusters(ids)
+        self._groups[group_id] = made.MoveDescriptor().Unwrap()
+        self._order = ids
 
     def FindLogicalColumnId(self, field_id: Any, index: Any, rep: Any = 0) -> int:
         """``FindLogicalColumnId(field, columnIndex, representationIndex)``: which column of
@@ -1929,7 +1954,7 @@ class _BuiltDescriptor:
             return kInvalidNTupleIndex
         if at + 1 == len(self._grouped):
             return kInvalidNTupleIndex
-        return self._grouped[at + 1]
+        return int(self._grouped[at + 1])
 
     def GetClusterDescriptor(self, cluster_id: Any) -> Any:
         """One cluster by its number."""

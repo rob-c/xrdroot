@@ -142,15 +142,17 @@ def _vector_fields(kind: type[Any]) -> bool:
     if names != _VECTOR_COPY_FIELDS:
         return False
     cached = fields['__slotnames__']
-    if type(cached) is not list or len(cached) != 2:
+    if type(cached) is not list or len(cached) != 4:
         return False
-    return all(type(name) is str for name in cached) and cached == ['_data', '_size']
+    return (all(type(name) is str for name in cached)
+            and cached == ['_lent', '_bounds', '_data', '_size'])
 
 
 def _construction(kind: type[Any]) -> bool:
     """A vector is made as the kit makes one: ``RVec``'s own ``_construct`` takes the memory
     it is pointed at, and hands everything else on to ``_Vector``'s, so both must be theirs."""
-    methods = ((kind, '__init__', 'pycxx.std.containers', '_Vector'),
+    methods = ((kind, '__init__', 'xrdroot.pyroot.rdf.rvec', '_RVec'),
+               (stl._Vector, '__init__', 'pycxx.std.containers', '_Vector'),
                (kind, 'assign', 'pycxx.std.containers', '_Vector'),
                (kind, '_construct', 'xrdroot.pyroot.rdf.rvec', '_RVec'),
                (stl._Vector, '_construct', 'pycxx.std.containers', '_Vector'))
@@ -163,7 +165,8 @@ def _vector(kind: Any) -> bool:
     bases = (rvec._RVec, np.lib.mixins.NDArrayOperatorsMixin, stl._Vector, stl._Container, object)
     if kind.__mro__[1:] != bases or not _vector_fields(kind):
         return False
-    return (_construction(kind) and _access(kind) and _slot(stl._Vector, '_data')
+    return (_construction(kind) and _access(kind) and _slot(rvec._RVec, '_lent')
+            and _slot(stl._Vector, '_bounds') and _slot(stl._Vector, '_data')
             and _slot(stl._Vector, '_size')
             and inspect.getattr_static(kind, '__new__') is object.__new__)
 
@@ -197,10 +200,15 @@ def rows(column: Any, maker: Any) -> list[Any] | None:
     if prepared is None:
         return None
     kind, dtype = prepared
+    from pycxx.std.containers import _bounds
+
+    bounds = _bounds(dtype)
     made = []
     offsets, content = column.offsets, column.content
     for start, stop in pairwise(offsets):
         vector = object.__new__(kind)
+        vector._lent = False
+        vector._bounds = bounds
         vector._data = content[start:stop].astype(dtype, copy=True).reshape(-1)
         vector._size = len(vector._data)
         made.append(vector)

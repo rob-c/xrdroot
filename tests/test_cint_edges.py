@@ -111,7 +111,7 @@ def test_the_edges_behave_as_cpp_does(
         ("auto f = (double (*)(double))g;", "f = ROOT.g"),
         ("std::function<double (*)(double)> h;", "h = None"),
         ("bool same = nullptr == p;", "same = ROOT.p is None"),
-        ("double a[3]; int n = sizeof(TH1F *) + sizeof(a);", "n = 8 + 24"),
+        ("double a[3]; int n = sizeof(TH1F *) + sizeof(a);", "n = i32(8 + 24)"),
         ("auto x = Klass::Missing();", "ROOT.Klass.Missing()"),
     ],
 )

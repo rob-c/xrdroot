@@ -80,10 +80,11 @@ def test_a_chain_of_trees_that_differ_has_no_value_where_a_tree_lacks_the_branch
     assert list(after.FilterMissing("x").Take["int"]("y").GetValue()) == [6]
     with pytest.raises(LookupError, match=re.escape(TAKE_MISSING.format(entry=3))):
         after.Take["int"]("x").GetValue()
+    defined = df.Define("z", "1")  # a defined column on data: every entry has a value of it
+    assert defined.FilterAvailable("z").Count().GetValue() == 4
+    assert defined.FilterMissing("z").Count().GetValue() == 0
     df.close()
-    plain = RDataFrame(4).Define("z", "1")  # entries of no data: every column it has
-    assert plain.FilterAvailable("z").Count().GetValue() == 4
-    assert plain.FilterMissing("z").Count().GetValue() == 0
+    plain = ROOT.RDataFrame(4).Define("z", "1")  # entries of no data: no column can be missing
     with pytest.raises(RuntimeError, match=re.escape(UNKNOWN.format(name="rndm"))):
         plain.FilterAvailable("rndm")  # ... and no other, since no entry can lack a value
 

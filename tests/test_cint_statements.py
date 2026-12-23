@@ -115,10 +115,6 @@ def test_a_void_function_returns_nothing_and_a_function_stored_in_one_returns_it
         ("char b[4]; sprintf(b);", "a C string function with too few arguments"),
         ("std::swap(a);", "std::swap of other than two things"),
         ("std::getline(in);", "std::getline without a string to read into"),
-        (
-            "auto x = std::max_element(v.begin(), v.end());",
-            r"std::max_element\(\) where its result",
-        ),
         ("std::string s; s.reserve(3);", r"std::string::reserve\(\)"),
     ],
 )
@@ -126,6 +122,11 @@ def test_statements_without_python_that_does_the_same_are_refused(body: str, why
     source = "void t() {\n" + body + "\n}\n"
     with pytest.raises(Refusal, match=why):
         translate(source, "t.C")
+
+
+def test_max_element_returns_a_position_over_the_container_range() -> None:
+    source = "void t() { std::vector<int> v; auto x = std::max_element(v.begin(), v.end()); }"
+    assert "x = extreme_range(v, 0, None, 'max')" in translate(source, "t.C")
 
 
 def test_sprintf_into_a_buffer_the_caller_passed_writes_into_it_in_place() -> None:

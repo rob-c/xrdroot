@@ -34,7 +34,7 @@ from ...rntuple.writer import (
 from ..core.reflection import components, template_defaults
 from ..stl import _spelled, _split_arguments, element_type, std, string
 
-__all__ = ["FieldType", "RFieldPtr", "field_type", "unstorable_fields"]
+__all__ = ["CXX", "FieldType", "RFieldPtr", "field_type", "unstorable_fields"]
 
 
 class FieldType:
@@ -61,8 +61,10 @@ class FieldType:
         array_size: int = 0,
         choices: tuple[FieldType, ...] = (),
         emulated: bool = False,
+        untyped: bool = False,
     ) -> None:
         self.cxx, self.dtype, self.vector = cxx, dtype, vector
+        self.untyped = bool(untyped)
         #: Whether a file's own description of the field rebuilt this type, rather than a
         #: dictionary: nothing here declared the class, so ROOT's field emulation stood in
         #: for it and the field's traits say so - and a writer refuses a model of one.
@@ -665,7 +667,7 @@ def _item_spec(kind: FieldType) -> Any:
     assert kind.item is not None
     if kind.array_size:
         return ArraySpec(kind.cxx, kind.item.spec, kind.array_size)
-    return CollectionSpec(kind.cxx, kind.item.spec)
+    return CollectionSpec("" if kind.untyped else kind.cxx, kind.item.spec)
 
 
 def _field_spec(kind: FieldType) -> Any:
@@ -809,6 +811,28 @@ def _choice_item(kind: FieldType) -> FieldType:
     return kind
 
 
+def _item_holder(kind: FieldType) -> Any:
+    """Construct a fresh default holder for an array or collection field."""
+    assert kind.item is not None
+    if kind.untyped or not kind.cxx:
+        return _ListHolder()
+    if _choice_vector(kind):
+        return _ChoiceVector(_choice_item(kind))
+    if kind.array_size:
+        return _array_holder(kind.item, kind.array_size)
+    if kind.item.bits:  # a bitset is a value of its own, not an element type
+        return _ListHolder()
+    return _container_class(kind.cxx)()
+
+
+def _vector_holder(kind: FieldType) -> Any:
+    """Construct a fresh default holder for a numeric vector or RVec field."""
+    rvec = _rvec_class_of(kind.cxx)
+    if rvec is not None:
+        return rvec()
+    return _vector_storage(CPP_ITEMS[str(kind.dtype)])()
+
+
 def _field_holder(kind: FieldType) -> Any:
     """Construct a fresh default entry holder for ``kind``."""
     if kind.record:
@@ -816,26 +840,11 @@ def _field_holder(kind: FieldType) -> Any:
     if kind.nullable:
         return RFieldPtr(kind)
     if kind.item is not None:
-        if not kind.cxx:
-            return []
-        if _choice_vector(kind):
-            return _ChoiceVector(_choice_item(kind))
-        if kind.array_size:
-            return _array_holder(kind.item, kind.array_size)
-        if not str(kind.cxx):
-            # A structural collection, which a file names no type for: its records are
-            # held as the list of them the reader reads them into.
-            return _ListHolder()
-        if kind.item.bits:  # a bitset is a value of its own, not an element type
-            return _ListHolder()
-        return _container_class(kind.cxx)()
+        return _item_holder(kind)
     if kind.atomic:
         return std.atomic[CPP_ITEMS[str(kind.dtype)]]()
     if kind.vector:
-        rvec = _rvec_class_of(kind.cxx)
-        if rvec is not None:
-            return rvec()
-        return _vector_storage(CPP_ITEMS[str(kind.dtype)])()
+        return _vector_holder(kind)
     return RFieldPtr(kind)
 
 
@@ -904,7 +913,8 @@ class _ArrayItems(list[Any]):
 def _array_holder(item: FieldType, size: int) -> Any:
     """A fresh ``std::array<T, N>`` holder for a fixed-size array field."""
     if item.dtype is not None and not item.vector:
-        return std.array[CPP_ITEMS[str(item.dtype)], size]()
+        element = "char" if item.cxx == "char" else CPP_ITEMS[str(item.dtype)]
+        return std.array[element, size]()
     return _ArrayItems(item.holder() for _ in range(size))
 
 
@@ -1084,6 +1094,21 @@ def _rvec_spelling(text: str) -> str | None:
     return f"ROOT::VecOps::RVec<{RVEC_SPELLINGS[head]}>"
 
 
+def _special_type(text: str, seen: frozenset[str]) -> FieldType | None:
+    """Resolve wrapped and fixed-width C++ types, or ``None`` if ``text`` is not one."""
+    if text.startswith("ROOT::RNTupleCardinality<") and text.endswith(">"):
+        return _cardinality_type(text, seen)
+    if text.startswith(ATOMICS) and text.endswith(">"):
+        return _atomic_type(text, seen)
+    bits = _bitset(text)
+    if bits is not None:
+        return FieldType(f"std::{BITSETS}{bits}>", None, False, bits=bits)
+    fixed = _fixed_array(text)
+    if fixed is not None:
+        return _array_type(fixed, seen)
+    return None
+
+
 def field_type(cxx: Any, seen: frozenset[str] = frozenset()) -> FieldType:
     """The field type a C++ type name declares: ``int`` is ROOT's ``std::int32_t``.
 
@@ -1096,23 +1121,15 @@ def field_type(cxx: Any, seen: frozenset[str] = frozenset()) -> FieldType:
     itself by value - which no RNTuple record can be written from - is refused
     rather than descended into for ever.
     """
-    text = _written_array(str(cxx))
-    text = _spelled(text)
+    text = _spelled(_written_array(str(cxx)))
     spelled = _rvec_spelling(text)
     if spelled is not None:
         return field_type(spelled, seen)
     if text.startswith(("variant<", "optional<", "unique_ptr<")):
         return _alternative_type(text, seen)
-    if text.startswith("ROOT::RNTupleCardinality<") and text.endswith(">"):
-        return _cardinality_type(text, seen)
-    if text.startswith(ATOMICS) and text.endswith(">"):
-        return _atomic_type(text, seen)
-    bits = _bitset(text)
-    if bits is not None:
-        return FieldType(f"std::{BITSETS}{bits}>", None, False, bits=bits)
-    fixed = _fixed_array(text)
-    if fixed is not None:
-        return _array_type(fixed, seen)
+    special = _special_type(text, seen)
+    if special is not None:
+        return special
     return _structured_type(text, str(cxx), seen)
 
 
@@ -1138,6 +1155,8 @@ def _atomic_type(text: str, seen: frozenset[str]) -> FieldType:
     number's name normalised, since ROOT names the field by its subfield:
     ``std::atomic<long>`` is ``std::atomic<std::int64_t>`` in the file."""
     inner = field_type(text.partition("<")[2][:-1], seen)
+    if inner.dtype is None or inner.vector or inner.record or inner.collection:
+        raise _refusal(f"std::atomic<{inner.cxx}>")
     made = FieldType(f"std::atomic<{inner.cxx}>", inner.dtype, False)
     made.wrapped = inner
     return made
@@ -1152,14 +1171,6 @@ def _array_type(fixed: tuple[str, int], seen: frozenset[str]) -> FieldType:
 
 
 def _structured_type(text: str, cxx: str, seen: frozenset[str]) -> FieldType:
-    if text.startswith("atomic<") and text.endswith(">"):
-        dtype = _number(text[7:-1], cxx)
-        if dtype is None:
-            raise _refusal(cxx)
-        scalar = CXX[dtype.name]
-        kind = FieldType(f"std::atomic<{scalar}>", dtype, False)
-        kind.leaf = FieldType(scalar, dtype, False)
-        return kind
     if text.startswith(("pair<", "tuple<")) and text.endswith(">"):
         return _product(text, seen)
     alias = RVEC_ALIASES.get(text)
@@ -1403,7 +1414,11 @@ def _record(cxx: str, seen: frozenset[str]) -> FieldType:
 
     if requested(cxx):
         return streamed_type(cxx)
-    made = FieldType(normalised_name(cxx), None, False, _members(cxx, seen))
+    from ..core.reflection import selected_names
+
+    short, full = selected_names(cxx)
+    stored = short if full != short else normalised_name(cxx)
+    made = FieldType(stored, None, False, _members(cxx, seen))
     made.stamp = _stamp(cxx)
     return made
 
@@ -2118,13 +2133,21 @@ def _resolve(bare: str, typedefs: bool) -> str | None:
     for _ in range(4):
         found = FUNDAMENTAL_NAMES.get(seen)
         if found is None and typedefs:
-            found = ROOT_SPELLINGS.get(seen) or _known_typedef(seen)
+            found = ROOT_SPELLINGS.get(seen) or _known_typedef(seen) or _rvec_normalised(seen)
         if found is None:
             return None if seen == bare else seen
         if seen == found:
             return found
         seen = found
     return seen
+
+
+def _rvec_normalised(name: str) -> str | None:
+    """Expand an ``RVec`` typedef such as ``ROOT::RVecI`` to its normalised template name."""
+    spelled = _rvec_spelling(name)
+    if spelled is None and name in RVEC_ALIASES:
+        spelled = f"ROOT::VecOps::RVec<{RVEC_ALIASES[name]}>"
+    return None if spelled is None else _normalised(spelled, False, "all")
 
 
 def _known_typedef(name: str) -> str | None:

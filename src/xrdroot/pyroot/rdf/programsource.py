@@ -161,6 +161,16 @@ class ProgramSource(Source):
         return _column([self._value(asked, kind, slot, entry)
                         for slot, entry in self._entries(start, stop)], kind)
 
+    def _yield_span(
+        self, low: int, high: int, slot: int, number: int, start: int, stop: int
+    ) -> Iterator[tuple[int, int]]:
+        """Initialise ``slot`` for ``[low, high)`` and yield entries within ``[start, stop)``."""
+        self.source.InitSlot(slot, low)
+        first = low + max(0, start - number)
+        last = min(high, low + (stop - number))
+        for entry in range(first, last):
+            yield slot, entry
+
     def _entries(self, start: int, stop: int) -> Iterator[tuple[int, int]]:
         """The slots and the entries ``start`` up to ``stop``, in the data's own numbering: the
         slot is told the range it starts on and each entry before a reader is asked for it."""
@@ -168,16 +178,10 @@ class ProgramSource(Source):
         for low, high, slot in self._ranges:
             if number >= stop:
                 return
-            if number + (high - low) > start:
-                self.source.InitSlot(slot, low)
-                for entry in range(low, high):
-                    if number >= stop:
-                        return
-                    if number >= start:
-                        yield slot, entry
-                    number += 1
-                continue
-            number += high - low
+            size = high - low
+            if number + size > start:
+                yield from self._yield_span(low, high, slot, number, start, stop)
+            number += size
 
     def _value(self, name: str, kind: str, slot: int, entry: int) -> Any:
         if not self.source.SetEntry(slot, entry):

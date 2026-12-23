@@ -160,6 +160,18 @@ def _arity(function: Callable[..., Any]) -> int:
     return sum(each.default is inspect.Parameter.empty for each in found)
 
 
+def _matching_overload(signatures: Any, types: list[str]) -> tuple[str | None, list[str]]:
+    """Find the first overload signature accepting ``types``, returning it and all spellings."""
+    spellings = [spelling for spelling, _const in signatures]
+    fit = next((spelling for spelling in spellings if _takes(spelling, types)), None)
+    return fit, spellings
+
+
+def _all_numeric(types: list[str]) -> bool:
+    """Whether every column type is a non-boolean arithmetic C++ type."""
+    return all(each != "bool" and CType(canonical(each)).arithmetic for each in types)
+
+
 def overloaded(name: str, frame: Any, arguments: list[Any]) -> list[Any]:
     """The arguments of frame method ``name``, a C++ function of several overloads among them
     the one for the columns it is given, as PyROOT picks it: by their C++ types.
@@ -174,11 +186,10 @@ def overloaded(name: str, frame: Any, arguments: list[Any]) -> list[Any]:
     types = [] if slot else _types_read(frame, arguments, at)
     if not types:
         return arguments
-    spellings = [spelling for spelling, _const in arguments[at].signatures]
-    fit = next((spelling for spelling in spellings if _takes(spelling, types)), None)
+    fit, spellings = _matching_overload(arguments[at].signatures, types)
     if fit is not None:
         return [*arguments[:at], arguments[at].__overload__(fit), *arguments[at + 1 :]]
-    if all(CType(canonical(each)).arithmetic for each in types):
+    if _all_numeric(types):
         raise ValueError(
             f"No matching overload found for types: {types} in signatures: {spellings}. "
             f"Please check the function overloads."

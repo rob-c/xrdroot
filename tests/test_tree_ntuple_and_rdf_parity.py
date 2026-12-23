@@ -624,6 +624,9 @@ def test_selector_get_selector_abort_and_interpreted_tformula(tmp_path: Path) ->
         def readable(self) -> list[str]:
             return ["a[4]", "a", "bad.col"]
 
+        def __getitem__(self, label: str) -> object:
+            return object()
+
     assert _subset_columns(_FakeBacking()) == {"a[4]": "a"}
     assert [leaf.name for leaf in parse_leaflist("X/F:Y/F:3A")] == ["X", "Y", "3A"]
 
@@ -1568,12 +1571,12 @@ def test_rntuple_on_disk_pages_and_hadd_default_ntuple_comp(tmp_path: Path) -> N
 
 def test_r_get_compression_algorithm_and_internal_getattr() -> None:
     ealgo = ROOT.RCompressionSetting.EAlgorithm
-    raw_arr = np.frombuffer(b"ZL\x00\x00", dtype=np.int8)
+    raw_arr = np.frombuffer(b"ZL" + b"\x00" * 7, dtype=np.int8)
     assert (
-        ROOT.R__getCompressionAlgorithm(b"ZS\x00\x00", 4),
+        ROOT.R__getCompressionAlgorithm(b"ZS" + b"\x00" * 7, 9),
         ROOT.R__getCompressionAlgorithm(b"X", 1),
         ROOT.R__getCompressionAlgorithm(b"??\x00", 3),
-        ROOT.R__getCompressionAlgorithm(raw_arr, 4),
+        ROOT.R__getCompressionAlgorithm(raw_arr, 9),
     ) == (ealgo.kZSTD, ealgo.kUseGlobal, ealgo.kUseGlobal, ealgo.kZLIB)
     with pytest.raises(AttributeError):
         _ = ROOT.Internal.NoSuchInternalClass

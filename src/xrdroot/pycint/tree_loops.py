@@ -236,17 +236,22 @@ def _entry_range(iterable: Expr) -> bool:
     return iterable.func.name == 'GetEntryRange' and isinstance(iterable.func.obj, Name)
 
 
-def _summed(stmt: Stmt) -> tuple[Name, Name, Name] | None:
-    """``total += view(i)``: the running total, the view and the index it is asked at."""
-    if not isinstance(stmt, ExprStmt) or not isinstance(stmt.expr, Assign):
-        return None
-    added = stmt.expr
-    value = added.value
-    if added.op != '+=' or not isinstance(added.target, Name):
-        return None
+def _view_call(value: Expr) -> tuple[Name, Name] | None:
+    """``view(i)``: the view name and the single index name it is called with."""
     if not isinstance(value, Call) or len(value.args) != 1:
         return None
     asked, index = value.func, value.args[0]
     if not isinstance(asked, Name) or asked.targs is not None or not isinstance(index, Name):
         return None
-    return added.target, asked, index
+    return asked, index
+
+
+def _summed(stmt: Stmt) -> tuple[Name, Name, Name] | None:
+    """``total += view(i)``: the running total, the view and the index it is asked at."""
+    if not isinstance(stmt, ExprStmt) or not isinstance(stmt.expr, Assign):
+        return None
+    added = stmt.expr
+    if added.op != '+=' or not isinstance(added.target, Name):
+        return None
+    called = _view_call(added.value)
+    return None if called is None else (added.target, called[0], called[1])

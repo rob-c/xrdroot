@@ -22,9 +22,11 @@ from ..tmva import batches as _batches
 from ..tmva import dnn as _dnn
 from ..tmva.log import CONFIG
 from . import sofie as _sofie
-from . import tmvafoams as _tmvafoams  # noqa: F401 - which has the engine write ROOT's foams
 from .core.randoms import current_generator
 from .core.strings import TString
+from .tmvafoams import (
+    write_foams as _write_foams,  # noqa: F401 - which has the engine write ROOT's foams
+)
 from .tmvaplot import ROCCurve
 
 _tmva.use_random(current_generator)

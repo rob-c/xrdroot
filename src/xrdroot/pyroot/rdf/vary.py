@@ -136,7 +136,17 @@ def _declared(inner: Any, name: str) -> str | None:
     what a function it wrote answers with - and ``None`` where only a value says what the
     column is. A ``Vary`` check compares declared types, as ROOT compares compiled ones."""
     ask = getattr(inner, "DeclaredColumnType", None)
-    return None if ask is None else ask(name) or None
+    if ask is not None:
+        return ask(name) or None
+    from ...rdf.graph import Defined, SourceColumn
+
+    defn = getattr(inner, "_columns", {}).get(name)
+    if isinstance(defn, SourceColumn):
+        return inner._graph.source.cxx_type(defn.name) or None
+    if isinstance(defn, Defined) and callable(defn.compute):
+        fn = getattr(defn.compute, "__wrapped__", defn.compute)
+        return getattr(fn, "__cxx_returns__", None) or _inferred_return_type(fn) or None
+    return None
 
 
 def _varied_type(inner: Any, read: dict[str, Any]) -> None:

@@ -50,7 +50,7 @@ def body(source: str) -> str:
             "names = char_array((2, 8), ['a', 'b'])",
         ),
         ("char more[3][4];", "more = char_array((3, 4))"),
-        ('char s[] = "abc"; int n = sizeof(s);', "s = 'abc'"),
+        ('char s[] = "abc"; int n = sizeof(s);', "s = c_text('abc', 4)"),
         ("double a[3]; void *p = &a;", "a = array('double', 3)"),
         ("Point p = {1, 2};", "p = ROOT.Point(1, 2)"),
     ],

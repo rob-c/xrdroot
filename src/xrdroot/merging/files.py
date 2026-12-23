@@ -495,10 +495,27 @@ def merge(
         ntuple_compression=ntuple_setting,
         ntuple_mode=ntuple_mode,
     )
+    selection = _Selection(skip_keys, only_keys)
+    skipped = _run_merge(merger, out, output, given, selection, appending, skip_errors, notices)
+    for note in merger.notes.values():
+        warnings.warn(note, MergeWarning, stacklevel=2)
+    return Merged(merger.kinds, merger.moved, merger.entries, skipped)
+
+
+def _run_merge(
+    merger: _Merger,
+    out: WritableFile,
+    output: Any,
+    given: list[Any],
+    selection: _Selection,
+    appending: bool,
+    skip_errors: bool,
+    notices: list[tuple[str, str, str]] | None,
+) -> list[str]:
+    """Take every input into ``merger``, closing ``out`` and forwarding any notices."""
+    skipped: list[str] = []
     try:
         with out:
-            skipped: list[str] = []
-            selection = _Selection(skip_keys, only_keys)
             if appending:
                 _take_output(merger, output, selection)
             for target in given:
@@ -507,9 +524,7 @@ def merge(
     finally:
         if notices is not None:
             notices.extend(merger.notices)
-    for note in merger.notes.values():
-        warnings.warn(note, MergeWarning, stacklevel=2)
-    return Merged(merger.kinds, merger.moved, merger.entries, skipped)
+    return skipped
 
 
 def _require_distinct(output: Any, inputs: list[Any]) -> None:

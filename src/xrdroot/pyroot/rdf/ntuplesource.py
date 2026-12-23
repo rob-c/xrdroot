@@ -16,7 +16,7 @@ from typing import Any
 
 import numpy as np
 
-from ...rdf.sources import NTUPLES, Source
+from ...rdf.sources import NTUPLES, Source, Table
 from ...tree import Jagged
 from ..stl import string
 from .readers import RDataSource
@@ -169,16 +169,21 @@ def _member_of(item: Any, member: str) -> Any:
     return getattr(item, member)
 
 
+def _item_members(item: Any) -> list[str]:
+    """Member names exposed by a single element of a record collection."""
+    if isinstance(item, dict):
+        return [str(name) for name in item]
+    layout = getattr(type(item), "_cxx_layout_", None)
+    if layout is not None and len(layout) > 2:
+        return [str(name) for name, *_ in layout[2]]
+    return sorted(name for name in vars(item) if not name.startswith("_"))
+
+
 def _members_of(rows: Any) -> list[str]:
     """The members a collection's elements hold, by the names a projection is written with."""
     for row in rows:
         for item in row:
-            if isinstance(item, dict):
-                return [str(name) for name in item]
-            layout = getattr(type(item), "_cxx_layout_", None)
-            if layout is not None and len(layout) > 2:
-                return [str(name) for name, *_ in layout[2]]
-            return sorted(name for name in vars(item) if not name.startswith("_"))
+            return _item_members(item)
     return []
 
 
@@ -258,7 +263,31 @@ def _leaves(values: Any) -> Any:
     return np.asarray(values, dtype=np.uint64)
 
 
-class RNTupleSource(Source):
+def _as_rvec(kind: str) -> str:
+    """Spell a projected collection member as ``ROOT::VecOps::RVec<T>``."""
+    if kind.startswith("std::vector<") and kind.endswith(">"):
+        return f"ROOT::VecOps::RVec<{kind[12:-1]}>"
+    return kind
+
+
+def _ntuple_table(source: Any) -> Any:
+    """The underlying ``RNTuple`` for a single-file ``Table`` or multi-file ``Joined``."""
+    table = getattr(source, "table", None)
+    if table is not None:
+        return table
+    parts = getattr(source, "parts", None)
+    held = parts() if callable(parts) else ()
+    return getattr(held[0], "table", None) if held else None
+
+
+def _node_of(table: Any, name: str) -> Any:
+    """Schema node for ``name`` inside ``table``, or ``None`` if unavailable."""
+    if table is None or name not in table:
+        return None
+    return getattr(table[name], "node", None)
+
+
+class RNTupleSource(Table):
     """An RNTuple read with ROOT's data-source columns beside the fields the file declares.
 
     The fields, a record's members and the rows are the engine's; what is here is the
@@ -271,26 +300,76 @@ class RNTupleSource(Source):
 
     def __init__(self, source: Source) -> None:
         self.source = source
-        self._fields = list(source.names())
-        self._types = {name: _renamed(source.cxx_type(name)) for name in self._fields}
+        self._table = _ntuple_table(source)
+        self._fields: list[str] = []
+        self._types: dict[str, str] = {}
         self._projected: dict[str, str] = {}
         self._kinds: dict[str, Any] = {}
         self._counted: list[str] = []
+        self._discover()
+
+    @property
+    def table(self) -> Any:
+        return self._table
+
+    def _discover(self) -> None:
+        """Classify fields, untyped collections, projected members and counting columns."""
+        raw_names = list(self.source.names())
+        collection_parents = self._collection_parents(raw_names)
+        for name in raw_names:
+            kind = self._resolved_type(name, collection_parents)
+            if kind is None:
+                continue
+            self._fields.append(name)
+            self._types[name] = kind
         for name in self._fields:
             if not counted(self._types[name]):
                 continue
             self._counted.append(name)
             if _is_record(self._types[name]):
                 self._survey(name, self._types[name])
-        self._counted += [name for name in self._projected if counted(self._projected[name])]
+        for name in self._projected:
+            if name not in self._counted and counted(self._projected[name]):
+                self._counted.append(name)
+
+    def _collection_parents(self, raw_names: list[str]) -> set[str]:
+        """Top-level fields whose schema node is a collection."""
+        parents: set[str] = set()
+        for name in raw_names:
+            if "." not in name and type(_node_of(self._table, name)).__name__ == "Collection":
+                parents.add(name)
+        return parents
+
+    def _resolved_type(self, name: str, collection_parents: set[str]) -> str | None:
+        """C++ type ROOT's ``RNTupleDS`` exposes for ``name``, or ``None`` if hidden."""
+        kind = _renamed(self.source.cxx_type(name))
+        head, dot, _ = name.partition(".")
+        if dot and head in collection_parents:
+            return _as_rvec(kind)
+        if not kind:
+            node = _node_of(self._table, name)
+            if type(node).__name__ == "Collection":
+                item = getattr(node, "item", None)
+                item_type = getattr(item, "type", "") or getattr(
+                    getattr(item, "field", None), "type", ""
+                )
+                if type(item).__name__ == "Record" and not item_type:
+                    return None
+                if item_type:
+                    return f"ROOT::VecOps::RVec<{item_type}>"
+        return kind
 
     def _survey(self, name: str, kind: str) -> None:
         """One column per member of ``name``, a collection of records."""
-        rows = self.source.read(name, 0, 1)
         members = _member_types(kind)
+        if members:
+            for member, element in members.items():
+                self._projected[f"{name}.{member}"] = f"ROOT::VecOps::RVec<{element}>"
+            return
+        rows = self.source.read(name, 0, 1)
         for member in _members_of(rows):
             found = np.asarray(_project(rows, member).content).dtype.str[1:]
-            element = members.get(member) or ELEMENTS.get(found, "float")
+            element = ELEMENTS.get(found, "float")
             self._projected[f"{name}.{member}"] = f"ROOT::VecOps::RVec<{element}>"
 
     def _counting_type(self, name: str) -> str:
@@ -311,14 +390,21 @@ class RNTupleSource(Source):
         return self._kinds[name]
 
     def names(self) -> list[str]:
-        return [*self._fields, *self._projected,
+        extra = [name for name in self._projected if name not in self._fields]
+        return [*self._fields, *extra,
                 *(size_name(name) for name in self._counted),
                 *(short_name(name) for name in self._counted)]  # fmt: skip
 
     def readable(self) -> list[str]:
         """The columns read when nobody says which: a count is a data source's column, not a
         field a file holds."""
-        return [*self._fields, *self._projected]
+        extra = [name for name in self._projected if name not in self._fields]
+        return [*self._fields, *extra]
+
+    def ntuple_spec(self, name: str) -> Any:
+        if name in self._fields:
+            return self.source.ntuple_spec(name)
+        return None
 
     @property
     def missing_file(self) -> str | None:
@@ -327,7 +413,8 @@ class RNTupleSource(Source):
 
     @missing_file.setter
     def missing_file(self, path: str | None) -> None:
-        self.source.missing_file = path
+        target: Any = self.source
+        target.missing_file = path
 
     def __len__(self) -> int:
         return len(self.source)
@@ -347,6 +434,8 @@ class RNTupleSource(Source):
     def cxx_type(self, name: str) -> str | None:
         if name in self._projected:
             return self._projected[name]
+        if name in self._types:
+            return self._types[name]
         if name.startswith((SIZE_PREFIX, "#")):
             return self._counting_type(name.removeprefix(SIZE_PREFIX).removeprefix("#"))
         return _renamed(self.source.cxx_type(name))
@@ -357,7 +446,7 @@ class RNTupleSource(Source):
             kind = self._kind(counted_name)
             rows = self.read(counted_name, start, stop)
             return _counting_column(kind, rows)
-        if name in self._projected:
+        if name in self._projected and name not in self._fields:
             collection, _, member = name.partition(".")
             return _project(self.source.read(collection, start, stop), member)
         return _converted(self._types.get(name, ""), self.source.read(name, start, stop))
@@ -367,6 +456,14 @@ class RNTupleSource(Source):
 
     def close(self) -> None:
         self.source.close()
+
+    def __del__(self) -> None:
+        source = getattr(self, "source", None)
+        if source is not None:
+            try:
+                source.close()
+            except Exception:
+                pass
 
 
 def rntuple_source(name: Any, files: Any) -> RNTupleSource:
@@ -389,10 +486,23 @@ class RNTupleDS(RDataSource):
 
         super().__init__()
         self._frame = RDataFrame(str(name), files)
+        if not isinstance(self._xrd, RNTupleSource):
+            self._frame.close()
+            raise RuntimeError(f'RNTupleDS: "{name}" is not an RNTuple')
         self._files_count = self._frame.GetNFiles()
         #: ROOT lists a counting column by its long name alone; ``#var`` is a frame's.
-        self._names = [name for name in self._xrd.names() if not name.startswith("#")]
+        self._names = [col for col in self._xrd.names() if not col.startswith("#")]
         self._configured = False
+
+    def GetLabel(self) -> str:
+        return NTUPLES
+
+    def GetTopLevelFieldNames(self) -> Any:
+        from ..stl import std
+
+        table = self._xrd.table
+        names = [str(name) for name in table.keys()] if table is not None else []
+        return std.vector("string")(names)
 
     @property
     def _xrd(self) -> Any:

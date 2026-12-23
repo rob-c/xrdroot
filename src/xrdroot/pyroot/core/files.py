@@ -848,7 +848,7 @@ def _copied_key(made: TKey, directory: TDirectoryFile, key: TKey) -> None:
     from ...merging.records import copy_record
 
     writer, reader = directory._writable(), key._directory._reader()
-    if writer is None or reader is None or not hasattr(key._key, "seek_key"):
+    if writer is None or reader is None or key._key is None or not hasattr(key._key, "seek_key"):
         raise UnsupportedFeatureError(
             f"a TKey for {key.GetName()} in {directory.GetName()} is a copy of its record, which "
             "takes a file opened with that record in it already and a directory open to be "

@@ -144,7 +144,7 @@ def test_subclass_and_rebased_native_sources_keep_their_iterable_behavior(rvec: 
     assert calls == ["custom iter"] and list(target) == [8, 9]
     source = kind([1, 2])
 
-    class Rebased(stl._Vector):
+    class Rebased(kind.__bases__[0]):
         __slots__ = ()
 
         def __iter__(self) -> Any:

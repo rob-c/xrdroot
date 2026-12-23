@@ -34,6 +34,29 @@ from xrdroot.pyroot.core.reflection import (
 )
 
 
+def _assert_scope_and_instance_checks(ns: object, item: object) -> None:
+    """Verify scope, instance and overload checks against CPyCppyy semantics."""
+    assert CPyCppyy.Scope_Check(ns.Item)  # type: ignore[attr-defined]
+    assert not CPyCppyy.Scope_CheckExact(ns.Item)  # type: ignore[attr-defined]
+    assert CPyCppyy.Scope_CheckExact(ns)
+    assert CPyCppyy.Instance_Check(item)
+    assert not CPyCppyy.Instance_CheckExact(item)
+    assert CPyCppyy.Overload_Check(item.ping)  # type: ignore[attr-defined]
+    assert CPyCppyy.Overload_CheckExact(item.ping)  # type: ignore[attr-defined]
+
+
+def _assert_sequence_checks(ns: object, item: object) -> None:
+    """Verify sequence checks across pointers, arrays, containers and mappings."""
+    assert not CPyCppyy.Sequence_Check(ns.null_item)  # type: ignore[attr-defined]
+    assert CPyCppyy.Sequence_Check(ns.items)  # type: ignore[attr-defined]
+    assert not CPyCppyy.Sequence_Check(item)
+    assert CPyCppyy.Sequence_Check(ns.SeqLike())  # type: ignore[attr-defined]
+    assert CPyCppyy.Sequence_Check((1, 2))
+    assert not CPyCppyy.Sequence_Check({"a": 1})
+    assert CPyCppyy.Sequence_Check(cppyy.gbl.std.vector[ns.Item]())  # type: ignore[attr-defined]
+    assert not CPyCppyy.Sequence_Check(cppyy.gbl.std.list[ns.Item]())  # type: ignore[attr-defined]
+
+
 def test_cpycppyy_type_and_sequence_checks_match_root_semantics() -> None:
     cppyy.cppdef(
         """
@@ -47,26 +70,12 @@ def test_cpycppyy_type_and_sequence_checks_match_root_semantics() -> None:
     )
     ns = cppyy.gbl.Wave15Api
     item = ns.Item()
-    assert CPyCppyy.Scope_Check(ns.Item)
-    assert not CPyCppyy.Scope_CheckExact(ns.Item)
-    assert CPyCppyy.Scope_CheckExact(ns)
-    assert CPyCppyy.Instance_Check(item)
-    assert not CPyCppyy.Instance_CheckExact(item)
-    assert CPyCppyy.Overload_Check(item.ping)
-    assert CPyCppyy.Overload_CheckExact(item.ping)
-    assert not CPyCppyy.Sequence_Check(ns.null_item)
-    assert CPyCppyy.Sequence_Check(ns.items)
-    assert not CPyCppyy.Sequence_Check(item)
-    assert CPyCppyy.Sequence_Check(ns.SeqLike())
-    assert CPyCppyy.Sequence_Check((1, 2))
-    assert not CPyCppyy.Sequence_Check({"a": 1})
-    assert CPyCppyy.Sequence_Check(cppyy.gbl.std.vector[ns.Item]())
-    assert not CPyCppyy.Sequence_Check(cppyy.gbl.std.list[ns.Item]())
+    _assert_scope_and_instance_checks(ns, item)
+    _assert_sequence_checks(ns, item)
 
 
-def test_cpycppyy_void_ptr_and_base_converter_executor_defaults() -> None:
-    cppyy.cppdef("class Wave15Ptr { public: int x = 5; int get() { return x; } };")
-    obj = cppyy.gbl.Wave15Ptr()
+def _assert_void_ptr_roundtrip(obj: object) -> None:
+    """Verify void-pointer conversions round-trip live objects and handle null pointers."""
     vp = CPyCppyy.Instance_AsVoidPtr(obj)
     assert isinstance(vp, _VoidPtr) and vp.get() == 5
     assert CPyCppyy.Instance_FromVoidPtr(vp, "Wave15Ptr", True) is obj
@@ -75,6 +84,9 @@ def test_cpycppyy_void_ptr_and_base_converter_executor_defaults() -> None:
     assert int(_VoidPtr(None)) == 0
     assert CPyCppyy.Instance_FromVoidPtr(_VoidPtr(None), "Wave15Ptr", True) is None
 
+
+def _assert_base_converter_and_executor(obj: object) -> None:
+    """Verify default Converter and Executor base behaviour and CallVoidP dispatch."""
     conv = Converter()
     assert not conv.SetArg(obj, Parameter())
     assert conv.FromMemory(obj) is obj
@@ -86,6 +98,72 @@ def test_cpycppyy_void_ptr_and_base_converter_executor_defaults() -> None:
     got_bound = CallVoidP(lambda s, a: s + a, 10, CallContext((5,)))
     assert got_bound._target == 15
     assert CallVoidP(lambda: 99, None, None)._target == 99
+
+
+def test_cpycppyy_void_ptr_and_base_converter_executor_defaults() -> None:
+    cppyy.cppdef("class Wave15Ptr { public: int x = 5; int get() { return x; } };")
+    obj = cppyy.gbl.Wave15Ptr()
+    _assert_void_ptr_roundtrip(obj)
+    _assert_base_converter_and_executor(obj)
+
+
+class _Wave15HookConverter(Converter):
+    """Test converter recording FromMemory and SetArg invocations on Wave15Hook."""
+
+    def SetArg(self, pyobject: object, para: Parameter, ctxt: object = None) -> bool:
+        del ctxt
+        vp = CPyCppyy.Instance_AsVoidPtr(pyobject)
+        vp.markArg()
+        para.fValue.fVoidp = vp
+        para.fTypeCode = ord("V")
+        return True
+
+    def FromMemory(self, address: object) -> object:
+        address.markFrom()  # type: ignore[attr-defined]
+        return CPyCppyy.Instance_FromVoidPtr(address, "Wave15Hook")
+
+
+class _Wave15HookExecutor(Executor):
+    """Test executor recording Execute invocations on Wave15Hook* returns."""
+
+    def Execute(self, meth: object, obj: object, ctxt: CallContext) -> object:
+        res = CPyCppyy.CallVoidP(meth, obj, ctxt)
+        res.markExec()
+        return CPyCppyy.Instance_FromVoidPtr(res, "Wave15Hook", True)
+
+
+def _assert_wave15_hooks_active() -> None:
+    """Verify registered Wave15Hook converters and executors intercept calls and bypasses."""
+    a = cppyy.gbl.gWave15A
+    assert a.flags() == 1
+    cppyy.gbl.wave15_take(a)
+    assert a.flags() == 3
+    made = cppyy.gbl.wave15_make()
+    assert made.flags() == 4
+    assert from_memory_hook(42) == 42
+    assert from_memory_hook(int) is int
+    assert apply_api_hooks(cppyy.gbl.wave15_noop) is cppyy.gbl.wave15_noop
+    assert apply_api_hooks(int) is int
+
+
+def _assert_wave15_plain_and_named_hooks() -> None:
+    """Verify fallback converter behaviour, extra arguments and direct __cpp_name__ lookup."""
+    assert CPyCppyy.RegisterConverter("PlainArg", lambda _d: Converter())
+    fn = lambda x, y=0, z=0: (x, y, z)  # noqa: E731
+    fn.__cpp_signature__ = type("Sig", (), {"prototype": "PlainArg, int"})()  # type: ignore[attr-defined]
+    assert apply_api_hooks(fn)("hi", 2, 3) == ("hi", 2, 3)
+    Named = type("Named", (), {"__cpp_name__": "Wave15Hook", "markFrom": lambda self: None})
+    assert from_memory_hook(Named()) is not None
+
+
+def _unregister_wave15_hooks() -> None:
+    """Unregister all Wave15 test hooks and confirm duplicate unregistration returns False."""
+    assert CPyCppyy.UnregisterConverter("Wave15Hook")
+    assert CPyCppyy.UnregisterConverter("Wave15Hook&")
+    assert CPyCppyy.UnregisterConverter("PlainArg")
+    assert not CPyCppyy.UnregisterConverter("Wave15Hook")
+    assert CPyCppyy.UnregisterExecutor("Wave15Hook*")
+    assert not CPyCppyy.UnregisterExecutor("Wave15Hook*")
 
 
 def test_cpycppyy_custom_converter_and_executor_dispatch_and_unregister() -> None:
@@ -105,56 +183,14 @@ def test_cpycppyy_custom_converter_and_executor_dispatch_and_unregister() -> Non
         Wave15Hook* wave15_make() { return new Wave15Hook(); }
         """
     )
-
-    class HookConverter(Converter):
-        def SetArg(self, pyobject: object, para: Parameter, ctxt: object = None) -> bool:
-            del ctxt
-            vp = CPyCppyy.Instance_AsVoidPtr(pyobject)
-            vp.markArg()
-            para.fValue.fVoidp = vp
-            para.fTypeCode = ord("V")
-            return True
-
-        def FromMemory(self, address: object) -> object:
-            address.markFrom()  # type: ignore[attr-defined]
-            return CPyCppyy.Instance_FromVoidPtr(address, "Wave15Hook")
-
-    class HookExecutor(Executor):
-        def Execute(self, meth: object, obj: object, ctxt: CallContext) -> object:
-            res = CPyCppyy.CallVoidP(meth, obj, ctxt)
-            res.markExec()
-            return CPyCppyy.Instance_FromVoidPtr(res, "Wave15Hook", True)
-
-    assert CPyCppyy.RegisterConverter("Wave15Hook", lambda _d: HookConverter())
-    assert CPyCppyy.RegisterConverter("Wave15Hook&", lambda _d: HookConverter())
-    assert CPyCppyy.RegisterExecutor("Wave15Hook*", lambda _d: HookExecutor())
+    assert CPyCppyy.RegisterConverter("Wave15Hook", lambda _d: _Wave15HookConverter())
+    assert CPyCppyy.RegisterConverter("Wave15Hook&", lambda _d: _Wave15HookConverter())
+    assert CPyCppyy.RegisterExecutor("Wave15Hook*", lambda _d: _Wave15HookExecutor())
     try:
-        a = cppyy.gbl.gWave15A
-        assert a.flags() == 1
-        cppyy.gbl.wave15_take(a)
-        assert a.flags() == 3
-        made = cppyy.gbl.wave15_make()
-        assert made.flags() == 4
-        # Plain values/types/unmatched callables bypass hooks cleanly.
-        assert from_memory_hook(42) == 42
-        assert from_memory_hook(int) is int
-        assert apply_api_hooks(cppyy.gbl.wave15_noop) is cppyy.gbl.wave15_noop
-        assert apply_api_hooks(int) is int
-        # Cover converter returning None / plain object, unmatched arg type, and extra args.
-        assert CPyCppyy.RegisterConverter("PlainArg", lambda _d: Converter())
-        fn = lambda x, y=0, z=0: (x, y, z)  # noqa: E731
-        fn.__cpp_signature__ = type("Sig", (), {"prototype": "PlainArg, int"})()  # type: ignore[attr-defined]
-        assert apply_api_hooks(fn)("hi", 2, 3) == ("hi", 2, 3)
-        # Cover _cpp_type_name reading __cpp_name__ directly.
-        Named = type("Named", (), {"__cpp_name__": "Wave15Hook", "markFrom": lambda self: None})
-        assert from_memory_hook(Named()) is not None
+        _assert_wave15_hooks_active()
+        _assert_wave15_plain_and_named_hooks()
     finally:
-        assert CPyCppyy.UnregisterConverter("Wave15Hook")
-        assert CPyCppyy.UnregisterConverter("Wave15Hook&")
-        assert CPyCppyy.UnregisterConverter("PlainArg")
-        assert not CPyCppyy.UnregisterConverter("Wave15Hook")
-        assert CPyCppyy.UnregisterExecutor("Wave15Hook*")
-        assert not CPyCppyy.UnregisterExecutor("Wave15Hook*")
+        _unregister_wave15_hooks()
 
     b = cppyy.gbl.gWave15B
     assert b.flags() == 0
@@ -236,6 +272,20 @@ def test_xml_linkdef_dict_source_and_qualified_member_attributes(tmp_path: Path)
     assert parsed.dict_source == dict_cxx
 
 
+def _assert_template_default_edges() -> None:
+    """Verify edge branches of template-default qualification and expansion helpers."""
+    assert _scoped_name("Foo", ("ns",), {"Foo"}) == "ns::Foo"
+    assert _scoped_name("Other", ("ns",), {"Foo"}) == "Other"
+    assert _qualify_default(None, (), set()) is None
+    assert _qualify_default(CType(""), (), set()) is None
+    assert _qualify_default(CType("A", written="A<>"), (), set()) == "A<>"
+    assert _templates([]) == []
+    CLASS_TEMPLATES["w15_edge::NoDef"] = (["T"], [])
+    CLASS_TEMPLATE_DEFAULTS["w15_edge::NoDef"] = [None]
+    assert _expand_template_defaults("w15_edge::NoDef<>") == "w15_edge::NoDef<>"
+    assert _expand_template_defaults("w15_edge::NoDef<int>", depth=8) == "w15_edge::NoDef<int>"
+
+
 def test_template_default_arguments_expand_recursively_in_tclass_getclass() -> None:
     forget_dictionaries()
     ROOT.gInterpreter.ProcessLine(
@@ -254,16 +304,5 @@ def test_template_default_arguments_expand_recursively_in_tclass_getclass() -> N
     assert cl is not None
     assert "w15_gnu::pool" in cl.GetName()
     assert "w15_gnu::alloc<w15_gnu::policy<w15_gnu::pool>" in cl.GetName()
-
-    # Edge branches for _scoped_name, _qualify_default, _expand_template_defaults.
-    assert _scoped_name("Foo", ("ns",), {"Foo"}) == "ns::Foo"
-    assert _scoped_name("Other", ("ns",), {"Foo"}) == "Other"
-    assert _qualify_default(None, (), set()) is None
-    assert _qualify_default(CType(""), (), set()) is None
-    assert _qualify_default(CType("A", written="A<>"), (), set()) == "A<>"
-    assert _templates([]) == []
-    CLASS_TEMPLATES["w15_edge::NoDef"] = (["T"], [])
-    CLASS_TEMPLATE_DEFAULTS["w15_edge::NoDef"] = [None]
-    assert _expand_template_defaults("w15_edge::NoDef<>") == "w15_edge::NoDef<>"
-    assert _expand_template_defaults("w15_edge::NoDef<int>", depth=8) == "w15_edge::NoDef<int>"
+    _assert_template_default_edges()
     forget_dictionaries()

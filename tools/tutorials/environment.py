@@ -89,8 +89,11 @@ def root_config(prefix: Path | None = None) -> str:
     for candidate in (prefix, DEFAULT_PREFIX):
         if candidate is not None:
             config = Path(candidate).expanduser() / "bin" / "root-config"
-            if config.is_file():
-                return str(config)
+            try:
+                if config.is_file():
+                    return str(config)
+            except OSError:
+                continue
     return "root-config"
 
 

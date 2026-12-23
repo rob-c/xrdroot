@@ -70,14 +70,16 @@ def test_ofstream_is_the_translators_stream(tmp_path: Path) -> None:
     assert ROOT.std.ofstream is ofstream
 
 
-@pytest.mark.parametrize("name", ["istringstream", "string", "shared_ptr", "cout", "filesystem"])
+@pytest.mark.parametrize(
+    "name", ["istringstream", "string", "shared_ptr", "cout", "filesystem", "make_pair", "move"]
+)
 def test_the_namespace_finds_what_std_calls_by_a_name(name: str) -> None:
     """cppyy looks in ``std`` too for a name C++'s global scope has not: ROOT 6.40 answers
     ``ROOT.istringstream``, which ``csv2tree_ReadStream.py`` makes one of."""
     assert getattr(ROOT, name) is getattr(ROOT.std, name)
 
 
-@pytest.mark.parametrize("name", ["endl", "make_pair", "move", "no_such_name"])
+@pytest.mark.parametrize("name", ["endl", "sort", "no_such_name"])
 def test_a_function_of_std_is_not_found_without_it(name: str) -> None:
     with pytest.raises(AttributeError, match=name):
         getattr(ROOT, name)

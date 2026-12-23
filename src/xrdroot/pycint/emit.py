@@ -386,7 +386,7 @@ def _ntuple_write(emitter: Any, node: For, decl: VarDecl, turns: str,
     emitter.out.line(f"if {result} is None:", node.where)
     with emitter.out.indented():
         #: pycxx's own writing of the loop, which is what the test falls back to.
-        emitter._turns(node, decl, turns)
+        emitter.turn_by_turn(node, decl, turns)
     emitter.out.line("else:", node.where)
     with emitter.out.indented():
         for index, cell in enumerate(write.cells):
@@ -414,7 +414,7 @@ def _tree_write(emitter: Any, node: For, decl: VarDecl, turns: str,
     emitter.out.line(f"if {result} is None:", node.where)
     with emitter.out.indented():
         #: pycxx's own writing of the loop, which is what the loop falls back to.
-        emitter._turns(node, decl, turns)
+        emitter.turn_by_turn(node, decl, turns)
     emitter.out.line("else:", node.where)
     with emitter.out.indented():
         for index, rule in enumerate(write.rules):
@@ -460,7 +460,7 @@ def _mask(emitter: Any, expr: Expr, counter: str) -> str:
         return f"{called}({left}, {right})" if called else f"({left} {expr.op} {right})"
     if isinstance(expr, Name) and expr.last == counter and len(expr.parts) == 1:
         return counter
-    return emitter.value(expr)
+    return str(emitter.value(expr))
 
 
 def _range_sum(emitter: Any, node: RangeFor, summed: RangeSum) -> None:

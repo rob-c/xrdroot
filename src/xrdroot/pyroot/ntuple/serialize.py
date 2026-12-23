@@ -150,11 +150,12 @@ class _Memory:
     __slots__ = ("buf", "_record", "_raw")
 
     def __init__(self, where: Any) -> None:
+        self.buf: memoryview | None = None
         self._record, self._raw = None, None
         if isinstance(where, _Memory):
             self.buf, self._record, self._raw = where.buf, where._record, where._raw
         elif where is None:
-            self.buf: memoryview | None = None
+            self.buf = None
         elif isinstance(where, np.ndarray):
             self.buf = memoryview(where).cast("B")
         elif (pointed := _pointer_into(where)) is not None:
@@ -930,20 +931,27 @@ class RContext:
     def MapSchema(self, desc: Any, for_header_extension: bool = False) -> None:
         """Assign on-disk numbers to the fields and columns of a schema, or of its extension."""
         extension = desc.GetHeaderExtension()
-        roots = [desc.GetFieldZeroId()] if not for_header_extension else []
         if for_header_extension and extension is not None:
-            roots = list(extension.GetTopMostFields(desc))
-        for field in _depth_first(desc, roots):
-            self.MapFieldId(field.GetId())
-        for field in _depth_first(desc, roots):
-            for column in desc.GetColumnIterable(field):
-                if not column.IsAliasColumn():
-                    self.MapPhysicalColumnId(column.GetPhysicalId())
-        if for_header_extension and extension is not None:
+            self._map_fields(desc, list(extension.GetTopMostFields(desc)))
             for logical in extension.GetExtendedColumnRepresentations():
-                column = desc.GetColumnDescriptor(logical)
-                if not column.IsAliasColumn():
-                    self.MapPhysicalColumnId(column.GetPhysicalId())
+                self._map_column(desc.GetColumnDescriptor(logical))
+            return
+        roots = [desc.GetFieldZeroId()] if not for_header_extension else []
+        self._map_fields(desc, roots)
+
+    def _map_fields(self, desc: Any, roots: list[Any]) -> None:
+        """Map every field under ``roots`` in depth-first order, then their physical columns."""
+        fields = _depth_first(desc, roots)
+        for field in fields:
+            self.MapFieldId(field.GetId())
+        for field in fields:
+            for column in desc.GetColumnIterable(field):
+                self._map_column(column)
+
+    def _map_column(self, column: Any) -> None:
+        """Assign an on-disk id to a stored physical column, skipping alias columns."""
+        if not column.IsAliasColumn():
+            self.MapPhysicalColumnId(column.GetPhysicalId())
 
 
 def _depth_first(desc: Any, roots: Any) -> list[Any]:
@@ -1114,31 +1122,44 @@ def _extra_type_info_list(desc: Any, out: _Out) -> None:
         _extra_type_info(info, out)
 
 
+def _extended_columns(desc: Any, for_header_extension: bool) -> list[Any]:
+    """Column descriptors for extra representations in a header extension, or none."""
+    extension = desc.GetHeaderExtension() if for_header_extension else None
+    if extension is None:
+        return []
+    return [
+        desc.GetColumnDescriptor(each)
+        for each in extension.GetExtendedColumnRepresentations()
+    ]
+
+
+def _write_extra_columns(
+    extra: list[Any], context: RContext, out: _Out, *, aliases: bool
+) -> None:
+    """Write either the stored or alias columns from a header extension's representations."""
+    emit = _alias_column if aliases else _column_record
+    for column in extra:
+        if bool(column.IsAliasColumn()) is aliases:
+            emit(column, context, out)
+
+
 def _schema_description(desc: Any, context: RContext, out: _Out,
                         for_header_extension: bool = False) -> int:  # fmt: skip
     """``SerializeSchemaDescription``: the fields needing a frame each, and their columns."""
-    counts = _schema_counts(desc, for_header_extension)
-    extension = desc.GetHeaderExtension()
-    extra = []
-    if for_header_extension and extension is not None:
-        extra = [desc.GetColumnDescriptor(each)
-                 for each in extension.GetExtendedColumnRepresentations()]  # fmt: skip
+    n_fields, n_cols, n_aliases, first = _schema_counts(desc, for_header_extension)
+    extra = _extended_columns(desc, for_header_extension)
     start = out.pos
-    fields = context.GetOnDiskFieldList()[counts[3] : counts[3] + counts[0]]
-    mark = out.frame_list(counts[0])
-    _field_list(desc, fields, counts[3], context, out)
+    fields = context.GetOnDiskFieldList()[first : first + n_fields]
+    mark = out.frame_list(n_fields)
+    _field_list(desc, fields, first, context, out)
     out.close(mark, listed=True)
-    mark = out.frame_list(counts[1])
+    mark = out.frame_list(n_cols)
     _columns_of_fields(desc, fields, context, out, for_header_extension)
-    for column in extra:
-        if not column.IsAliasColumn():
-            _column_record(column, context, out)
+    _write_extra_columns(extra, context, out, aliases=False)
     out.close(mark, listed=True)
-    mark = out.frame_list(counts[2])
+    mark = out.frame_list(n_aliases)
     _alias_columns_of_fields(desc, fields, context, out, for_header_extension)
-    for column in extra:
-        if column.IsAliasColumn():
-            _alias_column(column, context, out)
+    _write_extra_columns(extra, context, out, aliases=True)
     out.close(mark, listed=True)
     mark = out.frame_list(desc.GetNExtraTypeInfos() if for_header_extension else 0)
     if for_header_extension:
@@ -2127,9 +2148,8 @@ def DeserializeStreamerInfos(content: Any) -> Any:
     the class's own layout of that version is kept - the one the file read gave it if
     it had none - so that asking a class for its layout after this finds the file's.
     """
-    from pyrootfile.streamers import FULL
-
     from ...buffer import Buffer
+    from ...streamers import FULL
     from ..core.reflection import TClass, TStreamerInfo
     from .model import RResult
 
@@ -2154,7 +2174,8 @@ def DeserializeStreamerInfos(content: Any) -> Any:
         info.BuildCheck()
         kept = TClass.GetClass(cls, load=False, silent=True)
         held = kept.GetStreamerInfo(info.GetClassVersion()) if kept is not None else None
-        infos[info.GetClassVersion()] = held if held is not None else info
+        chosen = held if held is not None else info
+        infos[chosen.GetNumber()] = chosen
     return RResult(infos)
 
 

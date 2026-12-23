@@ -25,7 +25,7 @@ from .files import _OPEN, TFile, TMemFile
 from .messages import message
 from .troot import gROOT
 
-__all__ = ["DEFAULT_COMPRESSION", "TFileMerger", "TFileMergerOutput"]
+__all__ = ["DEFAULT_COMPRESSION", "TFileMerger"]
 
 
 #: The compression a merged file keeps when nothing says which to write: ROOT's
@@ -63,7 +63,7 @@ def _reopened(output: TFile) -> None:
     output._keys, output._subdirs, output._read = [], {}, {}
     output._open(output.GetName())
     gROOT.GetListOfFiles().Add(output)
-    _OPEN.append(output)
+    _OPEN[id(output)] = output
 
 
 class TFileMerger:

@@ -35,7 +35,9 @@ def test_delimited_reads_and_reset_keep_the_underlying_text_and_cursor() -> None
     assert stream.getline(ord("/")) == "head"
     assert stream.getline() == "tail"
     assert stream.getline() == "last"
-    assert stream.good()
+    # A getline that reaches the end without its delimiter sets eofbit without failbit,
+    # so good() answers false here (matching libc++).
+    assert stream.eof() and not stream.fail() and not stream.good()
     assert stream.getline() == "" and stream.fail() and stream.eof()
     assert stream.str("new") == ""
     assert stream.str() == "new" and stream.extract("std::string") == "new"

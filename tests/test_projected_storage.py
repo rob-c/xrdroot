@@ -51,9 +51,11 @@ def test_reflection_and_persistence_agree_on_nested_smart_pointers():
     assert ROOT.TClassEdit.GetNameForIO(given) == "vector<list<Entry*>*>"
     assert _unwrap_unique_ptrs(given) == ROOT.TClassEdit.GetNameForIO(given)
     assert ROOT.Internal.GetRenormalizedTypeName("size_t") == "std::uint64_t"
-    assert ROOT.Internal.GetRenormalizedTypeName("ROOT::RVecI") == "std::vector<std::int32_t>"
+    assert ROOT.Internal.GetRenormalizedTypeName("ROOT::RVecI") == (
+        "ROOT::VecOps::RVec<std::int32_t>"
+    )
     assert ROOT.Internal.GetRenormalizedTypeName("vector<ROOT::RVecI>") == (
-        "std::vector<std::vector<std::int32_t>>"
+        "std::vector<ROOT::VecOps::RVec<std::int32_t>>"
     )
 
 

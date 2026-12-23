@@ -65,8 +65,11 @@ def oracle_config(prefix: Path | None = None) -> Path | None:
     for candidate in (prefix, DEFAULT_PREFIX):
         if candidate is not None:
             config = Path(candidate).expanduser() / "bin" / "root-config"
-            if config.is_file():
-                return config
+            try:
+                if config.is_file():
+                    return config
+            except OSError:
+                continue
     return None
 
 

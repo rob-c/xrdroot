@@ -277,8 +277,6 @@ def test_native_atomic_and_bitset_fields_keep_their_storage_across_merges():
 
 
 def test_an_atomic_field_updates_a_bound_pointer_and_snapshots_each_value():
-    from xrdroot.errors import UnsupportedFeatureError
-
     model = ROOT.RNTupleModel.Create()
     count = model.MakeField["std::atomic<int>"]("count")
     entry = model.GetDefaultEntry()
@@ -294,5 +292,5 @@ def test_an_atomic_field_updates_a_bound_pointer_and_snapshots_each_value():
         assert ptr.load() == -7
         reader.LoadEntry(1)
         assert ptr.load() == reader.GetView("count")(1).load() == 11
-    with pytest.raises(UnsupportedFeatureError, match="atomic"):
+    with pytest.raises(ROOT.RException, match="atomic"):
         ROOT.RNTupleModel.Create().MakeField["std::atomic<std::string>"]("invalid")

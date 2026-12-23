@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import sys
 
-from pyntuple import checksum
+from pyntuple import checksum as _checksum
+from pyntuple.checksum import checksum as checksum
+from pyntuple.checksum import xxh3_64 as xxh3_64
 
-sys.modules[__name__] = checksum
+sys.modules[__name__] = _checksum

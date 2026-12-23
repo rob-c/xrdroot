@@ -114,14 +114,24 @@ class _FriendSource(Befriended):
     def _lengths(self, name: str, start: int, stop: int) -> None:
         """ROOT's refusal of an entry a friend has no value for, and its warning about a
         friend that outlasts the tree."""
+        self._check_short_friend(name, start, stop)
+        self._warn_long_friend(start)
+
+    def _check_short_friend(self, name: str, start: int, stop: int) -> None:
+        """Refuse reading past the end of an unindexed friend shorter than the main tree."""
         found = self._split(name)
-        friend = None if found is None else found[0]
-        if friend is not None and friend.index is None and stop > len(friend.source):
+        if found is None:
+            return
+        friend = found[0]
+        if friend.index is None and stop > len(friend.source):
             raise RuntimeError(
                 f"Cannot read entry {max(start, len(friend.source))} from friend tree "
                 f"'{_friend_name(friend)}'. The friend tree has less entries than the main "
                 f"tree. Make sure all trees of the dataset have the same number of entries."
             )
+
+    def _warn_long_friend(self, start: int) -> None:
+        """Warn once when an unindexed friend has entries beyond the main tree."""
         if self._warned:
             return
         longer = [

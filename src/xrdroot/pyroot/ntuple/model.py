@@ -23,7 +23,6 @@ from ..core.objects import typed
 from ..core.stringmembers import MemberString
 from ..stl import std
 from .fields import (
-    ATOMICS,
     CARDINALITY,
     CXX,
     BadTemplateArgument,
@@ -53,7 +52,6 @@ __all__ = [
     "RFieldZero",
     "RAtomicField",
     "RVectorField",
-    "RStreamerField",
     "RRVecField",
     "ROptionalField",
     "RVariantField",
@@ -1342,7 +1340,9 @@ class RField(RFieldBase, metaclass=_FieldClass):
 
     def GetTypeName(self) -> str:
         """The type as ROOT's files keep it: ``std::int32_t`` for ``int``."""
-        if self._cardinality:
+        if getattr(self, "_cardinality", False) and not self._type.cxx.startswith(
+            "ROOT::RNTupleCardinality<"
+        ):
             return f"ROOT::RNTupleCardinality<{self._type.cxx}>"
         return self._type.cxx
 
@@ -1481,7 +1481,7 @@ class RField(RFieldBase, metaclass=_FieldClass):
         """The fields right under this one: a record's members, a vector's items, ``_0``,
         and nothing under the field of one value."""
         here = self.GetQualifiedFieldName()
-        made = [RField(name, kind, parent=here) for name, kind in _children(self._type)]
+        made = [field_of(name, kind, parent=here) for name, kind in _children(self._type)]
         for child in made:
             child._principals = self._principals
         return made
@@ -1683,6 +1683,12 @@ class RStreamerField(RField):
         held = kind if isinstance(kind, FieldType) else streamed_type(str(kind))
         super().__init__(name, held, description, parent)
 
+    def GetStructure(self) -> int:
+        """``GetStructure()``: a class's bytes, which is the streamer structure."""
+        from .descriptor import ENTupleStructure
+
+        return ENTupleStructure.kStreamer
+
 
 def field_of(
     name: Any, kind: Any, description: Any = "", parent: str = "", alias: str = ""
@@ -1691,29 +1697,36 @@ def field_of(
     return RStreamerField(made, made.kind()) if made.kind().streamed else made
 
 
+def _atomic_child(kind: FieldType) -> list[tuple[str, FieldType]]:
+    """The sole ``_0`` subfield carrying an atomic field's underlying number."""
+    if kind.leaf is not None:
+        return [("_0", kind.leaf)]
+    assert kind.dtype is not None
+    return [("_0", FieldType(CXX[kind.dtype.name], kind.dtype, False))]
+
+
+def _vector_child(kind: FieldType) -> list[tuple[str, FieldType]]:
+    """The ``_0`` item subfield of a numeric vector, cached on ``kind.leaf``."""
+    assert kind.dtype is not None, "a vector field here holds numbers"
+    if kind.leaf is None:
+        kind.leaf = FieldType(kind.cxx.partition("<")[2][:-1], kind.dtype, False)
+    return [("_0", kind.leaf)]
+
+
 def _children(kind: FieldType) -> list[tuple[str, FieldType]]:
     """The fields right under a field of ``kind``: a record's members, a set's or a map's
     item, a vector's items - whose type the vector keeps from then on, so that what
     they are told is what the vector is written with - or the number an atomic holds."""
     if kind.atomic:
-        assert kind.leaf is not None
-        return [("_0", kind.leaf)]
+        return _atomic_child(kind)
     if kind.choices:
         return [(f"_{index}", choice) for index, choice in enumerate(kind.choices)]
     if kind.members is not None:
         return list(kind.members)
     if kind.item is not None:
         return [("_0", kind.item)]
-    if kind.cxx.startswith("std::" + ATOMICS):
-        # ROOT's atomic field is a leaf around the number's own field ``_0``, which is
-        # where the column is, so the model's field tree has that child as ROOT's has.
-        assert kind.dtype is not None, "an atomic field here holds a number"
-        return [("_0", FieldType(CXX[kind.dtype.name], kind.dtype, False))]
     if kind.vector:
-        assert kind.dtype is not None, "a vector field here holds numbers"
-        if kind.leaf is None:
-            kind.leaf = FieldType(kind.cxx.partition("<")[2][:-1], kind.dtype, False)
-        return [("_0", kind.leaf)]
+        return _vector_child(kind)
     return []
 
 
@@ -1754,6 +1767,17 @@ _NUMBER_VISITS = {
 }
 
 
+def _scalar_visitor_method(kind: FieldType) -> str:
+    """The ``Visit*Field`` method for a string, vector, record or fundamental field."""
+    if kind.cxx == "std::string":
+        return "VisitStringField"
+    if kind.vector:
+        return "VisitVectorBoolField" if kind.dtype == np.bool_ else "VisitVectorField"
+    if kind.record:
+        return "VisitRecordField"
+    return _NUMBER_VISITS.get(kind.cxx, "VisitField")
+
+
 def _visitor_method(kind: FieldType) -> str:
     """The ``Visit*Field`` method a field of ``kind`` is handed to, by what it holds."""
     if kind.choices:
@@ -1766,13 +1790,7 @@ def _visitor_method(kind: FieldType) -> str:
         return "VisitNullableField"
     if kind.bits:
         return "VisitBitsetField"
-    if kind.cxx == "std::string":
-        return "VisitStringField"
-    if kind.vector:
-        return "VisitVectorBoolField" if kind.dtype == np.bool_ else "VisitVectorField"
-    if kind.record:
-        return "VisitRecordField"
-    return _NUMBER_VISITS.get(kind.cxx, "VisitField")
+    return _scalar_visitor_method(kind)
 
 
 def _stores_one_float(kind: FieldType) -> bool:
@@ -2118,6 +2136,29 @@ def _fill(held: Any, field: RField, value: Any) -> None:
         _put_item(held, kind, item)
 
 
+def _needs_item_conversion(item_kind: FieldType, item: Any) -> bool:
+    """Whether an item pushed onto a vector-like holder must be wrapped as ``item_kind``."""
+    return (
+        item_kind.product
+        or bool(item_kind.bits)
+        or isinstance(item, Mapping)
+        or bool(item_kind.choices)
+        or item_kind.collection
+    )
+
+
+def _put_mapped_item(held: Any, kind: FieldType, item: Any) -> None:
+    """Insert one ``(key, value)`` pair into a map or multimap holder."""
+    assert kind.item is not None
+    key, kept = item
+    (_, key_kind), (_, value_kind) = kind.item.members or ()
+    pair = (key_kind.value(key), value_kind.value(kept))
+    if kind.multi:  # a key may come more than once: the pair is inserted
+        held.insert(pair)
+    else:
+        held[pair[0]] = pair[1]
+
+
 def _put_item(held: Any, kind: FieldType, item: Any) -> None:
     """One item into a container: pushed back onto a vector - an object of its class, made
     from its members when those are given - inserted into a set, or for a map a key and
@@ -2129,28 +2170,15 @@ def _put_item(held: Any, kind: FieldType, item: Any) -> None:
     a record's row is its members' values and what the map keeps is the object C++ has.
     """
     assert kind.item is not None
-    vector_like = is_vector(kind.cxx) or (kind.item is not None and not str(kind.cxx))
-    if vector_like:
+    if is_vector(kind.cxx) or not str(kind.cxx):
         # A structural collection - one a file names no type for - is held as the list its
         # records are read into, so it is filled as a vector is: what its holder can take.
-        convert = (
-            kind.item.product
-            or kind.item.bits
-            or isinstance(item, Mapping)
-            or bool(kind.item.choices)
-            or kind.item.collection
-        )
-        held.push_back(kind.item.value(item) if convert else item)
+        value = kind.item.value(item) if _needs_item_conversion(kind.item, item) else item
+        held.push_back(value)
     elif not kind.mapped:  # a set: the element itself, made a value of its own type
         held.insert(kind.item.value(item) if kind.item.record else item)
     else:
-        key, kept = item
-        (_, key_kind), (_, value_kind) = kind.item.members or ()
-        pair = (key_kind.value(key), value_kind.value(kept))
-        if kind.multi:  # a key may come more than once: the pair is inserted
-            held.insert(pair)
-        else:
-            held[pair[0]] = pair[1]
+        _put_mapped_item(held, kind, item)
 
 
 def _bitset_value(size: int, value: Any) -> Any:
@@ -2343,6 +2371,20 @@ def _holder(fields: Any, wanted: Any) -> Any:
     return None
 
 
+def _check_projection_nesting(field: Any, sources: dict[str, str]) -> None:
+    """Every projected subfield must map to a field within its parent's source field."""
+    for sub in field._subfields():
+        where = sub.GetQualifiedFieldName()
+        parent = where.rpartition(".")[0]
+        parent_source = sources.get(parent)
+        child_source = sources.get(where, "")
+        if parent_source and not child_source.startswith(parent_source + "."):
+            raise RException(
+                f"field mapping structure mismatch: {where} must map to a field within "
+                f"{parent_source}, not {child_source}"
+            )
+
+
 def _check_projection(model: Any, where: str, source: str, wanted: FieldType) -> None:
     """ROOT's refusals for a mapping: a field that is not there, one that is a projection
     already, the projected field itself, and one whose type or structure does not fit."""
@@ -2366,7 +2408,7 @@ def _check_projection_types(where: str, source: str, wanted: FieldType, found: F
         if not (found.vector or found.collection):
             raise RException(
                 f"field mapping structural mismatch: {where} is a {wanted.cxx} and {source} "
-                f"is a {found.cxx}, whose length a collection's count cannot be projected onto"
+                f"is a {found.cxx}, whose cardinality cannot be projected onto a non-collection"
             )
         return
     if wanted.vector:
@@ -2600,6 +2642,7 @@ class RNTupleModel:
         for sub in field._subfields():
             sources[sub.GetQualifiedFieldName()] = _source_of(mapping, sub)
         _check_projection_kinds(self, field, sources)
+        _check_projection_nesting(field, sources)
         for wanted in _tree(field):
             where = wanted.GetQualifiedFieldName()
             _check_projection(self, where, sources[where], wanted.kind())
@@ -2746,7 +2789,8 @@ class RNTupleModel:
         key = str(name)
         if key not in self._fields and key not in self._projected:
             raise _RKeyError(f"invalid field name: {name}")
-        source = self._bulk_source
+        ref = self._bulk_source
+        source = ref() if callable(ref) else ref
         if source is None:
             raise UnsupportedFeatureError(
                 f"the bulk values of {key!r} are read from a file, and this model has no "
@@ -3026,6 +3070,7 @@ class _DerivedField(RFieldBase):
 
     #: The name the field's type is written under, before its template arguments.
     _head = ""
+    _item: Any
 
     def _item_fields(self) -> list[Any]:
         """The fields this one is made of, in the order its type lists them."""
@@ -3120,8 +3165,13 @@ class RVectorField(_SingleSubfield):
     """``ROOT::RVectorField``: ``std::vector`` field with ``_0`` item subfield."""
 
     _head = "std::vector"
+    _untyped = False
 
     def kind(self) -> Any:
+        if self._untyped:
+            return FieldType(
+                self.GetTypeName(), None, False, item=self._item.kind(), untyped=True
+            )
         return self._kind_of_collection()
 
     @staticmethod
@@ -3129,7 +3179,9 @@ class RVectorField(_SingleSubfield):
         """``CreateUntyped(name, item)``: a vector field of an item a program made itself -
         a record of fields, say, whose class C++ knows and this translation only sees as
         fields."""
-        return RVectorField(fieldName, itemField)
+        made = RVectorField(fieldName, itemField)
+        made._untyped = True
+        return made
 
 
 class RRVecField(_SingleSubfield):
@@ -3259,7 +3311,7 @@ class _MultiSubfield(_DerivedField):
     def GetFieldName(self) -> str:
         return self._name
 
-    def _item_fields(self) -> list[Any]:  # type: ignore[override]
+    def _item_fields(self) -> list[Any]:
         return self._items
 
     def Clone(self, name: Any) -> _MultiSubfield:
@@ -3293,56 +3345,6 @@ class RPairField(_MultiSubfield):
     _head = "std::pair"
 
 
-class RStreamerField(RFieldBase):
-    """``ROOT::RStreamerField``: a value kept as the streamer of its class writes it.
-
-    ROOT learns a class from its streamer information and keeps the bytes a value streams
-    to, so a field made this way reads and writes what a dictionary describes. xrdroot lays
-    a class out from the members a dictionary declares, so a streamer field is one it can
-    name and not lay out: a model takes one - ROOT's does, and its own checks speak of the
-    kind - and the writer and the attribute sets refuse it, as ROOT's do.
-    """
-
-    def __init__(self, name: Any, className: Any, typeAlias: Any = "") -> None:
-        self._name = str(name)
-        _check_field_name(self._name)
-        self._class = str(className)
-        self._alias = str(typeAlias)
-        #: A class kept as bytes: its name and no members this kit could lay out.
-        self._type = FieldType(self._class, None, False, members=())
-
-    def GetFieldName(self) -> str:
-        return self._name
-
-    def GetTypeName(self) -> str:
-        return self._class
-
-    def GetTypeAlias(self) -> str:
-        return self._alias
-
-    def GetStructure(self) -> int:
-        """``GetStructure()``: a class's bytes, which is the streamer structure no walk of
-        fields - an attribute set's model, a late extension - is allowed to hold."""
-        from .descriptor import ENTupleStructure
-
-        return ENTupleStructure.kStreamer
-
-    def kind(self) -> FieldType:
-        return self._type
-
-    def GetSubFields(self) -> list[Any]:
-        return []
-
-    GetConstSubfields = GetSubFields
-
-    def Clone(self, name: Any) -> RStreamerField:
-        """``Clone(newName)``: the same class under another field name."""
-        return RStreamerField(name, self._class, self._alias)
-
-    def __repr__(self) -> str:
-        return f"<RStreamerField {self.GetQualifiedFieldName()!r} of {self._class}>"
-
-
 class RRecordField(RFieldBase):
     """``ROOT::RRecordField``: untyped/typed struct field refusing duplicate member names."""
 
@@ -3358,10 +3360,6 @@ class RRecordField(RFieldBase):
                 raise _RValueError(f"duplicate field name: '{sub_name}'")
             seen.add(sub_name)
             self._items.append(item)
-
-    def kind(self) -> FieldType:
-        members = [(str(item.GetFieldName()), item.kind()) for item in self._items]
-        return FieldType("", None, False, members=members)
 
     def GetFieldName(self) -> str:
         return self._name
@@ -3456,7 +3454,8 @@ class RFieldRepresentationModifier:
                 "SetPrimaryColumnRepresentation takes a field of an RNTuple, not "
                 f"a {type(field).__name__}"
             )
-        field.SetPrimaryColumnRepresentation(index)
+        target: Any = field
+        target.SetPrimaryColumnRepresentation(index)
 
 
 #: ``ROOT::ENTupleStructure`` as ROOT spells it in a diagnostic: ``RNTupleTypes.hxx``'s own
@@ -3465,6 +3464,8 @@ _STRUCTURE_NAMES = ("Invalid", "Plain", "Collection", "Record", "Variant", "Stre
 
 #: ``ROOT::ENTupleStructure::kRecord``, which a class field's members are reconciled against.
 _RECORD_ROLE = _STRUCTURE_NAMES.index("Record")
+#: ``ROOT::ENTupleStructure::kStreamer``, which a streamed field is reconciled against.
+_STREAMER_ROLE = _STRUCTURE_NAMES.index("Streamer")
 
 
 def _structure_name(role: Any) -> str:
@@ -3512,6 +3513,35 @@ def ensure_matching_on_disk(model: Any, descriptor: Any) -> None:
             _matching_record(field.kind(), described, descriptor, str(name))
 
 
+def _role_mismatch(field: Any, kind: FieldType, described: Any) -> str | None:
+    """Structural-role mismatch clause between ``field`` and ``described``, or ``None``."""
+    streamed_field = bool(kind.streamed)
+    class_field = bool(kind.record) and not streamed_field
+    theirs = int(described.GetStructure())
+    if streamed_field != (theirs == _STREAMER_ROLE) or class_field != (theirs == _RECORD_ROLE):
+        return (
+            f" structural role {_structure_name(field.GetStructure())} vs. "
+            f"{_structure_name(theirs)};"
+        )
+    return None
+
+
+def _type_or_repetition_mismatches(kind: FieldType, described: Any) -> list[str]:
+    """Type-name and repetition-count mismatch clauses between ``kind`` and ``described``."""
+    reasons: list[str] = []
+    class_field = bool(kind.record) and not bool(kind.streamed)
+    on_disk = str(described.GetTypeName())
+    if not class_field and on_disk and not _castable(kind, on_disk):
+        # A field the file names no type for is structural - a collection's own header, the
+        # cardinality it counts with - and the role comparison above is the whole of what
+        # ROOT asks of it: there is no type name to read a field as.
+        reasons.append(f" incompatible on-disk type name {described.GetTypeName()};")
+    repetitions = int(kind.array_size or 0)
+    if repetitions and repetitions != _recorded_repetitions(described):
+        reasons.append(f" repetition count {repetitions} vs. {_recorded_repetitions(described)};")
+    return reasons
+
+
 def _refuse_a_different_field(field: Any, described: Any, qualified: str) -> None:
     """ROOT's ``EnsureMatchingOnDiskField``: the ways a field differs from the file's own.
 
@@ -3525,24 +3555,8 @@ def _refuse_a_different_field(field: Any, described: Any, qualified: str) -> Non
     field where ROOT answers a collection, and every file of a vector is read all the same.
     """
     kind = field.kind()
-    class_field = bool(kind.record)
-    theirs = int(described.GetStructure())
-    reasons: list[str] = []
-    if class_field != (theirs == _RECORD_ROLE):
-        reasons.append(
-            f" structural role {_structure_name(field.GetStructure())} vs. "
-            f"{_structure_name(theirs)};"
-        )
-    if not class_field and str(described.GetTypeName()) and not _castable(
-        kind, str(described.GetTypeName())
-    ):
-        # A field the file names no type for is structural - a collection's own header, the
-        # cardinality it counts with - and the role comparison above is the whole of what
-        # ROOT asks of it: there is no type name to read a field as.
-        reasons.append(f" incompatible on-disk type name {described.GetTypeName()};")
-    repetitions = int(kind.array_size or 0)
-    if repetitions and repetitions != _recorded_repetitions(described):
-        reasons.append(f" repetition count {repetitions} vs. {_recorded_repetitions(described)};")
+    role = _role_mismatch(field, kind, described)
+    reasons = ([role] if role is not None else []) + _type_or_repetition_mismatches(kind, described)
     if not reasons:
         return
     raise RException(

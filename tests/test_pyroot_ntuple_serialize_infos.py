@@ -97,4 +97,5 @@ def test_the_record_is_roots_own_bytes_for_the_same_map():
     assert SerializeStreamerInfos(infos) == ORACLE
     read = DeserializeStreamerInfos(ORACLE).Unwrap()
     assert read.size() == 1
-    assert read[2].GetName() == "ROOT::RNTuple"
+    assert read[info.GetNumber()].GetName() == "ROOT::RNTuple"
+    assert read[info.GetNumber()].GetClassVersion() == 2

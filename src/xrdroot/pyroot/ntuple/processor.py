@@ -405,7 +405,11 @@ class RNTupleProcessor:
         self._processed = 0
         self._number = 0
         self._entry = 0
-        self.fEntry = _ProcessorEntry(self)
+
+    @property
+    def fEntry(self) -> _ProcessorEntry:
+        """``fEntry``: the processor's entry view, built on demand to avoid a reference cycle."""
+        return _ProcessorEntry(self)
 
     @staticmethod
     def Create(spec: Any, name: Any = "") -> RNTupleProcessor:

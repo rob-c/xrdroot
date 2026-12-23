@@ -141,7 +141,7 @@ def test_a_braced_list_stored_into_a_container_is_the_container_it_fills() -> No
     ``fVec`` that way and whose test then calls ``GetVecMember().resize(...)`` on it."""
     member = "struct Holder { std::vector<double> fVec{}; void Fill() { fVec = {17., 18.}; } };"
     source = f"#include <vector>\n{member}\ndouble f() {{ Holder h; h.Fill(); return h.fVec[1]; }}"
-    assert "std.vector['double']([17.0, 18.0])" in translate(source, "f.C")
+    assert "assign_into(self.fVec, [17.0, 18.0])" in translate(source, "f.C")
     assert run_source(source, "f.C", root=ROOT) == 18.0
 
 

@@ -683,6 +683,8 @@ class TTreeReader(_TObjectLike):
         self._list = entrylist
         self._entry = self._begin - 1
         self._status = ENTRY_NOT_LOADED if self._tree is not None else ENTRY_NO_TREE
+        for read in self._reads:
+            read._reset_for_tree(self._tree is not None)
 
     def IsChain(self) -> bool:
         return self._tree is not None and self._tree.ClassName() == "TChain"
@@ -749,6 +751,16 @@ def _settled_read(
         return value
 
     return read
+
+
+def _settled_storage(buffer: ReaderBuffer) -> tuple[Any, Any] | None:
+    """The scalar holder or data block a settled reader writes into, or ``None``."""
+    address = buffer.address
+    holder = address.holder if type(address) is Value and not address.text else None
+    block = buffer.data if address is None else None
+    if holder is None and block is None:
+        return None
+    return holder, block
 
 
 def _raw_type(raw: Any) -> type:
@@ -882,6 +894,22 @@ class _Read:
         reader._reads.append(self)
         reader._walk = None  # a walk gathers the friends of the values there are
         self._attach()
+
+    def _reset_for_tree(self, has_tree: bool) -> None:
+        """Forget bindings to a previous tree when ``TTreeReader::SetTree`` changes it."""
+        if has_tree:
+            self._resolved = False
+            self._leaf = None
+            self._branch = None
+        self._holder = None
+        self._buffered_for = object()
+        self._buffered = None
+        self._plain = None
+        self._read = None
+        self._read_status = self.kReadNothingYet
+        self._branch_name = self._name
+        self._branch_named = False
+        self._complained = False
 
     def _attach(self, at_entry: bool = False) -> None:
         """Find the branch this name reads, now that the reader has a tree.
@@ -1036,10 +1064,11 @@ class _Read:
     def _read_entry(self, entry: int) -> Any:
         """``self._leaf``'s value at the reader's entry, from the tree that holds it."""
         where = self._where()
-        if where is not self._reader._tree and where._read_entry != entry:
+        owner = self._reader._tree
+        if owner is not None and where is not owner and where._read_entry != entry:
             # A friend is read entry for entry with the tree it is a friend of, or at the
             # entry its index matches - what ``TTree::GetEntry`` does for its friends.
-            self._reader._tree._load_one_friend(where, entry)
+            owner._load_one_friend(where, entry)
         return where._current(self._leaf.column)
 
     def _object_value(self) -> Any:
@@ -1056,6 +1085,10 @@ class _Read:
         value = python_value(raw, self._leaf)
         if self._branch is None:
             return value
+        return self._dress_branch_value(raw, value)
+
+    def _dress_branch_value(self, raw: Any, value: Any) -> Any:
+        """Convert a branch's decoded value into its TArray, container or declared class."""
         held = self._tarray(value, "")
         if held is not None:
             return held  # a branch of a ``TArrayD``: the values, as the array they were in
@@ -1277,12 +1310,10 @@ class TTreeReaderValue(_Read):
             # A friend's branch is read from the friend, at the entry the reader is at, which
             # is the whole question :meth:`_value` asks - so it keeps the whole read.
             return None
-        address = buffer.address
-        holder = address.holder if type(address) is Value and not address.text else None
-        block = buffer.data if address is None else None
-        if holder is None and block is None:
+        storage = _settled_storage(buffer)
+        if storage is None:
             return None
-        return _settled_read(self, where, self._leaf.column, plain, holder, block)
+        return _settled_read(self, where, self._leaf.column, plain, *storage)
 
     def __getattr__(self, name: str) -> Any:
         """``r->ToString()``: C++'s ``operator->`` of a value reader is the object the branch

@@ -34,7 +34,7 @@ def rebuilt(classname: str, value: Any, current: Any, clones: str = "") -> Any:
     if shaped is not _NOTHING:
         return shaped
     if classname == "TClonesArray":
-        return _clones(value, current, clones)
+        return clones_of_columns(value, current, clones)
     declared = _declared(classname, value, current)
     return _streamed(classname, value, current) if declared is None else declared
 
@@ -53,9 +53,6 @@ def _shaped(classname: str, value: Any, current: Any) -> Any:
         return _lorentz(value, current)
     if classname == "TVector3":
         return _spatial(value, current)
-    if classname == "TClonesArray":
-        return clones_of_columns(value, current, clones)
-    from ..core.reflection import _synthetic_pair
     if _synthetic_pair(classname):
         return _pair(classname, value, current)
     return _NOTHING

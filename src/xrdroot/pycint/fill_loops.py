@@ -390,6 +390,16 @@ def _writer_fill(stmt: Stmt) -> Name | None:
     return call.func.obj if isinstance(call.func.obj, Name) else None
 
 
+def _bulk_draw_call(expr: Expr) -> tuple[Name, str] | None:
+    """``rnd.Rndm()``: the generator name and draw name for a bulk-capable draw call."""
+    if not isinstance(expr, Call) or expr.args or not isinstance(expr.func, Member):
+        return None
+    method = expr.func
+    if method.targs is not None or method.name not in BULK_DRAWS:
+        return None
+    return (method.obj, method.name) if isinstance(method.obj, Name) else None
+
+
 def _drawn_into(stmt: Stmt) -> tuple[Name, Name, str] | None:
     """``x = rnd.Rndm();``: the variable, the generator and the draw."""
     if not isinstance(stmt, ExprStmt) or not isinstance(stmt.expr, Assign):
@@ -397,15 +407,8 @@ def _drawn_into(stmt: Stmt) -> tuple[Name, Name, str] | None:
     assigned = stmt.expr
     if assigned.op != "=" or not isinstance(assigned.target, Name):
         return None
-    call = assigned.value
-    if not isinstance(call, Call) or call.args or not isinstance(call.func, Member):
-        return None
-    method = call.func
-    if method.targs is not None or method.name not in BULK_DRAWS:
-        return None
-    if not isinstance(method.obj, Name):
-        return None
-    return assigned.target, method.obj, method.name
+    drawn = _bulk_draw_call(assigned.value)
+    return None if drawn is None else (assigned.target, drawn[0], drawn[1])
 
 
 def _accumulated(stmts: list[Stmt], cell: Name) -> list[Name] | None:
@@ -520,10 +523,12 @@ class _Turns:
         condition = stmt.cond
         if isinstance(condition, VarDecl) or not _on_the_turn(condition, self.counter):
             return False
-        found = [_constant_assignment(one) for one in _block(stmt.then)]
-        if not found or any(one is None for one in found):
-            return False
-        for cell, value in [one for one in found if one is not None]:
+        pairs = _reset_assignments(stmt.then)
+        return False if pairs is None else self._apply_resets(condition, pairs)
+
+    def _apply_resets(self, condition: Expr, pairs: list[tuple[Name, Expr]]) -> bool:
+        """Record each branch's reset condition and value, refusing duplicates."""
+        for cell, value in pairs:
             rule = self._rule(cell)
             if rule is None or rule.reset is not None:
                 return False
@@ -552,6 +557,17 @@ class _Turns:
 
 def _block(body: Stmt) -> list[Stmt]:
     return body.body if isinstance(body, Block) else [body]
+
+
+def _reset_assignments(body: Stmt) -> list[tuple[Name, Expr]] | None:
+    """Every ``x = <number>;`` in a reset block, or ``None`` if empty or non-constant."""
+    pairs: list[tuple[Name, Expr]] = []
+    for one in _block(body):
+        found = _constant_assignment(one)
+        if found is None:
+            return None
+        pairs.append(found)
+    return pairs or None
 
 
 def _constant_assignment(stmt: Stmt) -> tuple[Name, Expr] | None:

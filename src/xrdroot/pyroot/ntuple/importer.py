@@ -56,10 +56,9 @@ class _Record(NamedTuple):
     def _convert(self, row: Any) -> Any:
         if not self.depth:
             return self._one(row)
-        from ..trees.rebuild import _objects
-
         if self.depth == 1:
-            return _objects(row) if self.stamp is None else [self._one(x) for x in _objects(row)]
+            items = _row_items(row)
+            return items if self.stamp is None else [self._one(x) for x in items]
         child = self._replace(depth=self.depth - 1)
         return [child._convert(item) for item in row]
 
@@ -88,6 +87,16 @@ class _Record(NamedTuple):
         for level in range(1, self.depth + 1):
             spec = CollectionSpec(self._replace(depth=level).typename, spec)
         return spec
+
+
+def _row_items(row: Any) -> list[Any]:
+    """Extract elements of a depth-1 record sequence, transposing columnar pairs if needed."""
+    from ..trees.rebuild import _objects
+
+    items = _objects(row)
+    if items and all(isinstance(x, tuple) and len(x) == 2 and isinstance(x[0], str) for x in items):
+        return _objects(dict(items))
+    return items
 
 
 def _stamp(source: Any, name: str) -> tuple[int, int]:
@@ -868,13 +877,13 @@ class RNTupleInspector:
         """
         wanted, as_types = self._wanted(which)
         kinds = [int(each) for each in wanted]
-        if as_types is None or (as_types and len(kinds) > 1):
-            return self._stacked(kinds if as_types else [], name or "pageSizeHist",
-                                 title or PER_TYPE_TITLE, bins)  # fmt: skip
+        if as_types is None:
+            return self._stacked([], name, title, bins)
         if as_types:
+            if len(kinds) > 1:
+                return self._stacked(kinds, name, title, bins)
             return self._of_type(kinds[0], name, title, bins)
-        return self._of_columns(kinds, name or "pageSizeHist",
-                                self._id_title(which, title), bins)  # fmt: skip
+        return self._of_columns(kinds, name, self._id_title(which, title), bins)
 
     @staticmethod
     def _id_title(which: Any, title: str) -> str:
@@ -946,41 +955,42 @@ class RNTupleInspector:
         """Several columns' pages as one histogram, filled one page at a time."""
         from ..core.hists import TH1D
 
+        hist_name = name or "pageSizeHist"
         sizes = self._pages_of(columns)
         if not sizes:
             hist = TH1D()
-            hist.SetName(name)
+            hist.SetName(hist_name)
             hist.SetTitle(title)
             hist.SetXTitle("Page size (B)")
             hist.SetYTitle("N_{pages}")
             return hist
-        hist = _histogram(name, title, *sizes, bins)
+        hist = _histogram(hist_name, title, *sizes, bins)
         hist.SetXTitle("Page size (B)")
         hist.SetYTitle("N_{pages}")
         return hist
 
-    def _stacked(self, kinds: list[int], name: str, title: str, bins: int) -> Any:
-        """A histogram an encoding, over one range that spans every page asked for."""
-        from ..core.hists import TH1D
-        from ..core.stacks import THStack
-
-        stack = THStack(name, title)
-        kept = kinds if kinds else self.GetColumnTypes()
+    def _spanned_pages(self, kinds: list[int]) -> list[tuple[int, list[int]]]:
+        """Gather non-empty page-size lists for each requested column encoding."""
         spanned: list[tuple[int, list[int]]] = []
-        for column_type in kept:
+        for column_type in kinds or self.GetColumnTypes():
             sizes = self._pages_of(self.GetColumnsByType(column_type))
             if sizes:
                 spanned.append((int(column_type), sizes))
+        return spanned
+
+    def _stacked(self, kinds: list[int], name: str, title: str, bins: int) -> Any:
+        """A histogram an encoding, over one range that spans every page asked for."""
+        from ..core.stacks import THStack
+
+        hist_name = name or "pageSizeHist"
+        stack = THStack(hist_name, title or PER_TYPE_TITLE)
+        spanned = self._spanned_pages(kinds)
         if not spanned:
             return stack
         low = min(min(sizes) for _kind, sizes in spanned)
         high = max(max(sizes) for _kind, sizes in spanned)
         for column_type, sizes in spanned:
-            named = column_type_name(column_type)
-            hist = TH1D(name + named, named, bins, low, high + (high - low) / bins)
-            for size in sizes:
-                hist.Fill(size)
-            stack.Add(hist)
+            stack.Add(_filled_page_hist(hist_name, column_type, sizes, bins, low, high))
         return stack
 
     def _pages_of(self, columns: list[int]) -> list[int]:
@@ -1069,6 +1079,19 @@ class RNTupleInspector:
             below = self._descriptor.GetFieldDescriptor(int(child))
             lines.append(f"{node}->{below.GetId() + 1}\n")
             self._dot_node(below, False, lines)
+
+
+def _filled_page_hist(
+    prefix: str, column_type: int, sizes: list[int], bins: int, low: int, high: int
+) -> Any:
+    """Build and fill one per-encoding page-size histogram over a shared axis range."""
+    from ..core.hists import TH1D
+
+    named = column_type_name(column_type)
+    hist = TH1D(prefix + named, named, bins, low, high + (high - low) / bins)
+    for size in sizes:
+        hist.Fill(size)
+    return hist
 
 
 class ENTupleMergingMode:
@@ -1489,7 +1512,7 @@ def _per_entry(schema: Any, field_id: Any, column: Any) -> int | None:
     return count
 
 
-def _held_by_cluster(entries: Any, column: int) -> bool | None:
+def _held_by_cluster(entries: Any, descriptor: Any, column: int) -> bool | None:
     """Whether a cluster holds a column's own pages, ``False`` where another representation
     of the field holds the cluster's values instead, and ``None`` where the column has no
     page list in the cluster at all - it was added to the schema after the cluster was
@@ -1497,7 +1520,15 @@ def _held_by_cluster(entries: Any, column: int) -> bool | None:
     columns = entries._cluster.columns
     if not 0 <= int(column) < len(columns):
         return None
-    return not columns[int(column)].suppressed
+    if not columns[int(column)].suppressed:
+        return True
+    field_id = int(descriptor.GetColumnDescriptor(int(column)).GetFieldId())
+    sibling_active = any(
+        int(descriptor.GetColumnDescriptor(other).GetFieldId()) == field_id
+        and not columns[other].suppressed
+        for other in range(len(columns))
+    )
+    return False if sibling_active else None
 
 
 def _committed_defaults(sink: Any, sealer: Any, written: _Written, n_elements: int) -> None:
@@ -1720,12 +1751,12 @@ def _copied_cluster(source: Any, descriptor: Any, entries: Any, cluster: int, si
     """
     for key, written in placed.items():
         mine = here.get(key)
-        holds = None if mine is None else _held_by_cluster(entries, mine)
+        holds = None if mine is None else _held_by_cluster(entries, descriptor, mine)
         if holds is None:
             _committed_defaults(sink, sealer, written,
                                 int(entries.GetNEntries()) * (written.per_entry or 0))  # fmt: skip
             continue
-        if not holds:
+        if mine is None or not holds:
             continue
         # The entries before the column's own first element are the default value: a
         # cluster's column may begin partway through it, a field having been added then.

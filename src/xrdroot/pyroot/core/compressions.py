@@ -29,6 +29,7 @@ class RCompressionSetting:
     class EDefaults:
         """The settings ROOT recommends, whole: ``kUseAnalysis`` is LZ4 at level 4."""
 
+        EValues: Any
         kUseGlobal = 0
         kUseCompiledDefault = 101
         kUseAnalysis = 404
@@ -38,6 +39,7 @@ class RCompressionSetting:
     class ELevel:
         """The levels: ``kDefaultZSTD`` is the one ``505`` uses."""
 
+        EValues: Any
         kInherit = -1
         kUncompressed = 0
         kUseMin = 1
@@ -50,6 +52,7 @@ class RCompressionSetting:
     class EAlgorithm:
         """The algorithms, by the number a setting carries in its hundreds."""
 
+        EValues: Any
         kInherit = -1
         kUseGlobal = 0
         kZLIB = 1
@@ -171,13 +174,29 @@ _SIG_TO_ALGO = {
 }
 
 
+def _raw_bytes(buf: Any, size: int) -> bytes:
+    """The first ``size`` bytes of ``buf``, whether a Python buffer, array, Cell or str."""
+    import numpy as np
+
+    if size <= 0:
+        return b""
+    if isinstance(buf, (bytes, bytearray, memoryview)):
+        return bytes(buf)[:size]
+    if isinstance(buf, str):
+        return buf.encode("latin-1")[:size]
+    if isinstance(buf, np.ndarray):
+        return bytes(buf.astype(np.uint8, copy=False).tobytes())[:size]
+    if hasattr(buf, "value"):
+        return bytes(np.array(buf.value, dtype=np.int8).tobytes())[:size]
+    return _bytes_of(buf, size)
+
+
 def R__getCompressionAlgorithm(buf: Any, size: Any) -> int:
     """``R__getCompressionAlgorithm(buf, size)``: algorithm enum from a compressed page header."""
-    if isinstance(buf, (bytes, bytearray, memoryview)):
-        raw = bytes(buf)
-    else:
-        raw = _bytes_of(buf, int(size))
-    if len(raw) < 2:
+    from ...compression import HEADER
+
+    raw = _raw_bytes(buf, int(size))
+    if len(raw) < HEADER:
         return RCompressionSetting.EAlgorithm.kUseGlobal
     return _SIG_TO_ALGO.get(raw[:2], RCompressionSetting.EAlgorithm.kUseGlobal)
 
