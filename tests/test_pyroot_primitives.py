@@ -7,6 +7,7 @@ import pytest
 
 import xrdroot.pyroot as ROOT
 from pyrootgraphics import fresh_session, gaussian  # noqa: F401
+from test_canvas_draw import texts
 from xrdroot.pyroot.graphics import snapshot
 from xrdroot.pyroot.graphics.drawn import NDC_BIT
 
@@ -76,7 +77,7 @@ def test_draw_helpers_draw_a_styled_copy_at_the_new_place():
     assert made[2].GetOption() == "<|>" and made[3].GetOption() == ">"
     assert made[5].GetR2() == 0.1
     figure = _figure(c)
-    assert len(figure.axes[0].texts) > 6
+    assert len(texts(figure.axes[0])) > 6
 
 
 def test_a_text_set_in_the_pads_fractions_draws_every_text_there():
@@ -241,13 +242,13 @@ def test_display_marker_types_draws_every_style_in_three_rows():
 
 def test_display_marker_types_numbers_each_style_it_draws():
     """Each number is the style it names, in the font ROOT puts it in, under the marker."""
-    c, markers, texts = _displayed_marker_types()
-    assert len(markers) == len(texts) == 45
-    assert [t.GetTitle() for t in texts[:3]] == ["1", "20", "35"]
-    assert [t.GetY() for t in texts[:3]] == [0.12, 0.42, 0.72]
-    assert (texts[0].GetTextFont(), texts[0].GetTextAlign()) == (62, 22)
-    assert texts[0].GetTextSize() == 0.1 and texts[0].GetX() == 1 / 16
-    assert len(_figure(c).axes[0].texts) >= 45
+    c, markers, drawn_texts = _displayed_marker_types()
+    assert len(markers) == len(drawn_texts) == 45
+    assert [t.GetTitle() for t in drawn_texts[:3]] == ["1", "20", "35"]
+    assert [t.GetY() for t in drawn_texts[:3]] == [0.12, 0.42, 0.72]
+    assert (drawn_texts[0].GetTextFont(), drawn_texts[0].GetTextAlign()) == (62, 22)
+    assert drawn_texts[0].GetTextSize() == 0.1 and drawn_texts[0].GetX() == 1 / 16
+    assert len(texts(_figure(c).axes[0])) >= 45
 
 
 def test_a_mathtext_is_set_in_tex_and_painted_where_it_is_asked():
@@ -258,5 +259,5 @@ def test_a_mathtext_is_set_in_tex_and_painted_where_it_is_asked():
     maths.PaintMathText(0.1, 0.2, 30, 0.1, "xy")
     painted = c.primitives[-1][0]
     assert (painted.GetTextAngle(), painted.GetTextSize(), maths.GetTextAngle()) == (30, 0.1, 0)
-    drawn = [text.get_text() for text in _figure(c).axes[0].texts]
+    drawn = [text.get_text() for text in texts(_figure(c).axes[0])]
     assert sorted(drawn) == sorted("√ab∈ℝxy")  # noqa: RUF001

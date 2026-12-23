@@ -13,7 +13,7 @@ import warnings
 
 import numpy as np
 
-from test_canvas_draw import _graph, filled, fills, lines, make, marks, prim, words
+from test_canvas_draw import _graph, filled, fills, lines, make, marks, prim, texts, words
 from xrdroot import Histogram
 from xrdroot.buffer import Listed
 
@@ -30,13 +30,13 @@ def _entry(label, option, **members):
 
 def test_a_legend_of_one_column_writes_each_label_after_the_margin_down_the_box():
     ax = make([(_legend([_entry("one", "l"), _entry("two", "l")]), "")]).plot().axes[0]
-    one, two = (t.get_position() for t in ax.texts)
+    one, two = (t.get_position() for t in texts(ax))
     assert one[0] == two[0] and one[1] < two[1]
 
 
 def test_a_legend_with_a_text_size_of_its_own_writes_at_it_and_a_tall_label_sinks_its_row():
     small = make([(_legend([_entry("a", "")], fTextSize=0.03), "")]).plot().axes[0]
-    assert {round(t.get_fontsize(), 2) for t in small.texts} == {round(14 * 0.72, 2)}
+    assert {round(t.get_fontsize(), 2) for t in texts(small)} == {round(14 * 0.72, 2)}
     rows = [_entry("tall", "", fTextAlign=22), _entry("x", "")]
     tall = make([(_legend(rows, fTextSize=0.2), "")]).plot().axes[0]
     assert "tall" in words(tall)
@@ -61,5 +61,5 @@ def test_a_two_dimensional_histogram_drawn_lego_same_is_drawn_in_depth_without_a
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         over = make([(h, "lego"), (h, "lego same")]).plot()
-    assert len(over.axes[0].texts) == len(alone.axes[0].texts)
+    assert len(texts(over.axes[0])) == len(texts(alone.axes[0]))
     assert len(lines(over.axes[0])) > len(lines(alone.axes[0]))

@@ -15,7 +15,8 @@ from __future__ import annotations
 
 import pytest
 
-from test_canvas_draw import fills, lines, written
+from test_canvas_draw import fills, lines, texts, written
+from test_canvas_fonts import kit_stripped  # noqa: F401 - the fixture pytest finds by name
 from test_canvas_latex_layout import ALPHA, drawn, form, roots
 
 
@@ -50,18 +51,18 @@ def test_a_symbol_drawn_by_hand_is_as_wide_and_tall_as_root_makes_it_whatever_th
     [("#minus", "−"), ("#plus", "+"), ("#backslash", "\\")],  # noqa: RUF001
 )
 def test_a_lettered_symbol_is_one_character_at_the_formulas_start(text, shown):
-    (character,) = drawn(text).texts
+    (character,) = texts(drawn(text))
     assert (character.get_text(), character.get_position()) == (shown, (70, 250))
 
 
 def test_minus_plus_is_plus_minus_turned_over():
-    (character,) = drawn("#mp").texts
+    (character,) = texts(drawn("#mp"))
     assert (character.get_text(), character.get_rotation()) == ("±", 180.0)
 
 
 @pytest.mark.parametrize(("text", "shown"), [("#leq", "≤"), ("#AA", "Å"), ("#forall", "∀")])
 def test_a_symbol_is_the_symbol_fonts_character_for_it(text, shown):
-    (character,) = drawn(text).texts
+    (character,) = texts(drawn(text))
     assert character.get_text() == shown
 
 
@@ -172,14 +173,14 @@ def test_color_draws_what_it_holds_in_that_colour():
     assert form("#color[2]{x}") == form("x")
 
 
-def test_bold_leaves_a_font_outside_its_table_as_it_is():
+def test_bold_leaves_a_font_outside_its_table_as_it_is(kit_stripped):  # noqa: F811
     """Font 2 is of family 0, which ``#bf`` has no bold for: it keeps its face."""
     plain = written(drawn("x", fTextFont=2))["x"].get_fontproperties().get_file()
     bold = written(drawn("#bf{x}", fTextFont=2))["x"].get_fontproperties().get_file()
     assert bold == plain
 
 
-def test_italic_greek_and_symbols_are_drawn_from_the_italic_symbol_font():
+def test_italic_greek_and_symbols_are_drawn_from_the_italic_symbol_font(kit_stripped):  # noqa: F811
     upright = written(drawn("#alpha"))[ALPHA].get_fontproperties().get_file()
     italic = written(drawn("#it{#alpha}"))[ALPHA].get_fontproperties().get_file()
     assert italic != upright

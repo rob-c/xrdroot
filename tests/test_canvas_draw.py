@@ -136,20 +136,74 @@ def polylines(ax, color=None, clipped=None):
     return [line.tolist() for a in lines(ax, color, clipped) for line in a.lines]
 
 
+def _pressed(artist):
+    """Whether ``artist`` is a text a raster pressed: its glyph pixels set by hand, not a
+    matplotlib Text - which only a vector scene's fallback draws."""
+    owner = getattr(artist, "owner", None)
+    return owner is not None and hasattr(owner, "text") and hasattr(owner, "at")
+
+
+class Pressed:
+    """A pressed text, read as the matplotlib Text a vector scene would have drawn.
+
+    A raster sets a text's glyph pixels itself, so the text is an artist of the press,
+    which keeps what the drawing was asked for - the string, the pixel, the size, the
+    colour, the angle - and those are what these read, in the numbers the Text had.
+    """
+
+    def __init__(self, stamp):
+        self.artist, self.owner = stamp, stamp.owner
+
+    def get_text(self):
+        return self.owner.text
+
+    def get_position(self):
+        return self.owner.at
+
+    def get_fontsize(self):
+        return self.owner.em * 72.0 / self.owner.scene.figure.dpi
+
+    def get_color(self):
+        return self.owner.colour
+
+    def get_fontproperties(self):
+        from pycanvas.fonts import properties
+
+        return properties(self.owner.font, self.owner.text)
+
+    def get_ha(self):
+        return "left"
+
+    def get_va(self):
+        return "baseline"
+
+    def get_rotation(self):
+        return self.owner.angle
+
+    def __getattr__(self, name):
+        return getattr(self.artist, name)
+
+
+def texts(ax):
+    """An axes' texts: the pressed ones read as texts, and any matplotlib ones beside them."""
+    pressed = [Pressed(each) for each in ax.artists if _pressed(each)]
+    return pressed + list(ax.texts)
+
+
 def words(ax):
     """What is written on ``ax``, a piece at a time, without the spaces round each."""
-    return [t.get_text().strip() for t in ax.texts]
+    return [t.get_text().strip() for t in texts(ax)]
 
 
 def data_words(ax):
     """What is written in the frame of a 700 by 500 canvas: a bin's content, drawn ``TEXT``."""
-    return [t.get_text() for t in ax.texts
+    return [t.get_text() for t in texts(ax)
             if 70 < t.get_position()[0] < 630 and 50 < t.get_position()[1] < 450]  # fmt: skip
 
 
 def written(ax):
     """The pieces of text on ``ax`` by what they say."""
-    return {t.get_text().strip(): t for t in ax.texts}
+    return {t.get_text().strip(): t for t in texts(ax)}
 
 
 def marks(ax):
@@ -594,12 +648,12 @@ def test_a_histogram_told_kno_stats_or_drawn_same_has_no_stats_box():
     named = h.members["TH1"]["TNamed"]
     named["fBits"] = named.get("fBits", 0) | 1 << 9
     _fig, ax = _drawn(h, "")
-    assert "Entries" not in [t.get_text() for t in ax.texts]
+    assert "Entries" not in [t.get_text() for t in texts(ax)]
     other = filled(name="first")
     fig = make(
         [(other, "hist"), (filled(name="second"), "same"), (filled(name="third"), "sames")]
     ).plot()
-    names = [t.get_text() for t in fig.axes[0].texts]
+    names = [t.get_text() for t in texts(fig.axes[0])]
     assert "first" in names
     assert "second" not in names
     assert "third" in names
@@ -679,7 +733,7 @@ def test_a_stats_box_describes_the_fit_hung_on_the_histogram_as_fOptFit_asks():
 
 def test_a_second_stats_box_made_in_a_pad_goes_below_the_first():
     fig = make([(filled(name="a"), ""), (filled(name="b"), "sames")]).plot()
-    tops = [t.get_position()[1] for t in fig.axes[0].texts if t.get_text() in ("a", "b")]
+    tops = [t.get_position()[1] for t in texts(fig.axes[0]) if t.get_text() in ("a", "b")]
     assert tops[0] < tops[1]  # rows of pixels count down the canvas
 
 
@@ -890,19 +944,19 @@ def _texts():
 
 
 def test_latex_is_laid_out_as_tlatex_lays_it_out_at_its_place_in_ndc():
-    fig, texts = _texts()
-    root, rest = texts["s"], texts["= 13 TeV"]  # the root's argument, then the rest beside it
+    fig, pieces = _texts()
+    root, rest = pieces["s"], pieces["= 13 TeV"]  # the root's argument, then the rest beside it
     for piece in (root, rest):
         assert (piece.get_color(), piece.get_rotation()) == ((1.0, 0.0, 0.0), 30.0)
         assert (piece.get_ha(), piece.get_va()) == ("left", "baseline")
     near = LAYOUT_PIXELS
-    assert np.allclose(root.get_position(), (102, 134), atol=near)
+    assert np.allclose(root.get_position(), (102, 133), atol=near)
     assert np.allclose(rest.get_position(), (112, 128), atol=near)  # up the slope
     sign = lines(fig.axes[0], (1.0, 0.0, 0.0))  # the root sign, drawn: its tick and its top
     tick, top = [a.lines[0].tolist() for a in sign]
-    assert np.allclose(tick, [[89, 126], [98, 137]], atol=near)
-    assert np.allclose(top, [[98, 137], [90, 118], [102, 111]], atol=near)
-    assert fig.axes[0].texts[0].get_transform() is not fig.axes[0].transData  # in pixels
+    assert np.allclose(tick, [[89, 126], [99, 137]], atol=near)
+    assert np.allclose(top, [[99, 137], [91, 118], [102, 111]], atol=near)
+    assert texts(fig.axes[0])[0].get_transform() is not fig.axes[0].transData  # in pixels
 
 
 def test_text_is_placed_by_the_axes_units_and_sized_in_pixels_for_precision_3():
@@ -915,7 +969,7 @@ def test_text_is_placed_by_the_axes_units_and_sized_in_pixels_for_precision_3():
 def test_a_text_size_is_a_fraction_of_the_shorter_side_of_its_pad():
     latex = prim("TLatex", fTitle="x", fX=0.5, fY=0.5, fTextSize=0.1, fTextFont=132)
     fig = make([(latex, "")], width=800, height=400).plot()
-    (text,) = fig.axes[0].texts
+    (text,) = texts(fig.axes[0])
     # 40 pixels, as TTF sizes it: int(40 * 0.93376068 + 0.5) = 37, in points at 72 a 100 pixels
     assert text.get_fontsize() == pytest.approx(37 * 0.72)
     assert text.get_position() == (400, 200)
@@ -1123,7 +1177,7 @@ def test_an_empty_legend_is_its_box():
         fBorderSize=1,
     )
     fig = make([(legend, "")]).plot()
-    assert not fig.axes[0].texts
+    assert not texts(fig.axes[0])
     assert polylines(fig.axes[0]) == [[[350, 250], [350, 50], [630, 50], [630, 250], [350, 250]]]
 
 
@@ -1334,7 +1388,7 @@ def test_an_axis_of_its_own_is_graduated_over_its_scale_and_labelled_on_the_othe
     assert drawn[0] == [[70, 400], [630, 400]]  # the axis, a fifth of the way up
     assert drawn[1] == [[70, 388], [70, 400]]  # ticks stand up from it: 0.03 of its length
     assert drawn[2] == [[81, 394], [81, 400]]  # and the secondary ones half as long
-    assert all(t.get_position()[1] > 400 for t in ax.texts)  # labels hang below
+    assert all(t.get_position()[1] > 400 for t in texts(ax))  # labels hang below
 
 
 def test_an_axis_says_by_its_chopt_which_side_its_ticks_and_labels_go_and_whether_logarithmic():
@@ -1398,7 +1452,7 @@ def test_tick_labels_are_plain_numbers_and_divisions_follow_fndivisions():
     h = filled()
     h._core["fXaxis"]["TAttAxis"]["fNdivisions"] = 505
     _fig, ax = _drawn(h, "hist")
-    below = [t for t in ax.texts if t.get_position()[1] > 460]
+    below = [t for t in texts(ax) if t.get_position()[1] > 460]
     assert [t.get_text() for t in below] == ["0", "2", "4", "6", "8", "10"]
 
 

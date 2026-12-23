@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from test_canvas_draw import NDC, fills, lines, make, prim, written
+from test_canvas_draw import NDC, fills, lines, make, prim, texts, written
 from xrdroot.canvas import fonts
 from xrdroot.canvas.latex import formula_form
 
@@ -54,7 +54,7 @@ def roots(value):
 
 def test_a_script_of_a_script_shrinks_until_it_is_a_third_and_more_as_small_then_stays():
     ax = drawn("x^{x^{x^{x^{x}}}}")
-    sizes = [text.get_fontsize() for text in ax.texts][::-1]  # the base first
+    sizes = [text.get_fontsize() for text in texts(ax)][::-1]  # the base first
     assert sizes[0] > sizes[1] > sizes[2] > sizes[3] == sizes[4]
     shape = form("x^{x^{x^{x^{x}}}}")
     assert (shape.width, shape.height) == (roots(32.0), roots(22.0))
@@ -125,7 +125,7 @@ def test_a_font_of_precision_3_lays_a_formula_out_at_its_size_in_pixels():
 @pytest.mark.parametrize("members", [{"fTitle": ""}, {"fTextSize": -0.05}])
 def test_a_formula_with_no_text_or_no_size_draws_nothing(members):
     latex = prim("TLatex", **{"fTitle": "x", "fX": 0.1, "fY": 0.5, **members})
-    assert list(make([(latex, "")]).plot().axes[0].texts) == []
+    assert texts(make([(latex, "")]).plot().axes[0]) == []
 
 
 #: Formulas ROOT refuses - ``GetXsize`` and ``GetYsize`` are both 0 - and draws nothing of.
@@ -135,4 +135,4 @@ REFUSED = ["x^{2", "#left(x", "#color{x}", "#color[a]{x}", "#frac{a}}{b}", "x^{#
 @pytest.mark.parametrize("text", REFUSED)
 def test_a_formula_root_refuses_draws_nothing_of_itself(text):
     ax = drawn(f"y {text}")
-    assert (list(ax.texts), lines(ax), fills(ax)) == ([], [], [])
+    assert (texts(ax), lines(ax), fills(ax)) == ([], [], [])

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import pytest
 
-from test_canvas_draw import _drawn, filled, make, only, sub, words
+from test_canvas_draw import _drawn, filled, make, only, sub, texts, words
 from xrdroot import Graph
 from xrdroot.canvas.axis import Axis, paint_axis
 
@@ -92,7 +92,7 @@ def test_divisions_over_a_thousand_have_their_primaries_scaled_by_the_pads_width
     h._core["fXaxis"]["TAttAxis"]["fNdivisions"] = 1010  # ten, in half a canvas five
     pad = sub("p", [(h, "hist")], fXlowNDC=0.0, fWNDC=0.5)
     ax = only(make([(pad, "")]).plot(), "p")
-    below = [t.get_text().strip() for t in ax.texts if t.get_position()[1] > 460]
+    below = [t.get_text().strip() for t in texts(ax) if t.get_position()[1] > 460]
     assert below == ["0", "2", "4", "6", "8", "10"]
 
 
