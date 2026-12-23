@@ -17,10 +17,13 @@ from __future__ import annotations
 
 import re
 import sys
+from collections.abc import Mapping
 from typing import Any, ClassVar, cast
 from weakref import WeakKeyDictionary
 
-from ...wdeclared import ROOT_TYPEDEFS as TYPEDEFS
+from ...cppstd import typenames
+from ...pycxx.runtime.namespace import DECLARED
+from ...wdeclared import ROOT_TYPEDEFS
 from ...winfo import INFOS, Element
 from . import datatypes as _datatypes
 from .classedit import TClassEdit, normal_name, stream_bases
@@ -103,6 +106,205 @@ __all__ = [
     "kExactMatch",
     "kConversionMatch",
 ]
+
+#: The typedefs a type name is resolved through in this session: ROOT's own, and those the
+#: dictionaries loaded into it declare. ROOT knows the typedefs of every header rootcling read
+#: - ``namespace SG { typedef uint32_t sgkey_t; }`` of a test's own - because the dictionary
+#: carries them; here a library's manifest does, and loading the library is what puts them
+#: here.
+TYPEDEFS: dict[str, str] = dict(ROOT_TYPEDEFS)
+
+
+def note_typedefs(declared: Mapping[str, str]) -> None:
+    """Add the typedefs a dictionary declares, so that a type name resolves through them as
+    ROOT's does.
+
+    A typedef of a template instance is left out: the dictionary names one by the mangled key
+    the translator made of it - ``MyVec__double`` - which no type name spells, and the class
+    itself is found under the name C++ gave it.
+    """
+    TYPEDEFS.update(
+        (name, target) for name, target in declared.items() if "__" not in target
+    )
+
+
+#: Each class template a dictionary loaded here declares, by its qualified name: its
+#: parameter names, and the default of each as C++ wrote it - ``None`` where it has none.
+#: ROOT answers a request for a template instance by having cling make it from the template's
+#: declaration and the defaults it carries; here the dictionary records both, so that
+#: ``DataVector<int>`` is the ``DataVector<int,double>`` its default makes it, and its members
+#: are the template's with each parameter written as its argument.
+TEMPLATE_PARAMETERS: dict[str, tuple[list[str], list[str | None]]] = {}
+
+
+def note_template_parameters(declared: Mapping[str, Any]) -> None:
+    """Add the class templates a dictionary declares, by their qualified names."""
+    for name, recorded in declared.items():
+        parameters, defaults = recorded
+        TEMPLATE_PARAMETERS[str(name)] = (
+            [str(parameter) for parameter in parameters],
+            [None if default is None else str(default) for default in defaults],
+        )
+
+
+def template_defaults(key: str) -> tuple[list[str], list[str | None]] | None:
+    """The parameters of the class template a dictionary of this session declares, by its
+    qualified name, and the default of each - ``None`` where it has none."""
+    return TEMPLATE_PARAMETERS.get(key)
+
+
+def components(name: str) -> list[tuple[str, list[str]]]:
+    """A type name's scope components, each with its template arguments as written.
+
+    ``DataVector<int>::Nested<int,float>`` is two components, ``ns::A<int>`` one under the
+    namespace ``ns``: only the last of them is the type, the rest is where it is declared -
+    and they are what a dictionary records the templates of.
+    """
+    parts: list[str] = []
+    depth, start, at = 0, 0, 0
+    text = name.strip()
+    while at < len(text):
+        depth += (text[at] == "<") - (text[at] == ">")
+        if text[at] == ":" and text[at : at + 2] == "::" and depth == 0:
+            parts.append(text[start:at])
+            start = at + 2
+            at += 1
+        at += 1
+    parts.append(text[start:])
+    return [_component(part) for part in parts if part.strip()]
+
+
+def _component(part: str) -> tuple[str, list[str]]:
+    """One component of a type name: its name, and its template arguments, split at commas."""
+    at = part.find("<")
+    if at < 0 or not part.rstrip().endswith(">"):
+        return part.strip(), []
+    return part[:at].strip(), _argument_list(part[at + 1 : part.rstrip().rfind(">")])
+
+
+def _argument_list(inside: str) -> list[str]:
+    """The template arguments written between a pair of angle brackets, in order."""
+    found, depth, start = [], 0, 0
+    for at, char in enumerate(inside):
+        depth += (char == "<") - (char == ">")
+        if char == "," and depth == 0:
+            found.append(inside[start:at].strip())
+            start = at + 1
+    found.append(inside[start:].strip())
+    return [argument for argument in found if argument]
+
+
+def _filled(
+    parameters: list[str], defaults: list[str | None], arguments: list[str]
+) -> list[str] | None:
+    """``arguments`` with the template's defaults for those the name did not give."""
+    if len(arguments) > len(parameters):
+        return None
+    filled = list(arguments)
+    for at in range(len(filled), len(parameters)):
+        default = defaults[at] if at < len(defaults) else None
+        if default is None:
+            return None
+        filled.append(default)
+    return filled
+
+
+#: The classes made of a template for one set of arguments, by the name they were asked for.
+_INSTANCES: dict[str, type] = {}
+
+
+def instantiated_class(name: str) -> type | None:
+    """The class a name with template arguments makes of the template a dictionary declares.
+
+    ``DataVector<int>::Inner`` is the class ``DataVector::Inner`` copied with ``FirstT``
+    written ``int`` and ``SecondT`` its default ``double``: what cling makes when ROOT asks
+    for the class, and what a field of that type is a record of. ``None`` where no dictionary
+    declares the template, or where the name gives fewer arguments than its defaults fill.
+    """
+    if "<" not in name:
+        return None
+    known = _INSTANCES.get(name)
+    if known is not None:
+        return known
+    parts = components(name)
+    name_of_class = _instance_name(parts)
+    if name_of_class is None:
+        return None
+    generic = _generic(parts)
+    if generic is None:
+        return None
+    made = _substituted_class(generic, name_of_class, _bindings(parts))
+    _INSTANCES[name] = made
+    return made
+
+
+def _instance_name(components: list[tuple[str, list[str]]]) -> str | None:
+    """The C++ name an instantiation has: every template argument, defaults and all."""
+    spelled: list[str] = []
+    for bare, arguments in components:
+        if not arguments:
+            spelled.append(bare)
+            continue
+        key = "::".join([*spelled, bare])
+        declared = template_defaults(key)
+        filled = None if declared is None else _filled(*declared, arguments)
+        if filled is None:
+            return None
+        spelled.append(f"{bare}<{','.join(filled)}>")
+    return "::".join(spelled)
+
+
+def _generic(components: list[tuple[str, list[str]]]) -> type | None:
+    """The class a dictionary declared for the template the components name.
+
+    ``DataVector<int>::Inner`` is declared as ``DataVector::Inner``, so the components' bare
+    names are what the class is asked for.
+    """
+    from .declared import find_class
+
+    return find_class("::".join(bare for bare, _arguments_of in components))
+
+
+def _bindings(components: list[tuple[str, list[str]]]) -> dict[str, str]:
+    """Each template parameter of the components' templates, and the argument it stands for."""
+    found: dict[str, str] = {}
+    spelled: list[str] = []
+    for bare, arguments in components:
+        spelled.append(bare)
+        declared = template_defaults("::".join(spelled))
+        if not arguments or declared is None:
+            continue
+        filled = _filled(*declared, arguments)
+        if filled is not None:
+            found.update(dict(zip(declared[0], filled, strict=False)))
+    return found
+
+
+def _substituted_class(generic: type, name: str, bindings: Mapping[str, str]) -> type:
+    """``generic``'s layout with each template parameter written as its argument."""
+    found = generic.__dict__.get("_cxx_layout_")
+    if found is None:
+        return generic
+    bases, fields = found[1], found[2]
+    written_bases = tuple(_written(base, bindings) for base in bases)
+    written_fields = tuple(
+        (member, _written(spelled, bindings), comment, dims)
+        for member, spelled, comment, dims in fields
+    )
+    members = {
+        "_cxx_layout_": (name, written_bases, written_fields),
+        "__module__": generic.__module__,
+    }
+    return type(name.rpartition("::")[2] or name, (generic,), members)
+
+
+def _written(text: Any, bindings: Mapping[str, str]) -> Any:
+    """A type name of the template's, with each parameter standing for its argument."""
+    if not bindings or not isinstance(text, str):
+        return text
+    pattern = re.compile(r"\b(" + "|".join(re.escape(each) for each in bindings) + r")\b")
+    return pattern.sub(lambda found: bindings[found.group(1)], text)
+
 
 #: ``TDictionary::EProperty`` and ``EFunctionProperty``, and ``ROOT::EFunctionMatchMode``: the
 #: bits and modes ``TMethod::ExtraProperty`` and ``TClass::GetMethodWithPrototype`` answer
@@ -528,8 +730,13 @@ def _note_layout(
     name: str, checksum: int, version: int, elements: tuple[Element, ...], origin: str
 ) -> None:
     """Note one layout a file describes, unless it is one met already or the class has it."""
-    DESCRIBED.setdefault(name, _describable(name, elements))
-    FROZEN_OFFSETS.setdefault((name, checksum), _accumulated([element_of(e) for e in elements]))
+    #: What the layout says about the class is worked out when it is first met and only then:
+    #: a file of a few branches describes the same two dozen classes at every open, and a
+    #: program that opens a thousand files would otherwise measure every one of them again.
+    if name not in DESCRIBED:
+        DESCRIBED[name] = _describable(name, elements)
+    if (name, checksum) not in FROZEN_OFFSETS:
+        FROZEN_OFFSETS[(name, checksum)] = _accumulated([element_of(e) for e in elements])
     met = _met(name, (checksum, version, elements), origin)
     if met or _in_memory(name, checksum, version):
         return
@@ -1161,10 +1368,11 @@ def _pair_fields(name: str) -> list[tuple[str, str, str, tuple[Any, ...]]] | Non
 
 
 #: The namespace's classes by name, and the number of modules loaded when the index was
-#: built: a module imported since then can add a class, so a changed count rebuilds it.
-#: Scanning for the name on every call cost 152 million ``getattr``s in ``execmanydirs`` -
-#: 42 s of a 105 s macro - because each scan walked every module in ``sys.modules``.
-_NAMESPACE_CLASSES: tuple[int, dict[str, type]] | None = None
+#: built: a module imported since then can add a class, and so can a dictionary, so either
+#: rebuilds it. Scanning for the name on every call cost 152 million ``getattr``s in
+#: ``execmanydirs`` - 42 s of a 105 s macro - because each scan walked every module in
+#: ``sys.modules``.
+_NAMESPACE_CLASSES: tuple[tuple[int, ...], dict[str, type]] | None = None
 
 
 def _scan_namespace_classes() -> dict[str, type]:
@@ -1186,37 +1394,58 @@ def _namespace_classes() -> dict[str, type]:
     class to it: a name asked for repeatedly is answered from the index.
     """
     global _NAMESPACE_CLASSES
-    loaded = len(sys.modules)
-    if _NAMESPACE_CLASSES is None or _NAMESPACE_CLASSES[0] != loaded:
-        _NAMESPACE_CLASSES = (loaded, _scan_namespace_classes())
+    state = _classes_at()
+    if _NAMESPACE_CLASSES is None or _NAMESPACE_CLASSES[0] != state:
+        _NAMESPACE_CLASSES = (state, _scan_namespace_classes())
     return _NAMESPACE_CLASSES[1]
 
 
-#: The classes ``_class_named`` has found, by name. Only hits are kept: a name with no class
-#: now can have one after a dictionary is loaded, and a cached miss would hide it - which is
-#: what ``roottest``'s ``CheckMissingDictionaries`` caught when this answered from an index of
-#: every module's namespace instead. A hit cannot go stale the same way: a class declared
-#: again replaces the module attribute, and ``forget_dictionaries`` empties this.
-_FOUND_CLASSES: dict[str, type] = {}
+#: The classes ``_class_named`` has looked for, by name, and what it found - ``None`` for a
+#: name none of the modules defines. Only an import can add a class to the namespace, or a
+#: dictionary loaded, so what the whole index was built at is kept beside it: a name asked
+#: for repeatedly - a file's streamer info names every class it describes, at every open -
+#: is answered from here, and a name with no class is not walked for again. A cached miss is
+#: what ``roottest``'s ``CheckMissingDictionaries`` caught when the index was of every
+#: module's namespace and a dictionary then declared a class into one: so the count that
+#: decides is of the classes as well as the modules, and a dictionary changes it.
+_FOUND_CLASSES: dict[str, type | None] = {}
+
+#: The modules and dictionaries loaded when ``_FOUND_CLASSES`` was last emptied.
+_FOUND_AT: tuple[int, ...] = ()
+
+
+def _classes_at() -> tuple[int, ...]:
+    """What can have added a class since a name was last looked for, cheaply: how many
+    modules there are, and how many classes each kind of dictionary has given.
+
+    ``LOADED_CLASSES`` is not one of them: it holds the ``TClass`` of every name
+    ``TClass::GetClass`` has been asked for, which is no declaration at all - counting it
+    would empty the classes found on every new name asked for.
+    """
+    return (
+        len(sys.modules), len(GENERATED), len(NATIVE_CLASSES), len(PCM_CLASSES),
+        len(INTERPRETED), len(PROVIDERS),
+    )  # fmt: skip
 
 
 def _class_named(name: str) -> type | None:
     """The namespace's class called ``name``, wherever it was defined in the kit.
 
     What it found is kept by name - a fill asks for the same handful of classes ten million
-    times over - but a name it did *not* find is asked again, because a dictionary loaded
-    since can declare one.
+    times over, and opening a file asks for every class its streamer info names - as is a name
+    that found nothing, until a module or a dictionary could have brought one.
     """
-    known = _FOUND_CLASSES.get(name)
-    if known is not None:
-        return known
-    for module in list(sys.modules.values()):
-        if getattr(module, "__name__", "").startswith("xrdroot.pyroot"):
-            found = getattr(module, name, None)
-            if isinstance(found, type) and issubclass(found, TObject):
-                _FOUND_CLASSES[name] = found
-                return found
-    return None
+    global _FOUND_AT
+    state = _classes_at()
+    if state != _FOUND_AT:
+        _FOUND_CLASSES.clear()
+        _FOUND_AT = state
+    if name in _FOUND_CLASSES:
+        return _FOUND_CLASSES[name]
+    found = _namespace_classes().get(name)
+    kept = found if isinstance(found, type) and issubclass(found, TObject) else None
+    _FOUND_CLASSES[name] = kept
+    return kept
 
 
 #: A native dictionary may also provide a session for streaming public scalar records.
@@ -1235,13 +1464,36 @@ def _declared(name: str) -> type | None:
     translation makes ``Double32_t`` a ``double`` and the instance it records is
     ``MyVector<double>``. roottest's ``io/double32`` asks for the class by the linkdef's
     spelling, and ROOT answers it because its dictionary is under that spelling too.
+
+    A name nothing declares under any spelling is asked of the templates a dictionary
+    declared: ``DataVector<int>::Inner`` is the class cling makes of ``DataVector::Inner``
+    for those arguments.
     """
     from .declared import find_class
 
-    return (
-        NATIVE_CLASSES.get(name) or find_class(name) or find_class(_plain_spelling(name))
-        or PCM_CLASSES.get(name)
-    )
+    native = NATIVE_CLASSES.get(name)
+    pcm = PCM_CLASSES.get(name)
+    declared = (len(DECLARED), id(native), id(pcm), id(DECLARED.get(name)))
+    known = _DECLARED_FOUND.get(name)
+    if known is not None and known[0] == declared:
+        return known[1]  # settled on, and neither dictionary nor a declaration has changed
+    found = native or find_class(name) or find_class(_plain_spelling(name)) or pcm
+    known = _DECLARED_FOUND[name] = (declared, found)
+    return known[1]
+
+
+#: The answer ``_declared`` settled on for a name, with what it was worked out from: how many
+#: classes the interpreter had declared, the identity of the two dictionaries' entries for the
+#: name, and the identity of the class the interpreter holds under the name itself - the guard
+#: :func:`~.declared.find_class` keeps, because a macro's second declaration of a name replaces
+#: the first without changing how many are declared.
+#:
+#: Every class a file's streamer information names is asked for again at every file open, and
+#: for a case that opens five files that is a thousand walks over every class declared. A class
+#: declared since - a macro's, a library's - can be the answer to a name that had none, and a
+#: dictionary may *replace* an entry without changing how many it holds, so what the answer was
+#: worked out from is kept beside it.
+_DECLARED_FOUND: dict[str, tuple[tuple[int, int, int, int], type | None]] = {}
 
 
 def _plain_spelling(name: str) -> str:
@@ -1828,7 +2080,11 @@ class TClass(TNamed):
         info = self._layout() or self._file_layout()
         if info is not None:
             return -1 if self.IsForeign() and info[1] <= 1 else info[1]
-        version = getattr(self._class(), "Class_Version", None)
+        made = self._class()
+        #: A ``ClassDef`` gives the class a *static* ``Class_Version`` of its own, which is
+        #: called as it stands; a class that inherits ``TObjectBase``'s takes an instance, so
+        #: it is asked of the class's own ``__dict__`` and a class without one is version 1.
+        version = None if made is None else made.__dict__.get("Class_Version")
         return int(version()) if callable(version) else 1
 
     def GetCheckSum(self, code: int = 0) -> int:
@@ -2356,6 +2612,23 @@ class TClass(TNamed):
         wanted = str(name).split("[")[0]
         return next((m for m in self.GetListOfAllPublicDataMembers() if m.GetName() == wanted),
                     None)
+
+    def GetDataMemberOffset(self, name: Any) -> int:
+        """``GetDataMemberOffset(name)``: where a data member starts in the object, in bytes.
+
+        ``0`` is what ROOT answers for a member it cannot place, which a program checks before
+        it steps an object by that offset; the numbers here are the class's own
+        ``_cxx_offsets_`` - the translation's for a class a macro declared, and ROOT's own
+        layout for the classes this kit ships that a program writes through, such as
+        ``TBasket`` and the byte it keeps its IO features in.
+        """
+        wanted = str(name).split("[")[0]
+        started = _member_offsets(self)
+        if started is None:
+            cls = self._class()
+            found = cls.__dict__.get("_cxx_offsets_") if cls is not None else None
+            started = dict(found) if found is not None else {}
+        return int(started.get(wanted, 0))
 
     def GetMissingDictionaries(self, result: Any, recurse: bool = False) -> None:
         """``GetMissingDictionaries``: fill ``result`` - a ``THashTable`` - with the ``TClass``es
@@ -3184,6 +3457,12 @@ class TStreamerInfo(TNamed):
         return self.GetClass().Size()
 
     def GetClassVersion(self) -> int:
+        return self._version
+
+    def GetNumber(self) -> int:
+        """``GetNumber()``: the slot this layout occupies in its class's array of them -
+        the version it lays out, which is the number a footer's streamer-info record
+        files it under."""
         return self._version
 
     def GetCheckSum(self, code: int = 0) -> int:

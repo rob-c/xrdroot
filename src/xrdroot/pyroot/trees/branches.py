@@ -9,13 +9,16 @@ tree being filled as for one read from a file.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import numpy as np
 
 from ...compression import CODES
+from ...tree import BasketIOFeatures
 from ..core.hooks import update_pad
+from ..core.messages import Error
 from ..core.references import IS_REFERENCED, NUMBER_MASK
 from ._base import ListOf, _TObjectLike
 from .layout import BranchInfo, LeafInfo
@@ -85,6 +88,51 @@ class TLeaf(_TObjectLike):
         counter = self._info.counter
         return None if counter is None else self._tree.GetLeaf(counter)
 
+    def GetLeafCounter(self, countval: Any = None) -> TLeaf | None:
+        """``GetLeafCounter(countval)``: what counts this leaf, and how many values it holds.
+
+        ``countval`` is the C++ ``Int_t&`` of ROOT's signature, which is told the number of
+        values one entry holds - the fixed size the leaf's brackets give, or one for a leaf
+        another one counts - and the answer is that other leaf, or ``None``. ROOT reads the
+        title up to its type letter and looks for the leaf named in the first bracket of it,
+        in the branch and then in the tree; a bracket holding a number is the size itself, and
+        one that is neither names a count this tree cannot find, which ROOT answers ``-1`` for.
+        """
+        title = str(self._info.title)
+        head = title.split("/")[0]
+        _told(countval, 1)
+        beg = head.find("[")
+        if beg < 0:  # a leaf of one value, or of none: nothing brackets it
+            return None
+        found = _bracketed(head[beg + 1 :])
+        if found is None:  # a bracket with no end: ROOT answers -1 and no leaf
+            _told(countval, -1)
+            return None
+        token, rest = found
+        leaf = self._counter_named(token)
+        if leaf is not None:
+            _told(countval, _sizes(rest))
+            return leaf
+        if not token.isdigit():  # a name no leaf of this tree has
+            _told(countval, -1)
+            return None
+        _told(countval, int(token) * _sizes(rest))
+        return None
+
+    def _counter_named(self, token: str) -> TLeaf | None:
+        """The leaf named ``token`` - in this leaf's branch first, then in its tree, and by
+        the name with the rest of this leaf's dotted path, as ROOT looks for one."""
+        branch = self.GetBranch()
+        found = branch.GetLeaf(token) if branch is not None else None
+        if found is not None:
+            return found
+        found = self._tree.GetLeaf(token)
+        if found is not None:
+            return found
+        if "." in self.GetName():
+            return self._tree.GetLeaf(f"{self.GetName().rpartition('.')[0]}.{token}")
+        return self._tree.FindLeaf(token)
+
     def GetLenStatic(self) -> int:
         return self._info.size
 
@@ -135,6 +183,29 @@ class TLeaf(_TObjectLike):
         backing = self._tree._backing()
         arr = np.asarray(backing[self._info.column].array())
         return arr.min().item() if arr.size else 0
+
+
+def _told(countval: Any, value: int) -> None:
+    """Tell the ``Int_t&`` of ``GetLeafCounter`` what it is to hold, when one was given."""
+    if countval is not None:
+        from ..core.refs import store
+
+        store(countval, int(value))
+
+
+def _bracketed(text: str) -> tuple[str, str] | None:
+    """The first bracket's inside, and whatever brackets follow it, of a leaf's title."""
+    end = text.find("]")
+    return None if end < 0 else (text[:end], text[end + 1 :])
+
+
+def _sizes(rest: str) -> int:
+    """The product of the numbered brackets in ``rest``, which is one less than 1 when none."""
+    size = 1
+    for part in re.findall(r"\[([^\[\]]+)\]", rest):
+        if part.strip().isdigit():
+            size *= int(part)
+    return size
 
 
 class TBranch(_TObjectLike):
@@ -262,6 +333,25 @@ class TBranch(_TObjectLike):
     def GetReadEntry(self) -> int:
         return self._tree.GetReadEntry()
 
+    def GetStatus(self) -> bool:
+        """``TBranch::GetStatus``: is this branch read, or has ``SetStatus(0)`` left it out?
+
+        ROOT keeps it as the branch's own ``kDoNotProcess`` bit, and ``TTree::SetBranchStatus``
+        walks the branches it matches setting that bit. A tree here makes its branches as they
+        are asked for - the file holds the layout, not the objects - so the tree keeps the state
+        and the branch reads and writes it there: one place, so the two spellings of "off"
+        cannot disagree.
+        """
+        return self._tree._branch_status(self._name)
+
+    def SetStatus(self, status: Any = True) -> None:
+        """``SetStatus(1)``: read this branch again, ``SetStatus(0)``: leave it out.
+
+        ``tree->SetBranchStatus("*", 0)`` then ``tree->GetBranch(n)->SetStatus(1)`` per branch
+        is how ``tree/readspeed`` reads only the branches it was named.
+        """
+        self._tree._set_branch_status(self._name, bool(status))
+
     def GetBasketSize(self) -> int:
         """``GetBasketSize``: the bytes of an entry this branch's basket holds - as it is now:
         ``TTree::Fill`` sizes every basket anew at the tree's first autoflush."""
@@ -290,7 +380,11 @@ class TBranch(_TObjectLike):
         store = getattr(self._tree, "_store", None)
         if store is None:  # a tree read from a file: the size it was written with is the answer
             return
-        store.basket_sizes[self.GetName()] = max(int(bufsize), 100 + len(self.GetName()))
+        size = max(int(bufsize), 100 + len(self.GetName()))
+        store.basket_sizes[self.GetName()] = size
+        # The entry count it holds from: told mid-fill, the baskets from here on close where
+        # this size says, which ROOT applies at the next Fill's own check.
+        store.basket_starts.setdefault(self.GetName(), []).append((store.entries, size))
         self._tree._changed()
 
     def GetTotalSize(self, option: str = "") -> int:
@@ -298,8 +392,142 @@ class TBranch(_TObjectLike):
         branches = self._info.walk() if "*" in option else [self._info]
         return sum(branch.tot_bytes + branch.streamed for branch in branches)
 
+    def GetExpectedType(self, expectedClass: Any = None, expectedType: Any = None) -> int:
+        """``GetExpectedType``: ROOT's 0 when it can name the type of what this branch holds.
+
+        ROOT's two arguments are out-parameters - the class a branch of objects holds, never one
+        for a branch of numbers, and the ``EDataType`` of its leaf's own type - which a macro
+        here passes as variables it cannot see change; what a program reads is the answer, 0 for
+        a branch whose leaves name a type and 1 for one with no leaf to name, after ROOT's own
+        ``Error`` about it.
+        """
+        if self._info.leaves:
+            return 0
+        Error("GetExpectedType", f"Did not find any leaves in {self.GetName()}")
+        return 1
+
+    def FindLeaf(self, name: str) -> TLeaf | None:
+        """``FindLeaf``: the leaf of this branch called ``name``, or ``None`` for none.
+
+        A branch of objects names its members' leaves after the members - the branch
+        ``sample.d`` holds the leaf ``d`` - which is what a program looks one up by.
+        """
+        return self.GetLeaf(name)
+
     def GetTotBytes(self) -> int:
         return self._info.tot_bytes
+
+    def GetBasket(self, basketnumber: int = 0) -> Any:
+        """``TBranch::GetBasket``: read one of the branch's baskets, or ``None`` for none there.
+
+        ROOT reads the basket's header first and its bytes when a leaf asks for them; here the
+        basket the read brought is kept - the branch's whole basket, key and all - and what
+        ``TBasket`` is asked afterwards comes from it. A basket past the ones the file holds,
+        and one a program that has not written its tree has, is no basket - and neither is one
+        written with an IO feature this release does not have, which ROOT refuses by name.
+        """
+        from .basket import TBasket
+
+        number = int(basketnumber)
+        record = self._tree._reader_record(self._info.name)
+        branch = self._tree._reader_branch(self._info.name)
+        if record is None or branch is None or not 0 <= number < len(record.basket_seek):
+            return None
+        try:
+            basket = branch.basket(number)
+        except BasketIOFeatures as refused:
+            self._refused_basket(refused, number)
+            return None
+        self._tree._baskets_in_memory.setdefault(record.name, {})[number] = basket
+        # ROOT's branch keeps one TBasket per number and answers the same one every time a
+        # program asks - which is what makes what the program writes into it the branch's.
+        handles = self._tree._basket_handles.setdefault(record.name, {})
+        if number not in handles:
+            handles[number] = TBasket(basket, self)
+        handles[number]._basket = basket
+        return handles[number]
+
+    def _refused_basket(self, refused: Any, number: int) -> None:
+        """The two ``Error``s ROOT makes for a basket it will not read.
+
+        ``TBasket::Streamer`` says which of the basket's bits are unknown ones, and
+        ``TBranch::GetBasket`` says where the basket is and what the read was - both matched by
+        the tests ROOT ships, which hold this kit to its own words.
+        """
+        from .basket import TBasket
+
+        supported = TBasket.EIOBits.kSupported
+        Error(
+            "TBasket::Streamer",
+            f"The value of fIOBits ({refused.bits:032b}) contains unknown flags (supported flags "
+            f"are {supported:032b}), indicating this was written with a newer version of ROOT "
+            f"utilizing critical IO features this version of ROOT does not support.  Refusing "
+            f"to deserialize.",
+        )
+        Error(
+            "TBranch::GetBasket",
+            f"File: {self._reading_file_name()} at byte:{refused.seek}, branch:{self.GetName()}, "
+            f"entry:{self._tree.GetReadEntry()}, badread=1, nerrors=1, basketnumber={number}",
+        )
+
+    def _reading_file_name(self) -> str:
+        """What the file this branch reads from is called - ``file->GetName()`` of ROOT's own.
+
+        The name the file was opened by, which for one kept in memory is the name it was given
+        rather than the buffer it stands in.
+        """
+        held = self._tree.GetCurrentFile() if hasattr(self._tree, "GetCurrentFile") else None
+        if held is not None and hasattr(held, "GetName"):
+            return str(held.GetName())
+        source = getattr(self._tree._source, "name", "")
+        return str(source)
+
+    def FlushBaskets(self, create_cluster: bool = True) -> int:
+        """``TBranch::FlushBaskets``: send this branch's baskets to the file.
+
+        ROOT writes out the baskets the branch holds in memory, and one of those is the basket
+        ``GetBasket`` handed a program - which may have changed what it says of itself, the
+        IO-feature bits of a basket written with a newer ROOT among them. Those bits are what
+        the basket goes out with, which is how ROOT's own corruption test of them works.
+        """
+        store = getattr(self._tree, "_store", None)
+        held = getattr(self._tree, "_basket_handles", {}).get(self.GetName(), {})
+        for basket in list(held.values()):
+            if store is not None:
+                store.basket_bits[self.GetName()] = int(basket.fIOBits)
+        self._tree.FlushBaskets(create_cluster)
+        self._tree._snapshot = None  # what the branch held is on file now, not in memory
+        return 0
+
+    def GetBulkRead(self) -> Any:
+        """``GetBulkRead()``: this branch's bulk read, which ROOT keeps as a member.
+
+        What it answers is what ``TBranch::GetBulkRead`` answers in ROOT - the one object
+        through which a basket of this branch's entries is read whole - and it is the same
+        object each time the branch is asked, as ROOT's member is.
+        """
+        from .bulkread import TBulkBranchRead
+
+        held = getattr(self, "_bulk_read", None)
+        if held is None:
+            held = self._bulk_read = TBulkBranchRead(self)
+        return held
+
+    def GetListOfBaskets(self) -> ListOf:
+        """``GetListOfBaskets``: one slot per basket of the branch, held in memory or not.
+
+        ROOT's array has a place for every basket the branch may have, and holds a basket
+        only where a read has one - ``GetMaxVirtualSize`` and ``SetClusterPrefetch`` say
+        which those are - so ``At(i)`` answers the ``TBasket`` that is here or ``None``.
+        """
+        from .basket import TBasket
+
+        held = self._tree._baskets_in_memory.get(self._info.name, {})
+        record = self._tree._reader_record(self._info.name)
+        count = self._info.baskets if record is None else len(record.basket_seek)
+        return ListOf(
+            TBasket(held.get(index), self) if index in held else None for index in range(count)
+        )
 
     def GetZipBytes(self) -> int:
         return self._info.zip_bytes

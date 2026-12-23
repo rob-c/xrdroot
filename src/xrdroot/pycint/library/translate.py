@@ -114,6 +114,11 @@ class Declared:
     #: the type's, or the class an instantiation is translated as:
     #: ``{"ns::Alias": "ns::Class", "Boxed": "Box__int"}``.
     aliases: dict[str, str] = field(default_factory=dict)
+    #: Each class template, by its qualified name: its parameter names, and the default of
+    #: each as C++ wrote it - ``None`` where it has none. ROOT's dictionary keeps these
+    #: because cling instantiates a template from them, which is why ``DataVector<int>`` is
+    #: the ``DataVector<int,double>`` its second parameter's default makes it.
+    templates: dict[str, list[list[Any]]] = field(default_factory=dict)
 
     def knows(self, name: str) -> bool:
         """Whether ``name`` - ``ns::A``, ``A<int>`` - is a class or namespace declared here."""
@@ -316,6 +321,7 @@ def _walk(decls: list[Stmt], scope: list[str], found: Declared, members: dict[st
             _alias(decl, scope, found)
         if isinstance(decl, ClassDecl):
             _nested(decl, [*scope, decl.name], found)
+            _template_of(decl, scope, found)
 
 
 def _alias(decl: Typedef, scope: list[str], found: Declared) -> None:
@@ -373,13 +379,19 @@ def _fields(owner: ClassDecl, name: str, found: Declared) -> None:
 
 def _nested(owner: ClassDecl, scope: list[str], found: Declared) -> None:
     """A class's data members, and the classes, typedefs and enums declared inside it:
-    ``Outer::Inner``, known to a rootmap and a LinkDef by that name."""
+    ``Outer::Inner``, known to a rootmap and a LinkDef by that name.
+
+    A class template declared inside another - ``DataVector<int>::Nested<int>`` - is a
+    template of its own, with parameters and defaults of its own, which a name spelling
+    the instance leaves to be filled in.
+    """
     _fields(owner, as_written("::".join(scope)), found)
     for decl in owner.members:
         if isinstance(decl, (ClassDecl, Typedef, EnumDecl)) and decl.name:
             _add(found.classes, as_written("::".join([*scope, decl.name])))
         if isinstance(decl, ClassDecl):
             _nested(decl, [*scope, decl.name], found)
+            _template_of(decl, scope, found)
 
 
 def enums_of(unit: Unit) -> list[EnumNote]:
@@ -602,6 +614,32 @@ def _record(found: Declared, members: Any, scope: list[str], name: str, is_class
         members.setdefault(own, None if own == name else name)
     else:
         _add(found.top, name)
+
+
+def _template_of(decl: ClassDecl, scope: list[str], found: Declared) -> None:
+    """Note a class template's parameters and their defaults, which a dictionary keeps so that
+    an instance of it can be made the way cling makes one when ROOT asks for the class.
+
+    A default no translator here reads - a call, an expression - is noted as none, and then
+    an instance the name leaves it to is one nothing here can make: a wrong layout would be
+    worse than none.
+    """
+    parameters = [as_written(parameter) for parameter in decl.template or []]
+    if not parameters:
+        return
+    defaults = [_default_text(default) for default in decl.defaults]
+    found.templates["::".join([*scope, as_written(decl.name)])] = [parameters, defaults]
+
+
+def _default_text(default: Any) -> str | None:
+    """A template parameter's default as C++ writes it: ``double``, ``std::vector<int>``, ``3``."""
+    if default is None:
+        return None
+    if isinstance(default, Literal):
+        return str(default.value)
+    if isinstance(default, CType):
+        return spelled(default, {}) or None
+    return None
 
 
 def _add(names: list[str], name: str) -> None:

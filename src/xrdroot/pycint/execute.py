@@ -226,7 +226,10 @@ VARIABLE = re.compile(
 #: at the top, rather than statements run in a block of their own.
 DECLARATION = re.compile(r"^(?:namespace|class|struct|union|enum|template\s*<)\b")
 
-DEFINITION = re.compile(r"^[ \t]*#[ \t]*(?:define|undef)\b.*$", re.M)
+#: Every line of one, the continuation lines a macro's body is written on included:
+#: a ``#define f(x) \\`` that ran onto the next line would otherwise be kept as a
+#: lone backslash and swallow the directive after it.
+DEFINITION = re.compile(r"^[ \t]*#[ \t]*(?:define|undef)\b(?:[^\n]*\\\r?\n)*[^\n]*$", re.M)
 
 
 def define(text: str) -> None:

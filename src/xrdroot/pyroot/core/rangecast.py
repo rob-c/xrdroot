@@ -21,7 +21,7 @@ import copy
 from typing import Any
 
 __all__ = ["TypedElement", "TRangeStaticCast", "TRangeDynCast", "RangeStaticCast",
-           "RangeDynCast", "Detail"]
+           "RangeDynCast", "Detail", "TKeyMapNode"]
 
 
 class TypedElement:
@@ -192,6 +192,10 @@ class _DetailRDF:
             from ..rdf.treeutils import RLoopManager
 
             return RLoopManager
+        if name == "RColumnReaderBase":
+            from ..rdf.readers import RColumnReaderBase
+
+            return RColumnReaderBase
         raise AttributeError(f"ROOT has Detail.RDF.{name}; xrdroot.pyroot does not yet")
 
 
@@ -312,10 +316,90 @@ class TStatusBitsChecker:
         return True
 
 
+class _KeyNodeType:
+    """``TKeyMapNode::EType``: what a file's walk found where it was told to look.
+
+    A record, the free room a deleted record left, or a place no record's bytes make sense
+    of - which ends the walk, since nothing after it can be found again.
+    """
+
+    kError = 0
+    kGap = 1
+    kKey = 2
+
+    def __repr__(self) -> str:
+        return "<enum ROOT::Detail::TKeyMapNode::EType>"
+
+
+class TKeyMapNode:
+    """``ROOT::Detail::TKeyMapNode``: one thing ``TFile::WalkTKeys`` found in a file.
+
+    A file is walked byte by byte rather than by its key list, so the records a list does
+    not name are found too - the hidden ``RBlob``s an RNTuple's header, footer and pages
+    are kept in - and so is the free room a deleted record left, which is a *gap*: the
+    writer states it as a negative length and the walker reports it as a positive one.
+    The key fields are ROOT's own, empty for a gap.
+    """
+
+    #: ``TKeyMapNode::kError`` and its two siblings: what ``fType`` answers.
+    kError = _KeyNodeType.kError
+    kGap = _KeyNodeType.kGap
+    kKey = _KeyNodeType.kKey
+
+    #: ``TKeyMapNode::EType``, which a macro may spell out - ``TKeyMapNode::EType::kGap``.
+    EType = _KeyNodeType()
+
+    def __init__(self, address: int = 0, kind: int = _KeyNodeType.kError,
+                 length: int = 0) -> None:  # fmt: skip
+        self.fAddr = int(address)
+        self.fType = int(kind)
+        self.fLen = int(length)
+        self.fKeyVersion = 0
+        self.fObjLen = 0
+        self.fDatime = 0
+        self.fKeyLen = 0
+        self.fCycle = 0
+        self.fSeekKey = 0
+        self.fSeekPdir = 0
+        self.fClassName = ""
+        self.fKeyName = ""
+        self.fKeyTitle = ""
+
+    def __repr__(self) -> str:
+        return (
+            f"<ROOT::Detail::TKeyMapNode {self.fType} at {self.fAddr} of {self.fLen} "
+            f"{self.fClassName!r} {self.fKeyName!r}>"
+        )
+
+
+class _DetailVecOps:
+    """``ROOT::Detail::VecOps``: what ROOT asks of an ``RVec``'s own storage.
+
+    ``IsSmall`` is whether the elements are still the vector's inline buffer and
+    ``IsAdopting`` whether the memory is one it was handed, which is what an ``RVec`` built
+    over a pointer and a count holds until it grows.
+    """
+
+    @staticmethod
+    def IsSmall(v: Any) -> bool:
+        """Whether the elements are still the ``RVec``'s inline buffer, as ROOT asks it."""
+        return bool(v.isSmall())
+
+    @staticmethod
+    def IsAdopting(v: Any) -> bool:
+        """Whether the memory is one the ``RVec`` adopted rather than one of its own."""
+        return not bool(v.Owns())
+
+    def __repr__(self) -> str:
+        return "<namespace ROOT::Detail::VecOps>"
+
+
 class Detail:
     """``ROOT::Detail::``: the namespace the range casts and RDF's action base are ROOT's under."""
 
+    TKeyMapNode = TKeyMapNode
     TRangeStaticCast = TRangeStaticCast
+    VecOps = _DetailVecOps()
     TRangeDynCast = TRangeDynCast
     HasBeenDeleted = staticmethod(HasBeenDeleted)
     TStatusBitsChecker = TStatusBitsChecker

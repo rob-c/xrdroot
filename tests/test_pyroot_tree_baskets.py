@@ -213,3 +213,95 @@ def test_a_tree_says_what_its_baskets_on_file_take_packed_and_unpacked() -> None
     assert tree.GetTotBytes() == 290600
     assert 0 < tree.GetZipBytes() < 20000
     holder.Close()
+
+
+def test_a_read_branch_gives_back_the_basket_it_reads_and_the_list_of_them() -> None:
+    """``TBranch::GetBasket`` and ``GetListOfBaskets``: what ROOT's own basket tests ask.
+
+    A basket past the ones the file holds is no basket, one the read brought holds the
+    entries ROOT's does, and a branch's list has a place for every basket it may have and a
+    basket only where a read has one.
+    """
+    holder, _ = filled(10)
+    holder.Close()
+    back = ROOT.TFile("baskets.root")
+    branch = back.Get("t").GetBranch("branch")
+    basket = branch.GetBasket(0)
+    assert basket.GetNevBuf() == 10 and basket.GetBranch() is not None
+    assert basket.GetEntryOffset() is None  # ten doubles of one size: no table of places
+    assert basket.GetLast() > 0 and basket.GetBufferSize() == basket.GetLast()
+    assert basket.IsZombie() is False
+    assert branch.GetBasket(99) is None
+    branches = branch.GetListOfBaskets()
+    assert (len(branches), branches.At(0) is not None, branches.At(99)) == (1, True, None)
+    back.Close()
+
+
+def test_a_basket_of_entries_of_different_lengths_says_where_each_begins() -> None:
+    """``GetEntryOffset``: the table a variable-length branch's basket carries."""
+    holder = ROOT.TFile("rows.root", "RECREATE")
+    tree = ROOT.TTree("t", "t")
+    count, values = np.zeros(1, "i"), np.zeros(3, "i")
+    tree.Branch("n", count, "n/I")
+    tree.Branch("x", values, "x[n]/I")
+    for entry in range(3):
+        count[0] = entry
+        tree.Fill()
+    holder.Write()
+    holder.Close()
+    back = ROOT.TFile("rows.root")
+    basket = back.Get("t").GetBranch("x").GetBasket(0)
+    offsets = basket.GetEntryOffset()
+    # The entry with no values begins where the one before does, and the next begins four
+    # bytes on - one Int_t - which is where ROOT's own table puts them.
+    assert offsets is not None and int(offsets[1]) == int(offsets[0])
+    assert int(offsets[2]) - int(offsets[1]) == 4
+    assert basket.GetNevBufSize() > 0
+    back.Close()
+
+
+def test_the_baskets_a_read_leaves_in_memory_are_what_max_virtual_size_says() -> None:
+    """``SetMaxVirtualSize`` and ``SetClusterPrefetch``: which baskets a read keeps."""
+    holder = ROOT.TFile("kept.root", "RECREATE")
+    tree = ROOT.TTree("t", "t")
+    data = np.zeros(1)
+    tree.Branch("x", data, "x/D")
+    for entry in range(30):
+        data[0] = entry
+        tree.Fill()
+        if entry % 10 == 9:
+            tree.FlushBaskets()  # a cluster end at every tenth entry
+    holder.Write()
+    holder.Close()
+    back = ROOT.TFile("kept.root")
+    read = back.Get("t")
+    branch = read.GetBranch("x")
+    read.SetClusterPrefetch(False)
+    read.SetMaxVirtualSize(0)
+    branch.GetEntry(0)
+    assert [basket.GetNevBuf() for basket in branch.GetListOfBaskets() if basket] == [10]
+    read.SetClusterPrefetch(True)
+    branch.GetEntry(15)  # the cluster being read is brought in whole and the first let go
+    assert [basket.GetNevBuf() for basket in branch.GetListOfBaskets() if basket] == [10]
+    read.SetMaxVirtualSize(-1)
+    branch.GetEntry(25)  # the cluster before kept as well
+    assert len([basket for basket in branch.GetListOfBaskets() if basket]) == 2
+    read.SetMaxVirtualSize(0)
+    read.SetClusterPrefetch(False)
+    branch.GetEntry(25)  # prefetching off, only the basket read is kept
+    assert [basket.GetNevBuf() for basket in branch.GetListOfBaskets() if basket] == [10]
+    assert (read.GetMaxVirtualSize(), read.GetTotBytes() > 0) == (0, True)
+    back.Close()
+
+
+def test_a_tree_being_filled_answers_no_basket_and_names_its_totals() -> None:
+    holder = ROOT.TFile("filling.root", "RECREATE")
+    tree = ROOT.TTree("t", "t")
+    branch = tree.Branch("x", np.zeros(1), "x/D")
+    tree.Fill()
+    # ROOT answers the basket being filled, which this reader keeps in a file in memory.
+    assert branch.GetBasket(0).GetNevBuf() == 1
+    assert branch.GetBasket(7) is None  # a basket the branch does not have
+    assert (tree.GetTotBytes(), tree.GetZipBytes() >= 0) == (0, True)
+    holder.Write()
+    holder.Close()

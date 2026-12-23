@@ -221,3 +221,158 @@ def fill_reader_histogram(reader: Any, histogram: Any, value: Any) -> bool:
         reader.SetEntry(stop - 1)
     reader.SetEntry(max(start, stop))
     return True
+
+
+#: The entries a fused loop writes or reads at a time: four million of them, which is 32 MB
+#: of doubles. A drawn array and an accumulated one are each that size, so a loop of a
+#: quarter of a billion turns costs tens of megabytes of memory rather than gigabytes.
+BULK_CHUNK = 1 << 22
+
+
+def _bulk_writer(writer: Any) -> bool:
+    """A writer whose entries a fused loop may hand over as arrays - ROOT's own, uncommitted,
+    with no update in progress and exactly one field per column it will be given."""
+    from ...pyroot.ntuple.writing import RNTupleWriter
+
+    if type(writer) is not RNTupleWriter or writer._committed:
+        return False
+    return not writer._sink.closed and not writer._model._updating
+
+
+def _held_by(cell: Any) -> Any:
+    """What a fill loop's assignment target holds: the field's value itself.
+
+    A field is written through the pointer ``MakeField`` answered - ``p.value = x`` - and
+    the emitted loop names the reference it was bound to, which is an ``ItemRef`` at that
+    pointer, so the object to look for is what it points at.
+    """
+    from pycxx.std.cells import ItemRef
+
+    return cell.container if isinstance(cell, ItemRef) else cell
+
+
+def _cell_columns(writer: Any, cells: tuple[Any, ...]) -> list[str] | None:
+    """The fields the cells are, when every field of the model is one of them and every one
+    is a ``double`` - the one number this writes as it is, unrounded and unconverted."""
+    values = writer.GetModel().GetDefaultEntry().values()
+    fields = writer._model.fields()
+    found: list[str] = []
+    for cell in cells:
+        held = _held_by(cell)
+        name = next((name for name, value in values.items() if value is held), None)
+        if name is None or name in found:
+            return None
+        if fields[name].kind().cxx != "double":
+            return None
+        found.append(name)
+    return found if sorted(found) == sorted(values) else None
+
+
+def fill_ntuple_bulk(
+    writer: Any, count: int, random: Any, draw: str, cells: tuple[Any, ...],
+    sums: tuple[Any, ...],
+) -> tuple[tuple[float, ...], tuple[float, ...]] | None:
+    """``for (i…) { x = rnd.Rndm(); total += x; ntuple->Fill(); }`` at once.
+
+    Every turn's draw is drawn at once, ``RndmArray``'s ``n`` numbers being the stream's
+    next ``n`` in order, and the whole array is one fill of the ntuple - so a quarter of a
+    billion turns are written without a turn of Python for each. ``cells`` are what the
+    loop assigns the draw to and ``sums`` the running totals it adds the draw to; the sums
+    are added up in the order the loop adds them (``np.add.accumulate``, never ``np.sum``,
+    which pairs its adds and rounds differently), so a checksum reads back the same.
+
+    The answer is the last value drawn, one per cell, and the totals; ``None``, before
+    anything is written, when the loop must run as written: a writer that is not ROOT's
+    own, a field that is not one ``double``, or a draw this does not know the bulk form of.
+    """
+    if type(count) is not int or count < 1:
+        return None
+    if draw != "Rndm" or not _random_array(random):
+        return None
+    with hfnative.checking():
+        if not _bulk_writer(writer):
+            return None
+        names = _cell_columns(writer, cells)
+    if names is None or len(sums) == 0:
+        return None
+    totals = [float(total) for total in sums]
+    last = 0.0
+    drawn_at = 0
+    while drawn_at < count:
+        step = min(count - drawn_at, BULK_CHUNK)
+        drawn = np.empty(step, dtype=np.float64)
+        random.RndmArray(step, drawn)
+        writer._fill_bulk(dict.fromkeys(names, drawn), step)
+        for index, total in enumerate(totals):
+            totals[index] = float(_added_in_order(total, drawn))
+        last = float(drawn[-1])
+        drawn_at += step
+    return (tuple(last for _ in cells), tuple(totals))
+
+
+def _random_array(random: Any) -> bool:
+    """A ROOT random generator's own ``RndmArray(n, a)``: ``n`` draws into ``a``, in the
+    stream's order, which is what ``n`` calls of ``Rndm()`` would have been - so that one
+    draw of one value and a draw of an array are the same stream. A generator that
+    overrides it draws its own way, and the loop runs as written."""
+    from ...pyroot.core.randoms import TRandom
+
+    if not isinstance(random, TRandom):
+        return False
+    drawn = TRandom.RndmArray
+    return _canonical(random, "RndmArray", (drawn.__module__, drawn.__qualname__))
+
+
+def _added_in_order(total: float, values: np.ndarray[Any, Any]) -> np.float64:
+    """``total`` with each of ``values`` added to it in turn, to the last bit.
+
+    ``np.add.accumulate`` adds one at a time in order, as ``total += x`` does, where
+    ``np.sum`` pairs its adds and rounds to a different last bit - the difference a
+    checksum compared with the one written would see.
+    """
+    started = np.empty(len(values) + 1, dtype=np.float64)
+    started[0] = total
+    started[1:] = values
+    return np.add.accumulate(started)[-1]
+
+
+def sum_view_entries(view: Any, entries: Any, total: Any) -> float | None:
+    """``for (i : reader.GetEntryRange()) total += view(i);`` at once: the field's own
+    numbers, added in their order, from ``total``.
+
+    ``None`` when the loop must run as written: a view that is not ROOT's own, one that
+    stores its values into memory a program lent it, a read the metrics count, a value the
+    view converts to another type, or a range that is not every entry of it.
+    """
+    from ...pyroot.ntuple.reading import RNTupleView
+
+    if type(view) is not RNTupleView or type(entries) is not range or entries.step != 1:
+        return None
+    column = _view_column(view, entries)
+    if column is None:
+        return None
+    added = float(total)
+    for start in range(entries.start, entries.stop, BULK_CHUNK):
+        part = column[start : min(start + BULK_CHUNK, entries.stop)]
+        added = float(_added_in_order(added, part))
+    if len(entries):
+        view._value = _plain_number_at(column, entries.stop - 1)
+    return added
+
+
+def _view_column(view: Any, entries: range) -> Any:
+    """The whole column a view of one number reads, when the view hands out what it holds."""
+    reader = view._reader
+    if type(entries) is not range or entries != range(reader.GetNEntries()):
+        return None
+    if view._void or view._bound is not None or view._owned is not None:
+        return None
+    if reader._metrics.metrics._enabled or view._plain is None:
+        return None
+    column = reader.column(view._name)
+    return column if type(column) is np.ndarray and column.dtype.type is view._plain else None
+
+
+def _plain_number_at(column: np.ndarray[Any, Any], entry: int) -> Any:
+    """The value the view's last read would have left in it: the number, as a Python one."""
+    return column.item(entry)

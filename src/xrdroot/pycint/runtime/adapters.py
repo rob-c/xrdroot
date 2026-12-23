@@ -22,6 +22,7 @@ from ...cppstd import cmath as _cmath
 from ...cppstd.units import duration_literal
 from ...pycxx.runtime import c_time as _unpinned_time
 from ...pycxx.runtime import callrefs as _callrefs
+from ...pycxx.runtime import cstr as _cstr
 from ...pycxx.runtime import objects as _objects
 from ...pycxx.runtime import references as _references
 from ...pycxx.runtime import typeinfo as _typeinfo
@@ -50,6 +51,7 @@ __all__ = [
     "Error",
     "Fatal",
     "Printf_",
+    "text_of",
 ]
 
 #: ROOT 7's suffixes, as the ``RPadLength`` member class each makes.
@@ -89,6 +91,30 @@ def iterate(container: Any) -> Any:
     if isinstance(container, _TCollection):
         return elements_of(container, _TObject)
     return _objects.iterate(container)
+
+
+def text_of(value: Any, length: Any) -> str:
+    """``std::string_view(p, n)`` and ``std::string(p, n)``: the ``n`` characters at ``p``.
+
+    A page of bytes is read back as text this way - ``std::string_view(buffer.get(),
+    sealedSize)`` - and Python's own ``str(p, n)`` takes ``n`` for an encoding, so the
+    two-argument form is written as this call instead. What ``p`` names is one of the
+    things a ``char *`` is here: text, memory from ``new char[n]``, or the cell a
+    ``char`` was handed out by address as. The characters are Latin-1 - one character
+    to a byte - because that is what a byte is in a ROOT page, and a NUL inside them is
+    a character as any other, the length given deciding where the text ends.
+    """
+    count = int(length)
+    if isinstance(value, str):
+        return value[:count]
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return bytes(value)[:count].decode("latin-1")
+    if isinstance(value, np.ndarray):
+        return bytes(value.astype(np.uint8, copy=False).tobytes())[:count].decode("latin-1")
+    held = value.value if hasattr(value, "value") else value  # a cell: a char by address
+    if isinstance(held, (int, np.integer)):  # one character, which C promotes to an int
+        return chr(int(held) & 0xFF)[:count]
+    return _cstr(value)[:count]
 
 
 def construct_at(container: Any, index: Any, obj: Any) -> Any:

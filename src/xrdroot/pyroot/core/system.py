@@ -134,6 +134,14 @@ class _RDFNamespace:
     Testing = _TestingNamespace()
 
     @staticmethod
+    def GetNSlots() -> int:
+        """``Internal::RDF::GetNSlots()``: the slots an event loop runs with - one, or the
+        thread pool's size when implicit MT is on, which is what ``RDataFrame`` asks of it."""
+        from ...rdf import GetThreadPoolSize, IsImplicitMTEnabled
+
+        return int(GetThreadPoolSize()) if IsImplicitMTEnabled() else 1
+
+    @staticmethod
     def GetBranchOrLeafTypeName(tree: Any, colName: Any) -> str:
         """Object branches report their class, numeric branches their leaf type."""
         name = str(colName)
@@ -175,6 +183,27 @@ class _TreeUtilsNamespace:
         return std.vector["string"]([b.GetName() for b in tree.GetListOfBranches()])
 
     @staticmethod
+    def GetFileNamesFromTree(tree: Any) -> list[str]:
+        """``GetFileNamesFromTree``: each file the tree or chain is read from, in order."""
+        from ..rdf.treeutils import file_names
+
+        return file_names(tree)
+
+    @staticmethod
+    def GetFriendInfo(tree: Any, retrieveEntries: Any = False) -> Any:
+        """``GetFriendInfo``: the names, files and entries of a tree's friends."""
+        from ..trees.friends import get_friend_info
+
+        return get_friend_info(tree, retrieveEntries)
+
+    @staticmethod
+    def MakeFriends(finfo: Any) -> Any:
+        """``MakeFriends``: the chains that read the friends a description names."""
+        from ..trees.friends import make_friends
+
+        return make_friends(finfo)
+
+    @staticmethod
     def ExpandGlob(pattern: Any) -> list[str]:
         """Expand a local glob pattern, raising ``RuntimeError`` if its directory is missing."""
         import glob as _glob
@@ -206,6 +235,13 @@ class _Internal:
         return field_type(str(info)).cxx
 
     @staticmethod
+    def BrowseRNTuple(ntuple: Any, browser: Any) -> None:
+        """``BrowseRNTuple(ntuple, browser)``: the RNTuple in a browser, and each of its fields."""
+        from ..ntuple.browsing import BrowseRNTuple
+
+        BrowseRNTuple(ntuple, browser)
+
+    @staticmethod
     def GetCryptoRandom(buffer: Any, length: Any) -> int:
         """``GetCryptoRandom(buf, len)``: ``len`` bytes from the system's secure source written
         into ``buf``; how many, as ROOT returns it."""
@@ -222,6 +258,16 @@ class _Internal:
         return InternalExecutor(*args)
 
     def __getattr__(self, name: str) -> Any:
+        # The RNTuple's page-level names arrive with the RNTuple: a translated test asks
+        # for ``ROOT::Internal::RPageSource`` in a class's base list, before any other of
+        # its names has gathered the modules the namespace holds only some of.
+        from ..ntuple import INTERNAL as _ntuple_internal
+        from ..trees import INTERNAL as _trees_internal
+
+        if name in _ntuple_internal:
+            return _ntuple_internal[name]
+        if name in _trees_internal:  # a value reader's shared base, and ROOT 7's fast reader
+            return _trees_internal[name]
         if name in ("RSlotStack", "RSlotStackRAII"):
             from ..rdf import treeutils
 

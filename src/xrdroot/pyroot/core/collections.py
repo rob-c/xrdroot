@@ -311,6 +311,10 @@ class TCollection(TObject):
 
             message("Error", "TList::AddLast", "argument is a null pointer")
         _named_by(obj, opt)
+        # ``l.Add(&(*g))`` - a pointer to the element a ``std::vector`` iterator stands at -
+        # is the element: an iterator is a position, and it moves. ROOT keeps the address of
+        # the object, so the object is what is kept here.
+        obj = obj.__deref__() if hasattr(obj, "__deref__") else obj
         with MUTEX:
             self._items.append(obj)
             self._included(obj)

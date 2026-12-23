@@ -26,16 +26,36 @@ from ..pycxx.nodes import (
     Member,
     Name,
     RangeFor,
+    Unary,
     VarDecl,
     While,
 )
-from .fill_loops import LastDraw, VectorDraw, last_draw, vector_fill
+from .fill_loops import (
+    LastDraw,
+    NtupleWrite,
+    TreeRule,
+    TreeWrite,
+    VectorDraw,
+    last_draw,
+    ntuple_write_fill,
+    tree_write_counted,
+    vector_fill,
+)
 from .gathering import gathered_fills
 from .rejection import JOINED, Rejection, drawn_as, rejection
-from .tree_loops import ArrayFill, NtupleFill, array_fill, ntuple_fill, reader_fill
+from .tree_loops import (
+    ArrayFill,
+    NtupleFill,
+    RangeSum,
+    array_fill,
+    ntuple_fill,
+    range_sum,
+    reader_fill,
+)
 
 __all__ = ["formatted", "class_version", "undeclared_address", "changing", "counted_loop",
-            "range_loop", "while_loop", "do_loop", "LINES", "SEQUENCES", "CLASS_VERSION"]
+            "range_loop", "while_loop", "do_loop", "text_from_pointer", "value_printed",
+            "LINES", "SEQUENCES", "CLASS_VERSION"]
 
 #: The function ``RootClassVersion`` is written as: not one a program calls, so that the
 #: class it names keeps the version as a class of the translation rather than as a call.
@@ -53,6 +73,39 @@ def formatted(emitter: Any, func: Name, node: Call) -> Out | None:
     if func.parts != ["TString", "Format"]:
         return None
     return f"ROOT.TString(cformat({emitter.arguments(node)}))", P.POSTFIX
+
+
+def value_printed(emitter: Any, func: Member, node: Call) -> Out | None:
+    """``gInterpreter->ToString(typeName, obj)``: ROOT's value printer of the object given.
+
+    cling prints a value, which is no question for an interpreter object to answer, so the
+    call is the runtime's - and the runtime reads nothing the program has not read, which is
+    what ROOT-11006 was (a reader array printed before the reader was at an entry).
+    """
+    if getattr(func.obj, "parts", None) != ["gInterpreter"]:
+        return None
+    return f"print_value({emitter.arguments(node)})", P.POSTFIX
+
+
+def text_from_pointer(emitter: Any, func: Name, node: Call) -> Out | None:
+    """``std::string_view(p, n)`` and ``std::string(p, n)``: the ``n`` characters at ``p``.
+
+    A page of bytes is read back as text this way - ``std::string_view(buffer.get(),
+    sealedSize)``, which is how a sealed page is compared with what it was sealed from -
+    and the global string constructor is Python's ``str``, whose second argument is an
+    encoding: ``str(p, n)`` reads ``n`` as one and refuses. The characters at a pointer
+    are the runtime's ``text_of``, and the other two-argument form C++ has -
+    ``std::string(count, character)`` - is not this one: there the first argument is the
+    count and the second a character, so the hook leaves it to the translator.
+    """
+    if len(node.args) != 2:
+        return None
+    where = emitter.typeof(node.args[0])
+    if where is not None and not (where.pointer or where.dims):
+        return None  # the characters come from a number, which is the (count, char) form
+    given = emitter.value(node.args[0])
+    count = emitter.value(node.args[1])
+    return f"text_of({given}, {count})", P.POSTFIX
 
 
 def class_version(emitter: Any, func: Name, node: Call) -> Out | None:
@@ -89,8 +142,8 @@ def changing(emitter: Any, owner: CType, target: str, name: str, args: list[str]
 
 
 def counted_loop(emitter: Any, node: For, decl: VarDecl, turns: str) -> bool:
-    """A counted loop filling histograms from a random draw, or keeping the last of its draws,
-    written all at once if it is one - or with its fills kept until it is done, if they can be."""
+    """A counted loop filling histograms from a random draw, keeping the last of its draws,
+    writing one ntuple or tree at once, or gathering its fills until the loop ends."""
     last = last_draw(node.body, decl.name, emitter.typeof)
     if last is not None:
         _last_drawn(emitter, node, last, turns)
@@ -98,6 +151,14 @@ def counted_loop(emitter: Any, node: For, decl: VarDecl, turns: str) -> bool:
     draw = vector_fill(node.body, decl.name, emitter.typeof)
     if draw is not None:
         _all_at_once(emitter, node, draw, turns)
+        return True
+    write = ntuple_write_fill(node.body)
+    if write is not None:
+        _ntuple_write(emitter, node, decl, turns, write)
+        return True
+    counted = tree_write_counted(node.body, decl.name, emitter.typeof)
+    if counted is not None:
+        _tree_write(emitter, node, decl, turns, counted)
         return True
     fills = gathered_fills(node.body, decl, emitter.program, emitter.typeof)
     if not fills:
@@ -149,6 +210,10 @@ def range_loop(emitter: Any, node: RangeFor) -> bool:
     fill = None if turns is None else ntuple_fill(node.body, node.decl.name)
     if fill is not None and node.decl.binding is None:
         _ntuple_fill(emitter, node, fill)
+        return True
+    summed = range_sum(node)
+    if summed is not None:
+        _range_sum(emitter, node, summed)
         return True
     return False
 
@@ -300,3 +365,136 @@ def _sequence(node: Expr, value: Any) -> str | None:
     if node.func.last not in SEQUENCES or not 1 <= len(node.args) <= 3:
         return None
     return f"range({', '.join(value(arg) for arg in node.args)})"
+
+
+def _ntuple_write(emitter: Any, node: For, decl: VarDecl, turns: str,
+                  write: NtupleWrite) -> None:
+    """A loop writing one ntuple from a random draw as the draw of every turn at once and
+    one array written (see :func:`.fill_loops.ntuple_write_fill`): the same values in the
+    same order, and the running totals added up the same order, to the last bit.
+
+    The loop as written follows behind the test, and runs when the objects it names are
+    not the ones the bulk write knows - the loop is the definition, the array the shortcut.
+    """
+    count, result = emitter.fresh("count"), emitter.fresh("bulk")
+    emitter.out.line(f"{count} = len({turns})", node.where)
+    cells = "".join(f"{_holding(emitter)(cell)}, " for cell in write.cells)
+    sums = "".join(f"{_assigned(emitter)(total)}, " for total in write.sums)
+    arguments = (f"{emitter.value(write.writer)}, {count}, {emitter.value(write.random)}, "
+                 f"{write.draw!r}, ({cells}), ({sums})")  # fmt: skip
+    emitter.out.line(f"{result} = fill_ntuple_bulk({arguments})", node.where)
+    emitter.out.line(f"if {result} is None:", node.where)
+    with emitter.out.indented():
+        #: pycxx's own writing of the loop, which is what the test falls back to.
+        emitter._turns(node, decl, turns)
+    emitter.out.line("else:", node.where)
+    with emitter.out.indented():
+        for index, cell in enumerate(write.cells):
+            emitter.out.line(f"{_assigned(emitter)(cell)} = {result}[0][{index}]", node.where)
+        for index, total in enumerate(write.sums):
+            emitter.out.line(f"{_assigned(emitter)(total)} = {result}[1][{index}]", node.where)
+
+
+def _tree_write(emitter: Any, node: For, decl: VarDecl, turns: str,
+                write: TreeWrite) -> None:  # fmt: skip
+    """A loop writing one tree a turn at a time as the fill of every turn at once (see
+    :func:`.fill_loops.tree_write_counted`): every branch's values over the turns with one
+    call, and the tree filled from them without a turn of Python for each.
+
+    The loop as written follows behind the test, and runs when the tree or one of its
+    branches is not one a fill of arrays can write - the loop is the definition, the array
+    the shortcut. What the counter holds once the loop is done is what the loop as written
+    would have left there: the last turn it took.
+    """
+    count, result = emitter.fresh("count"), emitter.fresh("bulk")
+    emitter.out.line(f"{count} = len({turns})", node.where)
+    plans = "".join(f"{_plan(emitter, rule, decl.name)}, " for rule in write.rules)
+    arguments = f"{emitter.value(write.tree)}, {count}, {turns}, ({plans})"
+    emitter.out.line(f"{result} = fill_tree_counted({arguments})", node.where)
+    emitter.out.line(f"if {result} is None:", node.where)
+    with emitter.out.indented():
+        #: pycxx's own writing of the loop, which is what the loop falls back to.
+        emitter._turns(node, decl, turns)
+    emitter.out.line("else:", node.where)
+    with emitter.out.indented():
+        for index, rule in enumerate(write.rules):
+            emitter.out.line(f"{_assigned(emitter)(rule.cell)} = {result}[{index}]", node.where)
+        emitter.out.line(f"if {count}: {_counter_name(emitter, decl)} = {turns}[{count} - 1]",
+                         node.where)
+
+
+def _counter_name(emitter: Any, decl: VarDecl) -> str:
+    """The name a counted loop's counter is written with: its cell, when it has one."""
+    symbol = emitter.lookup(decl.name)
+    return decl.name if symbol is None else emitter.use(symbol)[0]
+
+
+def _plan(emitter: Any, rule: TreeRule, counter: str) -> str:
+    """One branch of a fused fill: what the loop does to it every turn, as the five things
+    :class:`xrdroot.pycint.runtime.treefill.TreeWritePlan` is made of."""
+    reset = rule.reset
+    condition = "None" if reset is None else f"lambda {counter}: {_mask(emitter, reset, counter)}"
+    put = "None" if rule.reset_to is None else emitter.value(rule.reset_to)
+    step = "None" if rule.step is None else repr(rule.step)
+    by = "None" if rule.step_by is None else emitter.value(rule.step_by)
+    return f"({_holding(emitter)(rule.cell)}, {condition}, {put}, {step}, {by})"
+
+
+#: The C++ connectives, as the runtime's elementwise ones: ``a && b`` is NumPy's ``and``.
+MASK_CALLS = {"&&": "masked_and", "||": "masked_or"}
+
+
+def _mask(emitter: Any, expr: Expr, counter: str) -> str:
+    """A loop's condition on the turn, written as the mask of the turns it holds at.
+
+    Every operation is written in brackets, since the precedence C gives it is not the one
+    the expression it is written inside has - and every name in it is the counter, which is
+    the one array the mask is asked of.
+    """
+    if isinstance(expr, Unary):
+        operand = _mask(emitter, expr.operand, counter)
+        return f"masked_not({operand})" if expr.op == "!" else f"({expr.op}{operand})"
+    if isinstance(expr, Binary):
+        left, right = _mask(emitter, expr.left, counter), _mask(emitter, expr.right, counter)
+        called = MASK_CALLS.get(expr.op)
+        return f"{called}({left}, {right})" if called else f"({left} {expr.op} {right})"
+    if isinstance(expr, Name) and expr.last == counter and len(expr.parts) == 1:
+        return counter
+    return emitter.value(expr)
+
+
+def _range_sum(emitter: Any, node: RangeFor, summed: RangeSum) -> None:
+    """A loop adding one field's every entry up as the column's own array added in the same
+    order (see :func:`.tree_loops.range_sum`) - the loop as written behind the test, for
+    when the view or the range is not the one a whole column can be read from."""
+    entries, result = emitter.fresh("entries"), emitter.fresh("total")
+    emitter.out.line(f"{entries} = {emitter.value(node.iterable)}", node.where)
+    arguments = f"{emitter.value(summed.view)}, {entries}, {_assigned(emitter)(summed.total)}"
+    emitter.out.line(f"{result} = sum_view_entries({arguments})", node.where)
+    emitter.out.line(f"if {result} is None:", node.where)
+    with emitter.out.indented():
+        emitter.range_loop(node, entries)
+    emitter.out.line("else:", node.where)
+    with emitter.out.indented():
+        emitter.out.line(f"{_assigned(emitter)(summed.total)} = {result}", node.where)
+
+
+def _holding(emitter: Any) -> Any:
+    """What a name holds, as the object the runtime asks about - a field's pointer, not
+    the value at it, which is what reading the name in an expression gives."""
+
+    def name_of(cell: Name) -> str:
+        symbol = emitter.lookup(cell.last)
+        return cell.last if symbol is None else symbol.py
+
+    return name_of
+
+
+def _assigned(emitter: Any) -> Any:
+    """What a statement assigning a name writes: its cell's ``.value``, or the name itself."""
+
+    def target_of(name: Name) -> str:
+        symbol = emitter.lookup(name.last)
+        return name.last if symbol is None else emitter.use(symbol)[0]
+
+    return target_of

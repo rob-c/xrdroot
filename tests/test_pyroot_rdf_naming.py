@@ -89,9 +89,9 @@ def test_a_name_that_is_no_cxx_variables_is_refused_in_roots_words(frame: Any) -
     assert _refused(frame.Alias, "1x", "x") == (
         f'RDataFrame::Alias: cannot define variation "1x". {ending}'
     )
-    # what ROOT takes and xrdroot does not is refused in the frame's own sentence
-    with pytest.raises(ValueError, match="which is not a C\\+\\+ name"):
-        frame.Define("int", "1")
+    # a column's name is a string, and only an expression that reads a keyword is refused:
+    # ROOT takes ``Define("int", "1")`` (its own ``dataframe_cache`` gtest says so)
+    assert frame.Define("int", "1").Sum("int").GetValue() == 5
     with pytest.raises(ValueError, match="which is not a C\\+\\+ name"):
         frame.Define(3, "1")  # no name at all
 
@@ -144,8 +144,9 @@ def test_every_unknown_name_of_a_call_is_refused_together_and_an_expression_alon
 
 def test_entries_with_no_data_have_no_column_to_be_missing(frame: Any) -> None:
     """ROOT knows no column of an ``EmptyDS`` by any name - not one a ``Define`` made - and
-    gives a default only to a column that is there; of data it asks neither, since a later
-    file may have the column, and there the frame's own refusals stand."""
+    gives a default only to a column that is there. Of data it asks neither: a later file may
+    have the column, so every name is one the data could hold, and a ``Define``'d column has
+    a value at every entry, which ROOT's own answers below are (measured on 6.40.04)."""
     empty = ROOT.RDataFrame(2).Define("q", "1")
     assert _refused(empty.FilterAvailable, "rndm") == 'Unknown column: "rndm"'
     assert _refused(empty.FilterMissing, "q") == 'Unknown column: "q"'
@@ -153,15 +154,13 @@ def test_entries_with_no_data_have_no_column_to_be_missing(frame: Any) -> None:
         'RDataFrame::DefaultValueFor: cannot provide default values for column "nothing". No '
         "column with that name was found in the dataset. Use Define to create a new column."
     )
-    with pytest.raises(ValueError, match="is one made here"):
-        empty.DefaultValueFor("q", 0)
+    assert empty.DefaultValueFor("q", 0).Sum("q").GetValue() == 2.0
+    assert frame.FilterAvailable("nothing").Count().GetValue() == 0
+    assert frame.FilterMissing("nothing").Count().GetValue() == 5
     for method in (frame.FilterAvailable, frame.FilterMissing):
-        with pytest.raises(KeyError, match="names a column this frame has none called"):
-            method("nothing")
         with pytest.raises(TypeError):
             method()
-    with pytest.raises(KeyError, match="names a column this frame has none called"):
-        frame.DefaultValueFor("nothing", 1.5)
+    assert frame.DefaultValueFor("nothing", 1.5).Sum("nothing").GetValue() == 7.5
     with pytest.raises(TypeError):
         frame.DefaultValueFor()
 

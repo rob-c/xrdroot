@@ -224,6 +224,17 @@ def _own(source: Any) -> None:
         source.owned = True
 
 
+def _friend_lines(name: str, alias: str, paths: list[str], subnames: list[str]) -> list[str]:
+    """ROOT's lines for one friend of a dataset: its name and, where that is another, the
+    alias it is known by, then either its one file or a line for each file's own tree."""
+    head = "  " + name
+    if alias and alias != name:
+        head += f" ({alias})"
+    if len(paths) == 1:
+        return [f"{head} {paths[0]}"]
+    return [head, *(f"    {tree} {path}" for tree, path in zip(subnames, paths, strict=True))]
+
+
 class RDatasetSpec:
     """``RDatasetSpec``: the samples a frame reads, their friends and the range of entries."""
 
@@ -252,14 +263,21 @@ class RDatasetSpec:
     ) -> RDatasetSpec:
         """``WithGlobalFriends``: a friend of the whole dataset, under ``alias`` - a tree in
         a file or in several, trees with their files, or pairs of a tree and its file,
-        which then come with the alias alone."""
+        which then come with the alias alone.
+
+        A friend whose trees are of more than one name - the pairs, or a tree for each file -
+        is one chain with no name of its own, as ``TChain()`` has none: ROOT reads its
+        columns as the alias alone names them, which unnamed are the columns' own.
+        """
         if _is_pairs(treeNames):
             alias = fileNameGlobs
             pairs = [_names(pair) for pair in treeNames]
             trees, files = [pair[0] for pair in pairs], [pair[1] for pair in pairs]
+            named = ""  # ROOT adds the pairs as one chain, which has no name to be called by
         else:
             trees, files = _trees_and_files(treeNames, fileNameGlobs)
-        self._friends.add(trees[0], str(alias) or trees[0], files, trees)
+            named = trees[0] if len(set(trees)) == 1 else ""
+        self._friends.add(named, str(alias) or named, files, trees)
         return self
 
     def GetSampleNames(self) -> list[str]:
@@ -293,16 +311,42 @@ class RDatasetSpec:
         """xrdroot's frame of all the samples' trees, chained, and the range of its entries
         the spec asks for: where it begins, and where it ends in the data there is."""
         from ...rdf.distributed import source_of
+        from ...rdf.sources import Joined
         from .frame import RDataFrame
 
-        whole = RDataFrame(self._data(), **options)._inner
+        data = self._data()
+        whole = RDataFrame(data, **options)._inner
         source = source_of(whole)
         _own(source)
         # Which sample each file of the chain is of: ``rdfsampleinfo_``'s name and metadata.
         source.samples = [each for each in self._samples for _ in each.GetFileNameGlobs()]
+        if not isinstance(data, Joined):
+            # ``Describe`` says what the specification is: a chain in its files and its friends,
+            # which the frame's own source cannot say of itself - its chain is one of the files'
+            # trees by then, and a friend of the whole dataset is no tree's friend. A
+            # specification of RNTuples is ROOT's ``RNTupleDS``, whose own words are right.
+            source.root_description = self.root_description
         begin, end = self._range
         entries = len(source)
         return whole, begin, entries if end is None else min(end, entries)
+
+    def root_description(self) -> str:
+        """``Describe``'s lines about the data: ROOT's ``TChain`` of the samples' files, which
+        has no name, and then each friend of the whole dataset as ROOT writes one."""
+        files = self.GetFileNameGlobs()
+        where = (
+            f" in file {files[0]}"
+            if len(files) == 1
+            else " in files\n" + "\n".join(f"  {name}" for name in files)
+        )
+        lines = [f"Dataframe from TChain{where}"]
+        friends = list(zip(self._friends.fFriendNames, self._friends.fFriendFileNames,
+                           self._friends.fFriendChainSubNames, strict=True))
+        if friends:
+            lines.append("with friend" + ("" if len(friends) == 1 else "s"))
+        for (name, alias), paths, subnames in friends:
+            lines.extend(_friend_lines(str(name), str(alias), paths, subnames))
+        return "\n".join(lines)
 
     def _data(self) -> Any:
         """What the samples are read from: a chain of each one's trees - or, when what the
@@ -313,7 +357,7 @@ class RDatasetSpec:
 
         trees, files = self.GetTreeNames(), self.GetFileNameGlobs()
         if not trees or not holds_ntuple(trees[0], files[0]):
-            return chain_of(trees, files, self._friends)
+            return chain_of(trees, files, self._friends, named=False)
         if len(set(trees)) > 1:
             raise RuntimeError(SEVERAL_NTUPLES)
         return Joined(trees[0], files)
@@ -321,12 +365,17 @@ class RDatasetSpec:
     def frame(self, **options: Any) -> Any:
         """xrdroot's frame of the samples' trees, chained, through the range of entries."""
         from ... import rdf as _rdf
-        from ...rdf.distributed import Window, source_of
+        from ...rdf.distributed import source_of
+        from .entryrange import EntryRange
 
         whole, begin, stop = self.shown(**options)
         if self._range == (0, None):
             return whole
-        return _rdf.RDataFrame(Window(source_of(whole), begin, stop), **options)
+        window = EntryRange(
+            source_of(whole), begin, stop, self._range,
+            options.get("workers") is None and int(_rdf.GetThreadPoolSize()) > 1,
+        )  # fmt: skip
+        return _rdf.RDataFrame(window, **options)
 
 
 #: ROOT's ``std::runtime_error`` for samples whose RNTuples are not all of one name.
@@ -399,11 +448,23 @@ def RetrieveSpecFromJson(jsonFile: Any) -> RDatasetSpec:
         trees, files = list(friend["trees"]), list(friend["files"])
         if len(files) != len(trees) and len(trees) > 1:
             raise RuntimeError("Mismatch between trees and files in a friend.")
-        spec.WithGlobalFriends(trees, files, alias)
+        if len(files) == len(trees):
+            # ROOT's own ``RetrieveSpecFromJson`` adds a friend as the pairs of a tree and
+            # its file: one chain of them, which is a friend with no name of its own.
+            pairs = list(zip(trees, files, strict=True))
+            spec.WithGlobalFriends(pairs, alias)
+        else:  # one tree, in each of several files
+            spec.WithGlobalFriends(trees, files, alias)
     bounds = list(full.get("range", []))
     if len(bounds) in (1, 2):
         spec.WithGlobalRange(REntryRange(*bounds))
     return spec
+
+
+#: How many partial 3-D histograms ROOT fills in parallel and merges - a setting about how
+#: the filling is split, not about what is filled, so xrdroot keeps the number and fills the
+#: one histogram it fills.
+TH3_THREADS = 1
 
 
 class _Experimental:
@@ -415,11 +476,24 @@ class _Experimental:
 
     @staticmethod
     def AddProgressBar(frame: Any) -> None:
-        """``Experimental::AddProgressBar``: a terminal progress bar, which a batch run has not.
+        """``Experimental::AddProgressBar``: a progress bar for a frame's event loops.
 
-        The bar is drawn on stderr while an event loop runs; xrdroot's loops are not
-        interactive, so the call is accepted and does nothing.
+        ROOT draws a bar as the loop goes, on a terminal; a run nobody watches has one line
+        at the end of it - the full bar and the entries - printed on ``std::cout`` when the
+        frame's first result is computed, which is what a macro capturing ``std::cout`` reads.
         """
+        from .frame import progress_bar
+
+        progress_bar(frame._inner._graph)
+
+    @staticmethod
+    def ThreadsPerTH3(threads: Any) -> None:
+        """``Experimental::ThreadsPerTH3``: how many partial ``TH3``s an event loop fills and
+        merges. ROOT's number says how the filling is split; what it fills - the entries, the
+        means of each axis and every bin's content - is the same histogram xrdroot fills in
+        one pass, so the number is kept and the one histogram is filled."""
+        global TH3_THREADS
+        TH3_THREADS = int(threads)
 
     @staticmethod
     def FromSpec(jsonFile: Any, executor: Any = None) -> Any:

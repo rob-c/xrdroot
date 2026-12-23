@@ -570,3 +570,71 @@ def test_a_function_specialisation_for_arguments_it_cannot_work_out_is_refused()
     with pytest.raises(Refusal, match="a specialisation of f for arguments this translator "
                                       "cannot work out"):
         translate(source, "t.C")
+
+
+def test_a_specialisation_keyed_by_one_of_root_s_enumerators_is_that_enumerator(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """ROOT's ``RColumnElement<bool, ENTupleColumnType::kUnknown>`` keys a specialisation by an
+    enumerator of an enumeration ``<ROOT/RNTupleTypes.hxx>`` declares and a macro includes by
+    angle bracket, which a translation reads not at all: the name is one the program never
+    declares, and the runtime's own enumeration is what says which number it stands for, so
+    the instance and its specialisation are the one class.
+
+    This is ntuple_endian's and ntuple_packing's first refusal: ``RColumnElement<bool>`` with
+    the parameter defaulted to that enumerator was "a specialisation for arguments this
+    translator cannot work out".
+    """
+    source = """
+    template <typename CppT, ENTupleColumnType ColumnT = ENTupleColumnType::kUnknown>
+    class RColumnElement { public: int whole() { return sizeof(CppT); } };
+    template <> class RColumnElement<bool, ENTupleColumnType::kUnknown> {
+       public: int whole() { return 7; } };
+    void t() { RColumnElement<bool> b; RColumnElement<float> f;
+               printf("%d %d\\n", b.whole(), f.whole()); }
+    """
+    assert "class RColumnElement__bool_0" in translate(source, "t.C")
+    assert output(capsys, source) == "7 4\n"
+
+
+def test_a_specialisation_of_root_s_own_future_column_translates_whole() -> None:
+    """ROOT's ``RColumnElement<ROOT::Internal::RTestFutureColumn,
+    ROOT::Internal::kTestFutureColumnType>`` is keyed by an ``inline constexpr`` variable of
+    <ROOT/RNTupleTypes.hxx> and sized by a struct <ROOT/RColumnElementBase.hxx> declares,
+    and a translation reads neither: the constant's number is ROOT's own - the largest an
+    ``ENTupleColumnType`` can be, less one - and the stand-in struct is one ``uint32_t``.
+
+    Both are the data points ntuple_endian and ntuple_packing reach once the whole of
+    ``RColumnElement.hxx`` parses; the rest of what they need is pyroot's.
+    """
+    source = """
+    template <typename CppT, ENTupleColumnType ColumnT = ENTupleColumnType::kUnknown>
+    class RColumnElement : public RColumnElementBase {
+    public:
+       RColumnElement() : RColumnElementBase(sizeof(CppT)) {} };
+    template <>
+    class RColumnElement<ROOT::Internal::RTestFutureColumn,
+                         ROOT::Internal::kTestFutureColumnType> final : public RColumnElementBase {
+    public:
+       static constexpr std::size_t kSize = sizeof(ROOT::Internal::RTestFutureColumn);
+       RColumnElement() : RColumnElementBase(kSize) {} };
+    """
+    made = translate(source, "t.C")
+    assert "class RColumnElement__ROOT_Internal_RTestFutureColumn_2147483646" in made
+    assert "kSize = 4" in made
+
+
+def test_the_column_payloads_root_declares_in_an_angle_bracket_header_are_sized() -> None:
+    """<ROOT/RNTupleTypes.hxx>'s ``RColumnIndex`` and ``RColumnSwitch`` are what a column of
+    indices and a switch column hold in memory, and ``RColumnElement.hxx`` asks their size to
+    size the element that copies them. Eight bytes and sixteen, as ROOT 6.40.04 lays them out
+    on this platform, with twelve for the derived class the switch's tag leaves."""
+    source = """
+    void t() {
+       printf("%lu %lu %lu\\n", (unsigned long)sizeof(ROOT::Internal::RColumnIndex),
+              (unsigned long)sizeof(ROOT::Internal::RColumnSwitch),
+              (unsigned long)alignof(ROOT::Internal::RColumnSwitch));
+    }
+    """
+    made = translate(source, "t.C")
+    assert "printf('%lu %lu %lu\\n', 8, 16, 8)" in made

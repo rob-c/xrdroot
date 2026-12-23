@@ -9,7 +9,8 @@ import pytest
 import xrdroot
 import xrdroot.pyroot as ROOT
 from pyrootsupport import fresh
-from xrdroot.pyroot.ntuple.printing import json_text
+from xrdroot.pyroot.ntuple import reading as reading_module
+from xrdroot.pyroot.ntuple.printing import Field, field_tree, json_text
 from xrdroot.pyroot.ntuple.reading import _held_as
 
 DATA = pathlib.Path(__file__).parent / "data" / "rntuple"
@@ -18,6 +19,13 @@ DATA = pathlib.Path(__file__).parent / "data" / "rntuple"
 @pytest.fixture(autouse=True)
 def _fresh(tmp_path):
     yield from fresh(tmp_path)
+
+
+def _emulating() -> ROOT.RNTupleDescriptor.RCreateModelOptions:
+    """The options a model of a class nothing declares is rebuilt with, ROOT's emulation."""
+    options = ROOT.RNTupleDescriptor.RCreateModelOptions()
+    options.SetEmulateUnknownTypes(True)
+    return options
 
 
 def _write(path: str = "r.root", name: str = "events") -> None:
@@ -54,8 +62,15 @@ def test_a_reader_with_no_model_has_every_field_it_can_hold() -> None:
     assert reader.GetModel().GetDefaultEntry().GetPtr("s").value == "c\\d"
     path = DATA / "test_nested_structs_rntuple_v1-0-0-0.root"
     nested = ROOT.RNTupleReader.Open("ntuple", str(path))
-    assert nested.GetModel().GetFieldNames() == []
+    # ROOT's model of this file holds its struct only when something declares the class,
+    # so asking for the model is the refusal ROOT throws - the members are still read by
+    # the views, which do not go through a model.
+    with pytest.raises(ROOT.RException) as refused:
+        nested.GetModel()
+    assert "unknown type: TopStruct" in refused.value.GetError().GetReport()
     assert nested.GetView["int"]("my_struct.i")(2) == 2
+    emulated = ROOT.RNTupleReader.Open(_emulating(), "ntuple", str(path))
+    assert emulated.GetModel().GetFieldNames() == ["my_struct"]
 
 
 def test_a_view_of_a_record_field_hands_out_an_object_of_its_class() -> None:
@@ -100,16 +115,35 @@ def test_a_view_reads_a_field_by_entry_and_a_vectors_items_by_theirs() -> None:
 
 
 def test_a_view_of_a_type_xrdroot_cannot_hold_hands_the_column_out_as_it_is() -> None:
-    """A view named for a type this layer refuses - a vector of strings - gives the
-    column's own value rather than refusing the read of a field it can still give."""
+    """A view named for a type this layer refuses - an atomic, whose field RNTuple writes
+    from the item under it - gives the column's own value rather than refusing the read
+    of a field it can still give."""
     _write()
     reader = ROOT.RNTupleReader.Open("events", "r.root")
-    plain = ROOT.RNTupleView(reader, "n", "std::vector<std::string>")
+    plain = ROOT.RNTupleView(reader, "n", "std::atomic<int>")
     assert plain(0) == 1
     #: A view made by its name alone reads the type the file keeps for the field, and a
     #: field the file does not have is a view that hands the column out as it is.
     assert ROOT.RNTupleView(reader, "n")(0) == 1
     assert _held_as(reader, "nothing", None) is None
+
+
+def test_a_view_of_a_nullable_field_hands_out_the_optional_it_holds() -> None:
+    """``GetView<std::optional<float>>(name)(i)`` is a ``std::optional``, empty where the
+    entry kept nothing - a field added to a model after entries were written has no value
+    for them - so ``has_value()`` and ``value()`` are asked of it, as ROOT's view answers."""
+    model = ROOT.RNTupleModel.Create()
+    model.MakeField["std::optional<float>"]("A")
+    writer = ROOT.RNTupleWriter.Recreate(ROOT.std.move(model), "events", "opt.root")
+    ptr = writer.GetModel().GetDefaultEntry().GetPtr["std::optional<float>"]("A")
+    ptr.value = 1.0
+    writer.Fill()
+    ptr.reset()
+    writer.Fill()
+    del writer
+    view = ROOT.RNTupleReader.Open("events", "opt.root").GetView["std::optional<float>"]("A")
+    assert view(0).has_value() and view(0).value() == 1.0
+    assert not view(1).has_value()
 
 
 def test_a_reader_prints_its_fields_in_roots_box_and_an_entry_in_json(capsys) -> None:
@@ -147,6 +181,96 @@ def test_an_entry_in_json_takes_the_streams_format_for_its_numbers() -> None:
     stream = ROOT.std.ostringstream()
     stream << ROOT.std.fixed << ROOT.std.setprecision(2)
     assert json_text({"x": -0.1535}, stream) == '{\n  "x": -0.15\n}\n'
+
+
+def test_an_entry_in_json_writes_a_bitset_as_root_writes_its_bit_string() -> None:
+    """ROOT's visitor hands a ``std::bitset`` over as its text, highest bit first, while a
+    reader hands the bits over lowest first, the way the column stores them - so a
+    ``std::bitset<4>`` of ``1000`` reads back as four flags whose last is set."""
+    model = ROOT.RNTupleModel.Create()
+    bits = model.MakeField["std::bitset<4>"]("bs")
+    writer = ROOT.RNTupleWriter.Recreate(ROOT.std.move(model), "ntpl", "b.root")
+    bits.value = ROOT.std.bitset[4]("1000")
+    writer.Fill()
+    bits.value = ROOT.std.bitset[4]("0101")
+    writer.Fill()
+    del writer
+    with ROOT.RNTupleReader.Open("ntpl", "b.root") as reader:
+        assert reader._read("bs")[0].tolist() == [False, False, False, True]
+        reader.Show(0)
+        out = ROOT.std.ostringstream()
+        reader.Show(1, out)
+        assert out.str() == '{\n  "bs": "0101"\n}\n'
+    assert json_text({"bs": [False, False, False, True]}, None,
+                     {"bs": Field("bs", "std::bitset<4>")}) == (
+        '{\n  "bs": "1000"\n}\n')  # fmt: skip
+
+
+def test_an_entry_in_json_writes_a_byte_in_hex_and_an_empty_pointer_as_null() -> None:
+    """A ``std::byte`` is the number it holds to a reader but hexadecimal to ROOT's JSON -
+    ``0x89`` - and a ``std::unique_ptr`` that holds nothing is JSON's ``null``."""
+    model = ROOT.RNTupleModel.Create()
+    byte = model.MakeField["std::byte"]("byte")
+    held = model.MakeField["std::unique_ptr<std::string>"]("pstring")
+    writer = ROOT.RNTupleWriter.Recreate(ROOT.std.move(model), "ntpl", "y.root")
+    byte.value = 137
+    writer.Fill()
+    byte.value = 42
+    held.value = "abc"
+    writer.Fill()
+    del writer
+    with ROOT.RNTupleReader.Open("ntpl", "y.root") as reader:
+        out = ROOT.std.ostringstream()
+        reader.Show(0, out)
+        assert out.str() == '{\n  "byte": 0x89,\n  "pstring": null\n}\n'
+        assert reader._read("byte")[0] == 137
+        tree = field_tree(reader._ntuple)
+    assert json_text({"byte": 137, "pstring": None}, None, tree) == (
+        '{\n  "byte": 0x89,\n  "pstring": null\n}\n')  # fmt: skip
+
+
+def test_an_entry_in_json_names_a_member_as_the_descriptors_field_tree_does() -> None:
+    """``Show`` walks the descriptor's tree, so a base class's record is named ``:_0`` - as
+    ROOT's field tree names it - and a ``std::byte`` member of a record is hexadecimal
+    like one outside a record; the reader finds the base's record under the class's name."""
+    inner = [Field("a", "float"), Field("b", "std::byte")]
+    members = [Field(":_0", "CustomStruct", inner), Field("a_v", "std::vector<float>"),
+               Field("laid_out_elsewhere", "float")]  # a member the reader gave no value for
+    tree = {"DerivedA": Field("DerivedA", "DerivedA", members)}
+    value = {"CustomStruct": {"a": 4.1, "b": 0}, "a_v": []}
+    assert json_text({"DerivedA": value}, None, tree) == (
+        '{\n  "DerivedA": {\n    ":_0": {\n      "a": 4.1,\n      "b": 0x00\n    },\n'
+        '    "a_v": []\n  }\n}\n')  # fmt: skip
+
+
+def test_an_entry_in_json_writes_a_record_of_an_untyped_field_from_its_values_alone() -> None:
+    """A record the file keeps no type name for - a collection made by hand - has no type
+    here to read a member's name or format from, and is written as the values come."""
+    untyped = Field("_0", "")
+    assert untyped.kind is None
+    assert json_text({"c": [{"a": 1, "b": [2]}]}, None, {"c": Field("c", "")}) == (
+        '{\n  "c": [{"a": 1, "b": [2]}]\n}\n')  # fmt: skip
+    pair = Field("p", "std::pair<float,std::string>")
+    assert json_text({"p": {"_0": 1.5, "_1": "x"}}, None, {"p": pair}) == (
+        '{\n  "p": {\n    "_0": 1.5,\n    "_1": "x"\n  }\n}\n')  # fmt: skip
+
+
+def test_an_entry_in_json_writes_a_map_as_the_pairs_the_file_stores_it_as() -> None:
+    """A map is a collection of ``std::pair`` records, which ROOT shows as its pairs in key
+    order - ``[{"_0": "bar", "_1": 2.72}, …]`` - and not as the object a reader hands
+    over."""
+    tree = {"mapF": Field("mapF", "std::map<std::string,float>")}
+    assert json_text({"mapF": {"foo": 3.14, "bar": 2.72}}, None, tree) == (
+        '{\n  "mapF": [{"_0": "bar", "_1": 2.72}, {"_0": "foo", "_1": 3.14}]\n}\n')  # fmt: skip
+
+
+def test_loading_an_entry_past_the_end_is_refused_in_roots_words() -> None:
+    """ROOT's ``RPageSource::LoadEntry`` refuses an entry the source has not got before it
+    reads a column of it, and ROOT's own test matches on its words."""
+    _write()
+    reader = ROOT.RNTupleReader.Open("events", "r.root")
+    with pytest.raises(Exception, match="entry with index 2 out of bounds"):
+        reader.LoadEntry(2)
 
 
 def test_a_reader_is_a_context_manager_that_lets_its_file_go() -> None:
@@ -217,7 +341,7 @@ def test_a_model_of_every_field_leaves_a_record_to_the_views_of_its_members() ->
         def cxx_types(self) -> dict[str, str]:
             return {"n": "int", "rec": "TLorentzVector", "vs": "std::vector<std::string>"}
 
-    assert _model_of(_Written()).GetFieldNames() == ["n"]
+    assert _model_of(_Written()).GetFieldNames() == ["n", "vs"]
 
 
 # -- the descriptor's clusters and pages -----------------------------------------
@@ -263,3 +387,159 @@ def test_a_cluster_that_this_rntuple_does_not_have_is_an_index_error() -> None:
     count = descriptor.GetNClusters()
     with pytest.raises(IndexError, match=f"there is no cluster {count}"):
         descriptor.GetClusterDescriptor(count)
+
+
+# -- the index a schema is walked by ---------------------------------------------
+
+
+def test_the_index_of_a_schemas_fields_is_built_once_for_all_of_them() -> None:
+    """``_principals`` answers every field's first column, and asks the schema for its id
+    index once: building it again per field costs the square of a hundred thousand fields,
+    which is the model ``ntuple_limits`` writes."""
+    from xrdroot.pyroot.ntuple.reading import _principals
+
+    class _Field:
+        def __init__(self, ident: int) -> None:
+            self.id, self.name, self.top = ident, f"f{ident}", True
+            self.parent, self.children, self.flags = -1, [], 0
+
+    class _CountingFields(list):
+        """A schema's fields, counting how many times they are indexed by id."""
+        walked = 0
+
+        def __iter__(self):  # type: ignore[no-untyped-def]
+            type(self).walked += 1
+            return super().__iter__()
+
+    class _Column:
+        flags = first = 0
+
+        def __init__(self, field: int) -> None:
+            self.field = field
+
+    class _Schema:
+        fields = _CountingFields(_Field(index) for index in range(50))
+
+    class _Store:
+        schema = _Schema()
+
+    _Store.schema.columns = [_Column(index) for index in range(50)]
+
+    class _Ntuple:
+        _store = _Store()
+
+    principals = _principals(_Ntuple())
+    assert sorted(principals) == sorted(f"f{index}" for index in range(50))
+    assert principals["f7"].GetFirstElementIndex() == 0
+    #: Once for the index and once for the loop over it - constant in the number of fields,
+    #: where indexing them inside each field's own walk would be that number squared.
+    assert _CountingFields.walked == 2
+
+
+def test_a_view_of_a_number_reads_its_column_with_one_call_a_value() -> None:
+    """``view(i)`` of a plain number is ``column.item(i)`` - one call into the column -
+    and the column is asked for once, not once an entry.
+
+    A bulk read of a large RNTuple is ten million of these, so a NumPy scalar made and
+    a method called on it, and a reader asked for the column again at every value, are
+    what keeps a test of ROOT's from fitting its cap.
+    """
+    _write()
+    reader = ROOT.RNTupleReader.Open("events", "r.root")
+    view = reader.GetView["int"]("n")
+    assert view(0) == 1
+    column = reader._columns["n"]
+
+    class _Counted(type(column)):
+        items, gets = 0, 0
+
+        def item(self, *args):
+            _Counted.items += 1
+            return super().item(*args)
+
+        def __getitem__(self, index):
+            _Counted.gets += 1
+            return super().__getitem__(index)
+
+    asked = []
+    asked_once = reader.column
+    reader.column = lambda name: asked.append(name) or asked_once(name)
+    reader._columns["n"] = counted = column.view(_Counted)
+    second = reader.GetView["int"]("n")
+    assert [second(i) for i in range(len(counted))] == [1, 2]
+    assert (_Counted.items, _Counted.gets) == (2, 0), "one call into the column a value"
+    assert asked == ["n"], "the column is asked for once, then kept"
+    #: A value a view cannot hand out as the column keeps it - here a ``double`` of a
+    #: ``float`` field, which ROOT converts - takes the whole of the read, and a number
+    #: outside the column is ROOT's ``RException``.
+    cast = reader.GetView["double"]("x")
+    assert cast(0) == 0.25
+    with pytest.raises(RuntimeError, match="index 2 is out of bounds for field 'n'"):
+        view(2)
+    with pytest.raises(RuntimeError, match="index -1 is out of bounds for field 'n'"):
+        view(-1)
+
+
+def test_a_view_read_while_the_counters_are_on_counts_the_pages_it_unseals() -> None:
+    """The one call a plain number's read takes is for a reader whose counters are off.
+
+    With them on, every value a view hands out unseals the pages of the cluster it is in,
+    as ROOT's page source does, and the counter says so - so a view of a number that was
+    read before the counters were turned on is read the whole way afterwards.
+    """
+    _write()
+    reader = ROOT.RNTupleReader.Open("events", "r.root")
+    view = reader.GetView["int"]("n")
+    assert view(0) == 1
+    reader.EnableMetrics()
+    unsealed = reader.GetMetrics().GetCounter("RNTupleReader.RPageSourceFile.nPageUnsealed")
+    before = unsealed.GetValueAsInt()
+    assert view(1) == 2
+    assert unsealed.GetValueAsInt() > before
+
+
+def test_an_entry_is_loaded_by_a_plan_whose_disk_types_are_asked_once() -> None:
+    """What the file keeps each field as is a property of the file, so a reader asks it when
+    the entry it loads is first planned and not at every entry of a walk.
+
+    ``_disk_type`` parses the file's spelling of a type - through the pycxx standard library's
+    own spelling rules - which is what a ``LoadEntry`` of one field of a million entries
+    would otherwise ask a million times to be told the same type.
+    """
+    _write()
+    reader = ROOT.RNTupleReader.Open("events", "r.root")
+    asked: list[str] = []
+    known = reading_module._disk_type
+
+    def counted(reader_: object, name: str, kind: object) -> object:
+        asked.append(name)
+        return known(reader_, name, kind)
+
+    reading_module._disk_type = counted
+    try:
+        for entry in reader.GetEntryRange():
+            reader.LoadEntry(entry)
+    finally:
+        reading_module._disk_type = known
+    assert sorted(asked) == ["n", "ok", "pt", "s", "x"]
+
+
+def test_a_page_source_named_in_full_refuses_an_invalid_entry_range() -> None:
+    """``ROOT::Internal::RPageSourceFile`` is the page-level engine class a program names
+    in full, and its ``SetEntryRange`` refuses a range past the entries there are - in
+    ROOT's words, as ROOT's own RPageSource::SetEntryRange throws."""
+    _write()
+    source = ROOT.Internal.RPageSourceFile("events", "r.root", ROOT.RNTupleReadOptions())
+    source.Attach()
+    with pytest.raises(Exception, match="invalid entry range"):
+        source.SetEntryRange([0, source.GetNEntries() + 1])
+    source.SetEntryRange([0, source.GetNEntries()])
+
+
+def test_a_fields_shared_ptr_answers_the_cxx_type_the_field_was_declared_with() -> None:
+    """A ``char *`` taken over a field's value - ``reinterpret_cast<char *>(&val)[b]``,
+    which is how a split column is packed - walks the memory the number is stored in, so
+    the holder tells the byte machinery the C++ spelling it was declared with."""
+    model = ROOT.RNTupleModel.Create()
+    held = model.MakeField["std::int16_t"]("n")
+    assert held.ctype == "std::int16_t"

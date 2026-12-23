@@ -440,3 +440,27 @@ def test_file_raii_guards_a_scratch_file_and_removes_it_when_its_scope_ends(tmp_
     remove_all()
     assert not any((tmp_path / f"alive{at}.root").exists() for at in range(2))
     assert LIVE == []
+
+
+NO_SEMICOLON = """
+TEST(Diag, NoSemicolon) {
+   try {
+      ROOT_EXPECT_NODIAG(printf("plain\\n"))
+      ROOT_EXPECT_ERROR(Error("Where", "what"), "Where", "what")
+   } catch (const std::exception &e) {
+      ADD_FAILURE() << e.what();
+   }
+}
+"""
+
+
+def test_root_expect_may_be_written_without_a_semicolon_as_roots_own_tests_write_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """ROOT's ``TestSupport.hxx`` makes ``ROOT_EXPECT_*(...)`` a *block*, so a call site owes
+    no semicolon - ``dataframe_snapshot.cxx:1084`` writes none - while one that does write a
+    ``;`` is still a block followed by an empty statement."""
+    status, out = ran(program(tmp_path, NO_SEMICOLON), capsys)
+    assert status == 0
+    assert "[       OK ] Diag.NoSemicolon" in out
+    assert "plain\n" in out

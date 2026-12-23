@@ -43,6 +43,7 @@ from .errors import UnsupportedFeatureError
 from .objects import LEAF_TYPES
 from .tree import Jagged
 from .wmeasure import Measuring, basket_slots, file_named, version
+from .wpacking import DOUBLE32, FLOAT16, pack_member, packed_size
 from .writer import BASKET_BYTES, BITS, Placed, Stored, WBuffer, _checked
 
 if TYPE_CHECKING:  # pragma: no cover - for the type checker, not for running
@@ -66,6 +67,9 @@ SUBLEAF_VERSION = 1
 OBJARRAY_VERSION = 3
 BASKET_VERSION = 3
 ATTRIBUTE_VERSION = 2
+#: The version ROOT streams each leaf class's own record at: the two packed floats were
+#: changed when their range was moved into the recipe, and everything else is still 1.
+LEAF_VERSIONS = {"TLeafF16": 2, "TLeafD32": 2}
 #: ``TAttMarker``'s own version, which ROOT 6.40 streams a tree's marker base at.
 MARKER_VERSION = 3
 #: The fill style every ``TBranch`` ROOT makes carries in its ``TAttFill``.
@@ -90,6 +94,17 @@ WEIGHT = 1.0
 MIN_BASKETS = 10
 #: The smallest table of entry offsets ROOT shrinks a branch's guess to.
 MIN_OFFSET_LEN = 10
+
+#: ``TBasket::EIOBits::kGenerateOffsetMap``: the one IO feature ROOT 6.40 defines, which says a
+#: basket carries no table of where each entry begins because a reader works one out - the entry
+#: sizes of a counted leaf come from the counter's own values.
+GENERATE_OFFSET_MAP = 1
+
+#: What ``TBasket``'s flag byte holds, digit by digit, as ROOT writes it: the ten says the
+#: entries' bytes follow the key in this record, a two says the entries need no table of where
+#: each begins, and a one says the table is there after them; eighty more says the table was left
+#: out for a reader to work out.
+_BUFFERED, _TABLED, _SIZED, _GENERATED = 10, 1, 2, 80
 
 #: What ROOT calls a column of each :mod:`array` type code: the leaf class,
 #: the letter a branch title spells the type with, how wide one value is, and
@@ -425,6 +440,7 @@ class _Column:
         "part",
         "file_name",
         "home",
+        "io_bits",
     )
 
     def __init__(
@@ -466,6 +482,10 @@ class _Column:
         #: and that file being written; none for a column whose baskets are the tree's file's.
         self.file_name = ""
         self.home: Any = None
+        #: The IO-feature bits a basket of this column carries, when a program changed them on
+        #: the basket it held - ``TBranch::FlushBaskets`` writes that basket out as it is - and
+        #: ``None`` for the tree's own.
+        self.io_bits: int | None = None
 
     def _leaf_class(self) -> tuple[str, str, int, bool]:
         return LEAVES[self.typecode]
@@ -526,6 +546,17 @@ class _Column:
     def table(self, keylen: int) -> bytes:
         """What a basket carries after its entries: nothing, for a fixed column."""
         return b""
+
+    def row_shape(self) -> tuple[int, int] | None:
+        """The bytes one entry takes, as ``(the bytes in front of the values, a value's width)``,
+        for a column whose entries are as long as the leaf counting them says.
+
+        A basket of such a column may leave out the table of where each entry begins - ROOT's
+        ``kGenerateOffsetMap`` - because a reader told the counter's values works the table out
+        entry by entry. ``None`` is the answer for a column no counter can size, whose table the
+        basket therefore has to carry.
+        """
+        return None
 
     def pack(self, value: Any) -> bytes:
         """One entry's bytes, or a ``ValueError`` saying what was wrong with it."""
@@ -589,6 +620,110 @@ class _Column:
         self.buffer = bytearray()
         self.pending = 0
 
+    @property
+    def len_type(self) -> int:
+        """``fLenType``: the bytes one value takes in memory, which a packed float's is not
+        the three or four bytes the same value takes on file."""
+        return self.itemsize
+
+
+class _Packed(_Column):
+    """A ``Float16_t`` or ``Double32_t`` column: a float squeezed as its recipe says.
+
+    A value holds four or eight bytes in the address and takes three or four on file - the
+    numbers are written by :mod:`xrdroot.wpacking`, the arithmetic of ROOT's
+    ``TBufferFile::WriteFloat16`` and ``WriteDouble32``, done on a whole column at once. The
+    leaf keeps the width of the value in memory as its ``fLenType``, as ROOT's own
+    ``TLeafF16`` answers four and ``TLeafD32`` eight, and its title is the leaf list whole -
+    ``arr[n]/d[0,100,32]`` - because that recipe is all a reader has to unpick the bytes by.
+    """
+
+    __slots__ = ("double32", "given")
+
+    def __init__(
+        self,
+        name: str,
+        code: str,
+        length: int,
+        basket_size: int,
+        recipe: str,
+        part: tuple[str, str] | None = None,
+    ) -> None:
+        self.double32 = code == "d"
+        #: The recipe as the leaf list wrote it, ``[0,1000000,20]`` - or empty, which is the
+        #: type's own packing: a ``Double32_t`` kept as a float, a ``Float16_t`` with twelve
+        #: bits of mantissa.
+        self.given = recipe
+        super().__init__(name, code, length, basket_size, part)
+
+    @property
+    def stype(self) -> int:
+        """``TStreamerInfo``'s type of the member this leaf is: ``kFloat16`` or ``kDouble32``."""
+        return DOUBLE32 if self.double32 else FLOAT16
+
+    def _leaf_class(self) -> tuple[str, str, int, bool]:
+        """The leaf class, its letter, how many bytes a value takes on file, and unsigned."""
+        classname = "TLeafD32" if self.double32 else "TLeafF16"
+        return classname, "d" if self.double32 else "f", packed_size(self.stype, self.given), False
+
+    @property
+    def len_type(self) -> int:
+        return 8 if self.double32 else 4
+
+    @property
+    def leaf_title(self) -> str:
+        """The leaf's title: the leaf list whole when it wrote a recipe, its name otherwise.
+
+        ROOT titles the leaf of a plain ``ddef/d`` by the name alone and one of
+        ``single/d[0,100,32]`` by the whole list - the recipe is what a reader has to
+        unpick the bytes by, so it is kept where it was written.
+        """
+        if self.part is not None:
+            base = self.part[1]
+        else:
+            base = self.name if self.length == 1 else f"{self.name}[{self.length}]"
+        return f"{base}/{self.letter}{self.given}" if self.given else base
+
+    @property
+    def title(self) -> str:
+        """The branch's title, which ROOT writes as the leaf list it was made from."""
+        return self.leaf_title
+
+    def pack(self, value: Any) -> bytes:
+        """One entry's bytes, squeezed as the recipe says."""
+        values = (value,) if self.length == 1 else _row(value, self.length, self.name)
+        return pack_member(self.stype, self.given, np.asarray(values, dtype=self.typecode))
+
+    def pack_one(self, value: Any) -> Packed:
+        """One entry, as :meth:`pack_many` gives many."""
+        return self.pack(value), None
+
+    def pack_many(self, values: Any) -> Packed:
+        """A whole column of entries, packed at once."""
+        given = np.asarray(values, dtype=self.typecode)
+        want = (len(given),) if self.length == 1 else (len(given), self.length)
+        if given.ndim == 0 or int(np.prod(given.shape[1:])) != self.length:
+            raise ValueError(
+                f"{self.name!r} takes {self.length} values per entry, and these are "
+                f"shaped {given.shape}; give an array of shape {('n', *want[1:])}"
+            )
+        return pack_member(self.stype, self.given, given.reshape(-1)), None
+
+
+def _row(value: Any, length: int, name: str) -> list[Any]:
+    """One entry of a fixed-size array column, refused when it holds another number."""
+    try:
+        values = list(value)
+    except TypeError:
+        raise ValueError(
+            f"{name!r} takes {length} values per entry, and {value!r} is not a sequence of them"
+        ) from None
+    if len(values) != length:
+        raise ValueError(
+            f"{name!r} takes {length} values per entry, and this one has {len(values)}"
+        )
+    return values
+
 
 class _Counter(_Column):
     """The branch saying how many values each entry of a varying column holds.
@@ -625,6 +760,21 @@ class LeafList(NamedTuple):
     code: str
     parts: tuple[tuple[str, str, int], ...]
     codes: tuple[str, ...] = ()
+
+
+class PackedFloat(NamedTuple):
+    """A leaf whose values are a ``Float16_t`` or a ``Double32_t``, squeezed as it says.
+
+    ROOT spells the two with the type letters ``f`` and ``d`` - the same letters as
+    ``F`` and ``D`` to a plain :mod:`array` code - so what makes a leaf packed is the
+    letter and the recipe after it: ``[xmin,xmax,nbits]`` of whole steps across a range,
+    or ``[0,0,nbits]`` of a mantissa cut short. What is written on file is three or four
+    bytes a value against the four or eight the address holds.
+    """
+
+    code: str
+    size: int
+    recipe: str
 
 
 class _Record(_Column):
@@ -765,6 +915,11 @@ class _Rows(_Variable):
     @property
     def leaf_title(self) -> str:
         return f"{self.name}[{self.counter.name}]"
+
+    def row_shape(self) -> tuple[int, int] | None:
+        """A row of numbers and nothing in front of them: ROOT writes no count per entry for a
+        plain leaf, the counter's own values being where the count comes from."""
+        return 0, self.itemsize
 
     def pack(self, value: Any) -> bytes:
         return _cast(self, _as_row(self.name, value))
@@ -1138,11 +1293,11 @@ def _leaf(
     """
     name, title, length = column.leaf_name, column.leaf_title, column.leaf_len
     at = buf.tag(column.classname)
-    outer = buf.start(SUBLEAF_VERSION)
+    outer = buf.start(LEAF_VERSIONS.get(column.classname, SUBLEAF_VERSION))
     inner = buf.start(LEAF_VERSION)
     buf.named(name, title)
     buf.i32(length)
-    buf.i32(column.itemsize)
+    buf.i32(column.len_type)
     buf.i32(offset)  # fOffset: where in an entry the leaf's value starts
     buf.u8(int(column.is_range))
     buf.u8(int(column.unsigned))
@@ -1271,6 +1426,8 @@ def _declared(
         return _Text(name, basket_size, spec.width, part)
     if isinstance(spec, LeafList):
         return _Record(name, spec, basket_size)
+    if isinstance(spec, PackedFloat):
+        return _Packed(name, spec.code, spec.size, basket_size, spec.recipe, part)
     typecode, length = _typecode(name, spec)
     if isinstance(length, int):
         return _Column(name, typecode, length, basket_size, part)
@@ -1384,6 +1541,10 @@ class WritableTree:
         #: ``TTree::kOnlyFlushAtCluster``: baskets close only where a cluster ends, however
         #: full they are - ROOT's one-basket-per-cluster mode.
         self.only_at_cluster = False
+        #: ``TTree::SetIOFeatures``'s bits: every basket this tree writes from here on carries
+        #: them, and a basket of a counted column leaves its table of entry offsets out when they
+        #: say ``kGenerateOffsetMap``.
+        self.io_features = 0
         #: The compressed bytes whose passing ``TTree::Fill`` first flushes at - its default
         #: ``fAutoFlush``, negated - when that is watched for; 0 when it is not. ``crossed``
         #: is how many entries the tree held when its baskets first passed them.
@@ -1411,6 +1572,17 @@ class WritableTree:
         self._keys_written: list[tuple[int, int, int, int]] = []
         #: The files :meth:`divert` sends baskets to, by the name each was given.
         self._apart: dict[str, Any] = {}
+        #: ``TBranch::SetBasketSize`` told after the tree had entries, by branch: the entry
+        #: count from which each size holds, in the order it was told. ROOT's basket closes
+        #: when the bytes it holds reach the size in force at that ``Fill``, so a size told
+        #: again half way through the fill changes where the baskets after it end - which is
+        #: what ``gtest/tree/tree/testTTreeCluster`` counts the baskets of.
+        self.basket_resizes: dict[str, list[tuple[int, int]]] = {}
+        #: How far each branch's basket sizes have been told, for a feed that walks them.
+        self._resized_at: dict[str, int] = {}
+        #: The entry each branch's basket size was last worked out at, by
+        #: ``TTree::OptimizeBaskets``, which a size told after it overrides.
+        self.optimised_at: dict[str, int] = {}
         self._columns: dict[str, _Column] = {}
         self._counters: dict[str, _Counter] = {}
         #: Each branch at the top of the tree: a column, or a branch of objects (see
@@ -1710,34 +1882,85 @@ class WritableTree:
     def _feed(self, column: _Column, packed: Packed) -> Iterator[int]:
         raw, sizes = packed
         if sizes is None:
-            return self._feed_fixed(column, raw)
-        return self._feed_rows(column, raw, sizes)
+            return self._feed_fixed(column, raw, self._entries)
+        return self._feed_rows(column, raw, sizes, self._entries)
 
-    def _feed_fixed(self, column: _Column, raw: bytes) -> Iterator[int]:
+    def _feed_fixed(self, column: _Column, raw: bytes, start: int = 0) -> Iterator[int]:
         """Pour many entries into one column, a basket's worth at a time.
 
         A basket goes out by ROOT's rule (see the module's docstring), which for
         a column of fixed-size entries is a fixed number of them - the same
         number a row at a time would have reached - so the file is the same
-        whichever way the entries were given.
+        whichever way the entries were given. A basket size told again while the
+        fill is going on changes that number from the entry it was told at, and a
+        size smaller than what the basket already holds sends it out with one
+        entry more in it, which is what ROOT's own ``Fill`` then finds.
         """
         if self.only_at_cluster:  # ROOT's one-basket-per-cluster: nothing closes on size
             column.keep(raw, None)
             return
-        per = self._per_basket(column)
+        size = column.size
+        total = len(raw) // size
         at = 0
-        while at < len(raw):
-            take = (per - column.pending) * column.size
-            chunk = raw[at : at + take]
+        while at < total:
+            self._resized(column, start + at)
+            per = self._per_basket(column)
+            if column.pending >= per:  # the size shrank under the basket: it goes next entry
+                column.keep(raw[at * size : (at + 1) * size], None)
+                at += 1
+                yield at
+                self._flush(column, start + at)
+                continue
+            take = min(per - column.pending, self._before_resize(column, start + at, total - at))
+            chunk = raw[at * size : (at + take) * size]
             column.keep(chunk, None)
-            at += len(chunk)
+            at += len(chunk) // size
             if column.pending >= per:
-                filled = at // column.size  # the entry that fills the basket, before it goes
-                yield filled
-                self._flush(column, self._entries + filled)
+                yield at  # the entry that fills the basket, before it goes out
+                self._flush(column, start + at)
+
+    def _before_resize(self, column: _Column, entry: int, room: int) -> int:
+        """How many entries may still be filled before this column's size is told again.
+
+        A basket closes by the size in force, so the entry a size was told at ends the run
+        the current size may fill: ROOT's own ``Fill`` reads the branch's size afresh at
+        every entry, and the basket the smaller size no longer holds goes out at the next.
+        """
+        told = self._next_resize(column, entry)
+        return room if told is None else max(1, min(room, told - entry))
+
+    def _next_resize(self, column: _Column, entry: int) -> int | None:
+        """The entry at which this column's basket size is told again, if it is."""
+        schedule = self.basket_resizes.get(column.name)
+        at = self._resized_at.get(column.name, 0)
+        if not schedule or at >= len(schedule):
+            return None
+        return schedule[at][0]
+
+    def _per_basket(self, column: _Column) -> int:
+        """How many entries of a fixed column a basket holds at the size in force now."""
+        room = column.basket_size - self._basket_keylen(column) - column.size
+        return max(1, -(-room // column.size))
+
+    def _resized(self, column: _Column, entry: int) -> None:
+        """Take in the basket size told for ``column`` at or before ``entry``, if any.
+
+        ROOT keeps one size per branch and a program that sets it again mid-fill changes
+        where the baskets after that entry close; the sizes are applied once each, in the
+        order they were told, so a size ``TTree::OptimizeBaskets`` worked out later is not
+        undone by an older one.
+        """
+        schedule = self.basket_resizes.get(column.name)
+        if not schedule:
+            return
+        at = self._resized_at.get(column.name, 0)
+        while at < len(schedule) and schedule[at][0] <= entry:
+            column.basket_size = schedule[at][1]
+            at += 1
+        self._resized_at[column.name] = at
 
     def _feed_rows(
-        self, column: _Column, raw: bytes, sizes: np.ndarray[Any, Any]
+        self, column: _Column, raw: bytes, sizes: np.ndarray[Any, Any], start: int = 0
     ) -> Iterator[int]:
         """Pour entries of different sizes into one column, a basket at a time.
 
@@ -1750,6 +1973,7 @@ class WritableTree:
             return
         at = done = 0
         while done < len(sizes):
+            self._resized(column, start + done)
             filling = self._until_full(column, sizes[done:])
             rows = sizes[done : done + filling]
             full = len(rows) == filling
@@ -1758,7 +1982,25 @@ class WritableTree:
             at, done = end, done + len(rows)
             if full:
                 yield done
-                self._flush(column, self._entries + done)
+                self._flush(column, start + done)
+
+    def _bits(self, column: _Column) -> int:
+        """The IO-feature bits a basket of ``column`` carries.
+
+        The tree's own, unless a program changed them on the basket it was handed: ROOT's
+        basket is the one the branch will write, so what it says of itself is what goes on file.
+        """
+        held = self.io_features if column.io_bits is None else column.io_bits
+        return int(held) & 0xFF
+
+    def _generates(self, column: _Column) -> bool:
+        """Whether this column's basket leaves out the table of where each entry begins.
+
+        Only a tree told ``kGenerateOffsetMap`` may, and only for a column whose entries are as
+        long as the leaf counting them says: ROOT's ``TBasket::CanGenerateOffsetArray``, which a
+        reader reproduces from the counter's own values.
+        """
+        return bool(self._bits(column) & GENERATE_OFFSET_MAP) and column.row_shape() is not None
 
     def _until_full(self, column: _Column, sizes: np.ndarray[Any, Any] | None) -> int:
         """How many more entries fill a column's basket, the one that fills it among them.
@@ -1783,11 +2025,17 @@ class WritableTree:
 
     def _basket_keylen(self, column: _Column) -> int:
         """How long the key of each of a column's baskets is: the wide key ROOT gives them."""
-        return self._basket_key(column.name)
+        return self._basket_key(column.name, self._bits(column))
 
-    def _basket_key(self, branch: str) -> int:
-        """How long the key of a basket of the branch ``branch`` is."""
-        return self._file._key_length("TBasket", branch, self.basket_tree, extra=19, wide=True)
+    def _basket_key(self, branch: str, bits: int | None = None) -> int:
+        """How long the key of a basket of the branch ``branch`` is.
+
+        A tree told IO features writes a byte of them into each basket's header, and ROOT's key
+        length counts that byte - which is why a basket of a branch of a tree with the feature is
+        a byte longer than the same branch's basket without it.
+        """
+        extra = 20 if (self.io_features if bits is None else bits) else 19
+        return self._file._key_length("TBasket", branch, self.basket_tree, extra=extra, wide=True)
 
     def filling(self) -> Filling:
         """What ROOT holds of this tree while it is still being filled: what ``TTree::Print``
@@ -1846,19 +2094,24 @@ class WritableTree:
                 self.crossed = filled
 
     def _send(self, column: _Column) -> None:
-        """The basket ``column`` has gathered, on file."""
+        """The basket ``column`` has gathered, on file.
+
+        A tree told IO features writes them as a byte of each basket's header, and a column whose
+        entries a counter can size leaves the table of where each entry begins out altogether, so
+        that a reader works one out from the counter's own values.
+        """
+        bits = self._bits(column)
+        generate = self._generates(column)
         keylen = self._basket_keylen(column)
         payload = column.payload(keylen)
-        table = column.table(keylen)
-        extra = struct.pack(
-            ">hiiiiB",
-            BASKET_VERSION,
-            column.basket_size,
-            column.nevbuf_size,
-            column.pending,
-            keylen + len(payload),  # fLast: where the entries end
-            0,  # the entries are in the record behind this key, not in the key
-        )
+        table = b"" if generate else column.table(keylen)
+        flag = _BUFFERED + (_TABLED if table else _SIZED)
+        head = struct.pack(">hii", BASKET_VERSION, column.basket_size,
+                           -column.nevbuf_size if bits else column.nevbuf_size)  # fmt: skip
+        if bits:
+            head += struct.pack(">B", bits)
+        head += struct.pack(">iiB", column.pending, keylen + len(payload),
+                            _GENERATED + flag if generate else flag)  # fmt: skip
         seek, nbytes = (column.home or self._file)._put(
             "TBasket",
             column.name,
@@ -1866,7 +2119,7 @@ class WritableTree:
             payload + table,
             0,
             listed=False,
-            extra=extra,
+            extra=head,
             wide=True,
             codes=column.compress,
         )
@@ -1893,6 +2146,27 @@ class WritableTree:
             if size is not None:
                 floor = 100 + len(holder.name) + holder.entry_offset_len
                 holder.basket_size = max(size, floor)
+                self.optimised_at[holder.name] = self._entries
+
+    def settle_basket_sizes(self, told: Mapping[str, int]) -> None:
+        """Give each branch the basket size it ended with, as ``TBranch::GetBasketSize`` says.
+
+        A size told to a branch part way through the fill is where its size ends - the ones
+        its baskets closed by are the ones it had at the time - unless
+        ``TTree::OptimizeBaskets`` worked one out after that, which ROOT keeps for the rest
+        of the fill. The record the branch is written with carries whichever came last.
+        """
+        for name, size in told.items():
+            if self.optimised_at.get(name, -1) > self._last_told(name):
+                continue
+            column = self._columns.get(name)
+            if column is not None:
+                column.basket_size = int(size)
+
+    def _last_told(self, name: str) -> int:
+        """The entry at which a branch's basket size was last told, or -1 for never."""
+        schedule = self.basket_resizes.get(name) or []
+        return schedule[-1][0] if schedule else -1
 
     def _leaf_rows(self) -> list[tuple[Any, bool]]:
         """Every leaf of the tree as ``TTree::OptimizeBaskets`` walks them: the baskets of the

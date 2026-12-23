@@ -31,13 +31,14 @@ def test_the_bits_root_64_records_are_the_ones_its_own_test_names():
     )
 
 
-def test_the_namespace_has_only_the_two_enums_root_has_at_its_top():
-    """``ROOT::EIOUnsupportedFeatures`` and ``ROOT::ExperimentalEIOFeatures`` are not ROOT's
-    names - measured against ROOT 6.40, which has neither - so they are not the namespace's."""
+def test_the_namespace_has_only_the_names_root_has_at_its_top():
+    """``ROOT::TIOFeatures`` is ROOT's, and so is ``ROOT::EIOFeatures``;
+    ``ROOT::EIOUnsupportedFeatures`` and ``ROOT::ExperimentalEIOFeatures`` are not - measured
+    against ROOT 6.40, which has neither - so they are not the namespace's."""
     with pytest.raises(AttributeError):
         ROOT.EIOUnsupportedFeatures  # noqa: B018 - the refusal is the assertion
     expect(
-        (tiofeatures.__all__, ["EIOFeatures"]),
+        (tiofeatures.__all__, ["TIOFeatures", "EIOFeatures"]),
         (EIOUnsupportedFeatures.kUnsupported, 0),
         (ExperimentalEIOFeatures.kSupported, 1),
     )

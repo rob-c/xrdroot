@@ -90,10 +90,13 @@ def explained(why: CxxError) -> BuildError:
     return BuildError("Compilation failed!")
 
 
-def _templates(notes: Any) -> list[dict[str, Any]]:
+def _template_notes(notes: Any) -> dict[str, Any]:
     """Enumerations have a separate place in the manifest, shared with rootmap."""
     found = notes or {}
-    return list(found.get("templates", ())) + list(found.get("rules", ()))
+    return {
+        "templates": list(found.get("templates", ())),
+        "rules": list(found.get("rules", ())),
+    }
 
 
 def _unit(
@@ -116,7 +119,7 @@ def _unit(
         translator=translator_version(), names=found.top, namespaces=found.namespaces,
         classes=found.classes, enums=[note.as_stored() for note in found.enums],
         rules=rename_rules(source), aliases=found.aliases, functions=made.functions,
-        templates=_templates(made.notes),
+        templates=found.templates, template_notes=_template_notes(made.notes),
     ), found  # fmt: skip
 
 
@@ -802,7 +805,7 @@ def build_aclic(
         names=found.top, namespaces=found.namespaces, classes=found.classes, rootmap=False,
         enums=[note.as_stored() for note in found.enums], rules=rename_rules(text),
         aliases=found.aliases, functions=made.functions, selected=own_selected,
-        templates=_templates(made.notes),
+        templates=found.templates, template_notes=_template_notes(made.notes),
     )  # fmt: skip
     write(library, out)
     return library

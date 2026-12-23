@@ -249,7 +249,10 @@ def test_friends_are_given_as_each_of_roots_overloads_gives_them(files):
     assert _taken(ROOT.RDataFrame(each), "fr.x") == [5, 6, 7]
     assert _taken(ROOT.RDataFrame(unnamed), "u.x") == [5, 6, 7]
     assert _taken(ROOT.RDataFrame(cxx), "fr.x") == [5, 6, 7]
-    assert [tuple(pair) for pair in pairs.GetFriendInfo().fFriendNames] == [("t", "fr")]
+    # The pairs are one chain of trees of their own names, which ROOT makes with no name:
+    # its ``Describe`` of one says the alias alone. A friend of one tree is that tree.
+    assert [tuple(pair) for pair in pairs.GetFriendInfo().fFriendNames] == [("", "fr")]
+    assert tuple(each.GetFriendInfo().fFriendNames[0]) == ("", "fr")
     assert tuple(unnamed.GetFriendInfo().fFriendNames[0]) == ("u", "u")
 
 

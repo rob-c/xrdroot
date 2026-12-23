@@ -19,11 +19,18 @@ import sys
 from functools import partial
 from typing import Any
 
-from ...pycxx.runtime.namespace import DECLARED, HostNamespace
+from ...errors import UnsupportedFeatureError
+from ...pycxx.runtime.namespace import DECLARED, HostNamespace, refused_by
 from ...pycxx.variables import SESSION, VARIABLES
 from ..typedefs import TYPEDEFS
 
 __all__ = ["RootProxy", "ROOT", "DECLARED", "DEFAULT", "USED", "variable_address"]
+
+#: ROOT's namespaces answer a name they have not got by naming the part of ROOT that is
+#: missing (``ROOT::Experimental`` says so by name), which is an answer about that namespace
+#: alone: a program that says ``using namespace ROOT::Experimental`` still finds
+#: ``testing`` and ``TestSupport``, which the runtime provides, past it.
+refused_by(UnsupportedFeatureError)
 
 #: The module ROOT's names come from when nothing else was bound.
 DEFAULT = "xrdroot.pyroot"
@@ -106,6 +113,23 @@ class RootProxy(HostNamespace):
             super().__setattr__(name, value)
         else:
             held.write(value)
+
+    def __getattr__(self, name: str) -> Any:
+        """A ROOT name, remembered once it has been found with nothing else bound.
+
+        Dynamic session globals (``gRandom``, ``gPad`` …) and macro variables are never cached
+        because a script or macro may rebind them between calls.
+        """
+        value = super().__getattr__(name)
+        if (
+            not self._bound
+            and not name.startswith(("__", "g"))
+            and name not in VARIABLES
+            and name not in SESSION
+            and name in vars(self.namespace())
+        ):
+            object.__setattr__(self, name, value)
+        return value
 
 
 #: The Python a value of each kind of C++ arithmetic type is, by the type's name.

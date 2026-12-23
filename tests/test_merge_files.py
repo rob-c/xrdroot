@@ -239,7 +239,13 @@ def test_rntuples_with_different_fields_are_refused_naming_the_fields(tmp_path):
         out.write("nt", {"n": np.arange(2, dtype=np.int32)}, rntuple=True)
     with create(str(second)) as out:
         out.write("nt", {"n": np.arange(2.0)}, rntuple=True)
-    with pytest.raises(ValueError, match=r"RNTuple 'nt' in .*b.root .*\(n differ\)"):
+    # ROOT's own merger reports the field by name and by both types, which is the
+    # report its ``RNTupleMerger`` logs - so that is the refusal a merge makes here.
+    with pytest.raises(
+        ValueError,
+        match=r"Field `n` has a type incompatible with a previously-seen field with the "
+        r"same name: \(old: std::int32_t, new: double\)",
+    ):
         merged(tmp_path, [first, second])
 
 

@@ -190,10 +190,12 @@ class TChain(TTree):
             self.LoadTree(0)
         return self.GetCurrentFile()
 
-    #: Which of :attr:`_files` that file is, or ``-1`` for none.
+    #: Which of the chain's files the file read last is, or ``-1`` for none.
     _file_number = -1
     #: The chain's number for the first entry of the file read last.
     _offset = 0
+    #: Was the chain told ``TTree::kMaxEntries`` entries - "nothing told me" - for its files.
+    _told_unknown = False
 
     def __init__(self, name: str = "", title: str = "", *rest: Any) -> None:
         self._loaded_trees: dict[int, Any] = {}
@@ -274,6 +276,20 @@ class TChain(TTree):
         self._patterns.append((str(pattern), int(bool(status))))
         self._propagate_branch_status(pattern, status)
 
+    def GetEntriesFast(self) -> int:
+        """``TChain::GetEntriesFast``: the entries the chain holds, opening no file for them.
+
+        A chain told a file's entries - ``Add(file, n)`` - answers their sum without opening
+        anything, as ROOT's does. One told ``TTree::kMaxEntries`` was told nothing, and
+        answers that count until its files are opened, which is how ROOT's
+        ``TChain::AddFile`` treats a count it was not given.
+        """
+        told = [element.GetEntries() for element in self.GetListOfFiles()]
+        unknown = bool(told) and all(count >= TTree.kMaxEntries for count in told)
+        if unknown and self._told_unknown:
+            return TTree.kMaxEntries
+        return sum(told) if told and not unknown else self.GetEntries()
+
     def Add(self, name: Any, nentries: int = -1) -> int:
         """Add a file, the files a wildcard matches, or another chain's; how many were added."""
         before = len(self._files)
@@ -284,6 +300,8 @@ class TChain(TTree):
             self._files.extend((each, tree) for each in _matching(path))
         if nentries > 0:
             self.GetListOfFiles()
+            if int(nentries) >= TTree.kMaxEntries:
+                self._told_unknown = True
             for element in self._elements[before:]:
                 element._entries = nentries
         self._release_source()
@@ -512,10 +530,35 @@ class TChain(TTree):
         """No cache while there is no file: its size is remembered, as ROOT remembers it."""
         return super()._read_cache(create) if self._files else None
 
-    def GetReadCache(self, file: Any = None) -> Any:
-        """``TChain::GetReadCache``: the read cache for the current file, or ``None``."""
+    def GetReadCache(self, file: Any = None, create: Any = False) -> Any:
+        """``TChain::GetReadCache(file, create)``: the read cache of ``file``'s tree.
+
+        ROOT's cache is the file's, made for the tree being read out of it, so a chain asked
+        for the cache of a file it has just read gives that cache - made, when ``create``
+        says so, if nothing has made one yet - and ``None`` for a file it does not read.
+        """
         del file
-        return self._read_cache(create=False)
+        return self._read_cache(create=bool(create)) if self._files else None
+
+    def CopyTree(
+        self,
+        selection: str = "",
+        option: str = "",
+        nentries: int = TTree.kMaxEntries,
+        firstentry: int = 0,
+    ) -> Any:
+        """``TChain::CopyTree``: ROOT refuses a chain with friends, as its friends' entries
+        are not the chain's own; a chain without any copies its trees' entries."""
+        if self._friends:
+            from ..core.messages import message
+
+            message(
+                "Error",
+                "TChain::CopyTree",
+                "TChain::CopyTree is not supported if the TChain instance has friends.",
+            )
+            return None
+        return super().CopyTree(selection, option, nentries, firstentry)
 
     def GetStatus(self) -> Any:
         """``TChain::GetStatus``: list facade whose ``Delete()`` resets branch addresses/status."""
@@ -576,14 +619,47 @@ class TChain(TTree):
 
     def GetTree(self) -> Any:
         """The tree of the file the entry last read is in, as a cached ``TTree`` wrapper."""
+        return self._wrapped_tree(max(self.GetTreeNumber(), 0))
+
+    def _wrapped_tree(self, number: int) -> Any:
+        """The tree of one file of the chain, wrapped once and kept."""
         from . import wrap
 
-        number = max(self.GetTreeNumber(), 0)
         cached = self._loaded_trees.get(number)
         if cached is None:
             cached = wrap(self._backing().tree(number))
+            # ROOT's tree of a chain is the tree the chain opened, and its ``GetCurrentFile``
+            # is the file the chain is reading, which moves on with the entries.
+            cached._current_file = self.GetCurrentFile
+            cached.SetImplicitMT(self._implicit_mt)
             self._loaded_trees[number] = cached
         return cached
+
+    def _value_at(self, column: str, entry: int) -> Any:
+        """``column``'s value at ``entry``, from the tree of the file that entry is in.
+
+        ROOT's chain reads through the tree it loaded for the file the entry is in, so a
+        branch only some of a chain's files hold - ROOT-10019's disappearing branch - is read
+        from a file that has it, and a file that has it not is that tree's to refuse rather
+        than the whole chain's.
+        """
+        if entry < 0 or not self._files:
+            return super()._value_at(column, entry)
+        number, local = self._home(entry)
+        tree = self._wrapped_tree(number)
+        tree._read_entry = int(local)
+        return tree._current(column)
+
+    def SetImplicitMT(self, enabled: bool = True) -> None:
+        """``TChain::SetImplicitMT``: the trees the chain reads are told so as it loads them.
+
+        A chain has a flag of its own and ROOT hands it to every tree it opens, which is what
+        ``GetTree()->GetImplicitMT()`` answers after ``LoadTree`` - ROOT-8720, which a program
+        asks to be sure a chain's threading reaches the trees it reads.
+        """
+        super().SetImplicitMT(enabled)
+        for tree in getattr(self, "_loaded_trees", {}).values():
+            tree.SetImplicitMT(self._implicit_mt)
 
     def GetTreeOffset(self) -> list[int]:
         return list(self._backing().starts())

@@ -69,6 +69,9 @@ __all__ = ["ObjectSlot", "object_slot", "row_object"]
 
 #: GenVector's Cartesian four-vector, the one class of it this writer splits.
 LORENTZ = "ROOT::Math::LorentzVector<ROOT::Math::PxPyPzE4D<double> >"
+#: ROOT's ``TArray`` family: one count and its values, which no description splits, so a branch
+#: of one is the ``TBranchObject`` ROOT makes of an unsplit ``TObject``.
+TARRAYS = ("TArrayC", "TArrayS", "TArrayI", "TArrayL", "TArrayL64", "TArrayF", "TArrayD")
 #: ``TObjString``: a ``TObject`` and the string it wraps, the one class here a branch of holds
 #: whole - a collection of them, as ``TTree::Branch(TCollection*)`` writes, is a branch each.
 OBJSTRING = "TObjString"
@@ -652,6 +655,31 @@ class Lorentz4(Vector3):
         return {"fP": super()._members(obj.Vect()).__getitem__, "fE": obj.E()}
 
 
+class ArrayWhole(WholeKind):
+    """A ``TArrayD`` and its kin, unsplit: the array whole, as the file's own layout writes it.
+
+    ``TTree::Branch("arrD", &arrD)`` with no leaf list gives ROOT a ``TBranchElement`` whose
+    element is the whole array - ``fType`` -1, one ``TLeafElement``, and no class name in front
+    of an entry - which is what the 6.40 oracle writes for ``arrD``: the ``TArray`` base's
+    count word and then the values, sixty bytes an entry for seven doubles. ``TArrayD::Streamer``
+    writes exactly those two things and no record round them, so that is the entry, and the
+    6.40 oracle reads a branch this writer makes as the array it was filled with.
+    """
+
+    def spec(self, obj: Any, split: int, bufsize: int | None) -> Spec:
+        return Whole(obj.ClassName(), split=0, basket_size=bufsize)
+
+    def entry(self, obj: Any) -> bytes:
+        from ...wdeclared import Catalogue
+        from ...wdobjects import ARRAY_STREAMS, _Writer
+
+        classname = obj.ClassName()
+        catalogue = Catalogue({})
+        buf = WBuffer()
+        _Writer(buf, catalogue)._root_array(classname, ARRAY_STREAMS[classname], obj)
+        return bytes(buf.data)
+
+
 class Clones(WholeKind):
     """A ``TClonesArray``, unsplit: its objects whole, or member by member when bypassing."""
 
@@ -960,12 +988,20 @@ def _held_kind(obj: Any) -> Kind | None:
     """The kind of a container object, which says its class by what it holds rather than by
     what it is: a histogram of the file, four-vectors, a collection of collections, or a
     collection of the objects of a class a program declared."""
+    if _tarray(obj):
+        return ArrayWhole()
     if _of_lorentz(obj):
         return Lorentzes()
     nested = _nested(obj)
     if nested is not None:
         return _nested_writer(nested)
     return _declared_collection(obj)
+
+
+def _tarray(obj: Any) -> bool:
+    """Is this one of ROOT's own ``TArray`` objects, which a branch holds whole?"""
+    name = obj.ClassName() if hasattr(obj, "ClassName") else ""
+    return str(name) in TARRAYS
 
 
 def _of_lorentz(obj: Any) -> bool:
@@ -1230,6 +1266,10 @@ class ObjectSlot:
     def columns(self) -> dict[str, Any]:
         """Every entry filled, a column per key: asked only of a branch with entries."""
         self.seal()
+        if not self.chunks:
+            # A branch of objects added after the tree had entries: the store pads it with
+            # the entries before it existed, and refuses, since it has no default object.
+            return {key: [] for key in self.keys}
         if len(self.chunks) > 1:
             self.chunks = [{key: _joined([c[key] for c in self.chunks]) for key in self.keys}]
         return self.chunks[0]

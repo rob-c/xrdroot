@@ -140,7 +140,9 @@ def test_metrics_count_each_partial_cluster_a_field_is_read_from() -> None:
     """A field read while the metrics are on costs one vector read of its pages per cluster,
     in as many byte ranges as the pages lie apart - a vector's offsets and items lie end to
     end - and each page's bytes with its checksum; ``Show`` reads through a reader of its
-    own, and a field read again costs nothing more."""
+    own, and a field read again costs nothing more. Measured on ROOT 6.40.04 for this file
+    (`/tmp/z4oracle.C`): one cluster, one vector read of one contiguous range, three pages
+    unsealed and three in the page pool."""
     _write()
     reader = ROOT.RNTupleReader.Open("events", "d.root")
     reader.Show(0, ROOT.std.ostringstream())
@@ -152,14 +154,14 @@ def test_metrics_count_each_partial_cluster_a_field_is_read_from() -> None:
              for name in ("nReadV", "nRead", "szReadPayload", "szUnzip", "nClusterLoaded",
                           "nPageRead", "nPageUnsealed")}  # fmt: skip
     # n: one 8-byte page; pt: 16 bytes of offsets and 12 of items; a checksum of 8 after each.
-    assert found == {"nReadV": 2, "nRead": 2, "szReadPayload": 16 + 44, "szUnzip": 8 + 28,
-                     "nClusterLoaded": 2, "nPageRead": 3, "nPageUnsealed": 3}  # fmt: skip
-    assert counter("RNTupleReader.RPageSourceFile.RPagePool.nPage").GetValueAsInt() == 2
+    assert found == {"nReadV": 1, "nRead": 1, "szReadPayload": 16 + 44, "szUnzip": 8 + 28,
+                     "nClusterLoaded": 1, "nPageRead": 3, "nPageUnsealed": 3}  # fmt: skip
+    assert counter("RNTupleReader.RPageSourceFile.RPagePool.nPage").GetValueAsInt() == 3
     assert counter("RNTupleReader.RPageSourceFile.rtCompression").GetValueAsString() == "1.666667"
     lines = _text(reader, ROOT.ENTupleInfo.kMetrics).splitlines()
-    assert lines[0] == "RNTupleReader.RPageSourceFile.nReadV||number of vector read requests|2"
+    assert lines[0] == "RNTupleReader.RPageSourceFile.nReadV||number of vector read requests|1"
     assert lines[-1] == (
-        "RNTupleReader.RPageSourceFile.RPagePool.nPage||number of currently cached pages|2"
+        "RNTupleReader.RPageSourceFile.RPagePool.nPage||number of currently cached pages|3"
     )
     assert len(lines) == 19
 

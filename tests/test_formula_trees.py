@@ -145,6 +145,29 @@ def test_a_split_object_s_members_are_named_with_or_without_the_object(split):
     assert got["Sum$(SliceU64)"].tolist() == [0, 1, 4]
 
 
+def test_a_leaf_of_a_branch_is_named_by_the_branch_and_by_the_leaf_itself():
+    """``Branch("three", &z, "z")``: the leaf list names the leaf ``z`` and the branch is
+    ``three``, so ROOT's ``TTree::Draw`` reads ``three.z``, ``z`` and ``three`` alike - the
+    first two through ``SearchBranchWithCompositeName`` and ``FindLeaf``. Measured on the
+    6.40 oracle: all three draw two entries, and ``one.x`` of ``Branch("one", &x, "x[3]/D")``
+    draws six values for the same two entries.
+    """
+    from xrdroot.pyroot.trees import TTree
+
+    x = np.zeros(3)
+    z = np.zeros(1, dtype=np.float32)
+    tree = TTree("T", "test tree")
+    tree.Branch("one", x, "x[3]/D")
+    tree.Branch("three", z, "z")
+    for value in (-5.0, 7.0):
+        z[0] = value
+        tree.Fill()
+    tree.ResetBranchAddresses()
+    assert [tree.Draw(name, "", "goff") for name in ("three.z", "z", "three")] == [2, 2, 2]
+    assert tree.Draw("one.x", "", "goff") == 6
+    assert tree.Draw("three.z", "three.z<0", "goff") == 1
+
+
 def test_a_misspelled_branch_is_refused_with_the_ones_near_it(split):
     with pytest.raises(FormulaError, match=r"not a member of 'P3' .* the nearest are 'P3\.Px'"):
         split.arrays(["P3.Pxx * 2"])

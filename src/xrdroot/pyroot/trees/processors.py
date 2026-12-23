@@ -17,6 +17,7 @@ over every entry - and that is the same.
 from __future__ import annotations
 
 import copy
+import itertools
 import os
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
@@ -129,6 +130,9 @@ class TTreeProcessorMT:
 
     def _of_tree(self, tree: Any, rest: list[Any]) -> None:
         self._tree = tree
+        if _is_chain(tree) and not tree.GetNtrees():
+            # ROOT's own refusal: there is no tree to give any task.
+            raise RuntimeError("Cannot process a chain with no trees")
         if rest and _is_entry_list(rest[0]):
             self._entries = rest.pop(0)
         if len(rest) > 1 and self._entries is None:
@@ -143,6 +147,9 @@ class TTreeProcessorMT:
     def Process(self, func: Callable[[TTreeReader], Any]) -> None:
         """``Process``: ``func`` over every piece, each with a reader set to its entries."""
         if self._tree is not None:
+            if _is_chain(self._tree) and self._entries is None:
+                self._per_tree(func)
+                return
             reader = TTreeReader(self._tree, None, self._entries)
             if self._span != (0, NO_END):
                 reader.SetEntriesRange(self._span[0], self._span[1])
@@ -151,6 +158,18 @@ class TTreeProcessorMT:
         start = 0
         for name in self._files:
             start += self._process_file(name, start, func)
+
+    def _per_tree(self, func: Callable[[TTreeReader], Any]) -> None:
+        """A chain, a tree of it at a time: ROOT gives each task one tree's entries, so a
+        reader's loop ends where its tree does - two trees in one file are two tasks."""
+        starts = [int(start) for start in self._tree._backing().starts()]
+        total = starts[-1]
+        for low, high in itertools.pairwise(starts):
+            low, high = max(low, self._span[0]), min(high, self._span[1], total)
+            if high > low:
+                reader = TTreeReader(self._tree)
+                reader.SetEntriesRange(low, high)
+                func(reader)
 
     def _process_file(self, name: str, start: int, func: Callable[[TTreeReader], Any]) -> int:
         """One file's part of the range given to ``func``; how many entries the file has."""

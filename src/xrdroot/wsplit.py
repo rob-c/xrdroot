@@ -578,7 +578,10 @@ def _column(node: Node, size: int) -> Any:
             return CounterColumn(node.name, stype, comment, size)
         if _number(stype):
             return MemberColumn(node.name, stype, comment, size)
-        return StreamedColumn(node.name, size)
+        column = StreamedColumn(node.name, size)
+        if _counts_numbers(node):  # as long as its counter says, behind the count it streams
+            column.shape = (1, BASIC[stype - OFFSET_P][1])
+        return column
     if _number(stype):
         return MemberRows(node.name, stype, comment, size)
     if _numbers(stype):

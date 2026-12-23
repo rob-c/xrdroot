@@ -118,3 +118,23 @@ def test_columns_drawn_from_the_generator_take_its_numbers_in_the_order_root_ask
     assert [ring.GetMean(1), ring.GetMean(2)] == pytest.approx(
         [-0.00893040202532, -0.0665941479739], rel=1e-11
     )
+
+
+def test_a_body_ending_in_a_cpp_comment_keeps_the_semicolon_on_its_own_line() -> None:
+    """ROOT compiles the body with the closing brace on a line of its own, so a ``//``
+    comment at the end of a string takes only the rest of that line."""
+    assert jitted._body("4.0 // with a comment") == "return 4.0 // with a comment\n;"
+    assert jitted._body("return v; // also with comment") == "return v; // also with comment\n;"
+    frame = _frame().Define("y", "4.0 // with a comment").Define("z", "return x; // and this")
+    assert frame.AsNumpy(["y", "z"])["y"].tolist() == [4.0] * 4
+    assert frame.AsNumpy(["y", "z"])["z"].tolist() == [0.0, 1.0, 2.0, 3.0]
+
+
+def test_a_string_that_assigns_to_a_column_is_refused_as_root_refuses_it() -> None:
+    """ROOT compiles the string as a function of its columns, each a ``T const &``: an
+    assignment to one does not compile, and the just-in-time compilation's failure is a
+    ``std::runtime_error`` whose sentence says so."""
+    with pytest.raises(RuntimeError, match="just-in-time compilation"):
+        _frame().Filter("x = 42")
+    # a declaration of a local that is no column is what ROOT compiles happily
+    assert _frame().Filter("bool out = x > 1.5; return out;").Count().GetValue() == 2

@@ -18,17 +18,19 @@ are put on it here:
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterator
 from typing import Any
 
 import numpy as np
 
+from ...cppstd.streams import cerr, endl
 from ...errors import UnsupportedFeatureError
 from ...rdf.actions import Unvariable
 from ...rdf.variations import NOMINAL, variations_for
 from ..stl import _Container, _Vector
 from . import naming
-from .entrywise import ENTRY, _entries, is_macros
+from .entrywise import ENTRY, _entries, _inferred_return_type, is_macros
 from .jitted import jitted, translatable
 
 __all__ = ["RResultMap", "RVariationsDescription", "described", "unvaried", "vary", "varied"]
@@ -67,6 +69,109 @@ NOT_OF_VARIED = (
 )
 #: ROOT's ``std::runtime_error`` for a key a result map has no result under.
 NO_KEY = 'RResultMap: no result with key "{}".'
+#: ROOT's ``std::runtime_error`` for columns whose types cannot share one varied value.
+MIXED_TYPES = "Cannot simultaneously vary multiple columns of different types."
+#: ROOT's ``std::runtime_error`` for a function whose values are not of the column's type.
+VARIED_TYPE = (
+    'Varied values for column "{}" have a different type ({}) than the nominal value ({}).'
+)
+
+#: The type a column's C++ spelling holds at its bottom, as the type the numbers are. ROOT
+#: compares the types themselves; this table is coarser on purpose - an alias of a width is
+#: the same answer - so that a pair ROOT would refuse and this does not is a refusal not made,
+#: never one made of columns ROOT varies.
+FUNDAMENTAL = {
+    "Float_t": "float", "Double_t": "double", "Int_t": "int", "UInt_t": "unsigned int",
+    "Long64_t": "long long", "ULong64_t": "unsigned long long", "Short_t": "short",
+    "UShort_t": "unsigned short", "Char_t": "char", "UChar_t": "unsigned char",
+    "Bool_t": "bool", "signed char": "char", "std::int8_t": "char",
+    "std::uint8_t": "unsigned char", "uint8_t": "unsigned char",
+    "std::int16_t": "short", "uint16_t": "unsigned short",
+    "std::int32_t": "int", "uint32_t": "unsigned int",
+    "std::int64_t": "long long", "uint64_t": "unsigned long long",
+    "std::size_t": "unsigned long", "size_t": "unsigned long",
+}  # fmt: skip
+
+#: A collection's name and what it holds, as a C++ type spells one.
+HOLDS = re.compile(r"^(?:[A-Za-z_]\w*::)*(?:vector|RVec|deque|list)\s*<(.*)>$")
+
+#: ROOT's ``RVec`` typedefs, which hold their numbers and spell no template argument.
+RVEC_ALIASES = {"RVecB": "bool", "RVecC": "char", "RVecD": "double", "RVecF": "float",
+                "RVecI": "int", "RVecL": "long", "RVecLL": "long long",
+                "RVecU": "unsigned int", "RVecUL": "unsigned long",
+                "RVecULL": "unsigned long long"}  # fmt: skip
+
+
+def _peeled(kind: str) -> str | None:
+    """What one collection of a C++ type holds - ``int`` of ``ROOT::RVecI`` - or ``None`` for
+    a type that is a value and not a run of them."""
+    text = kind.strip()
+    found = HOLDS.match(text)
+    if found is not None:
+        return found.group(1).strip()
+    return RVEC_ALIASES.get(text.rsplit("::", 1)[-1])
+
+
+def _bottom(type_name: str) -> str:
+    """The type at the bottom of a column's C++ type: ``float`` of
+    ``ROOT::VecOps::RVec<Float_t>``, which is the type one varied value is."""
+    text = type_name.strip()
+    while (held := _peeled(text)) is not None:
+        text = held
+    return FUNDAMENTAL.get(text, FUNDAMENTAL.get(text.rsplit("::", 1)[-1], text))
+
+
+def _unwrapped(kind: str, levels: int) -> str:
+    """What a function's declared return type holds once ``levels`` collections are taken
+    off: the type of the one value it answers with for each of them - one for the column and,
+    with several columns varied at once, one for the column the value is for."""
+    text = kind.strip()
+    for _ in range(levels):
+        text = _peeled(text) or text
+    return _bottom(text)
+
+
+def _declared(inner: Any, name: str) -> str | None:
+    """The C++ type of a column something *declared* - a source's own, or a translation's of
+    what a function it wrote answers with - and ``None`` where only a value says what the
+    column is. A ``Vary`` check compares declared types, as ROOT compares compiled ones."""
+    ask = getattr(inner, "DeclaredColumnType", None)
+    return None if ask is None else ask(name) or None
+
+
+def _varied_type(inner: Any, read: dict[str, Any]) -> None:
+    """Refuse, as ROOT does before the event loop, a function whose values are not of the
+    column's type: ROOT compiles one answer of the function per tag into the column's own
+    type, so an ``RVecI`` cannot vary a ``float`` column.
+
+    The translation says what a function answers with beside it (``__cxx_returns__``), which
+    is ROOT's compilation's answer; a function that says nothing - a Python one, which this
+    kit calls as it is - is given no type and is not asked.
+    """
+    declared = getattr(read["expression"], "__cxx_returns__", None)
+    if not declared:
+        # A translation of this kit's own says nothing beside the function yet; the type its
+        # body builds is the one the C++ compiler would have written there.
+        declared = _inferred_return_type(read["expression"])
+    if not declared:
+        return
+    names = read["names"]
+    varied = _unwrapped(str(declared), 1 if len(names) == 1 else 2)
+    for name in names:
+        declared = _declared(inner, name)
+        if declared is None or _bottom(declared) == varied:
+            continue  # a column nothing declared a type for is one to leave alone
+        raise RuntimeError(VARIED_TYPE.format(name, varied, _bottom(declared)))
+
+
+def _one_type(inner: Any, names: list[str]) -> None:
+    """Refuse, as ROOT does, varying columns of more than one type at once: one answer of the
+    function is one value for each column, so the columns must be the same type."""
+    if len(names) < 2:
+        return
+    bottoms = {_bottom(str(inner.GetColumnType(name))) for name in names}
+    if len(bottoms) > 1:
+        raise RuntimeError(MIXED_TYPES)
 
 
 def _taken(given: list[Any], keywords: dict[str, Any], *names: str) -> Any:
@@ -130,7 +235,9 @@ def unvaried(inner: Any, name: Any, where: str = "Redefine") -> None:
 
 def _plain(value: Any) -> Any:
     """What a macro's function answered for an entry, as the frame reads it: an ``RVec`` of
-    numbers an array, one of ``RVec`` - a vector for each column - a list of them."""
+    numbers an array, one of ``RVec`` - a vector for each column - a list of them, and one of
+    a class of the program's - ``RVec<Jet>`` - the objects themselves, since a column of
+    objects is read one object per entry and an array of one is not that object."""
     if isinstance(value, _Vector):
         return np.asarray(value.data())
     if not isinstance(value, _Container):
@@ -139,7 +246,17 @@ def _plain(value: Any) -> Any:
             f"which is all ROOT compiles; it returned {type(value).__name__}"
         )
     rows: Any = value  # a vector of vectors: one for each column
-    return [np.asarray(each.data() if isinstance(each, _Vector) else each) for each in rows]
+    return [_answer_of_one_tag(each) for each in rows]
+
+
+def _answer_of_one_tag(each: Any) -> Any:
+    """One tag's answer as the column of that tag: a vector's numbers as an array, a
+    container of its own as an array of them, and an object as the object."""
+    if isinstance(each, _Vector):
+        return np.asarray(each.data())
+    if isinstance(each, _Container):
+        return np.asarray(each)
+    return each
 
 
 def _each_entry(function: Callable[..., Any], counted: bool) -> Callable[..., Any]:
@@ -156,6 +273,7 @@ def _each_entry(function: Callable[..., Any], counted: bool) -> Callable[..., An
 def _of_function(inner: Any, read: dict[str, Any]) -> Any:
     """A function's variations: a macro's called an entry at a time, counted by the entry
     number when it reads no column; any other given whole batches, as the frame's are."""
+    _varied_type(inner, read)
     function, columns = read["expression"], read["columns"]
     if is_macros(function):
         function = _each_entry(function, counted=not columns)
@@ -196,6 +314,7 @@ def _of_text(inner: Any, read: dict[str, Any]) -> Any:
     kind = _returned(inner, text)
     if not kind.startswith("ROOT::VecOps::RVec"):
         raise RuntimeError(NOT_RVEC.format(kind, read["expression"]))
+    _one_type(inner, read["names"])
     try:
         return _booked(inner, read, text, None)
     except Exception as why:
@@ -223,7 +342,8 @@ def vary(inner: Any, arguments: tuple[Any, ...], keywords: dict[str, Any]) -> An
     read = _read(arguments, keywords)
     _checked(inner, read["names"])
     if isinstance(read["expression"], str):
-        return _of_text(inner, read)
+        return _of_text(inner, read)  # which refuses what makes no RVec before it asks this
+    _one_type(inner, read["names"])
     return _of_function(inner, read)
 
 
@@ -293,7 +413,14 @@ class RResultMap:
         return std.vector["std::string"](list(self._pointers))
 
     def _value(self, key: str) -> Any:
-        found = self._pointers[key].GetValue()
+        try:
+            found = self._pointers[key].GetValue()
+        except Exception:
+            # ROOT's ``RLoopManager::Run`` says so of any loop an exception interrupted, in
+            # the words its own tests read, and the loop is where a variation's expression
+            # is evaluated.
+            cerr << "RDataFrame::Run: event loop was interrupted" << endl
+            raise
         if key not in self._renamed:
             self._renamed.add(key)
             if hasattr(found, "SetName") and hasattr(found, "GetName"):

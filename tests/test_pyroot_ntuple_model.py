@@ -11,7 +11,7 @@ from xrdroot.pyroot import stl
 from xrdroot.pyroot.core.objects import typed
 from xrdroot.pyroot.ntuple import fields
 from xrdroot.pyroot.ntuple.fields import RFieldPtr, _default_object, field_type
-from xrdroot.pyroot.ntuple.model import RFieldBase, RResult
+from xrdroot.pyroot.ntuple.model import RFieldBase, RResult, RSimpleField
 from xrdroot.rntuple.writer import RecordSpec
 
 
@@ -25,7 +25,14 @@ from xrdroot.rntuple.writer import RecordSpec
         ("bool", "bool", "bool"),
         ("std::string", "std::string", str),
         ("std::vector<float>", "std::vector<float>", "std::vector<float>"),
-        ("ROOT::RVec<int>", "std::vector<std::int32_t>", "std::vector<std::int32_t>"),
+        # ROOT has a field class of its own for an RVec, so the name a file keeps is the
+        # RVec's: `ntuple_type_name.PropagateTypeAlias` and `ntuple_show.RVecTypeErased`
+        # both hold ROOT to that name, and ROOT 6.40 answers `ROOT::VecOps::RVec<int32_t>`.
+        (
+            "ROOT::RVec<int>",
+            "ROOT::VecOps::RVec<std::int32_t>",
+            "ROOT::VecOps::RVec<std::int32_t>",
+        ),
     ],
 )
 def test_a_field_type_is_kept_by_the_name_roots_files_use(cxx, kept, spec) -> None:
@@ -33,11 +40,29 @@ def test_a_field_type_is_kept_by_the_name_roots_files_use(cxx, kept, spec) -> No
     assert (found.cxx, found.spec) == (kept, spec)
 
 
-@pytest.mark.parametrize("cxx", ["TVector3*", "std::vector<std::string>", "auto", "foo<int>",
-                                 "ROOT::RVec<TVector3>", "std::vector<flaot>"])
+@pytest.mark.parametrize("cxx", ["TVector3*", "auto", "foo<int>", "std::vector<flaot>"])
 def test_a_field_of_a_record_or_a_nested_collection_is_refused(cxx) -> None:
     with pytest.raises(UnsupportedFeatureError, match="RNTuple field of type"):
         field_type(cxx)
+
+
+@pytest.mark.parametrize(
+    ("cxx", "kept"),
+    [
+        ("std::vector<std::string>", "std::vector<std::string>"),
+        ("ROOT::RVec<TVector3>", "ROOT::VecOps::RVec<TVector3>"),
+        ("std::vector<std::array<float,2>>", "std::vector<std::array<float,2>>"),
+        ("ROOT::RVec<std::vector<float>>", "ROOT::VecOps::RVec<std::vector<float>>"),
+    ],
+)
+def test_a_vector_of_a_field_of_its_own_is_a_collection_over_that_field(cxx, kept) -> None:
+    """A vector of numbers is a column of the numbers; an item that has a field of its
+    own - a string, an array, a record, another vector - is a collection over that
+    field, as ROOT writes it, and an ``ROOT::RVec`` is stored alike under the name of the
+    field class ROOT keeps for it."""
+    found = field_type(cxx)
+    assert found.cxx == kept and not found.vector and found.item is not None
+    assert found.spec.cxx == kept
 
 
 def test_a_bitset_is_held_as_its_bits_and_declared_by_how_many_there_are() -> None:
@@ -230,7 +255,9 @@ def test_a_field_made_apart_is_cloned_under_another_name() -> None:
 
 def test_a_field_made_from_a_type_name_comes_back_in_a_result() -> None:
     result = RFieldBase.Create("pt", "std::vector<float>", "momenta")
-    assert isinstance(result, RResult) and result.IsValid() and result.GetError() == ""
+    # ROOT's ``GetError()`` is the null pointer where the result holds a value, and a
+    # descriptor builder's is the ``RError`` saying why there is none.
+    assert isinstance(result, RResult) and result.IsValid() and result.GetError() is None
     field = result.Unwrap()
     assert "RField" in result.Inspect() and "RResult" in repr(result)
     assert type(field) is ROOT.RField and isinstance(field, RFieldBase)
@@ -403,3 +430,333 @@ def test_a_raw_pointer_entry_is_read_through_what_it_is_bound_to() -> None:
     assert [int(_snapshot(held, kind)) for held in entry.values().values()] == [4, 8, 5]
     with pytest.raises(KeyError, match="invalid field name"):
         entry.BindRawPtr("d", cell)
+
+
+def test_a_vector_of_values_cppstd_cannot_hold_keeps_its_items_in_a_list() -> None:
+    """A ``std::bitset`` is a value of its own, not an element type of a cppstd vector,
+    so an entry's holder for a vector of them is a list that still answers what a macro
+    asks of a vector: ``push_back``, ``emplace_back``, ``size`` and ``at``."""
+    held = field_type("std::vector<std::bitset<3>>").holder()
+    held.push_back(ROOT.std.bitset[3](5))
+    held.emplace_back(ROOT.std.bitset[3](2))
+    assert held.size() == 2
+    assert [held.at(index).to_string() for index in range(2)] == ["101", "010"]
+
+
+@pytest.mark.parametrize(
+    ("cxx", "stored"),
+    [
+        # ROOT's own table, `RField.cxx` in 6.40: a type's default is the first encoding a
+        # writer of it may use, so a float starts out split and a half-precision one does
+        # not; `char` and `std::int8_t` are one field here, and so the one encoding.
+        ("float", [[ROOT.ENTupleColumnType.kSplitReal32]]),
+        ("double", [[ROOT.ENTupleColumnType.kSplitReal64]]),
+        ("std::int32_t", [[ROOT.ENTupleColumnType.kSplitInt32]]),
+        ("std::uint64_t", [[ROOT.ENTupleColumnType.kSplitUInt64]]),
+        ("bool", [[ROOT.ENTupleColumnType.kBit]]),
+        ("std::byte", [[ROOT.ENTupleColumnType.kByte]]),
+        (
+            "std::string",
+            [[ROOT.ENTupleColumnType.kSplitIndex64, ROOT.ENTupleColumnType.kChar]],
+        ),
+        ("std::bitset<8>", [[ROOT.ENTupleColumnType.kBit]]),
+        ("ROOT::RNTupleCardinality", [[ROOT.ENTupleColumnType.kSplitIndex64]]),
+        # A cardinality carries the name of the count it holds, so its encodings are found
+        # by the type's prefix and not by the bare name.
+        ("ROOT::RNTupleCardinality<std::int32_t>", [[ROOT.ENTupleColumnType.kSplitIndex64]]),
+        ("std::optional<float>", [[ROOT.ENTupleColumnType.kSplitIndex64]]),
+        # A collection and a record keep no column of their own: ROOT's default of both is
+        # the single empty representation a file's schema has under the field, not under it.
+        # A collection writes the length of a value in one of the four index encodings: its
+        # items are collected a field lower, and only a `std::vector<bool>` reads one more.
+        ("std::vector<float>", [[ROOT.ENTupleColumnType.kSplitIndex64]]),
+        ("std::vector<bool>", [[ROOT.ENTupleColumnType.kSplitIndex64]]),
+        ("std::set<float>", [[ROOT.ENTupleColumnType.kSplitIndex64]]),
+        ("std::array<float,3>", [[]]),
+        ("CustomStruct", [[]]),
+    ],
+)
+def test_a_field_is_stored_in_the_default_encoding_of_its_type(cxx, stored) -> None:
+    """``RField<T>::GetColumnRepresentatives()`` before a program tells the field anything.
+
+    ROOT answers the type's own first encoding rather than an empty list, which is what a
+    macro compares a field it never configured against.
+    """
+    assert ROOT.RField("f", field_type(cxx)).GetColumnRepresentatives() == stored
+
+
+def test_a_representative_a_field_cannot_be_stored_in_is_refused_in_roots_words() -> None:
+    """``SetColumnRepresentatives`` takes only the encodings the field's type has.
+
+    A float field is no bit, and ROOT says so with the one sentence a program catches;
+    a representative it can take is kept from the type's own list of encodings.
+    """
+    real = ROOT.ENTupleColumnType
+    field = ROOT.RField("f", field_type("float"))
+    with pytest.raises(ROOT.RException, match="invalid column representative"):
+        field.SetColumnRepresentatives([[real.kBit]])
+    field.SetColumnRepresentatives([[real.kReal32]])
+    assert field.GetColumnRepresentatives() == [[real.kReal32]]
+    assert ROOT.RField("g", field_type("std::int32_t")).GetColumnRepresentatives() == [
+        [real.kSplitInt32]
+    ]
+
+
+def test_a_half_precision_field_is_stored_in_the_half_encoding() -> None:
+    """``SetHalfPrecision()`` is ``SetColumnRepresentatives({{kReal16}})`` in ROOT, and a
+    program reading the field back sees the half column it asked for."""
+    field = ROOT.RField["float"]("f")
+    field.SetHalfPrecision()
+    assert field.GetColumnRepresentatives() == [[ROOT.ENTupleColumnType.kReal16]]
+    assert field.kind().spec is not None and "half" in repr(field.kind().spec)
+
+
+@pytest.mark.parametrize(
+    ("cxx", "traits"),
+    [
+        # ROOT's own table of traits, `RField.cxx`/`RFieldMeta.cxx`/
+        # `RFieldSequenceContainer.cxx` in 6.40: a number is trivially made and freed and
+        # mapped; a string is none of those; a collection is none of them however its items
+        # are; a pair and a tuple narrow the trivial type by their members'; a variant
+        # starts at its own tag, being freed trivially but never made trivially.
+        ("float", RFieldBase.kTraitTrivialType | RFieldBase.kTraitMappable),
+        ("bool", RFieldBase.kTraitTrivialType | RFieldBase.kTraitMappable),
+        ("std::int32_t", RFieldBase.kTraitTrivialType | RFieldBase.kTraitMappable),
+        ("std::string", 0),
+        ("std::vector<float>", 0),
+        ("std::vector<bool>", 0),
+        ("ROOT::RVec<float>", 0),
+        ("std::set<float>", 0),
+        ("std::map<std::int32_t,float>", 0),
+        ("std::pair<float,std::string>", 0),
+        ("std::pair<float,std::int32_t>", RFieldBase.kTraitTrivialType),
+        ("std::tuple<float,std::string>", 0),
+        ("std::tuple<float,std::int32_t>", RFieldBase.kTraitTrivialType),
+        (
+            "std::tuple<float,std::variant<std::int32_t,float>>",
+            RFieldBase.kTraitTriviallyDestructible,
+        ),
+        ("std::variant<float,std::string>", 0),
+        ("std::variant<float,std::int32_t>", RFieldBase.kTraitTriviallyDestructible),
+        ("std::array<float,3>", RFieldBase.kTraitTrivialType),
+        ("std::array<std::string,3>", 0),
+        ("std::atomic<std::int32_t>", RFieldBase.kTraitTrivialType),
+        ("std::optional<float>", RFieldBase.kTraitTriviallyDestructible),
+        ("std::bitset<3>", RFieldBase.kTraitTriviallyDestructible),
+        ("std::unique_ptr<std::int32_t>", 0),
+    ],
+)
+def test_a_field_reports_the_traits_roots_field_class_of_its_type_has(cxx, traits) -> None:
+    """``GetTraits()``: what a writer may do with a value of the type without looking at it."""
+    assert ROOT.RField("f", field_type(cxx)).GetTraits() == traits
+
+
+def test_a_record_of_an_untyped_model_is_extensible_and_narrows_its_members() -> None:
+    """An untyped record is ROOT's ``kRecordField``: trivially made and freed as far as its
+    members allow, and extensible - a model updater may add a member to it."""
+    items = [ROOT.RField("a", field_type("float")), ROOT.RField("b", field_type("std::string"))]
+    record = ROOT.RRecordField("r", items)
+    assert record.GetTraits() == RFieldBase.kTraitExtensible
+    numbers = ROOT.RRecordField("n", [ROOT.RField("a", field_type("float"))])
+    assert numbers.GetTraits() == RFieldBase.kTraitTrivialType | RFieldBase.kTraitExtensible
+
+
+def test_a_class_field_carries_the_checksum_of_the_layout_its_dictionary_describes() -> None:
+    """A class's record is ROOT's ``RClassField``: the file matches a value of it by the
+    checksum of the layout the dictionary describes, which is the trait a reader asks for."""
+    described = RFieldBase.Create("s", "CustomStruct").Unwrap()
+    assert described.GetTraits() == RFieldBase.kTraitTypeChecksum
+    assert ROOT.RRecordField("r", [ROOT.RField("a", field_type("float"))]).GetTraits() == (
+        RFieldBase.kTraitTrivialType | RFieldBase.kTraitExtensible)  # fmt: skip
+
+
+def test_a_vector_of_a_record_a_program_made_has_the_type_the_record_gives_it() -> None:
+    """``RVectorField::CreateUntyped``: a record of fields alone has no type name, so the
+    vector's own name has nothing between its brackets and its type is composed from the
+    item field instead of read back from that name."""
+    record = ROOT.RRecordField("_0", [ROOT.RField("a", field_type("float"))])
+    field = ROOT.RVectorField.CreateUntyped("v", record)
+    assert field.GetTypeName() == "std::vector<>"
+    kind = field.kind()
+    assert kind.cxx == "std::vector<>"
+    assert [name for name, _ in kind.item.members] == ["a"]
+    # The same field built from a name the item can spell is still read back from the name.
+    assert ROOT.RVectorField("w", ROOT.RField("_0", field_type("float"))).kind().cxx == (
+        "std::vector<float>")  # fmt: skip
+
+
+def test_a_member_joins_an_untyped_record_of_a_bare_model_late() -> None:
+    """ROOT's ``Internal::AddItemToRecord``: a model updater grows an untyped record by a
+    member, which changes the record's C++ layout and so its size."""
+    model = ROOT.RNTupleModel.CreateBare()
+    record = ROOT.RRecordField("r", [ROOT.RField("pt", field_type("float"))])
+    model.AddField(record)
+    assert record.GetValueSize() == 4
+    model._extend_record("r", ROOT.RField("vec", field_type("std::vector<float>")))
+    assert [item.GetFieldName() for item in record.GetSubFields()] == ["pt", "vec"]
+    assert record.GetOffsets() == [0, 8]
+
+
+@pytest.mark.parametrize(
+    ("built", "parent", "refusal"),
+    [
+        (
+            "named",
+            "r",
+            "invalid attempt to late-model-extend an untyped record of a non-bare model",
+        ),
+        ("bare", "XYZ", "invalid field: XYZ"),
+        (
+            "bare",
+            "pair",
+            "invalid attempt to extend a field that is not an untyped record: pair",
+        ),
+        (
+            "bare",
+            "v._0",
+            "invalid attempt to extend an untyped record that has a non-record parent: v._0",
+        ),
+    ],
+)
+def test_a_record_a_late_member_cannot_join_is_refused_in_roots_own_words(
+    built: str, parent: str, refusal: str
+) -> None:
+    """ROOT's ``RNTupleModelChangeset::GetParentRecordField``, refusal for refusal and in
+    its own order: the non-bare model first, then the field, then what the field is."""
+    model = (
+        ROOT.RNTupleModel.Create() if built == "named" else ROOT.RNTupleModel.CreateBare()
+    )
+    model.AddField(ROOT.RField("pt", field_type("float")))
+    model.AddField(ROOT.RRecordField("r", []))
+    if built == "bare":
+        model.AddField(
+            ROOT.RPairField(
+                "pair",
+                [
+                    ROOT.RField("_0", field_type("float")),
+                    ROOT.RField("_1", field_type("float")),
+                ],
+            )
+        )
+        model.AddField(ROOT.RVectorField.CreateUntyped("v", ROOT.RRecordField("_0", [])))
+    with pytest.raises(ROOT.RException, match=refusal):
+        model._extend_record(parent, ROOT.RField("E", field_type("float")))
+
+
+def test_a_member_already_in_a_record_is_refused_by_its_name() -> None:
+    """``RRecordField::AddItem``: a record of fields has no class name to tell two members
+    of one name apart, so the second is refused rather than shadowing the first."""
+    model = ROOT.RNTupleModel.CreateBare()
+    model.AddField(ROOT.RRecordField("r", [ROOT.RField("pt", field_type("float"))]))
+    with pytest.raises(ROOT.RException, match="duplicate field name: pt"):
+        model._extend_record("r", ROOT.RField("pt", field_type("double")))
+
+
+def test_a_field_of_a_class_answers_the_checksum_its_dictionary_gives_the_class() -> None:
+    """``RFieldBase::GetTypeChecksum()``: the checksum a file matches a class's layout by.
+
+    A field of a number or of a container has no class behind it and answers zero; a class
+    the dictionary describes - made as a record or kept as a streamer - answers its class's
+    checksum, and claims the trait that says so."""
+
+    def checksum(cxx: str) -> int:
+        return int(ROOT.TClass.GetClass(cxx).GetCheckSum())
+
+    numbers = RFieldBase.Create("f0", "std::vector<int>").Unwrap()
+    assert numbers.GetTraits() & RFieldBase.kTraitTypeChecksum == 0
+    assert numbers.GetTypeChecksum() == 0
+    described = RFieldBase.Create("f1", "CustomStruct").Unwrap()
+    assert described.GetTraits() & RFieldBase.kTraitTypeChecksum
+    assert described.GetTypeChecksum() == checksum("CustomStruct")
+    streamed = ROOT.RStreamerField("f2", "TRotation")
+    assert streamed.GetTraits() & RFieldBase.kTraitTypeChecksum
+    assert streamed.GetTypeChecksum() == checksum("TRotation")
+    base = RFieldBase.Create("f3", "TObject").Unwrap()
+    assert base.GetTraits() & RFieldBase.kTraitTypeChecksum
+    assert base.GetTypeChecksum() == checksum("TObject")
+
+
+def test_a_collection_of_a_record_a_program_made_answers_the_calls_a_vector_takes() -> None:
+    """The value an entry holds for a collection whose item field has no type name has to
+    answer what a macro asks of ``std::vector<MyStruct>``: ``ntuple_show.Collections``
+    pushes two records in that way before it fills."""
+    members = [ROOT.RField("myShort", field_type("short")),
+               ROOT.RField("myFloat", field_type("float"))]
+    record = ROOT.RRecordField("_0", members)
+    model = ROOT.RNTupleModel.Create()
+    model.AddField(ROOT.RVectorField.CreateUntyped("myCollection", record))
+    model.Freeze()
+    held = model.GetDefaultEntry().GetPtr("myCollection")
+    held.emplace_back({"myShort": 1, "myFloat": 10.0})
+    held.push_back({"myShort": 2, "myFloat": 20.0})
+    assert held.size() == 2 and held.at(0)["myShort"] == 1 and len(held) == 2
+
+
+def test_a_simple_field_is_one_plain_value_whose_column_its_class_names() -> None:
+    """``ROOT::RSimpleField<T>`` is what a program derives its own field from: ``class
+    RFieldTestIndexColumn : public RSimpleField<RColumnIndex>`` says how its column is
+    stored - ``ntuple_packing``'s index columns are - and the base makes the field of the
+    value, its size, its alignment and the trivial type C++ gives it."""
+    made = RSimpleField["ROOT::Internal::RColumnIndex"]
+
+    class RFieldTestIndexColumn(made):
+        def __init__(self, name):
+            made.__init__(self, name, "ROOT::Internal::RColumnIndex")
+
+        def GetColumnRepresentations(self):
+            return RFieldBase.RColumnRepresentations(
+                [[ROOT.ENTupleColumnType.kSplitIndex64],
+                 [ROOT.ENTupleColumnType.kSplitIndex32]],
+                [],
+            )
+
+    field = RFieldTestIndexColumn("index32")
+    assert field.GetFieldName() == "index32"
+    assert field.GetTypeName() == "ROOT::Internal::RColumnIndex"
+    assert field.GetTraits() == RFieldBase.kTraitTrivialType
+    assert field.GetColumnRepresentatives() == [[ROOT.ENTupleColumnType.kSplitIndex64]]
+    field.SetColumnRepresentatives([[ROOT.ENTupleColumnType.kSplitIndex32]])
+    assert field.GetColumnRepresentatives() == [[ROOT.ENTupleColumnType.kSplitIndex32]]
+    cloned = field.Clone("index64")
+    assert cloned.GetFieldName() == "index64"
+    assert cloned.GetTypeName() == field.GetTypeName()
+
+
+def test_a_simple_field_made_by_its_class_names_the_type_its_argument_gives() -> None:
+    """``RSimpleField['ROOT::Internal::RColumnSwitch'](name)`` is a field of that type, the
+    template argument being the spelling the derived class would otherwise pass."""
+    field = RSimpleField["ROOT::Internal::RColumnSwitch"]("switch")
+    assert field.GetTypeName() == "ROOT::Internal::RColumnSwitch"
+    assert field.kind().record
+
+
+def test_a_field_class_deriving_from_the_base_itself_keeps_the_name_its_class_declared() -> None:
+    """``ntuple_evolution_type``'s ``RNewStringField`` derives from ``ROOT::RFieldBase``
+    itself, not from ``RField<T>``: it constructs its value and answers its size, and the
+    base keeps the name and the type name a file records - the declared spelling, which the
+    type's own normalisation is not - and asks the class for the versions."""
+    from xrdroot.errors import UnsupportedFeatureError
+
+    class RNewStringField(ROOT.RFieldBase):
+        def __init__(self, name):
+            ROOT.RFieldBase.__init__(
+                self, name, "std::fancy_string", ROOT.ENTupleStructure.kPlain, False
+            )
+
+        def CloneImpl(self, new_name):
+            return RNewStringField(new_name)
+
+        def GetFieldVersion(self):
+            return 137
+
+        def GetTypeVersion(self):
+            return 138
+
+    field = RNewStringField("f1")
+    assert field.GetFieldName() == "f1"
+    assert field.GetQualifiedFieldName() == "f1"
+    assert field.GetTypeName() == "std::fancy_string"
+    assert field.GetFieldVersion() == 137 and field.GetTypeVersion() == 138
+    assert field.Clone("f2").GetTypeName() == "std::fancy_string"
+    with pytest.raises(UnsupportedFeatureError, match="makes no copy of itself"):
+        RFieldBase("f3", "std::string").Clone("f4")

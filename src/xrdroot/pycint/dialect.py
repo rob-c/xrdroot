@@ -62,18 +62,28 @@ ROOT_VERSION = (6 << 16) | (40 << 8) | 4
 
 #: The macros defined before a macro's first line, past the language's and the platform's:
 #: Cling's and ROOT's own.
-#: ``R__HAS_MATHMORE`` and ``R__HAS_VDT`` are RConfigure.h's for a ROOT built with MathMore
-#: and VDT, as the ROOT releases (and the one tutorials are compared against) are: its macros
-#: take those branches.
+#: ``__APPLE__``, ``__arm64__`` and ``R__MACOSX`` are the platform this kit is measured on and
+#: configured as - the oracle's ``root-config --features`` come from a macOS ARM64 build, and
+#: a macro's ``#if !(defined(R__MACOSX) && defined(__arm64__))`` is a guard ROOT itself
+#: compiles out there, as ``dataframe_vary``'s throwing-from-jitted-code test is. ``R__LINUX``
+#: and ``R__UNIX`` are not defined on that platform, and a file written for both must see the
+#: ones it would be compiled with.
+#: ``R__HAS_MATHMORE``, ``R__HAS_VDT`` and ``R__HAS_CURL`` are RConfigure.h's for a ROOT built
+#: with MathMore, VDT and curl, as the ROOT releases (and the one tutorials are compared
+#: against) are: its macros take those branches, and the remote-reading data sources take
+#: the curl-shaped one rather than davix's.
 PREDEFINED = f"""
 #define __CLING__ 1
-#define R__UNIX 1
-#define R__LINUX 1
+#define __APPLE__ 1
+#define __arm64__ 1
+#define R__MACOSX 1
+#define R__BYTESWAP 1
 #define R__USE_IMT 1
 #define R__HAS_TMVACPU 1
 #define R__HAS_PYMVA 1
 #define R__HAS_MATHMORE 1
 #define R__HAS_VDT 1
+#define R__HAS_CURL 1
 #define ROOT_VERSION_CODE {ROOT_VERSION}
 #define ROOT_VERSION(a, b, c) (((a) << 16) + ((b) << 8) + (c))
 #define R__LOAD_LIBRARY(x)
@@ -104,6 +114,8 @@ PREDEFINED = f"""
 #define CLRBIT(n, i) ((n) &= ~BIT(i))
 #define TESTBIT(n, i) ((bool)(((n) & BIT(i)) != 0))
 #define _R__UNIQUE_(X) X
+#define R__likely(expr) (expr)
+#define R__unlikely(expr) (expr)
 #define R__DEPRECATED(maj, min, reason)
 #define RQ_OBJECT(name) \
    private: TQObjSender fQObject; \
@@ -119,14 +131,17 @@ PREDEFINED = f"""
 #define Q_OBJECT
 #define R__CLING_PTRCHECK(on)
 #define _QUOTE_(name) #name
+#define _R_QUOTEVAL_(name) _QUOTE_(name)
 """
 
 #: ``ROOT/TestSupport.hxx``'s macros, past GoogleTest's own: the check of the diagnostics a
 #: statement prints, which call ``::testing::internal``'s ``ExpectDiag``.
 DIAGNOSTIC_MACROS = r"""
 #define ROOT_EXPECT_DIAG(level, e, where, expected, full) \
-   ::testing::internal::ExpectDiag([&]() { e; }, level, where, expected, full, __FILE__, __LINE__)
-#define ROOT_EXPECT_NODIAG(e) ::testing::internal::ExpectNoDiag([&]() { e; }, __FILE__, __LINE__)
+   { ::testing::internal::ExpectDiag([&]() { e; }, level, where, expected, full, \
+      __FILE__, __LINE__); }
+#define ROOT_EXPECT_NODIAG(e) \
+   { ::testing::internal::ExpectNoDiag([&]() { e; }, __FILE__, __LINE__); }
 """
 
 
@@ -167,12 +182,33 @@ OUT_OF_SCOPE = (
 
 #: ROOT methods that write through references, by name and number of arguments: which ones.
 OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
+    # ``RNTupleSerializer``'s deserialisers hand their numbers back through the reference a
+    # macro's variable is, as ``DeserializeInt32(buffer, value)`` does, and a string through
+    # the one ``DeserializeString(buffer, size, s)`` fills.
+    ("DeserializeInt16", 2): (1,),
+    ("DeserializeUInt16", 2): (1,),
+    ("DeserializeInt32", 2): (1,),
+    ("DeserializeUInt32", 2): (1,),
+    ("DeserializeInt64", 2): (1,),
+    ("DeserializeUInt64", 2): (1,),
+    ("DeserializeString", 3): (2,),
+    ("DeserializeColumnType", 2): (1,),
+    ("DeserializeFieldStructure", 2): (1,),
+    ("DeserializeExtraTypeInfoId", 2): (1,),
+    ("DeserializeFrameHeader", 3): (2,),
+    ("DeserializeFrameHeader", 4): (2, 3),
+    ("DeserializeFeatureFlags", 3): (2,),
+    ("DeserializeEnvelope", 4): (3,),
+    ("SerializeEnvelopePostscript", 3): (2,),
     ("Rannor", 2): (0, 1),
     ("Sphere", 4): (0, 1, 2),
     ("Circle", 3): (0, 1),
     ("GetRandom2", 2): (0, 1),
     ("GetRandom2", 3): (0, 1),
     ("GetColorByName", 2): (1,),
+    # ``NeedsMetaNameAsAlias(name, alias)`` writes the alias a type name must keep through
+    # the ``std::string&`` it is given - which is how ``ntuple_type_name`` reads it.
+    ("NeedsMetaNameAsAlias", 2): (1,),
     ("GetPosition", 2): (0, 1),
     ("GetRandom3", 3): (0, 1, 2),
     ("GetRandom3", 4): (0, 1, 2),
@@ -289,6 +325,11 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     ("GetAngles", 3): (0, 1, 2),
     ("ShiftToNext", 1): (0,),
     ("GetEntryAndTree", 2): (1,),
+    # ``TLeaf::GetLeafCounter(countval)`` answers the leaf counting this one's values and
+    # tells the macro's own local how many values an entry holds - ``arr[64]/d[0,100,32]``
+    # says 64 and no leaf counts it - which is what gtest/tree/tree/testTTreeTruncatedDatatypes
+    # reads back.
+    ("GetLeafCounter", 1): (0,),
     ("ShiftToNext", 2): (0,),
     ("GetAngles", 6): (0, 1, 2, 3, 4, 5),
     ("Det", 2): (0, 1),
@@ -344,7 +385,17 @@ RETURNED = {
                                                   "RooHelpers::HijackMessageStream")},
     **{(kind, "Invert"): "TMatrixDSym" for kind in ("TDecompChol", "TDecompBK")},
     **{("RNTupleWriter", name): "RNTupleWriter" for name in ("Recreate", "Append")},
+    **{("RNTupleParallelWriter", name): "RNTupleParallelWriter"
+       for name in ("Recreate", "Append")},
+    #: A fill context is a ``shared_ptr`` in ROOT; here the context is the object itself, as
+    #: every smart pointer's object is, so giving the pointer up is giving the context up -
+    #: which is what flushes what it gathered, in the order its holder was let go.
+    **{(kind, "CreateFillContext"): "RNTupleFillContext"
+       for kind in ("RNTupleWriter", "RNTupleParallelWriter")},
     ("RField", "CreateObject"): "RFieldObject",
+    **{(kind, name): "ROOT::Internal::RPageRef"
+       for kind in ("RPagePool", "ROOT::Internal::RPagePool")
+       for name in ("GetPage", "RegisterPage")},
     **{("RFile", name): "RFile" for name in ("Open", "Update", "Recreate")},
     #: Where a base class's part of an object starts, in bytes - so ``((char*)obj) + offset`` is
     #: the base's address, which is how roottest's ``datamodelevolution`` generator walks a
@@ -375,6 +426,18 @@ RETURNED = {
 for _tensor in ("RTensor", "Experimental::RTensor", "TMVA::Experimental::RTensor"):
     RETURNED[_tensor, "GetData"] = "T*"
 
+#: What a random generator's draws are: a ``Double_t`` for the continuous distributions and an
+#: ``UInt_t`` for the counting ones, as ROOT declares them. A loop that weighs a draw -
+#: ``1 + rnd.Rndm() * 1000.`` - is then a typed multiply-add, one C library call on a number
+#: already a double, rather than the same question asked of the operands at every turn.
+TRANDOM_DRAWS = frozenset({"TRandom", "TRandom1", "TRandom2", "TRandom3", "TRandomCol",
+                           "TRandomGen"})  # fmt: skip
+for _generator in TRANDOM_DRAWS:
+    for _draw in ("Rndm", "Gaus", "GausBM", "Landau", "BreitWigner", "Exp", "Uniform"):
+        RETURNED[_generator, _draw] = "double"
+    for _count in ("Integer", "Poisson", "PoissonD", "Binomial"):
+        RETURNED[_generator, _count] = "unsigned int"
+
 #: The tables of the graph SOFIE's code is handed, so that one's ``GetData() + n`` is a place in
 #: it, by every name a program may use for its class.
 DATA_MEMBERS = {
@@ -385,6 +448,15 @@ DATA_MEMBERS = {
         ("edge_index", "int"),
     )
 }
+#: ``RDatasetSpec::REntryRange``: what the ends of a global range are. ROOT's own test texts
+#: join a ``Long64_t`` to a ``std::string``, which C++ has no operator for - the translation
+#: writes it in decimal, as it does every ``std::string + n`` (:func:`_decimal`).
+DATA_MEMBERS.update(
+    {(scope + "RDatasetSpec::REntryRange", member): "long long"
+     for scope in ("", "ROOT::RDF::Experimental::")
+     for member in ("fBegin", "fEnd")}
+)
+
 #: ROOT's methods that answer a ``const char *`` in every class that has one.
 TEXT_METHODS = frozenset(
     """c_str Data GetName GetTitle GetOption GetDrawOption ClassName GetClassName GetField
@@ -447,6 +519,32 @@ def _dnn_members(name: str, args: list[CType]) -> dict[str, CType] | None:
     if name in ("TCpuMatrix", "TCpuTensor"):
         return {"Scalar_t": kind, "Matrix_t": matrix, "Tensor_t": tensor}
     return None
+
+
+#: ``ROOT::Internal::RByteSwap<N>::value_type``: the ``N``-byte unsigned integer a page of that
+#: width is read as before it is swapped. ``Byteswap.hxx`` has one for each of these widths and
+#: no other, and ``RColumnElement.hxx`` names it through the template's own parameter to read a
+#: page's bytes as the words they are.
+SWAPPED_WORDS = {1: "unsigned char", 2: "unsigned short", 4: "unsigned int",
+                 8: "unsigned long long"}  # fmt: skip
+
+
+def _rntuple_members(name: str, args: list[CType]) -> dict[str, CType] | None:
+    """The aliases of RNTuple's page-level classes, each the C++ type it stands for as a
+    function of the arguments of the template instance the class is."""
+    if name.rsplit("::", 1)[-1] != "RByteSwap":
+        return None
+    width = _written_number(args[0]) if args else None
+    word = SWAPPED_WORDS.get(width) if width is not None else None
+    return {"value_type": CType(word)} if word is not None else None
+
+
+def _written_number(argument: Any) -> int | None:
+    """The number a template argument already stands for - ``RByteSwap<4>``'s - or ``None``
+    where it is a value parameter of the template the name is written in, which is not a width
+    the translator can pick a type for until the instantiation gives it one."""
+    value = getattr(argument, "value", argument)
+    return value if isinstance(value, int) else None
 
 
 def _deep_net_members(args: list[CType]) -> dict[str, CType]:
@@ -630,6 +728,38 @@ def _data(obj: str, args: list[str]) -> str:
     return obj
 
 
+#: ROOT's constants that a macro includes rather than declares, and whose number it needs:
+#: ``inline constexpr`` variables of a header that an angle include brings and a translation
+#: does not read. ``kTestFutureColumnType`` is ``static_cast<ENTupleColumnType>(
+#: numeric_limits<underlying_type_t<ENTupleColumnType>>::max() - 1)`` - an enumerator no
+#: ROOT class assigns, a value beyond every real column type.
+LIBRARY_CONSTANTS: dict[str, int] = {
+    "ROOT::Internal::kTestFutureColumnType": 2**31 - 2,
+}
+
+
+def _library_constant(name: str) -> int | None:
+    """The number ROOT gives a constant a macro never sees declared: an enumerator of an
+    enumeration ROOT's headers define and a macro includes by angle bracket, which a
+    translation does not read - ``ROOT::ENTupleColumnType::kUnknown``, the number ROOT's
+    ``RColumnElement<bool>`` specialisation is keyed by.
+
+    The runtime names those enumerations, so their items' numbers are the ones C++ would
+    give and the translation's keys agree with the objects it runs against.
+    """
+    if name in LIBRARY_CONSTANTS:
+        return LIBRARY_CONSTANTS[name]
+    parts = name.split("::")
+    if len(parts) < 2:
+        return None
+    try:
+        owner = getattr(HOST, parts[-2])
+        value = getattr(owner, parts[-1])
+    except AttributeError:
+        return None
+    return value if isinstance(value, int) else None
+
+
 #: ROOT's dialect of C++.
 ROOT = Dialect(
     name="root",
@@ -651,6 +781,7 @@ ROOT = Dialect(
     runtime_names=frozenset(RUNTIME_NAMES),
     host_object=HOST,
     constants={"kTRUE": "True", "kFALSE": "False", "kNPOS": "npos"},
+    library_constant=_library_constant,
     functions={"R__ASSERT": "cassert",
                # The C library's <cstdlib> pair, whose unqualified spellings the ROOT
                # host answers in std: the division helper the runtime itself keeps is
@@ -659,14 +790,29 @@ ROOT = Dialect(
                "div": "ROOT.std.div", "ldiv": "ROOT.std.ldiv",
                "lldiv": "ROOT.std.lldiv"},
     # SOFIE's code calls it on a vector of the namespace's own structures.
-    associated={"OrganizeMemory": "TMVA::Experimental::SOFIE::OrganizeMemory"},
+    associated={"OrganizeMemory": "TMVA::Experimental::SOFIE::OrganizeMemory",
+                "RColumnElementBase": "ROOT::Internal::RColumnElementBase",
+                "RColumnElement": "ROOT::Internal::RColumnElement",
+                "RPageSink": "ROOT::Internal::RPageSink",
+                "RPageSource": "ROOT::Internal::RPageSource",
+                "RByteSwap": "ROOT::Internal::RByteSwap"},
     member_pattern=re.compile(r"^f[A-Z]\w*$"),
     # ``TObject``'s, which say whose message it is - ``Info in <MySelector::Begin>`` - where
     # the functions of the same names in ``TError.h`` say what they are given.
     member_functions=frozenset({"Info", "Warning", "Error"}),
-    member_types=_dnn_members,
-    calls={"Format": emit.formatted, emit.CLASS_VERSION: emit.class_version},
+    member_types=lambda name, args: _rntuple_members(name, args) or _dnn_members(name, args),
+    # ``std::string_view(p, n)`` and ``std::string(p, n)`` are the ``n`` characters at a
+    # pointer - a page of bytes read back as text - which the runtime's ``text_of`` takes.
+    calls={
+        "Format": emit.formatted,
+        emit.CLASS_VERSION: emit.class_version,
+        "string": emit.text_from_pointer,
+        "string_view": emit.text_from_pointer,
+        "basic_string": emit.text_from_pointer,
+    },
     call_classes=frozenset({"TString"}),
+    # ``gInterpreter->ToString(typeName, obj)`` prints a value, which the runtime does.
+    member_calls={"ToString": emit.value_printed},
     member_statement=emit.changing,
     out_parameters=OUT_PARAMETERS,
     returns={"Form": CType("char", pointer=1)},
@@ -696,11 +842,13 @@ ROOT = Dialect(
                      "TH2F", "TH2D", "TH2I", "TH2S", "TH2C", "TH2L",
                      "TH3F", "TH3D", "TH3I", "TH3S", "TH3C", "TH3L",
                      "TIter", "RNTupleWriter", "RFieldObject", "RFile",
-                     "RPageSourceFile", "RPageSinkFile",
+                     "RPageSourceFile", "RPageSinkFile", "ROOT::Internal::RPageRef",
+                     "RNTupleParallelWriter", "RNTupleFillContext",
                      "TServerSocket", "TTaskGroup", "TThread", "ROOT::Experimental::TTaskGroup",
                      "TList", "THashList", "TObjArray",  # which delete what they own
                      "ofstream", "std::ofstream"}),  # TIter deletes the iterator it holds
-    value_readers=frozenset({"TTreeReaderValue"}),
+    value_readers=frozenset({"TTreeReaderValue", "TTreeReaderValueFast",
+                             "ROOT::Experimental::TTreeReaderValueFast"}),
     array_readers=frozenset({"TTreeReaderArray"}),
     held_results=frozenset({"RResultPtr", "RDF::RResultPtr", "ROOT::RDF::RResultPtr",
                             "RFieldObject"}),

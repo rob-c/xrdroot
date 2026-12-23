@@ -118,6 +118,28 @@ def test_a_tree_written_and_filled_again_counts_what_was_read_back(tmp_path, cap
     f.Close()
 
 
+def test_a_branch_named_by_a_cpp_string_branches_the_address_it_is_given(tmp_path):
+    """``tree->Branch(b, &var)`` with ``b`` a ``std::string``: ROOT's ``const char *`` takes it.
+
+    ``for (const auto &b : branchNames) t.Branch(b.c_str(), &var)`` is ROOT's own idiom - the
+    C++ layer converts the name - and ``tree/readspeed``'s test does exactly that.
+    """
+    f = TFile.Open(str(tmp_path / "named.root"), "recreate")
+    t = TTree("t", "t")
+    var = array("i", [42])
+    for name in std.vector["std::string"](["x", "y_brunch"]):
+        t.Branch(name, var)
+    for _ in range(3):
+        t.Fill()
+    t.Write()
+    f.Close()
+    read = TFile.Open(str(tmp_path / "named.root"))
+    back = read.Get("t")
+    assert [b.GetName() for b in back.GetListOfBranches()] == ["x", "y_brunch"]
+    assert back._xrd["y_brunch"].array().tolist() == [42, 42, 42]
+    read.Close()
+
+
 def test_write_marks_no_cluster_and_an_autoflush_is_the_trees_own(tmp_path):
     path = str(tmp_path / "clusters.root")
     f = TFile(path, "RECREATE")

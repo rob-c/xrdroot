@@ -1353,10 +1353,12 @@ def test_ttree_reader_iterators_and_branch_dot_leaf_lookup(tmp_path: Path) -> No
     end = r.end()
     it2 = it + 1
     it2 += 1
-    checks = (it == r.begin(), it != end, end - it, it._deref(), it2._deref())
+    # ROOT's end() is the spent iterator -1, not the entry count, so a walk reaches it by
+    # stepping past the last entry rather than by counting to it.
+    checks = (it == r.begin(), it != end, it + 3 == end, it._deref(), it2._deref())
     v = ROOT.TTreeReaderValue["int"](r, "Tag.fTag")
     assert r.Next()
-    assert (checks, int(v.Get()[0])) == ((True, True, 3, 0, 2), 11)
+    assert (checks, int(v.Get()[0])) == ((True, True, True, 0, 2), 11)
     fr.Close()
 
 

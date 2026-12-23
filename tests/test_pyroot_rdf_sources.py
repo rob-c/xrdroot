@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 import urllib.request
 from contextlib import closing
@@ -49,6 +50,26 @@ def test_an_sqlite_query_and_taken_results_are_frames(tmp_path: Any) -> None:
     expect((frame.Count().GetValue(), 3), (also.Sum("a").GetValue(), 5.0),
            (lazy.Sum("d").GetValue(), 4.5), (lazy.GetColumnType("a"), "Long64_t"),
            (lazy.GetColumnType("s"), "std::string"), (lazy.GetColumnType("d"), "double"))
+
+
+def test_a_reduce_of_a_collection_column_folds_the_vectors_root_gives(tmp_path: Any) -> None:
+    """``Reduce(f, column)`` of a collection gives ``f`` the row as the ``std::vector`` its
+    column declares, from that type's own ``T()``, which ROOT's does and a translated
+    lambda's ``a.insert(a.end(), b.begin(), b.end())`` asks for."""
+    path = str(tmp_path / "b.sqlite")
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("CREATE TABLE t (b BLOB)")
+        db.executemany("INSERT INTO t VALUES (?)", [(b"1",), (b"2",)])
+    frame = ROOT.RDF.FromSqlite(path, "SELECT * FROM t")
+
+    def join(a: Any, b: Any) -> Any:
+        assert isinstance(a, ROOT.std.vector["unsigned char"]), type(a)
+        assert isinstance(b, ROOT.std.vector["unsigned char"]), type(b)
+        a.insert(a.end(), b.begin(), b.end())
+        return a
+
+    total = frame.Reduce(join, "b").GetValue()
+    expect((total.size(), 2), (list(total), ["1", "2"]))  # an unsigned char is a letter
 
 
 def test_a_macros_lambdas_are_called_once_per_entry(tmp_path: Any, capsys: Any) -> None:
@@ -142,11 +163,27 @@ def test_a_frame_is_built_from_a_pandas_data_frame() -> None:
            (list(frame.GetColumnNames()), ["x", "y"]))  # fmt: skip
 
 
-def test_a_progress_bar_is_accepted_and_does_nothing_in_a_batch() -> None:
-    """``Experimental::AddProgressBar`` draws on a terminal; a batch run has none."""
+def test_a_progress_bar_ends_a_frames_run_with_a_full_bar_on_cout() -> None:
+    """``Experimental::AddProgressBar``: ROOT draws its bar on ``std::cout`` as the loop goes,
+    so a run nobody watches prints the line it ends with, which a macro capturing
+    ``std::cout`` reads - and one line only, as one bar is one run's."""
+    std = ROOT.std
     frame = ROOT.RDF.FromNumpy({"x": np.array([1.0, 2.0])})
     assert ROOT.RDF.Experimental.AddProgressBar(frame) is None
-    assert frame.Count().GetValue() == 2
+    taken = std.ostringstream()
+    before = std.cout.rdbuf(taken.rdbuf())
+    assert frame.Count().GetValue() == 2 and frame.Sum("x").GetValue() == 3.0
+    std.cout.rdbuf(before)
+    assert taken.str() == f"[{'=' * 70}] 100.00% (2/2)\n"
+
+
+def test_threads_per_th3_is_a_setting_about_how_the_filling_is_split() -> None:
+    """``Experimental::ThreadsPerTH3``: ROOT's number of partial ``TH3``s changes how the
+    filling is split, not what is filled, which is the one histogram xrdroot fills."""
+    assert ROOT.RDF.Experimental.ThreadsPerTH3(8) is None
+    frame = ROOT.RDF.FromNumpy({"x": np.array([0.5, 0.5]), "y": np.array([0.5, 0.5])})
+    cube = frame.Histo3D(("h", "h", 2, 0, 1, 2, 0, 1, 2, 0, 1), "x", "y", "x").GetValue()
+    assert cube.GetEntries() == 2
 
 
 def test_save_graph_writes_dot_text_and_a_file_when_named(tmp_path: Any) -> None:
@@ -165,3 +202,187 @@ def test_several_named_pandas_frames_are_refused_in_a_sentence() -> None:
     frames = {"one": pandas.DataFrame({"x": [1.0]}), "two": pandas.DataFrame({"x": [2.0]})}
     with pytest.raises(UnsupportedFeatureError, match="FromPandas of several named"):
         ROOT.RDF.FromPandas(frames)
+
+
+def test_a_tree_is_read_from_a_tfile_given_as_the_source(tmp_path):
+    """``RDataFrame(treename, TFile*)``: ROOT reads the file the object names."""
+    path = tmp_path / "from_tfile.root"
+    ROOT.RDataFrame(10).Define("x", "rdfentry_").Snapshot("t", str(path), ["x"])
+    as_file = ROOT.TFile(str(path))
+    assert ROOT.RDataFrame("t", as_file).Count().GetValue() == 10
+
+
+def test_a_frame_of_a_file_that_is_not_there_is_refused_in_roots_words(tmp_path, capsys):
+    """ROOT opens a file a frame names when the frame is made, and says `file <path> does not
+    exist` before it throws; a chain's member is found missing when the loop reads it."""
+    missing = str(tmp_path / "nothere.root")
+    with pytest.raises(RuntimeError, match=r"the file .*nothere\.root does not exist"):
+        ROOT.RDataFrame("t", missing)
+    assert f"file {missing} does not exist" in capsys.readouterr().err
+    good = tmp_path / "here.root"
+    ROOT.RDataFrame(2).Define("x", "1.").Snapshot("t", str(good), ["x"])
+    chained = ROOT.RDataFrame("t", [str(good), str(tmp_path / "gone.root")])
+    with pytest.raises(RuntimeError, match="TTreeReader status code is: 5"):
+        chained.Count().GetValue()
+    said = capsys.readouterr()
+    assert "There was an issue opening the last file associated to the TChain" in said.err
+
+
+def test_a_files_query_is_read_as_root_reads_one(tmp_path):
+    """ROOT's ``ExpandGlob`` splits a name at its ``.root`` and hands the expanded path and the
+    ``?``-options to ``TFile::Open``, so ``regress?on_file.root?myq=xyz`` names one file - the
+    pattern before the query - and not a file with a ``?`` in its name."""
+    written = tmp_path / "regress_on_file.root"
+    ROOT.RDataFrame(10).Define("x", "1.").Snapshot("t", str(written), ["x"])
+    asked = str(tmp_path / "regress?on_file.root?myq=xyz")
+    assert ROOT.RDataFrame("t", asked).Count().GetValue() == 10
+    no_extension = tmp_path / "noext"
+    ROOT.RDataFrame(4).Define("x", "1.").Snapshot("t", str(no_extension), ["x"])
+    assert ROOT.RDataFrame("t", f"{no_extension}?myq=xyz").Count().GetValue() == 4
+
+
+def test_a_glob_that_matches_nothing_is_the_invalid_argument_root_throws(tmp_path):
+    """ROOT's loop manager refuses a pattern before it opens anything at all, in the
+    ``std::invalid_argument`` its ``RLoopManager`` makes - and an empty list of files as the
+    same kind of throw."""
+    asked = str(tmp_path / "nothere_[0-9].root")
+    with pytest.raises(ValueError, match=re.escape(f"The glob expression '{asked}' did not")):
+        ROOT.RDataFrame("t", asked)
+    with pytest.raises(ValueError, match=re.escape("RDataFrame: empty list of input files.")):
+        ROOT.RDataFrame("t", [])
+
+
+def test_a_column_of_an_alias_is_of_the_type_of_the_column_it_names(tmp_path):
+    """``GetColumnType`` of an alias answers the type of the column the alias points at,
+    whether a branch of a tree or what a ``Define`` gives."""
+    path = tmp_path / "aliased.root"
+    ROOT.RDataFrame(2).Define("x", "rdfentry_").Snapshot("t", str(path), ["x"])
+    assert ROOT.RDataFrame("t", str(path)).Alias("y", "x").GetColumnType("y") == "ULong64_t"
+    assert ROOT.RDataFrame(1).Define("x", "1").Alias("y", "x").GetColumnType("y") == "int"
+
+
+class _Arrays(ROOT.RDF.RDataSource):
+    """``RArraysDS``: a program's own data source, as ROOT's ``datasource_more`` test writes
+    one - a ``std::vector<int>`` column and the ``R_rdf_sizeof_var`` its frame knows as
+    ``#var`` - offering one range once, and one reader per column."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._var = ROOT.std.vector["int"]([42])
+        self._size = 1
+        self._offered = False
+
+    def GetColumnNames(self) -> Any:
+        return ROOT.std.vector["string"](["R_rdf_sizeof_var", "var"])
+
+    def HasColumn(self, name: Any) -> bool:
+        return str(name) in ("var", "R_rdf_sizeof_var")
+
+    def GetTypeName(self, name: Any) -> str:
+        return "std::size_t" if str(name).startswith("R_rdf_sizeof_") else "std::vector<int>"
+
+    def GetEntryRanges(self) -> Any:
+        ranges = ROOT.std.vector["std::pair<unsigned long long,unsigned long long>"]
+        if self._offered:
+            return ranges([])
+        self._offered = True
+        return ranges([(0, 1)])
+
+    def SetEntry(self, slot: Any, entry: Any) -> bool:
+        return True
+
+    def Initialize(self) -> None:
+        self._offered = False
+
+    def GetLabel(self) -> str:
+        return "ArraysDS"
+
+    def GetColumnReaders(self, slot: Any, name: Any, kind: Any) -> Any:
+        value = self._size if str(name).startswith("R_rdf_sizeof_") else self._var
+
+        class _Reader(ROOT.Detail.RDF.RColumnReaderBase):
+            def GetImpl(self, entry: Any) -> Any:
+                return value
+
+        return _Reader()
+
+
+def test_a_frame_is_driven_over_a_programs_own_data_source() -> None:
+    """``RDataFrame(source)`` for a C++ class of a macro's own: ROOT's loop protocol - the
+    ranges the source offers, ``SetEntry`` per entry and the reader's value - gives the columns
+    a frame reads, and ``#var`` is the size column ROOT hides from ``GetColumnNames``."""
+    source = _Arrays()
+    frame = ROOT.RDataFrame(source)
+    expect((frame.GetColumnNames(), ["var"]),
+           (frame.GetColumnType("var"), "std::vector<int>"),
+           (frame.GetColumnType("#var"), "std::size_t"),
+           (frame.Count().GetValue(), 1),
+           (list(frame.Take["std::size_t"]("#var").GetValue()), [1]),
+           (frame.Take["std::vector<int>"]("var").GetValue()[0][0], 42))
+
+
+def test_a_program_sources_size_column_is_written_through_an_alias_only() -> None:
+    """ROOT writes a collection and never the count it derives: ``#var`` is no column of a
+    ``Snapshot`` or a ``Cache``, which refuse it in ROOT's words, and an ``Alias`` of it is."""
+    frame = ROOT.RDataFrame(_Arrays())
+    for asked in (lambda: frame.Cache["std::size_t"](["#var"]),
+                  lambda: frame.Snapshot("t", "/tmp/x3_no_write.root", ["#var"])):
+        with pytest.raises(RuntimeError, match=r"Column name\(s\) \{#var\} will be ignored"):
+            asked()
+
+
+def test_a_size_column_is_named_by_its_shorthand_wherever_a_column_is_named() -> None:
+    """``#var`` is ROOT's shorthand for ``R_rdf_sizeof_var`` - an action's column, an
+    ``Alias``'s, a ``Define``'s column list, and a name inside a jitted expression - while a
+    ``#`` that begins no size column (``#ifdef``) stays the preprocessor directive it is."""
+    frame = ROOT.RDataFrame(1).Define("R_rdf_sizeof_x", lambda: 42)
+    expect((frame.Max["int"]("#x").GetValue(), 42),
+           (frame.Max("#x").GetValue(), 42.0),
+           (frame.Define("y", lambda xs: xs, ["#x"]).Sum("y").GetValue(), 42),
+           (frame.Filter("2 + pow(#x, 2) > 0").Count().GetValue(), 1),
+           (frame.Alias("szx", "#x").Max["int"]("szx").GetValue(), 42))
+    # a shorthand with no size column behind it is left as it was, so the name that is
+    # refused is the one the macro wrote
+    with pytest.raises(RuntimeError, match=r'Unknown column: "#nothing"'):
+        frame.Alias("nothing_here", "#nothing")
+
+
+def test_an_rntuple_is_a_data_source_a_frame_and_a_chain_are_made_of(tmp_path: Any) -> None:
+    """``ROOT.RDF.RNTupleDS(name, files)``: ROOT's own data source over an RNTuple, which
+    ``ROOT.RDataFrame(ds)`` reads and which answers how many files it is a chain of.
+
+    ``datasource_ntuple.cxx`` makes its frames this way - ``ColTypeNames``, ``NFiles`` and
+    ``Chain`` - and a data source is not a function of the frame, so it is exported beside
+    ``RCsvDS`` and ``RTrivialDS`` rather than with ``FromRNTuple``.
+    """
+    path = str(tmp_path / "ds.root")
+    model = ROOT.RNTupleModel.Create()
+    pt = model.MakeField["float"]("pt")
+    with ROOT.RNTupleWriter.Recreate(model, "nt", path) as writer:
+        pt[0] = 1.5
+        writer.Fill()
+        pt[0] = 2.5
+        writer.Fill()
+    source = ROOT.RDF.RNTupleDS("nt", [path])
+    expect((source.GetLabel(), "RNTupleDS"), (list(source.GetColumnNames()), ["pt"]),
+           (source.GetNFiles(), 1),
+           (ROOT.RDataFrame(source).Sum["float"]("pt").GetValue(), 4.0))  # fmt: skip
+
+
+def test_a_name_a_file_holds_as_something_else_is_not_a_dataset(tmp_path: Any) -> None:
+    """ROOT's ``CreateLMFromFile`` looks for a ``TTree`` and then an ``RNTuple`` of the name in
+    the frame's first file, and refuses the rest in the ``std::invalid_argument`` its loop
+    manager makes: a name the file holds as something else - a ``TNamed`` here - is an
+    unsupported data format, and one it does not hold at all is a dataset it cannot find."""
+    path = tmp_path / "datasets.root"
+    ROOT.RDataFrame(10).Define("x", "rdfentry_").Snapshot("events", str(path), ["x"])
+    written = ROOT.TFile(str(path), "update")
+    ROOT.TNamed("tnamed", "tnamed").Write()
+    written.Close()
+    with pytest.raises(ValueError, match=re.escape(
+            'RDataFrame: cannot find dataset "nonExisting" in file')):  # fmt: skip
+        ROOT.RDataFrame("nonExisting", str(path))
+    with pytest.raises(ValueError, match=re.escape(
+            'RDataFrame: unsupported data format for dataset "tnamed" in file')):  # fmt: skip
+        ROOT.RDataFrame("tnamed", str(path))
+    assert ROOT.RDataFrame("events", str(path)).Count().GetValue() == 10

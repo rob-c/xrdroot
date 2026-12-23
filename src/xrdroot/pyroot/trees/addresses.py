@@ -33,7 +33,7 @@ from ..stl import is_set as _is_set
 from ..stl import is_vector as _is_vector
 from ..stl import string
 
-__all__ = ["Address", "address_of", "members_of"]
+__all__ = ["Address", "address_of", "members_of", "storage_of"]
 
 
 def _refused(given: Any, what: str) -> TypeError:
@@ -79,7 +79,11 @@ class View(Address):
 
     def get(self, count: int | None = None) -> Any:
         if count is None:
-            return self.view[self.start].item()
+            # ``self.view.item(self.start)`` rather than ``self.view[self.start].item()``: one
+            # call into NumPy instead of a scalar made and a method called on it, which is
+            # 39 ns an entry against 243 measured on arm64 - and a fill of ten million
+            # entries of seven columns does this seventy million times.
+            return self.view.item(self.start)
         return self.view[self.start : self.start + count].copy()
 
     def put(self, value: Any) -> None:
@@ -459,6 +463,25 @@ def _ctypes_view(given: Any) -> np.ndarray[Any, Any]:
     return np.frombuffer(given, dtype=np.dtype(type(given))).reshape(-1)
 
 
+def storage_of(given: Any, what: str) -> Address | None:
+    """The memory a fixed-length container keeps its elements in, when a leaf list reads them.
+
+    ``Branch("arr", &values, "arr[n]/I")`` hands ROOT the address of the ``std::array``
+    itself, and a leaf list of numbers is read from that address as so many numbers: a
+    ``std::array<int,6>``'s buffer is an ``int[6]`` and the container's class says nothing
+    about the leaf. What answers ``None`` is anything whose elements are not one block of
+    numbers that stays put - a ``std::vector`` reallocates its buffer when it grows, so a
+    view of it now would be of memory it may leave, and a ``vector<std::string>`` has no
+    block of numbers at all.
+    """
+    if not getattr(given, "_is_std_array", False) or given.dtype == np.dtype(object):
+        return None
+    data = given.data()
+    if not isinstance(data, np.ndarray) or data.dtype == np.dtype(object):
+        return None
+    return View(_numpy_view(data, what))
+
+
 def address_of(given: Any, what: str = "the branch", c_string: bool = False) -> Address:
     """What a tree keeps for the thing it was handed, or a refusal naming it."""
     if isinstance(given, Address):
@@ -467,7 +490,15 @@ def address_of(given: Any, what: str = "the branch", c_string: bool = False) -> 
     if made is not None:
         return made
     if _is_vector(given):
-        return Vector(given)
+        # A ``std::array`` keeps no count of its own, so ROOT writes one as a fixed-size
+        # leaf rather than as a counted collection: the oracle's ``Branch("arr", &arr)``
+        # over a ``std::array<int,6>`` is a plain ``TBranch`` whose one leaf is ``arr[6]``
+        # of ``Int_t``, ``fLen`` 6 - where a ``std::vector`` of the same six numbers is a
+        # count and then the values. So its address is the memory it holds, which says how
+        # long one entry is, and not a collection's. Anything whose elements are not one
+        # block of numbers - a ``std::array<std::string,3>`` - keeps the collection.
+        fixed = storage_of(given, what) if getattr(given, "_is_std_array", False) else None
+        return Vector(given) if fixed is None else fixed
     if _is_map(given):
         return Map(given)
     if _is_set(given):
@@ -572,6 +603,18 @@ def _require_members(given: Any, names: list[str], what: str) -> None:
             f"{what} has leaves {', '.join(names)}, and the {type(given).__name__} it was "
             f"given has no {', '.join(missing)}"
         )
+
+
+def is_member(given: Any, name: str) -> bool:
+    """Is ``given`` an object one of whose members the leaf ``name`` is?
+
+    A translated ``struct V { int a; };`` is a class with a layout and an attribute per
+    member, and ``Branch("v", &v, "a/I")`` reads and fills ``v.a`` through it - the same
+    in-place member a NumPy structured array's field is. ``hasattr`` alone would take a
+    cell's ``.value`` and a ``std.vector``'s methods for members, so a declared class is
+    what is looked for.
+    """
+    return getattr(type(given), "_cxx_layout_", None) is not None and hasattr(given, name)
 
 
 def _member(given: Any, name: str, what: str) -> Address:

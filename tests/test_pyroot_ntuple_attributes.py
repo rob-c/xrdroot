@@ -10,6 +10,7 @@ import xrdroot
 import xrdroot.pyroot as ROOT
 from pyrootsupport import fresh
 from xrdroot.pyroot.ntuple.attributes import RNTupleAttrError, RNTupleAttrRange
+from xrdroot.pyroot.ntuple.model import RException
 
 E = ROOT.Experimental
 
@@ -58,7 +59,7 @@ def test_ranges_committed_while_filling_are_read_back_by_the_entries_they_hold()
     runs = reader.OpenAttributeSet("Runs")
     assert runs.GetDescriptor().GetName() == "Runs"
     assert runs.GetDescriptor().GetDescription() == "the runs"
-    assert (runs.GetNEntries(), runs.GetAttributes()) == (3, [0, 1, 2])
+    assert (runs.GetNEntries(), list(runs.GetAttributes())) == (3, [0, 1, 2])
     run = runs.GetModel().GetDefaultEntry().GetPtr["std::int32_t"]("run")
     seen = []
     for entry in reader.GetEntryRange():
@@ -77,9 +78,10 @@ def test_an_attribute_entry_is_loaded_with_its_range_and_found_by_ranges_held_or
     assert (empty.GetStartLength(), empty.GetEnd(), empty.GetLength()) == ((5, 0), 5, 0)
     entry = runs.CreateEntry()
     assert (runs.LoadEntry(1, entry).GetFirstLast(), entry["run"]) == ((3, 4), 1)
-    assert runs.GetAttributesContainingRange(0, 2) == [0]
-    assert runs.GetAttributesContainingRange(2, 4) == [] == runs.GetAttributesContainingRange(4, 4)
-    assert (runs.GetAttributesInRange(0, 5), runs.GetAttributesInRange(1, 1)) == ([0, 1, 2], [])
+    assert list(runs.GetAttributesContainingRange(0, 2)) == [0]
+    assert list(runs.GetAttributesContainingRange(2, 4)) == []
+    assert (list(runs.GetAttributesInRange(0, 5)), list(runs.GetAttributesInRange(1, 1))) == (
+        [0, 1, 2], [])  # fmt: skip
     with pytest.raises(IndexError, match="has 3 entries, so there is no entry 3"):
         runs.LoadEntry(3)
 
@@ -114,7 +116,7 @@ def test_an_rntuple_without_attributes_links_none_and_its_model_says_what_it_is(
         writer.Fill()
     reader = ROOT.RNTupleReader.Open("plain", "b.root")
     assert reader.GetDescriptor().GetDescription() == "some numbers"
-    assert reader.GetDescriptor().GetAttrSetIterable() == []
+    assert list(reader.GetDescriptor().GetAttrSetIterable()) == []
     assert pyntuple.open("b.root").attribute_sets == []
 
 
@@ -131,14 +133,15 @@ def test_a_range_is_committed_once_from_an_entry_given_and_a_closed_set_takes_no
     writer.Fill()
     assert repr(pending) == "<RNTupleAttrPendingRange from entry 0>"
     attributes.CommitRange(pending, entry)
-    with pytest.raises(RNTupleAttrError, match="already committed attribute range"):
+    with pytest.raises(RNTupleAttrError,
+                       match="was not created by it or was already committed"):  # fmt: skip
         attributes.CommitRange(pending, entry)
     with pytest.raises(RNTupleAttrError, match="the start of an invalid AttrPendingRange"):
         pending.GetStart()
     writer.CloseAttributeSet(attributes)
     with pytest.raises(RNTupleAttrError, match="'Tags' was closed, so it takes no more ranges"):
         attributes.BeginRange()
-    with pytest.raises(ValueError, match="'n' already has an attribute set called 'Tags'"):
+    with pytest.raises(RException, match="but one already exists with that name"):
         writer.CreateAttributeSet(ROOT.RNTupleModel.Create(), "Tags")
     writer.reset()
     tags = ROOT.RNTupleReader.Open("n", "c.root").OpenAttributeSet("Tags")

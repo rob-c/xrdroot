@@ -15,7 +15,9 @@ from ...rdf import (
     IsImplicitMTEnabled,
     use_stdio,
 )
-from .frame import RDF, RDataFrame, RDisplay
+from .experimental import RDatasetSpec, RMetaData, RSample
+from .frame import RDF, RDataFrame, RDisplay, RInterface
+from .printvalue import cling
 from .rvec import (
     RVec,
     RVecB,
@@ -31,22 +33,32 @@ from .rvec import (
     VecOps,
 )
 
+# ``RDatasetSpec::REntryRange`` - the C++ type name a ``std::vector`` of ranges is made of -
+# is resolved by walking ROOT's namespaces from the top, as every type name a translation
+# spells is, so the class ROOT keeps in ``RDF.Experimental`` is named at the top too.
 __all__ = [
+    "RDatasetSpec",
+    "RMetaData",
+    "RSample",
     "RDataFrame",
+    "RInterface",
     "RDisplay",
     "RDF",
     "RVec",
-    "RVecF",
+    "RVecB",
+    "RVecC",
     "RVecD",
+    "RVecF",
     "RVecI",
     "RVecL",
     "RVecB",
     "RVecC",
+    "RVecLL",
     "RVecU",
     "RVecUL",
-    "RVecLL",
     "RVecULL",
     "VecOps",
+    "cling",
     "EnableImplicitMT",
     "DisableImplicitMT",
     "IsImplicitMTEnabled",

@@ -28,6 +28,10 @@ class TUUID:
         made._uuid = uuid.uuid4()
         return made
 
+    def SetUUID(self, text: Any) -> None:
+        """``SetUUID(text)``: this UID becomes the one ``text`` spells, as ROOT's parses it."""
+        self._uuid = uuid.UUID(str(text))
+
     def AsString(self) -> str:
         """``AsString``: ``xxxxxxxx-xxxx-Vxxx-xxxx-xxxxxxxxxxxx``, ``V`` the version."""
         return str(self._uuid)

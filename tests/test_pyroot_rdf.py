@@ -9,12 +9,16 @@ its dict at once with an ``RVec`` per entry of a collection - and that
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 import pytest
 
 import xrdroot
 import xrdroot.pyroot as ROOT
 from xrdroot import cint
+from xrdroot.pyroot.rdf import jitted
+from xrdroot.pyroot.rdf.entrywise import entrywise
 from xrdroot.pyroot.rdf.frame import RResultPtr
 from xrdroot.pyroot.trees import hooks
 
@@ -130,7 +134,9 @@ def test_a_frame_is_made_from_a_file_empty_entries_and_run_together(tmp_path):
     assert ROOT.RDF.RunGraphs([means, total]) == 2
     assert means.GetValue() == 2.0 and total.GetValue() == 4
     assert df.GetColumnNames() == ["pt"] and df.GetNSlots() >= 1
-    written = df.Snapshot("copy", str(tmp_path / "copy.root"))
+    # ROOT's ``Snapshot`` is an ``RResultPtr<RInterface<RLoopManager>>``: the frame it wrote
+    # is what the pointer is at, and the write has already run by the time it is asked for.
+    written = df.Snapshot("copy", str(tmp_path / "copy.root")).GetValue()
     assert isinstance(written, ROOT.RDataFrame) and written.Count().GetValue() == 5
     lazy = df.Snapshot("again", str(tmp_path / "again.root"), lazy=True)
     assert isinstance(lazy, RResultPtr) and lazy.GetValue().Count().GetValue() == 5
@@ -318,3 +324,168 @@ def test_a_macro_using_roots_maths_still_finds_the_vectors_own_any():
     host = RootProxy()  # its own: what a macro says it uses, the session's host keeps
     host.use("Math")
     assert host.Any(ROOT.RVecB([0, 1])) and not host.Any(ROOT.RVecB([0, 0]))
+
+
+def test_a_booked_graphs_axes_are_titled_with_the_columns_it_plots():
+    """ROOT's graph action names each axis after the column it plots, which the engine's
+    graph has no reason to know."""
+    frame = _frame().Define("y", "2 * x")
+    graph = frame.Graph("x", "y").GetValue()
+    assert graph.GetXaxis().GetTitle() == "x" and graph.GetYaxis().GetTitle() == "y"
+    assert graph.GetName() == "y_vs_x" and graph.GetTitle() == "y vs x"
+    errors = frame.GraphAsymmErrors("x", "y", "1", "1", "1", "1").GetValue()
+    assert errors.GetXaxis().GetTitle() == "x" and errors.GetYaxis().GetTitle() == "y"
+
+
+def test_take_of_fixed_size_arrays_gives_a_row_each_in_the_container_asked_for():
+    """``Take<RVec<float>>`` of a ``float arr[4]`` branch is a vector of rows - and
+    ``Take<V, std::deque<V>>`` a deque of them, which a ``std::list`` of them is too."""
+    df = ROOT.RDF.FromNumpy({"arr": np.arange(8.0).reshape(4, 2)})
+    rows = df.Take["ROOT::VecOps::RVec<double>"]("arr").GetValue()
+    assert [list(row) for row in rows] == [[0.0, 1.0], [2.0, 3.0], [4.0, 5.0], [6.0, 7.0]]
+    for named in ("deque", "list"):
+        outer = df.Take[("double", f"std::{named}<double>")]("arr").GetValue()
+        assert type(outer).__name__.startswith(named)
+        assert [list(row) for row in outer] == [[0.0, 1.0], [2.0, 3.0], [4.0, 5.0], [6.0, 7.0]]
+        assert outer.begin() is not None
+
+
+def test_a_take_of_an_rvec_names_each_row_an_rvec_that_compares_elementwise():
+    """``Take<RVecF>`` is a ``std::vector<RVecF>``, and an ``RVec``'s ``==`` is elementwise."""
+    df = ROOT.RDF.FromNumpy({"arr": np.arange(8.0).reshape(4, 2)})
+    rows = df.Take["ROOT::VecOps::RVecF"]("arr").GetValue()
+    assert type(rows.at(0)).__name__ == "ROOT::VecOps::RVec<double>"  # the column's own type
+    compared = rows.at(0) == ROOT.RVecD([0.0, 1.0])
+    assert all(compared) and len(compared) == 2
+
+
+def test_a_function_of_one_entry_is_given_a_fixed_size_array_as_an_rvec():
+    """ROOT's reader gives a C array's column as an ``RVec``, so ``row.size()`` is a call."""
+    column = np.arange(6, dtype=np.float32).reshape(3, 2)
+    assert entrywise(lambda row: row.size())(column).tolist() == [2, 2, 2]
+
+
+def test_stats_refuses_a_weight_column_when_only_one_of_the_two_types_is_named():
+    """ROOT's ``Stats`` takes both column types or neither: in the words of its own throw."""
+    frame = _frame().Define("one", "1.")
+    assert frame.Stats["double", "double"]("x", "one").GetValue().GetMean() == pytest.approx(
+        frame.Stats("x").GetValue().GetMean()
+    )
+    with pytest.raises(RuntimeError, match="The value column type is explicit, while the weight "):
+        frame.Stats["double"]("x", "one")
+
+
+def test_a_graph_of_columns_of_different_shapes_is_refused_when_the_loop_reads_it():
+    """ROOT's graph action throws a ``std::runtime_error`` when one entry's two columns hold
+    different numbers of values - a graph has one point per value of each."""
+    frame = ROOT.RDataFrame(1).Define("xx", "ROOT::RVecD{-0.22}")
+    frame = frame.Define("yy", "ROOT::RVecD{1., 2.9}")
+    booked = frame.Graph("xx", "yy")
+    with pytest.raises(RuntimeError, match="RDataFrame::Graph: entry 0 holds 1 values"):
+        booked.GetValue()
+
+
+def _vector3_tree(path):
+    """A tree of ROOT-9731's: a ``TVector3`` branch of each kind a branch of one can be."""
+    from xrdroot.pyroot.core.vectors import TVector3
+
+    with ROOT.TFile(str(path), "recreate"):
+        tree = ROOT.TTree("t", "t")
+        made = TVector3()
+        tree.Branch("a", made)
+        pointed = TVector3()
+        tree.Branch("b", "TVector3", pointed, 32000, 0)
+        for at in range(10):
+            made.SetX(float(at))
+            pointed.SetX(float(at))
+            tree.Fill()
+        tree.Write()
+    return str(path)
+
+
+def test_a_string_define_of_an_object_column_is_given_the_object_of_each_entry(tmp_path):
+    """ROOT compiles ``a.X()`` with the column's own class, so the function's parameter is a
+    ``TVector3``: the member access is no arithmetic on the members a branch is read as."""
+    frame = ROOT.RDataFrame("t", _vector3_tree(tmp_path / "vector3.root"))
+    assert frame.GetColumnType("a") == "TVector3"
+    for column in ("a", "b"):
+        values = frame.Define(f"{column}val", f"{column}.X()").AsNumpy([f"{column}val"])
+        assert values[f"{column}val"].tolist() == [float(at) for at in range(10)]
+
+
+def test_a_snapshot_writes_a_whole_vector3_branch_and_reads_it_back(tmp_path):
+    """ROOT cannot split a ``TVector3``, so a branch of one is written whole, and the column
+    a frame reads it back as is the object again - ROOT-9731's round trip."""
+    source = _vector3_tree(tmp_path / "vector3.root")
+    written = tmp_path / "snap_vector3.root"
+    out = ROOT.RDataFrame("t", source).Snapshot("t", str(written), ["a", "b"]).GetValue()
+    assert out.GetColumnType("a") == "TVector3" and out.GetColumnType("b") == "TVector3"
+    assert out.Define("aval", "a.X()").Histo1D("aval").GetMean() == 4.5
+    assert out.Define("bval", "b.X()").Histo1D("bval").GetMean() == 4.5
+
+
+def test_a_function_already_called_an_entry_at_a_time_is_not_made_entrywise_again():
+    """``functools.wraps`` keeps a translated function's ``__cint__`` module, so the frame's
+    second making of it would read each entry's values as a column once more - which for an
+    object, whose members are what it hands out, is no object any more."""
+    once = entrywise(lambda row: row.size())
+    assert entrywise(once) is once
+
+
+def test_a_member_path_of_an_objects_alias_is_spelt_as_the_branchs_own_column():
+    """ROOT expands ``alias.fCoordinates.fX`` to the coordinate's column of its own before it
+    compiles anything (ROOT-11207), so the function takes the ``RVec`` of one coordinate."""
+    from xrdroot.pyroot.core.genvector import XYZTVector
+
+    tree = ROOT.TTree("t", "t")
+    objects = ROOT.std.vector["ROOT::Math::XYZTVector"](
+        [XYZTVector(0.0, 0.0, 0.0, 0.0), XYZTVector(1.0, 1.0, 1.0, 1.0)]
+    )
+    tree.Branch("topbranch", objects)
+    for _ in range(3):
+        tree.Fill()
+    frame = ROOT.RDataFrame(tree)
+    assert frame.HasColumn("topbranch.fCoordinates.fX")
+    aliased = frame.Alias("alias", "topbranch")
+    assert aliased.Filter("alias.fCoordinates.fX.size() == 2").Count().GetValue() == 3
+
+
+def _one_leaf_branch(leaflist: str) -> Any:
+    """A frame over a tree whose branch ``s`` holds the column of the leaf list ``leaflist``."""
+    tree = ROOT.TTree("t", "t")
+    values = np.zeros(1, np.float32)
+    tree.Branch("s", values, leaflist)
+    for value in (3.0, 40.0):
+        values[0] = value
+        tree.Fill()
+    return ROOT.RDataFrame(tree)
+
+
+def test_a_leafs_dotted_name_is_the_column_of_the_branch_it_hangs_from() -> None:
+    """``Define("res", "s.a")`` reads the column ``s``, as ROOT 6.40.04's own jit does: the
+    branch ``s`` has one leaf, ``a``, and RDF hands a compiled expression that leaf's column,
+    which is the branch's own name whenever the leaf is alone on it."""
+    frame = _one_leaf_branch("a/F")
+    assert frame.GetColumnNames() == ["s"]
+    assert frame.Define("res", "s.a").Max("res").GetValue() == 40.0
+    assert frame.Filter("s.a > 5").Count().GetValue() == 1
+
+
+def test_a_dotted_name_of_a_leaf_that_is_not_alone_on_its_branch_is_left_to_the_column() -> None:
+    """A branch of two leaves names its columns ``s.a`` itself, so a path over them is a column
+    already and nothing is rewritten; a member the one leaf does not carry is no leaf of it."""
+    tree = ROOT.TTree("t", "t")
+    a, b = np.zeros(1, np.float32), np.zeros(1, np.float32)
+    tree.Branch("s", a, "a/F")
+    tree.Branch("two", b, "c/F")
+    tree.Fill()
+    frame = ROOT.RDataFrame(tree)
+    assert frame.GetColumnNames() == ["s", "two"]
+    engine = frame._inner
+    assert jitted.leaf_paths(engine, "s.a + 1") == "s + 1"
+    assert jitted.leaf_paths(engine, "two.c + 1") == "two + 1"
+    assert jitted.leaf_paths(engine, "two.d + 1") == "two.d + 1"  # no leaf of that name
+    assert jitted.leaf_paths(engine, "s.a.b + 1") == "s.a.b + 1"  # a path, not a leaf
+    assert jitted.leaf_paths(engine, "x * 2") == "x * 2"  # no column named at all
+    made = frame.Define("y", lambda: 1)
+    assert jitted.leaf_paths(made._inner, "y.a") == "y.a"  # no branch behind the column

@@ -19,12 +19,36 @@ from typing import Any
 
 from ...file import open_root
 from ...merging.files import merge as _merge
+from ...merging.ntuples import FILTER, STRICT, UNION
 from .directories import TDirectory
 from .files import _OPEN, TFile, TMemFile
 from .messages import message
 from .troot import gROOT
 
-__all__ = ["TFileMerger"]
+__all__ = ["DEFAULT_COMPRESSION", "TFileMerger", "TFileMergerOutput"]
+
+
+#: The compression a merged file keeps when nothing says which to write: ROOT's
+#: compiled-in default, which for this build is zstd at level 5 - the ``505`` a
+#: ``DefaultCompression`` merge option names, as ROOT's own enum spells it.
+DEFAULT_COMPRESSION = 505
+
+#: The RNTuple merging modes ROOT's options may name, as ROOT spells them.
+MERGING_MODES = ("Filter", "Strict", "Union")
+
+#: The number the merging layer reads a mode by, by ROOT's name for it.
+MODE_NUMBERS = {"Filter": FILTER, "Strict": STRICT, "Union": UNION}
+
+
+def _merging_mode(name: str) -> str:
+    """ROOT's name for an RNTuple merging mode, or a refusal for one it does not have."""
+    wanted = name.strip().lower()
+    for mode in MERGING_MODES:
+        if mode.lower() == wanted:
+            return mode
+    raise ValueError(
+        f"the RNTuple merging mode {name!r} is not one ROOT has: give Filter, Strict or Union"
+    )
 
 
 def _opened(name: str) -> TFile:
@@ -81,6 +105,17 @@ class TFileMerger:
         self._names: list[str] = []
         self._output: str | None = None
         self._held: TFile | None = None
+        #: The mode ``OutputFile`` was given, as ROOT's own file modes spell it.
+        self._mode = ""
+        #: Whether this merger has written its output already, since the first
+        #: ``PartialMerge`` writes it afresh and the ones after it add to it.
+        self._merged = False
+        #: The compression a merged file is written at, or ``None`` for the first
+        #: input's, which is what ``hadd`` does when no ``-f`` flag says otherwise.
+        self._compression: int | None = None
+        #: How RNTuples whose models differ are reconciled, as ROOT's own merge
+        #: options say; anything but ``kUnion`` refuses them as before.
+        self._rntuple_mode = "Filter"
         self._fast = True
         self._notrees = False
         self._max_opened = 500
@@ -90,11 +125,17 @@ class TFileMerger:
     # --- what to merge -------------------------------------------------------
 
     def OutputFile(self, name: Any, mode: Any = "RECREATE", compression: Any = None) -> bool:
-        """``OutputFile``: where the merged file goes, and what is done about one there: begun
-        again, unless ``mode`` is ``"UPDATE"`` - and for ``"CREATE"``, or false, refused."""
+        """``OutputFile``: where the merged file goes, and at what compression.
+
+        ROOT has two overloads - ``OutputFile(name, xrootd, compression)`` and
+        ``OutputFile(name, mode, compression)`` - and the second argument is a
+        mode rather than a flag when it is a name such as ``"RECREATE"``.
+        """
         self._let_go()
         self._output, path = None, str(name)
-        how = mode.upper() if isinstance(mode, str) else "RECREATE" if mode else "CREATE"
+        how = mode.strip().upper() if isinstance(mode, str) and mode.strip() else (
+            "RECREATE" if mode else "CREATE"
+        )
         if how != "UPDATE" and os.path.exists(path):
             if how in ("CREATE", "NEW"):
                 message("Error", "TFile::TFile", "file %s already exists", path)
@@ -102,6 +143,10 @@ class TFileMerger:
                 return False
             os.remove(path)
         self._output = path
+        self._mode = how
+        self._merged = False
+        if compression is not None:
+            self._compression = int(compression)
         return True
 
     def GetOutputFile(self) -> TFile | None:
@@ -186,12 +231,31 @@ class TFileMerger:
         """``SetMsgPrefix``: the name ROOT's merger's own messages carry - it says none."""
 
     def SetMergeOptions(self, options: Any) -> None:
-        """``SetMergeOptions``: what a later ``Merge`` merges with - the flags of
-        ``PartialMerge``, or ROOT's words for how RNTuples whose fields differ are merged
-        (``"rntuple.MergingMode=Union"``), which are kept: those merged here are alike."""
-        self._said = options if isinstance(options, int) else str(options)
-        if isinstance(options, int):
-            self._options = options
+        """``SetMergeOptions``: what a later ``PartialMerge`` merges with.
+
+        ROOT takes either the ``EPartialMergeType`` flags as a number or ROOT's own
+        configuration words as a string: ``DefaultCompression`` writes the merged
+        file at ROOT's compiled-in default rather than at its first input's, and
+        ``rntuple.MergingMode=Filter|Strict|Union`` says how RNTuples whose models
+        differ are reconciled.
+        """
+        if isinstance(options, (str, bytes)) or hasattr(options, "Data"):
+            self._said = str(options)
+            self._named_options(self._said)
+            return
+        self._said = int(options)
+        self._options = int(options)
+
+    def _named_options(self, words: str) -> None:
+        """One word list of options, each read as ROOT's configuration words are."""
+        for word in words.split():
+            lowered = word.lower()
+            if lowered == "defaultcompression":
+                self._compression = DEFAULT_COMPRESSION
+            elif lowered == "notrees":
+                self._notrees = True
+            elif lowered.startswith("rntuple.mergingmode="):
+                self._rntuple_mode = _merging_mode(word.split("=", 1)[1])
 
     def GetMergeOptions(self) -> Any:
         """``GetMergeOptions``: what ``SetMergeOptions`` was given."""
@@ -204,20 +268,56 @@ class TFileMerger:
 
         A ``mode`` of ``kAll`` or with ``kIncremental`` set merges into an output
         that is already there - each name in the place of what it was merged from,
-        as ``hadd -a`` writes it - and ``kNoTrees`` leaves the trees out. What has
-        been merged is forgotten, so that the next call merges only what is added after it.
+        as ``hadd -a`` writes it - and ``kNoTrees`` leaves the trees out. What the merge will
+        not take in is ROOT's own report of it, printed as ROOT prints it, and
+        the answer is ``False``, which is what ROOT's ``kFALSE`` is.
         """
         if self._output is None or not self._inputs:
             return False
         if self._held is not None:
             self._held.Close()
-        done = _merge(self._output, list(self._inputs), append=True, **self._chosen(int(mode)))
+        notices: list[tuple[str, str, str]] = []
+        failed = False
+        append = self._appending()
+        try:
+            _merge(
+                self._output,
+                list(self._inputs),
+                append=append,
+                force=not append,
+                compression=self._compression,
+                ntuple_mode=MODE_NUMBERS[self._rntuple_mode],
+                notices=notices,
+                **self._chosen(int(mode)),
+            )
+            self._merged = True
+        except ValueError:
+            failed = True
         if self._held is not None:
             _reopened(self._held)
-        if "rntuple" in done.objects.values():
-            message("Warning", "TFileMerger::MergeRecursive", "Merging RNTuples is experimental")
+        for kind, where, text in notices:
+            message(kind, where, text)
+        if failed:
+            # ROOT's merger answers ``kFALSE`` rather than throwing, and says so where the
+            # word of it is the one a program - or a test - reads.
+            message("Error", "TFileMerger::Merge", "error during merge of your ROOT files")
+            return False
         self._inputs.clear()
         return True
+
+    def _appending(self) -> bool:
+        """Whether this merge adds to the output or writes the file afresh.
+
+        ROOT's merger opens its output at ``OutputFile`` and keeps it, so the mode it was
+        given decides what the file holds when the first ``PartialMerge`` writes it:
+        ``UPDATE`` adds to what is already there, and every other mode - ``RECREATE`` by
+        default - writes the file afresh, over what an earlier merge left behind. Each
+        ``PartialMerge`` after the first adds to what this merger wrote itself, which is
+        how ``kIncremental`` merges a batch at a time into one output.
+        """
+        if self._merged:
+            return True
+        return self._mode == "UPDATE"
 
     def _chosen(self, flags: int) -> dict[str, Any]:
         """What the flags of a merge leave in, as :func:`xrdroot.merge` is told it."""

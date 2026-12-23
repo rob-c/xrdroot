@@ -156,6 +156,22 @@ def test_messages_below_the_ignore_level_are_not_printed(capsys):
     assert capsys.readouterr().err == "Warning in <here>: shown\n"
 
 
+def test_a_message_below_the_ignore_level_still_goes_to_the_handler_in_place(capsys):
+    """ROOT gives every message to ``gErrorHandler`` and its own handler is what drops the
+    ones below ``gErrorIgnoreLevel``, so a handler a test put in that one's place - a
+    ``CheckDiagsRAII``, say - is given them, and prints nothing here only because it is the
+    default handler itself."""
+    said = []
+    ROOT.gErrorIgnoreLevel = ROOT.kError
+    ROOT.SetErrorHandler(lambda *about: said.append(about))
+    try:
+        ROOT.Warning("here", "said to whoever listens")
+    finally:
+        ROOT.SetErrorHandler(None)
+    assert said == [(ROOT.kWarning, False, "here", "said to whoever listens")]
+    assert capsys.readouterr().err == ""
+
+
 def test_a_fatal_message_ends_the_program(capsys):
     with pytest.raises(SystemExit):
         ROOT.Fatal("f", "the end")

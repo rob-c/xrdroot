@@ -276,6 +276,9 @@ def test_the_options_say_how_the_file_is_compressed(monkeypatch: pytest.MonkeyPa
     assert options.GetCompression() == 103
     assert options.file_options() == {"compression": "zlib", "level": 3}
     options.SetApproxZippedClusterSize(1000)
+    # ROOT refuses a page larger than the cluster it is in and smaller than the page it
+    # grows from, so the initial page size is brought down before the largest one is.
+    options.SetInitialUnzippedPageSize(64)
     options.SetMaxUnzippedPageSize(64)
     options.SetUseBufferedWrite(False)
     options.SetEnablePageChecksums(True)
@@ -354,6 +357,122 @@ def test_a_context_that_stages_its_clusters_adds_them_when_it_commits() -> None:
     writer.reset()
     f.Close()
     assert _read("s.root")["thread"] == [2, 1]
+
+
+def test_a_fill_context_counts_the_entries_it_filled_and_the_clusters_that_took_them() -> None:
+    """``ntuple_parallel_writer`` asks each context how much it has filled and how much a
+    cluster has taken so far, and expects two contexts to answer independently."""
+    writer = ROOT.RNTupleParallelWriter.Recreate(_bare(), "events", "c.root")
+    first, second = writer.CreateFillContext(), writer.CreateFillContext()
+    one, two = first.CreateEntry(), second.CreateEntry()
+    assert first.GetNEntries() == 0 and first.GetLastFlushed() == 0
+    first.Fill(one)
+    first.FlushCluster()
+    assert (first.GetNEntries(), first.GetLastFlushed()) == (1, 1)
+    first.Fill(one)
+    assert (first.GetNEntries(), first.GetLastFlushed()) == (2, 1)
+    second.Fill(two)
+    second.CommitCluster()
+    assert (second.GetNEntries(), second.GetLastFlushed()) == (1, 1)
+    writer.reset()
+
+
+def test_a_fill_context_counts_parallel_zipping_only_when_it_was_asked_for() -> None:
+    """The one counter ``ntuple_parallel_writer`` reads off a context's metrics says whether
+    its pages are compressed by several threads, which only an explicit setting turns on."""
+    zip_counter = "RNTupleFillContext.RPageSinkBuf.ParallelZip"
+    imt = ROOT.RNTupleWriteOptions.EImplicitMT
+    for setting, expected in ((imt.kOff, 0), (imt.kDefault, 0), (imt.kOn, 1)):
+        options = ROOT.RNTupleWriteOptions()
+        options.SetUseImplicitMT(setting)
+        writer = ROOT.RNTupleParallelWriter.Recreate(_bare(), "events", "z.root", options)
+        context = writer.CreateFillContext()
+        context.EnableMetrics()
+        found = context.GetMetrics().GetCounter(zip_counter)
+        assert found is not None
+        assert found.GetValueAsInt() == expected
+        writer.reset()
+
+
+def test_a_fill_context_counts_nothing_until_it_is_told_to() -> None:
+    """``GetMetrics`` before ``EnableMetrics`` is a set with no counter in it, so the name
+    a macro asks about is not there - as ROOT's disabled set answers ``nullptr``."""
+    writer = ROOT.RNTupleParallelWriter.Recreate(_bare(), "events", "n.root")
+    context = writer.CreateFillContext()
+    assert context.GetMetrics().GetCounter("RNTupleFillContext.RPageSinkBuf.ParallelZip") is None
+    writer.reset()
+
+
+def test_a_parallel_writer_commits_its_dataset_only_once_the_contexts_are_let_go() -> None:
+    """Committing under a context that still holds entries would lose them, so it is refused
+    - and a second commit of a dataset already written does nothing."""
+    writer = ROOT.RNTupleParallelWriter.Recreate(_bare(), "events", "d.root")
+    context = writer.CreateFillContext()
+    with pytest.raises(ROOT.RException, match="fill contexts must be destroyed"):
+        writer.CommitDataset()
+    context.reset()
+    writer.CommitDataset()
+    writer.CommitDataset()
+
+
+def test_a_parallel_writer_needs_the_write_options_to_buffer() -> None:
+    """A fill context hands whole clusters to the writer's one page sink, so an unbuffered
+    write cannot serve it - neither into a new file nor into an open one."""
+    options = ROOT.RNTupleWriteOptions()
+    options.SetUseBufferedWrite(False)
+    with pytest.raises(ROOT.RException, match="parallel writing requires buffering"):
+        ROOT.RNTupleParallelWriter.Recreate(_bare(), "events", "u.root", options)
+
+    f = ROOT.TFile("u.root", "RECREATE")
+    with pytest.raises(ROOT.RException, match="parallel writing requires buffering"):
+        ROOT.RNTupleParallelWriter.Append(_bare(), "events", f, options)
+    f.Close()
+
+
+def test_a_parallel_writer_says_its_own_name_when_a_model_has_subfields() -> None:
+    """The refusal names the writer the macro asked for, as ROOT's message does."""
+    model = ROOT.RNTupleModel.Create()
+    model.MakeField["TLorentzVector"]("evt")
+    model.RegisterSubfield("evt.fP")
+    with pytest.raises(ROOT.RException, match="an RNTupleParallelWriter from a model"):
+        ROOT.RNTupleParallelWriter.Recreate(model, "events", "f.root")
+
+
+def test_staged_committing_cannot_be_turned_off_with_clusters_still_pending() -> None:
+    """They would never be appended, so ROOT refuses, and so does this."""
+    writer = ROOT.RNTupleParallelWriter.Recreate(_bare(), "events", "g.root")
+    context = writer.CreateFillContext()
+    context.EnableStagedClusterCommitting()
+    context.Fill(context.CreateEntry())
+    context.FlushCluster()
+    with pytest.raises(ROOT.RException, match="cannot disable staged committing"):
+        context.EnableStagedClusterCommitting(False)
+    context.CommitStagedClusters()
+    writer.reset()
+
+
+def test_a_fill_context_let_go_writes_what_it_gathered() -> None:
+    """``reset()`` is the context's last pointer going, which flushes what it still holds -
+    that is the entry order a reader of a parallel-written RNTuple sees."""
+    writer = ROOT.RNTupleParallelWriter.Recreate(_bare(), "events", "r.root")
+    first, second = writer.CreateFillContext(), writer.CreateFillContext()
+    for context, thread in ((first, 1), (second, 2)):
+        entry = context.CreateEntry()
+        entry.GetPtr("thread").value = thread
+        context.Fill(entry)
+    second.reset()
+    first.reset()
+    writer.reset()
+    assert _read("r.root")["thread"] == [2, 1]
+
+
+def test_a_writer_remembers_whether_it_was_asked_for_direct_io() -> None:
+    """Python's own file objects have no such switch, so the setting is only kept and
+    reported back; the bytes written are the same either way."""
+    options = ROOT.RNTupleWriteOptions()
+    assert not options.GetUseDirectIO()
+    options.SetUseDirectIO(True)
+    assert options.GetUseDirectIO()
 
 
 #: A macro whose class field is filled through the object ``MakeField<T>`` hands out, as
@@ -655,3 +774,342 @@ def test_a_class_whose_layout_is_unknown_carries_no_checksum(monkeypatch) -> Non
 
     monkeypatch.setattr(TClass, "GetClass", staticmethod(unreadable))
     assert fields._stamp("Anything") is None
+
+
+def test_an_rntuple_in_an_open_tfile_is_on_disk_when_its_writer_is_let_go() -> None:
+    """``ntuple_parallel_writer``'s ``Basics`` reads its file back while the ``TFile`` it
+    wrote into is still open: ROOT's ``RNTupleFileWriter::Commit`` ends with
+    ``TFile::Write``, so what the RNTuple put in the file is a file on disk already."""
+    f = ROOT.TFile("held.root", "RECREATE")
+    model = ROOT.RNTupleModel.Create()
+    x = model.MakeField["double"]("x")
+    writer = ROOT.RNTupleWriter.Append(model, "events", f)
+    x.value = 1.5
+    writer.Fill()
+    writer.reset()
+    reader = ROOT.RNTupleReader.Open("events", "held.root")
+    assert reader.GetNEntries() == 1
+    held = reader.GetModel().GetDefaultEntry().GetPtr["double"]("x")
+    reader.LoadEntry(0)
+    assert held.value == 1.5
+    f.Close()
+    assert _read("held.root") == {"x": [1.5]}
+
+
+def test_a_vector_of_bitsets_is_written_the_bits_each_item_holds() -> None:
+    """``rfield_vector``'s ``VectorOfBitset``: a ``std::vector<std::bitset<3>>`` is a
+    collection over a bitset column, so each item is written as its own bits - a bitset
+    that a snapshot made into an array would lose, since an array of one has no shape."""
+    model = ROOT.RNTupleModel.Create()
+    vector = model.MakeField["std::vector<std::bitset<3>>"]("f")
+    writer = ROOT.RNTupleWriter.Recreate(model, "ntpl", "bitsets.root")
+    vector.emplace_back("101")
+    vector.emplace_back("010")
+    writer.Fill()
+    writer.CommitCluster()
+    vector.clear()
+    vector.emplace_back("111")
+    writer.Fill()
+    writer.reset()
+
+    with xrdroot.open_root("bitsets.root") as f:
+        written = f["ntpl"].arrays()["f"]
+    # The collection's sizes first, then each item's three bits, the lowest first.
+    assert [len(entry) for entry in written] == [2, 1]
+    assert [[int(bit) for bit in item] for entry in written for item in entry] == [
+        [1, 0, 1],
+        [0, 1, 0],
+        [1, 1, 1],
+    ]
+
+
+def test_a_fill_of_the_writers_own_entry_is_not_checked_against_the_model() -> None:
+    """The entry a fill reads is the model's own, so the check that refuses another model's
+    entry - and an entry with an unbound field - is not made for it.
+
+    A fill is a written model of a million entries, and that check is three calls and a
+    walk of every value for each of them, to answer what the model's own entry cannot
+    get wrong: an entry a program brings is still checked, and refused as ROOT refuses it.
+    """
+    model, n, _pt, _name = _model()
+    writer = ROOT.RNTupleWriter.Recreate(ROOT.std.move(model), "events", "w.root")
+    held = writer.GetModel()
+    checked: list[object] = []
+    refuses = held._check_entry
+    held._check_entry = lambda entry: checked.append(entry) or refuses(entry)
+    n[0] = 1
+    writer.Fill()
+    assert checked == []
+    own = writer.CreateEntry()
+    own.GetPtr("n").value = 2
+    writer.Fill(own)
+    assert checked == [own]
+    other = ROOT.RNTupleModel.Create()
+    other.MakeField["int"]("n")
+    with pytest.raises(ROOT.RException, match="mismatch between entry and model"):
+        writer.Fill(other.CreateEntry())
+    writer.FlushColumns()
+    del writer
+    assert _read("w.root")["n"] == [1, 2]
+
+
+def test_a_batch_gathers_each_field_into_the_column_its_plan_names() -> None:
+    """A fill appends each field to the column its batch planned for it, so that the plan
+    is the batch's own columns again once those have gone to the file - and never a list
+    the file already holds, which a second batch would otherwise fill as well."""
+    model, n, _pt, _name = _model()
+    writer = ROOT.RNTupleWriter.Recreate(ROOT.std.move(model), "events", "p.root")
+    batch = writer._batch
+    first = {name: held for held, name, _kind, _width in batch._plan}
+    n[0] = 7
+    writer.Fill()
+    assert batch._plan and all(column is first[name] for column, name, _k, _w in batch._plan)
+    assert batch.columns["n"] == [7]
+    writer.FlushColumns()
+    handed = batch.take()
+    assert batch.columns["n"] == [] and handed[0]["n"] == []
+    second = {name: held for held, name, _kind, _width in batch._plan}
+    assert all(second[name] is batch.columns[name] for name in second)
+    assert all(second[name] is not first[name] for name in second)
+    del writer
+
+
+def _two_ways(path: str = "two.root") -> tuple[object, object]:
+    """A ``float`` written three times, its live representation moved on: 1 and 3 as a
+    ``kReal32`` and 2 as a ``kReal16``, each its own cluster - what
+    ``ntuple_parallel_writer``'s ``StagedMultiColumn`` and ``ntuple_multi_column``'s
+    ``MultiColumnRepresentationSimple`` do. The writer, and ``px`` the field's pointer.
+    """
+    model = ROOT.RNTupleModel.Create()
+    field = ROOT.RFieldBase.Create("px", "float").Unwrap()
+    field.SetColumnRepresentatives(
+        [[ROOT.ENTupleColumnType.kReal32], [ROOT.ENTupleColumnType.kReal16]]
+    )
+    model.AddField(field)
+    px = model.GetDefaultEntry().GetPtr["float"]("px")
+    writer = ROOT.RNTupleWriter.Recreate(ROOT.std.move(model), "ntpl", path)
+    for value, live in ((1.0, 0), (2.0, 1), (3.0, 0)):
+        ROOT.Internal.RFieldRepresentationModifier.SetPrimaryColumnRepresentation(
+            writer.GetModel().GetConstField("px"), live
+        )
+        px._value = value
+        writer.Fill()
+        writer.CommitCluster()
+    del writer
+    return px, ROOT.RNTupleReader.Open("ntpl", path)
+
+
+def test_a_field_stored_two_ways_is_a_column_for_each_representation_of_it() -> None:
+    """ROOT's ``SetColumnRepresentatives`` makes a field one column per representation, each
+    by its own representation index, and its logical columns are all of them."""
+    _px, reader = _two_ways()
+    desc = reader.GetDescriptor()
+    found = desc.GetFieldDescriptor(desc.FindFieldId("px"))
+    assert found.GetColumnCardinality() == 1
+    rep32, rep16 = found.GetLogicalColumnIds()
+    assert found.GetColumnRepresentatives() == [
+        [ROOT.ENTupleColumnType.kReal32], [ROOT.ENTupleColumnType.kReal16]]
+    assert desc.GetColumnDescriptor(rep32).GetRepresentationIndex() == 0
+    assert desc.GetColumnDescriptor(rep16).GetRepresentationIndex() == 1
+
+
+def test_a_cluster_suppresses_every_representation_of_a_field_but_the_live_one() -> None:
+    """The clusters that took the other representation hold a suppressed range for this
+    column: no compression setting, and the first element and count of the live one's."""
+    _px, reader = _two_ways()
+    desc = reader.GetDescriptor()
+    rep32, rep16 = desc.GetFieldDescriptor(desc.FindFieldId("px")).GetLogicalColumnIds()
+    live32 = [desc.GetClusterDescriptor(i).GetColumnRange(rep32).IsSuppressed() for i in range(3)]
+    live16 = [desc.GetClusterDescriptor(i).GetColumnRange(rep16).IsSuppressed() for i in range(3)]
+    assert (live32, live16) == ([False, True, False], [True, False, True])
+    suppressed = desc.GetClusterDescriptor(1).GetColumnRange(rep32)
+    assert suppressed.GetCompressionSettings() is None
+    assert (suppressed.GetFirstElementIndex(), suppressed.GetNElements()) == (1, 1)
+    assert [reader.GetView["float"]("px")(i) for i in range(3)] == [1.0, 2.0, 3.0]
+
+
+def _merged_page_algorithm(path: str, column: int = 0) -> tuple[int, bytes]:
+    """One column's advertised compression, and the algorithm the page's bytes spell.
+
+    ROOT's block header begins with the two letters of whatever compressed the block -
+    ``ZL`` for zlib, ``ZS`` for zstd - so the page itself says whether a merge rezipped it.
+    """
+    from xrdroot.pyroot.ntuple.views import RNTupleLocalIndex
+
+    source = ROOT.Internal.RPageSource.Create("t", path)
+    source.Attach()
+    descriptor = source.GetSharedDescriptorGuard()
+    advertised = descriptor.GetClusterDescriptor(0).GetColumnRange(column).GetCompressionSettings()
+    import numpy as np
+
+    sealed = ROOT.Internal.RSealedPage()
+    source.LoadSealedPage(column, RNTupleLocalIndex(0, 0), sealed)
+    sealed.SetBuffer(np.zeros(sealed.GetBufferSize(), np.uint8))
+    source.LoadSealedPage(column, RNTupleLocalIndex(0, 0), sealed)
+    page = bytes(bytes(sealed.GetBuffer())[: int(sealed.GetDataSize())])
+    return int(advertised), page[:2]
+
+
+def test_a_merge_into_another_compression_rezips_every_page(tmp_path):
+    """ROOT's merger has two levels above copying a page as it lies: a page whose encoding
+    matches but whose compression does not is unzipped and zipped again at the
+    destination's - which is what makes a merge into an uncompressed file an uncompressed
+    file, page and footer alike."""
+    compressor = ROOT.RNTupleWriteOptions()
+    compressor.SetCompression(505)
+    model = ROOT.RNTupleModel.Create()
+    field = model.MakeField["int"]("x")
+    writer = ROOT.RNTupleWriter.Recreate(model, "t", "rezip_in.root", compressor)
+    for _at in range(1000):
+        field.value = 1  # one repeated value compresses, as a page of random ones would not
+        writer.Fill()
+    writer.CommitDataset()
+
+    plain = ROOT.RNTupleWriteOptions()
+    plain.SetCompression(101)
+    sink = ROOT.RPageSinkFile("t", "rezip_out.root", plain)
+    source = ROOT.Internal.RPageSource.Create("t", "rezip_in.root")
+    from xrdroot.pyroot.ntuple.importer import RNTupleMerger
+
+    RNTupleMerger(sink).Merge([source])
+    assert _merged_page_algorithm("rezip_in.root") == (505, b"ZS")
+    assert _merged_page_algorithm("rezip_out.root") == (101, b"ZL")
+
+
+def test_a_sealed_page_is_asked_for_by_a_braced_pair_as_well_as_by_the_class(tmp_path):
+    """``LoadSealedPage(column, {0, 0}, page)`` is ``RNTupleLocalIndex{0, 0}`` to C++, which
+    converts a braced pair into that class and which arrives here as two numbers in a list:
+    the page a reader is told to find is the same one either way."""
+    from xrdroot.pyroot.ntuple.views import RNTupleLocalIndex
+
+    model = ROOT.RNTupleModel.Create()
+    field = model.MakeField["int"]("x")
+    field.value = 7
+    writer = ROOT.RNTupleWriter.Recreate(model, "t", "braced.root")
+    writer.Fill()
+    writer.CommitDataset()
+
+    source = ROOT.Internal.RPageSource.Create("t", "braced.root")
+    source.Attach()
+    for index in (RNTupleLocalIndex(0, 0), [0, 0], (0, 0)):
+        sealed = ROOT.Internal.RSealedPage()
+        source.LoadSealedPage(0, index, sealed)
+        assert sealed.GetNElements() == 1
+
+
+def test_a_pair_of_numbers_that_is_no_local_index_is_left_as_it_was_given() -> None:
+    """Only a braced pair becomes an ``RNTupleLocalIndex``: a list of three numbers is no
+    place in a cluster, so it is handed on unchanged and refuses what it cannot answer."""
+    from xrdroot.pyroot.ntuple.reading import _local_index
+    from xrdroot.pyroot.ntuple.views import RNTupleLocalIndex
+
+    made = _local_index([2, 5])
+    assert isinstance(made, RNTupleLocalIndex)
+    assert (made.GetClusterId(), made.GetIndexInCluster()) == (2, 5)
+    assert _local_index([0, 0, 0]) == [0, 0, 0]
+
+
+def test_a_sink_keeps_the_options_it_was_made_with_though_the_program_changes_them(tmp_path):
+    """ROOT's page sink holds its write options by value, so ``ntuple_merger``'s
+    ``ChangeCompression`` - four sinks out of one options object, each given a different
+    compression - leaves each sink writing what it was made with."""
+    from xrdroot.pyroot.ntuple import RPageSinkFile
+
+    options = ROOT.RNTupleWriteOptions()
+    options.SetCompression(404)
+    sink = RPageSinkFile("t", "kept.root", options)
+    options.SetCompression(0)
+    assert sink.GetWriteOptions().GetCompression() == 404
+    plain = RPageSinkFile("t", "plain.root")
+    assert plain.GetWriteOptions().GetCompression() == 505  # ROOT's own default
+
+
+def _compressed_input(path: str, setting: int = 505) -> None:
+    """A one-column RNTuple of 1000 identical numbers, written at ``setting``."""
+    options = ROOT.RNTupleWriteOptions()
+    options.SetCompression(setting)
+    model = ROOT.RNTupleModel.Create()
+    field = model.MakeField["int"]("x")
+    writer = ROOT.RNTupleWriter.Recreate(model, "t", path, options)
+    for _ in range(1000):
+        field.value = 1
+        writer.Fill()
+    writer.CommitDataset()
+
+
+def test_a_merge_asked_for_another_compression_than_the_sink_writes_is_refused(tmp_path):
+    """ROOT's ``Merge`` answers ``RResult<void>``, and its one refusal before a page is
+    read is a compression ``RNTupleMergeOptions`` names that the destination sink does not
+    write: the pages it copies are written at the sink's setting, so a merge told another
+    would have to lie about the file's footer."""
+    from xrdroot.pyroot.ntuple import RPageSinkFile
+    from xrdroot.pyroot.ntuple.importer import RNTupleMergeOptions, RNTupleMerger
+
+    _compressed_input("opt_in.root")
+    write = ROOT.RNTupleWriteOptions()
+    write.SetCompression(101)
+    sink = RPageSinkFile("t", "opt_out.root", write)
+    options = RNTupleMergeOptions()
+    options.fCompressionSettings = 404
+    source = ROOT.Internal.RPageSource.Create("t", "opt_in.root")
+    result = RNTupleMerger(sink).Merge([source], options)
+    assert bool(result) is False
+    assert "different from that of the sink" in result.GetError().GetReport()
+    options.fCompressionSettings = 101  # the sink's own is no refusal
+    result = RNTupleMerger(sink).Merge([ROOT.Internal.RPageSource.Create("t", "opt_in.root")],
+                                      options)  # fmt: skip
+    assert bool(result) is True
+
+
+def test_a_merge_into_a_sink_with_no_write_options_copies_pages_as_they_lie(tmp_path):
+    """A sink that says nothing of its compression is left to take the pages it is given:
+    nothing is unzipped for a setting that was never asked for."""
+    from xrdroot.pyroot.ntuple.importer import RNTupleMerger
+
+    class Sink:
+        """A page sink as ROOT's is used: pages in, clusters and the dataset ended."""
+
+        def __init__(self) -> None:
+            self.pages: list[bytes] = []
+
+        def Init(self, model: object) -> None:
+            self.model = model
+
+        def CommitSealedPage(self, column: object, sealed: object) -> None:
+            self.pages.append(bytes(bytes(sealed.GetBuffer())))  # type: ignore[call-overload]
+
+        def CommitCluster(self, entries: object) -> None:
+            pass
+
+        def CommitDataset(self) -> None:
+            pass
+
+    _compressed_input("copy_in.root")
+    sink = Sink()
+    RNTupleMerger(sink).Merge([ROOT.Internal.RPageSource.Create("t", "copy_in.root")])
+    assert sink.pages and all(page[:2] == b"ZS" for page in sink.pages)
+
+
+def test_a_merge_with_no_sources_is_refused_before_the_destination_is_touched() -> None:
+    """``RNTupleMerger::Merge`` of no sources has nothing to merge, as ROOT's says: the
+    destination's file is not made."""
+    from xrdroot.pyroot.ntuple import RException, RPageSinkFile
+    from xrdroot.pyroot.ntuple.importer import RNTupleMerger
+
+    sink = RPageSinkFile("t", "nothing.root", ROOT.RNTupleWriteOptions())
+    with pytest.raises(RException, match="at least one source"):
+        RNTupleMerger(sink).Merge([])
+
+
+def test_a_merges_mode_is_named_as_root_s_own_header_names_it():
+    """``ROOT::Experimental::Internal::ENTupleMergingMode``: the three ways a merge
+    reconciles two models, and the names ``ToString`` gives them."""
+    from xrdroot.pyroot.ntuple.importer import ENTupleMergingMode as mode
+    from xrdroot.pyroot.ntuple.importer import RNTupleMergeOptions
+    assert (mode.kFilter, mode.kStrict, mode.kUnion) == (0, 1, 2)
+    assert [mode.ToString(each) for each in (mode.kFilter, mode.kStrict, mode.kUnion)] == [
+        "Filter",
+        "Strict",
+        "Union",
+    ]
+    assert RNTupleMergeOptions().fMergingMode == mode.kFilter

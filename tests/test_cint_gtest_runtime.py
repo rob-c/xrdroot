@@ -335,6 +335,33 @@ def test_a_filter_left_alive_gives_standard_error_back_with_its_test(
     assert not running.failures
 
 
+def test_a_check_takes_a_diagnostic_made_anywhere_deeper_than_the_place_it_names(
+    running: Result, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """ROOT finds a diagnostic's place in a check's expectation with ``strstr``, so a check of
+    ``TreeReader`` takes what ``TreeReaderValueBase`` makes, and one that names no place at
+    all - ``optionalDiag(kWarning, "", ...)``, as ``dataframe_hist`` makes one - takes any."""
+    check = TestSupport.CheckDiagsRAII()
+    check.requiredDiag(3000, "TreeReader", "said")
+    check.requiredDiag(1000, "", "anywhere")
+    sys.stderr.write("Error in <TreeReaderValueBase>: said\nInfo in <Somewhere>: anywhere\n")
+    check.close()
+    assert capsys.readouterr().err == ""
+    assert not running.failures
+
+
+def test_a_severity_that_is_no_diagnostic_of_roots_is_refused_when_it_is_asked_for() -> None:
+    """ROOT's ``requiredDiag`` raises ``std::invalid_argument`` for a severity other than
+    ``kInfo``, ``kWarning``, ``kError`` and ``kSysError``, and this is that exception."""
+    check = TestSupport.CheckDiagsRAII()
+    with pytest.raises(ValueError, match="severity is none of kInfo, kWarning, kError, kSysError"):
+        check.requiredDiag(diags.LEVELS["Fatal"], "Where", "said")
+    with pytest.raises(ValueError, match="optionalDiag"):
+        check.optionalDiag(diags.LEVELS["Break"], "Where", "said")
+    assert check.expected == []
+    check.close()
+
+
 def test_googletests_flags_are_taken_from_any_argument_list() -> None:
     runner.InitGoogleTest()
     runner.InitGoogleTest(1, ("prog", "--gtest_filter=A.*", "--gtest_color=no"))

@@ -54,7 +54,7 @@ from .profile import PROFILES
 from .rootarrays import ARRAYS
 from .stacks import MultiGraph, Stack
 from .transport import parse
-from .winfo import ARRAY_LAYOUTS, INFOS, SUBVERSIONS, WRITER_VERSION, Element
+from .winfo import ARRAY_LAYOUTS, INFOS, RULES, SUBVERSIONS, WRITER_VERSION, Element
 
 if TYPE_CHECKING:  # pragma: no cover - for the type checker, not for running
     from .rntuple.writer import WritableRNTuple
@@ -1532,7 +1532,16 @@ def _streamers(
 
     ``keylen`` is how long the key in front of this record turns out, which is
     what the references back to a class named a second time are counted from.
+
+    The bytes are worked out once per set of classes and kept: a file of a
+    handful of branches states them again at every ``Write`` and at every
+    close, and a program that writes a thousand files of the same classes
+    states the very same record a thousand times over.
     """
+    key = _recorded_as(used, carried, keylen, branched)
+    held = _STREAMER_RECORDS.get(key)
+    if held is not None:
+        return held
     names = _closure(used, branched)
     #: The classes it has a description of: a name no layout describes is a program's, and
     #: its description is the one carried from the declaration, not one written here.
@@ -1554,7 +1563,64 @@ def _streamers(
     if rules:
         _rules_into(buf, rules)
     buf.end(index)
-    return bytes(buf.data)
+    record = bytes(buf.data)
+    _keep_record(key, record)
+    return record
+
+
+#: The ``StreamerInfo`` records built so far, by :func:`_recorded_as`'s key.
+_STREAMER_RECORDS: dict[Any, bytes] = {}
+
+#: How many bytes of those records are kept, which is what bounds the memory a program that
+#: writes a file per menu of classes holds on to.
+STREAMER_RECORD_BYTES = 4 << 20
+
+#: How many bytes :data:`_STREAMER_RECORDS` stands for now.
+_streamer_record_size = 0
+
+
+def _recorded_as(
+    used: dict[str, None],
+    carried: Mapping[tuple[str, int], bytes] | None,
+    keylen: int,
+    branched: frozenset[str],
+) -> Any:
+    """What decides a record's bytes, as one hashable key.
+
+    The classes and the order they were met in, which of them a tree branches, how long the
+    key in front of the record is, and the descriptions carried from other files - by class,
+    version, length and content, so that two vintages of one class never share a record.
+    The sizes of ROOT's own tables are in the key as well: a part of the kit adds a class to
+    :data:`~.winfo.INFOS` when it is imported, and a record built before that names fewer
+    classes than the same call would name now.
+    """
+    carried_key = tuple(
+        sorted(
+            (name, version, len(entry), hash(entry))
+            for (name, version), entry in (carried or {}).items()
+        )
+    )
+    return (
+        (len(INFOS), len(ARRAY_LAYOUTS), len(RULES)),
+        tuple(used),
+        keylen,
+        tuple(sorted(branched)),
+        carried_key,
+    )
+
+
+def _keep_record(key: Any, record: bytes) -> None:
+    """Keep a record within :data:`STREAMER_RECORD_BYTES`, oldest entry out first."""
+    global _streamer_record_size
+
+    if len(record) > STREAMER_RECORD_BYTES:
+        return
+    while _streamer_record_size + len(record) > STREAMER_RECORD_BYTES and _STREAMER_RECORDS:
+        oldest = next(iter(_STREAMER_RECORDS))
+        _streamer_record_size -= len(_STREAMER_RECORDS.pop(oldest))
+    if key not in _STREAMER_RECORDS:
+        _STREAMER_RECORDS[key] = record
+        _streamer_record_size += len(record)
 
 
 def carried_rules(names: list[str]) -> tuple[str, ...]:

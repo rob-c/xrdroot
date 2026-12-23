@@ -13,6 +13,7 @@ expression is compiled and not when it is first evaluated.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import NoReturn
 
@@ -39,6 +40,10 @@ from .nodes import (
 )
 
 __all__ = ["parse", "SPECIALS", "REDUCERS"]
+
+#: A column's own name, which is what an alias has to stand for before a member is written after
+#: it: the tree's ``name.branch`` aliases do, a ``SetAlias`` expression does not.
+PLAIN_NAME = re.compile(r"[A-Za-z_][\w.]*")
 
 #: Binary operators, and how tightly each binds: C's precedence, loosest first.
 BINARY = {
@@ -219,6 +224,9 @@ class Parser:
     # -- names ---------------------------------------------------------------
 
     def _name(self, token: Token) -> Node:
+        under = self._under_alias(token.text)
+        if under is not None:
+            token = Token("name", under, token.at)
         if self.peek.is_op("("):
             return self._call(token)
         text = token.text
@@ -227,6 +235,29 @@ class Parser:
         if text in self.aliases:
             return self._indexed(self._alias(text))
         return self._column(text)
+
+    def _under_alias(self, text: str) -> str | None:
+        """A name whose front is an alias, as what is left when the alias is expanded.
+
+        ROOT resolves ``treename.branch`` before the formula sees it - its ``TTree::Scan`` and
+        ``Draw`` take the tree's own name in front of a column - and this kit says so with an
+        alias, one for each column. What follows the column is the column's own name, member
+        and all: ``step4tree.genEvent.Weight`` is ``genEvent.Weight`` once the tree's name is
+        taken off, which is the one way a whole object's method is asked for through the tree
+        the scan was given. An alias that stands for an expression of its own is not one to
+        write a member after, so only an alias of a plain column is expanded here.
+        """
+        if "." not in text:
+            return None
+        parts = text.split(".")
+        for stop in range(len(parts) - 1, 0, -1):
+            expanded = self.aliases.get(".".join(parts[:stop]))
+            if expanded is None:
+                continue
+            if PLAIN_NAME.fullmatch(expanded) is None:
+                return None
+            return ".".join([expanded, *parts[stop:]])
+        return None
 
     def _column(self, text: str) -> Node:
         found = self.names.resolve(text)

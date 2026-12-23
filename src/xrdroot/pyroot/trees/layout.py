@@ -15,13 +15,14 @@ from typing import Any, NamedTuple
 from ...wpacking import BASIC
 from .reread import Remade
 from .sizes import Streamed, streamed
-from .store import OBJECT, TEXT, TEXTS, VECTOR, Store
+from .store import COUNTED, FIXED, OBJECT, SCALAR, TEXT, TEXTS, VECTOR, Store
 
 __all__ = [
     "LeafInfo",
     "BranchInfo",
     "from_store",
     "from_tree",
+    "branch_layout",
     "element_class",
     "held_typename",
 ]
@@ -178,6 +179,48 @@ def from_store(store: Store, stats: Any = None, written: bool = False) -> list[B
         for name, leaves in grouped.items()
     ]
     return _labelled(made)
+
+
+#: The kinds of slot whose leaves say everything a branch of them is, on their own.
+PLAIN = frozenset({SCALAR, FIXED, COUNTED, TEXT})
+
+
+def branch_layout(store: Store, name: str, stats: Any = None) -> BranchInfo | None:
+    """The one branch ``name`` of a store being filled, or ``None`` when no slot makes it.
+
+    :func:`from_store` lays every branch of the store out, which is what a tree read as a
+    whole needs; a branch asked for just after it was added needs only itself, and the
+    leaves of a branch never depend on what other branches hold - except that a member of
+    an object's branch may be labelled after a column already seen, so only a branch of
+    plain leaves is answered here.
+    """
+    grouped: dict[str, list[LeafInfo]] = {}
+    for slot in store.slots.values():
+        if slot.branch != name:
+            continue
+        if slot.kind not in PLAIN:
+            return None
+        grouped.setdefault(slot.branch, []).append(_leaf_of(slot))
+    leaves = grouped.get(name)
+    if not leaves:
+        return None
+    return _stored(name, leaves, store, stats)
+
+
+def _leaf_of(slot: Any) -> LeafInfo:
+    """The leaf of one of a store's slots, as :func:`from_store` names it."""
+    return LeafInfo(
+        slot.name.removeprefix(slot.branch + "."),
+        slot.name,
+        slot.title,
+        slot.typename,
+        slot.classname,
+        slot.size,
+        slot.counter,
+        slot.branch,
+        slot.kind == TEXT,
+        slot.kind == VECTOR,
+    )
 
 
 def _labelled(made: list[BranchInfo]) -> list[BranchInfo]:

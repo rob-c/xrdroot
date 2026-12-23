@@ -362,6 +362,7 @@ __all__ = [
     "VERSION",
     "WRITER",
     "WritableRNTuple",
+    "WrapperSpec",
     "checksum",
     "element_bytes",
     "encode",

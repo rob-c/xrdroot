@@ -112,3 +112,21 @@ def test_one_body_giving_a_name_two_types_is_refused_by_name() -> None:
     """
     with pytest.raises(Refusal, match="stands for two types in one function"):
         translate(source, "t.C")
+
+
+def test_roots_own_enumerations_are_the_numbers_a_call_writes_back_through() -> None:
+    """``ROOT::ENTupleColumnType`` is an enumeration, not a class: a local of it is a cell,
+    so ``DeserializeColumnType(buffer, type)`` writes the number back into the macro's own
+    ``type`` instead of dropping it. The ntuple header declares the four it needs."""
+    source = """
+    void t() {
+      ROOT::ENTupleColumnType type = ROOT::ENTupleColumnType::kUnknown;
+      unsigned char buffer[2];
+      ROOT::Internal::RNTupleSerializer::DeserializeColumnType(buffer, type);
+      printf("%d\\n", (int) type);
+    }
+    """
+    translated = translate(source, "t.C")
+    assert "type_ = Cell(int(ROOT.ENTupleColumnType.kUnknown), 'int')" in translated
+    assert "DeserializeColumnType(buffer, type_)" in translated
+    assert "printf('%d\\n', type_.value)" in translated

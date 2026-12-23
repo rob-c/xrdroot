@@ -308,8 +308,11 @@ def test_a_leaf_list_that_is_not_one_is_refused_with_what_is_wrong_with_it():
     # the first; this store keeps one branch per name, so a re-branch hands that one back.
     assert t.Branch("n", np.zeros(1, "i"), "n/I").GetName() == "n"
     assert [b.GetName() for b in t.GetListOfBranches()] == ["f", "n"]
-    with pytest.raises(ValueError, match="which this tree has already"):
-        t.Branch("pair", np.zeros(2), "n/D:f/D")
+    # A leaf list whose names the tree already has is ROOT-10397's case: a leaf listed in a
+    # branch belongs to that branch, so its column is "pair.n" and the tree's own "n" is
+    # another column - a branch of two leaves, not a refusal.
+    assert t.Branch("pair", np.zeros(2), "n/D:f/D").GetName() == "pair"
+    assert {"pair.n", "pair.f"} <= set(t._store.slots)
 
 
 def test_a_counter_that_says_more_than_its_array_holds_refuses_the_whole_entry():
@@ -323,8 +326,30 @@ def test_a_counter_that_says_more_than_its_array_holds_refuses_the_whole_entry()
     assert t.GetEntries() == 0
     n[0] = 1
     t.Fill()
-    with pytest.raises(ValueError, match="already has 1 entries"):
-        t.Branch("late", np.zeros(1), "late/D")
+    # ROOT lets a branch be added after the tree has entries - ROOT-9668 fills, writes, adds
+    # a branch and fills again - and writes the entries before it as the default value.
+    late = np.zeros(1)
+    t.Branch("late", late, "late/D")
+    late[0] = 7.0
+    t.Fill()
+    assert t.GetEntries() == 2
+
+
+def test_a_branch_added_after_the_first_fill_is_written_with_a_default_for_every_entry(tmp_path):
+    x, late = np.zeros(1), np.zeros(1)
+    t = TTree("t", "")
+    t.Branch("x", x, "x/D")
+    x[0] = 1.0
+    t.Fill()
+    t.Branch("late", late, "late/D")
+    late[0] = 2.0
+    t.Fill()
+    with xrdroot.create(str(tmp_path / "late.root")) as f:
+        t.SetDirectory(f)
+        t.Write()
+    with xrdroot.open_root(str(tmp_path / "late.root")) as f:
+        assert f["t"].arrays()["late"].tolist() == [0.0, 2.0]
+        assert f["t"].arrays()["x"].tolist() == [1.0, 1.0]
 
 
 def test_a_tree_in_memory_is_written_where_set_directory_puts_it_and_not_before(tmp_path):

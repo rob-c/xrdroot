@@ -15,6 +15,7 @@ multi-dimensional title's dims are what ``WrapLeaf``'s ``getMultiDims`` parses o
 from __future__ import annotations
 
 import array
+from typing import Any
 
 import numpy as np
 import pytest
@@ -207,6 +208,55 @@ def test_a_leaf_list_names_the_leaf_and_writes_its_own_brackets() -> None:
     read.Close()
 
 
+def test_a_std_array_branch_is_a_fixed_leaf_as_root_writes_it() -> None:
+    """`Branch("arr", &arr)` over a `std::array<int,6>` is a plain branch whose one leaf is
+    `arr[6]` of `Int_t`, measured on the 6.40 oracle - `BRANCH arr class= isA=TBranch`,
+    `LEAF arr full=arr.arr type=Int_t len=6 title=arr[6]` - and `RDataFrame` reads the column
+    back as `ROOT::VecOps::RVec<Int_t>`.  A `std::vector` of the same six numbers stays the
+    counted collection it is, since only a fixed array says how long one entry is.
+    """
+    handle = ROOT.TFile("fixedarray.root", "RECREATE")
+    tree = ROOT.TTree("fixedarray", "fixedarray")
+    held = ROOT.std.array["int", 6]([11, 22, 33, 44, 55, 66])
+    tree.Branch("arr", held)
+    tree.Fill()
+    handle.Write()
+    handle.Close()
+    read = ROOT.TFile("fixedarray.root")
+    back = read.Get("fixedarray")
+    written = back._layout()
+    assert [(b.name, leaf.title, leaf.size) for b in written for leaf in b.leaves] == [
+        ("arr", "arr[6]", 6)
+    ]
+    back.GetEntry(0)
+    assert list(back.arr) == [11, 22, 33, 44, 55, 66]
+    read.Close()
+    frame = ROOT.RDataFrame("fixedarray", "fixedarray.root")
+    assert frame.GetColumnType("arr") == "ROOT::VecOps::RVec<Int_t>"
+    assert list(frame.Take["ROOT::RVecI"]("arr").GetValue()[0]) == [11, 22, 33, 44, 55, 66]
+    frame.close()
+
+def test_a_leaf_of_a_split_object_is_found_by_its_path_as_root_finds_it() -> None:
+    """`dataframe_interface.ColumnWithSimpleStruct` (ROOT-10942): ROOT names a leaf of a split
+    object by its path, so `t.GetLeaf("a")` and `t.GetLeaf("c.a")` answer **the same** `TLeaf`
+    - one object per leaf, as ROOT has one - while `t.GetLeaf("c.b")` is another. The leaf's own
+    name stays `a`: `GetListOfLeaves` lists `a` and `b`, and `RDataFrame` reads that tree as
+    `["a", "b", "c", "c.a", "c.b"]`.
+    """
+    ROOT.gInterpreter.Declare("struct Path99 { int a; int b; };")
+    held = ROOT.Path99()
+    held.a, held.b = 42, 2
+    tree = ROOT.TTree("paths", "paths")
+    tree.Branch("c", held)
+    tree.Fill()
+    assert tree.GetLeaf("c.a") is not None
+    assert tree.GetLeaf("c.a") is tree.GetLeaf("a")  # one leaf, one object
+    assert tree.GetLeaf("c.b") is tree.GetLeaf("b")
+    assert tree.GetLeaf("c.a") is not tree.GetLeaf("c.b")
+    assert tree.GetLeaf("c.nothing") is None
+    assert [leaf.GetName() for leaf in tree.GetListOfLeaves()] == ["c", "a", "b"]
+
+
 def test_a_leaf_list_of_several_leaves_is_one_branch_of_them() -> None:
     """ROOT writes `Branch("pairb", &s, "first/I:second/I")` as **one** `TBranch` whose single
     basket holds a row per entry, each leaf at its own `fOffset` - the oracle answers
@@ -269,3 +319,18 @@ def test_a_leaf_list_of_mixed_types_is_still_a_leaf_to_a_branch() -> None:
     back = read.Get("mixed")
     assert [b.name for b in back._layout()] == ["mi", "mf"]
     read.Close()
+
+
+def test_a_tree_size_limit_past_the_gigabyte_root_allows_is_reset_with_a_warning(
+    capsys: Any,
+) -> None:
+    """``TTree::SetMaxTreeSize`` is ROOT's global file-size limit: a smaller one is kept and
+    read back, and one past ``kMaxTreeSize`` - a gigabyte - is reset to it in ROOT's own
+    warning. This kit never changes file, so nothing else of the setting reaches a write."""
+    assert ROOT.TTree.GetMaxTreeSize() == ROOT.TTree.kMaxTreeSize == 1_000_000_000
+    ROOT.TTree.SetMaxTreeSize(1000)
+    assert ROOT.TTree.GetMaxTreeSize() == 1000
+    ROOT.TTree.SetMaxTreeSize(ROOT.TTree.kMaxTreeSize * 2)
+    assert ROOT.TTree.GetMaxTreeSize() == ROOT.TTree.kMaxTreeSize
+    assert "Warning in <TTree::SetMaxTreeSize>: Tree size has to be <= 1000000000. " \
+        "It has been reset to that value" in capsys.readouterr().err

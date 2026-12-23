@@ -103,6 +103,17 @@ def as_root_reads(tree: Any) -> Any:
     return tree
 
 
+def _implicit_mt_enabled() -> bool:
+    """``ROOT::IsImplicitMTEnabled()``, which a tree made now takes its flag from.
+
+    A tree made while implicit multithreading is on is one ROOT fills from several threads;
+    a chain made then is one that starts out threaded too.
+    """
+    from ...rdf.frame import IsImplicitMTEnabled
+
+    return bool(IsImplicitMTEnabled())
+
+
 class _TreeCore(_TObjectLike):
     """A tree's name, where its entries are, and what its branches are."""
 
@@ -121,6 +132,8 @@ class _TreeCore(_TObjectLike):
         #: The key the tree was read from, if whoever read it said: what ``Print`` counts.
         self._tree_key: Any = None
         self._layout_cache: list[BranchInfo] | None = None
+        #: One ``TLeaf`` per leaf, as ROOT has: every name a leaf answers to is the same object.
+        self._leaf_wrappers: dict[str, Any] = {}
         #: The length of the record of a tree being filled into a file, as ``Print`` counts it.
         self._filled_record: int | None = None
         self._addresses: dict[str, Address] = {}  # SetBranchAddress's, which a clone reads through
@@ -139,6 +152,24 @@ class _TreeCore(_TObjectLike):
         self._make_class = 0
         self._weight = 1.0
         self._estimate = 1_000_000
+        #: ``TTree::SetMaxVirtualSize``: how much of its baskets the tree keeps in memory
+        #: as it reads - none the read of an entry does not need, at 0 or more, and the as
+        #: many clusters before the one being read as a negative size names.
+        self._max_virtual_size = 0
+        #: ``TTree::fIMTEnabled``: whether implicit multithreading is on for this tree, which
+        #: a tree made now takes from ``ROOT::EnableImplicitMT`` and a chain hands the trees
+        #: it reads, as ``TChain::SetImplicitMT`` does.
+        self._implicit_mt = _implicit_mt_enabled()
+        #: Which of each branch's baskets the reads so far left in memory, by basket number:
+        #: what ``TBranch::GetListOfBaskets`` says, which ROOT's own tests of a tree's
+        #: baskets and clusters ask.
+        self._baskets_in_memory: dict[str, dict[int, Any]] = {}
+        #: The ``TBasket`` a branch handed a program, by branch and basket number: ROOT's branch
+        #: keeps one and answers it every time, so what a program writes into it is the branch's.
+        self._basket_handles: dict[str, dict[int, Any]] = {}
+        #: ``TTree::SetClusterPrefetch``: whether a read brings the whole of the entry's
+        #: cluster of baskets in with it, ROOT's own hint to the reader.
+        self._cluster_prefetch = False
         # ``TTree()``, ROOT's default constructor, belongs to no directory; a named one to
         # the current directory, whose ``Write`` writes it.
         self._directory = (hooks.directory() if name else None) if dir is None else dir
@@ -266,10 +297,16 @@ class _TreeCore(_TObjectLike):
         return process(self, filename, option, nentries, firstentry)
 
     def _changed(self) -> None:
-        """Forget what was worked out from the entries, because there are more of them."""
+        """Forget what was worked out from the entries, because there are more of them.
+
+        A fill of millions comes here once an entry, so the block of entries a read last took
+        is forgotten only when one was taken: a fill no read has interrupted has nothing in
+        that block of the store's and is not made to empty a dictionary every entry.
+        """
         self._snapshot = None
         self._layout_cache = None
-        self._batch.reset()
+        if self._batch.stop:
+            self._batch.reset()
 
     def _befriend(self, backing: Any) -> None:
         """Give what is read the friends that can be read beside it, entry for entry."""
@@ -337,6 +374,20 @@ class _TreeCore(_TObjectLike):
     def _leaves(self) -> list[Any]:
         """Every leaf of every branch, those under a branch of objects among them."""
         return [leaf for top in self._layout() for branch in top.walk() for leaf in branch.leaves]
+
+    def _set_branch_status(self, name: str, status: bool) -> None:
+        """``TBranch::SetStatus``: one branch on or off, named exactly rather than by pattern."""
+        for leaf in self._leaves():
+            if name in (leaf.branch, leaf.column, leaf.name):
+                (self._disabled.discard if status else self._disabled.add)(leaf.column)
+
+    def _branch_status(self, name: str) -> bool:
+        """``TBranch::GetStatus``: is any leaf of that branch still read?"""
+        return any(
+            leaf.column not in self._disabled
+            for leaf in self._leaves()
+            if name in (leaf.branch, leaf.column, leaf.name)
+        )
 
     def _every_branch(self) -> list[BranchInfo]:
         """Every branch, at the top of the tree or under one of objects."""
@@ -410,12 +461,33 @@ class _TreeCore(_TObjectLike):
         held = self._reader_buffers.get(column)
         if held is not None and held.entry == self._read_entry:
             return held.peek()
-        return self._batch.value(column, self._read_entry)
+        return self._value_at(column, self._read_entry)
+
+    def _value_at(self, column: str, entry: int) -> Any:
+        """``column``'s value at one entry: the block of entries last read, or a read of it.
+
+        A chain answers this from the tree of the file the entry is in, and a friend from its
+        own tree, so this is the one place a reader's value comes from.
+        """
+        return self._batch.value(column, entry)
 
     def GetDirectory(self) -> Any:
         return self._directory
 
-    GetCurrentFile = GetDirectory
+    def GetCurrentFile(self) -> Any:
+        """``TTree::GetCurrentFile``: the file this tree is in, or the one it was read from.
+
+        ROOT's own is ``GetDirectory()->GetFile()``: a tree being filled answers the file it
+        goes into, which is the directory it was given, and one read from a file answers that
+        file. A chain hands each of its trees the file it is reading, which moves on with
+        the entries, so ``chain.GetTree()->GetCurrentFile()`` is the chain's own.
+        """
+        if self._directory is not None:
+            return self._directory
+        told = getattr(self, "_current_file", None)
+        if told is not None:
+            return told()
+        return _file_read_from(self._source)
 
     def SetClusterPrefetch(self, prefetch: bool = True) -> None:
         """``TTree::SetClusterPrefetch``: toggle cluster prefetching hint."""
@@ -424,6 +496,79 @@ class _TreeCore(_TObjectLike):
     def GetClusterIterator(self, firstentry: int = 0) -> TClusterIterator:
         """``TTree::GetClusterIterator(firstentry)``: iterate basket/cluster entry boundaries."""
         return TClusterIterator(self, int(firstentry))
+
+    def SetMaxVirtualSize(self, maxVirtualSize: int = 0) -> None:
+        """``SetMaxVirtualSize``: how much of a branch's baskets a read keeps in memory.
+
+        ROOT drops each basket once the entry it held is read, keeping the cluster being
+        read when cluster prefetching is on, and a negative size keeps that many clusters
+        before it as well: what ``TBranch::GetListOfBaskets`` then answers.
+        """
+        self._max_virtual_size = int(maxVirtualSize)
+
+    def SetImplicitMT(self, enabled: bool = True) -> None:
+        """``TTree::SetImplicitMT``: whether this tree's entries may be filled by many threads.
+
+        ROOT keeps the flag on the tree and hands it to each branch as the branch is made,
+        so that a program can ask a tree it is filling whether it is running threaded. What
+        is read here is the same flag: a branch is filled by this kit's own code either way.
+        """
+        self._implicit_mt = bool(enabled)
+
+    def GetImplicitMT(self) -> bool:
+        """``TTree::GetImplicitMT``: as ``SetImplicitMT`` left it, or as the tree was made."""
+        return bool(self._implicit_mt)
+
+    def GetMaxVirtualSize(self) -> int:
+        return int(self._max_virtual_size)
+
+    def _reader_branch(self, name: str) -> Any:
+        """The reader's own branch of this name, or ``None`` for one it does not read.
+
+        A branch of several leaves is read once per leaf - ``branch.leaf`` - and all of
+        them are the one branch's record.
+        """
+        for branch in getattr(self._backing(), "branches", {}).values():
+            if branch.record.name == name:
+                return branch
+        return None
+
+    def _reader_record(self, name: str) -> Any:
+        """The file's record of this branch - where its baskets are and how long each is."""
+        branch = self._reader_branch(name)
+        return None if branch is None else branch.record
+
+    def _leaf_by_path(self, name: str) -> Any:
+        """The leaf a dotted name leads to, as ``TTree::SearchBranchWithCompositeName`` finds one.
+
+        ROOT names a leaf of a split object by the branches above it - ``GetLeaf("c.a")`` and
+        ``GetLeaf("a")`` answer the same leaf, which is what ``ColumnWithSimpleStruct`` asks
+        (ROOT-10942) - so a name with a branch's name in front of the leaf's is looked for
+        down every branch of the tree. A branch of a file names its children by their whole
+        path already (``topbranch.fCoordinates.fX``), so the prefix goes in front only where
+        the child does not carry it, and the leaf's own name comes last either way.
+        """
+        for top in self._layout():
+            for branch in top.walk():
+                prefix = _branch_path(branch, top)
+                for leaf in branch.leaves:
+                    if name in (prefix, f"{prefix}.{leaf.name}"):
+                        return leaf
+        return None
+
+
+def _branch_path(branch: Any, top: Any) -> str:
+    """The name a leaf of ``branch`` carries in front of its own: its path in the tree.
+
+    A branch under a split object is named for its own member alone in a tree made here
+    (``a`` under ``c``) and by its whole path in one read from a file (``c.a``), so the top
+    branch's name goes in front of it only where it is not there already.
+    """
+    name = str(branch.name).rstrip(".")
+    above = str(top.name).rstrip(".")
+    if branch is top or not above or name.startswith(f"{above}."):
+        return name
+    return f"{above}.{name}"
 
 
 class TClusterIterator:
@@ -477,14 +622,38 @@ def _cluster_boundaries(tree: Any, total: int) -> list[int]:
 
 
 def _basket_starts(source: Any) -> list[int]:
-    """Read cluster start entries from a file-backed tree's ``clustering``, if present."""
+    """Every cluster's first entry, as the file recorded them - the last cluster's too.
+
+    ``fClusterRangeEnd`` ends each cluster ``FlushBaskets`` marked but the last, whose end
+    is the tree's own entry count: a tree flushed every ten entries holds clusters from 0,
+    10, 20 and so on, and :class:`Clustering.ranges` walks them the way ROOT's
+    ``TTree::TClusterIterator`` does, from the ends and their sizes, or from ``fAutoFlush``
+    where the tree recorded none.
+    """
     clustering = getattr(source, "clustering", None)
-    ends = getattr(clustering, "range_ends", ()) if clustering is not None else ()
-    if not ends:
+    ranges = getattr(clustering, "ranges", None)
+    if ranges is None:
         return []
-    return [0, *(int(e) + 1 for e in ends[:-1])]
+    return [start for start, _stop in ranges()]
 
 
 def _first_tree(source: Any) -> Any:
     """The tree whose branches stand for all of them: the first file's, for a chain."""
     return source.tree(0) if hasattr(source, "spans") else source
+
+
+def _file_read_from(source: Any) -> Any:
+    """The ``TFile`` a tree read from a file was read by, or ``None`` for one not in one.
+
+    A tree read from a file keeps the reader of the file itself, not the ``TFile`` a script
+    holds, and ROOT's ``TTree::GetCurrentFile`` answers that ``TFile``: the one ``gROOT``
+    lists whose reader this is.
+    """
+    if source is None:
+        return None
+    from ..core.troot import gROOT
+
+    for held in gROOT.GetListOfFiles():
+        if getattr(held, "_reading", None) is source:
+            return held
+    return None

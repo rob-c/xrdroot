@@ -2551,13 +2551,23 @@ def _members(
 
 def _special_whole(name: str, source: Source, named: bool) -> Column | None:
     """A whole object of a class that is not its members: a ``TDatime``, whose word is the
-    whole entry, a ``TClonesArray``, which names its class once and then each object - or each
-    field of every object - and a ``TList`` or ``TObjArray``, whose objects each name theirs."""
+    whole entry; a ``TClonesArray``, which names its class once and then each object - or each
+    field of every object; a ``TList`` or ``TObjArray``, whose objects each name theirs; and a
+    ``TArrayD`` and its kin, whose own ``Streamer`` writes the count and the values with no
+    record round them and no marker before them.
+
+    A ``TArrayD`` branch of ROOT's own is a ``TBranchElement`` of the whole array - measured on
+    the 6.40 oracle, ``Branch("arrD", &arrD)`` is sixty bytes an entry for seven doubles: the
+    ``TArray`` base's count word and then the values, which is what :func:`_embedded` reads for
+    these classes wherever they stand.
+    """
     if name == "TDatime":
         read: Callable[[Buffer], Any] = _datime
         kind = "datetime"
     elif name in CLONES + LISTS + OBJECT_ARRAYS:
         read, kind = _embedded(name, source, ()), "object"
+    elif name in ARRAYS:
+        read, kind = _embedded(name, source, ()), "array"
     else:
         return None
     return Values(kind, _named(name, read) if named else read)

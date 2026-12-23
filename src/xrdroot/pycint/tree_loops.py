@@ -6,6 +6,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..pycxx.nodes import (
+    Assign,
     Binary,
     Block,
     Call,
@@ -200,3 +201,52 @@ def _getter(call: object) -> Member | None:
     if not isinstance(call, Call) or call.args or not isinstance(call.func, Member):
         return None
     return call.func if call.func.name == 'GetArgs' else None
+
+
+@dataclass
+class RangeSum:
+    """``for (i : reader.GetEntryRange()) total += view(i);`` - a whole column added up."""
+
+    view: Name
+    total: Name
+
+
+def range_sum(loop: RangeFor) -> RangeSum | None:
+    """The view and the running total of a loop that is nothing but one entry range's values
+    added, in their order, to one number - else ``None``, and the loop is written as it is.
+
+    ``for (auto i : reader->GetEntryRange()) chksum += rdEnergy(i);`` reads a quarter of a
+    billion entries, which no turn of Python a value can do inside a test's 300 s; the
+    column's own numbers are added the same order, one at a time, from an array.
+    """
+    if loop.decl.binding is not None or not _entry_range(loop.iterable):
+        return None
+    statements = _statements(loop.body)
+    added = _summed(statements[0]) if len(statements) == 1 else None
+    if added is None:
+        return None
+    total, view, counter = added
+    return RangeSum(view, total) if counter.parts == [loop.decl.name] else None
+
+
+def _entry_range(iterable: Expr) -> bool:
+    """``reader->GetEntryRange()``: every entry of a reader, in order."""
+    if not isinstance(iterable, Call) or iterable.args or not isinstance(iterable.func, Member):
+        return False
+    return iterable.func.name == 'GetEntryRange' and isinstance(iterable.func.obj, Name)
+
+
+def _summed(stmt: Stmt) -> tuple[Name, Name, Name] | None:
+    """``total += view(i)``: the running total, the view and the index it is asked at."""
+    if not isinstance(stmt, ExprStmt) or not isinstance(stmt.expr, Assign):
+        return None
+    added = stmt.expr
+    value = added.value
+    if added.op != '+=' or not isinstance(added.target, Name):
+        return None
+    if not isinstance(value, Call) or len(value.args) != 1:
+        return None
+    asked, index = value.func, value.args[0]
+    if not isinstance(asked, Name) or asked.targs is not None or not isinstance(index, Name):
+        return None
+    return added.target, asked, index

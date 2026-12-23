@@ -18,6 +18,7 @@ from typing import Any
 
 import numpy as np
 
+from ...cppstd import typenames
 from ...cppstd.containers import NUMBERS
 from ...cppstd.containers import string as StdString
 from ...cppstd.objects import Pair
@@ -28,7 +29,7 @@ from ...wclasses import TYPES
 from ..stl import _Vector
 from .rvec import _made
 
-__all__ = ["ENTRYWISE", "entrywise", "overloaded", "per_entry"]
+__all__ = ["ENTRYWISE", "entrywise", "made_class", "overloaded", "per_entry"]
 
 #: The frame's methods ROOT calls a function of once per entry: where the function is among
 #: their arguments, and whether it is given the slot first.
@@ -42,14 +43,24 @@ ENTRY = "rdfentry_"
 
 
 def _entries(column: Any) -> list[Any]:
-    """A batch's values, one for each entry, as a C++ function takes them."""
+    """A batch's values, one for each entry, as a C++ function takes them.
+
+    A collection column is an ``RVec`` for each entry - the type ROOT's own reader gives a
+    C array's or a ``std::vector``'s column, so ``row.size()`` is a call - and a number or a
+    string is the scalar it is. A fixed-size C array's batch is a plain two-dimensional
+    array, so its rows are made into ``RVec``s here, as a variable-size column's already are.
+    """
     if isinstance(column, Jagged):
         from .vectorrows import rows
 
         prepared = rows(column, _made)
         return prepared if prepared is not None else [_made(np.asarray(row)) for row in column]
+    if isinstance(column, np.ndarray) and column.dtype != object:
+        if column.ndim == 2:
+            return [_made(np.asarray(row)) for row in column]
+        return list(column.tolist())
     if isinstance(column, np.ndarray):
-        return list(column.tolist()) if column.dtype != object else list(column)
+        return list(column)
     return list(column)
 
 
@@ -74,7 +85,16 @@ def is_macros(function: Any) -> bool:
 def entrywise(function: Callable[..., Any], slot: bool = False,
               counted: bool = False) -> Callable[..., Any]:  # fmt: skip
     """``function`` called once per entry of a batch, its answers the batch's column: after the
-    slot, when it takes one; with nothing, when it reads no column but is ``counted`` by one."""
+    slot, when it takes one; with nothing, when it reads no column but is ``counted`` by one.
+
+    One already made entrywise is left as it is: it is handed to the frame at the booking and
+    again when the arguments are made ready, and ``functools.wraps`` keeps a translated
+    function's ``__cint__`` module, so the second making would read each entry's values as a
+    column again - which for an object - a ``TVector3``, say, whose three members are what it
+    hands out - is not the object any more."""
+
+    if getattr(function, "_rdf_by_entry", None) is not None:
+        return function
 
     entries = _ntuple_entries if getattr(function, "_rdf_ntuple_rows", False) else _entries
 
@@ -275,6 +295,134 @@ class _Told:
         return hash(self._sample)
 
 
+#: The C++ type of a value a translation *stored* rather than wrote as a literal: a C++
+#: ``1.f`` is `f32(1.0)` here, and the constant alone would say ``double``.
+NARROWED = {"f32": "float", "i8": "char", "i16": "short", "i32": "int",
+            "i64": "long long", "u8": "unsigned char", "u16": "unsigned short",
+            "u32": "unsigned int", "u64": "unsigned long long"}  # fmt: skip
+
+#: What each of ``ROOT::VecOps``' ``RVec`` typedefs holds, as a translation constructs one:
+#: ``ROOT.RVecI`` is ``ROOT::VecOps::RVec<int>``, which is the type ROOT names it by.
+RVEC_HELD = {"RVecB": "bool", "RVecC": "char", "RVecD": "double", "RVecF": "float",
+             "RVecI": "int", "RVecL": "long", "RVecLL": "long long",
+             "RVecU": "unsigned int", "RVecUL": "unsigned long",
+             "RVecULL": "unsigned long long"}  # fmt: skip
+
+#: The type each name that says it declares on its own, as a translation calls it: the width
+#: conversions, and the ``RVec`` typedefs whose argument their own name spells.
+DECLARED = {**NARROWED, **{name: f"ROOT::VecOps::RVec<{holds}>"
+                           for name, holds in RVEC_HELD.items()}}  # fmt: skip
+
+#: The standard collections a translation constructs by subscripting the template, as in
+#: ``ROOT.std.vector['int']``.
+TEMPLATES = frozenset({"vector", "array", "deque", "list", "set", "pair"})
+
+#: The opcodes that push a name a translation builds a value with, and the two that reach a
+#: member of one - ``LOAD_METHOD`` is what 3.11 compiles ``ROOT.RVecI(…)`` into.
+LOADED = ("LOAD_GLOBAL", "LOAD_NAME", "LOAD_FAST", "LOAD_DEREF")
+ATTRIBUTE = ("LOAD_ATTR", "LOAD_METHOD")
+
+
+def _callee(ops: list[Any]) -> str | None:
+    """The name a statement calls, as the bytecode spells it: ``ROOT.RVecI`` of
+    ``return ROOT.RVecI([-1, 2])``, and ``None`` for a statement that calls nothing.
+
+    A translated lambda's body is nearly always one statement, so the first name it loads is
+    what the value it returns is made by - a width conversion ``f32``, a class the program
+    declared, or a template instance whose argument is a constant it loaded beside it.
+    """
+    spelled: list[str] = []
+    for ins in ops:
+        if ins.opname in LOADED:
+            spelled.append(str(ins.argval))
+        elif ins.opname in ATTRIBUTE and spelled:
+            spelled[-1] = f"{spelled[-1]}.{ins.argval}"
+        elif ins.opname == "CALL":
+            return spelled[0] if spelled else None
+    return None
+
+
+def _strings(ops: list[Any]) -> list[str]:
+    """The string constants a statement loads, in order: a template's arguments."""
+    return [ins.argval for ins in ops
+            if ins.opname == "LOAD_CONST" and isinstance(ins.argval, str)]  # fmt: skip
+
+
+def _held_type(name: str) -> str:
+    """What a template argument names, as C++ spells it: an ``RVec``'s typedef is the
+    collection it stands for, and anything else is its own name."""
+    bare = name.rsplit("::", 1)[-1]
+    return f"ROOT::VecOps::RVec<{RVEC_HELD[bare]}>" if bare in RVEC_HELD else name
+
+
+def _instantiated(template: str, arguments: list[str]) -> str | None:
+    """The type of a template instance a translation makes, from its name and the argument
+    it was subscripted by - ``vector<int>`` of ``ROOT.std.vector['int']``."""
+    if not arguments:
+        return None
+    if template == "RVec":  # ``ROOT.RVec['ROOT::RVecF']``: the template written out
+        return f"ROOT::VecOps::RVec<{_held_type(arguments[0])}>"
+    if template in TEMPLATES:
+        return f"{template}<{_held_type(arguments[0])}>"
+    return None
+
+
+def _made_type(ops: list[Any]) -> str | None:
+    """The C++ type of what a statement makes, when the name it calls says it - which a
+    translated lambda's value declares as surely as a literal does.
+
+    ``dataframe_vary`` compares the type a ``Vary`` function declares with the column's own,
+    so ``[]{ return 1.f; }`` - translated ``return f32(1.0)`` - is a ``float`` and not the
+    ``double`` its constant would say; ``[]{ return ROOT::RVecI{-1, 2}; }`` is an
+    ``RVec<int>``. A name this says nothing about - a variable, a call of a function - is
+    no declaration, and ``None`` is the answer then.
+    """
+    called = _callee(ops)
+    if called is None:
+        return None
+    tail = called.rsplit(".", 1)[-1]
+    if tail in DECLARED:
+        return DECLARED[tail]
+    return _instantiated(tail, _strings(ops))
+
+
+def made_class(function: Any) -> type | None:
+    """The class a translated lambda's body makes, when the name it calls is one it can see.
+
+    ``[] { return SimpleType{0, 0}; }`` is ``return SimpleType(0, 0)`` here, and the name is
+    either a global of the translation or a cell the function closes over - a struct declared
+    inside a body, as ROOT's own ``TypeUnknownToInterpreter`` test declares one, is that body's
+    local, which is why the lambda written there carries it as a free variable. A body that
+    calls anything else - a width conversion, a template, a function - makes no class of its
+    own, and ``None`` is the answer then. A wrapper the frame put around the function to count
+    it is followed to the body itself, which is the one that says what is made.
+    """
+    while (wrapped := getattr(function, "__wrapped__", None)) is not None:
+        function = wrapped
+    code = getattr(function, "__code__", None)
+    called = None if code is None else _callee(
+        [ins for ins in dis.get_instructions(code) if ins.opname != "CACHE"])
+    if called is None:
+        return None
+    found = getattr(function, "__globals__", {}).get(called)
+    if found is None:
+        found = _closed_over(function, called)
+    return found if isinstance(found, type) else None
+
+
+def _closed_over(function: Any, name: str) -> Any:
+    """The value of the free variable ``name``: what a function nested in another closes over."""
+    cells = getattr(function, "__closure__", None) or ()
+    names = getattr(getattr(function, "__code__", None), "co_freevars", ())
+    for free, cell in zip(names, cells, strict=False):
+        if free == name:
+            try:
+                return cell.cell_contents
+            except ValueError:  # a cell nothing has filled yet holds no class
+                return None
+    return None
+
+
 def _literal_cxx_type(value: Any) -> str | None:
     """C++ scalar type name for a Python literal returned by a translated macro lambda."""
     if isinstance(value, bool):
@@ -302,7 +450,8 @@ def _inferred_return_type(function: Callable[..., Any]) -> str | None:
     code = getattr(call, "__code__", None)
     if not inspect.iscode(code):
         return None
-    return _literal_return(dis.get_instructions(code))
+    ops = [ins for ins in dis.get_instructions(code) if ins.opname != "CACHE"]
+    return _made_type(ops) or _literal_return(ops)
 
 
 def _literal_return(instructions: Any) -> str | None:
@@ -374,10 +523,15 @@ def _made_entrywise(name: str, given: list[Any], at: int, slot: bool) -> list[An
     reads no column - but a ``Define`` of one reading no column goes as it is: the frame
     calls it once an entry itself, each in turn with those defined beside it, as ROOT calls
     a lambda capturing a counter, say."""
+    _carry_declared(given[at])
     columns = list(given[at + 1]) if len(given) > at + 1 else []
     counted = not columns and _arity(given[at]) == int(slot)
     if counted and name in ("Define", "Redefine"):
         given[at] = _counted_function(given[at])
+        if len(given) == at + 1:
+            # A translated lambda's captures are parameters with a default, and a captured
+            # value is no column: left to the frame, it would read one called after it.
+            given.append([])
         return given
     given[at] = entrywise(given[at], slot, counted)
     if counted:
@@ -385,6 +539,23 @@ def _made_entrywise(name: str, given: list[Any], at: int, slot: bool) -> list[An
     elif not columns and len(given) > at + 1:
         given[at + 1] = None  # ``{}``: to ROOT no list at all, so the frame's default columns
     return given
+
+
+def _carry_declared(function: Any) -> None:
+    """The C++ type the translation says this function answers with, for the frame to keep.
+
+    ROOT writes a column of the type its own compilation deduced from the function's returns,
+    and xrdroot's frame types a column by what it computes - a Python ``int`` of no width and
+    no signedness - unless the translation's answer is carried: ``ULong64_t`` for a lambda of
+    a ``ULong64_t e`` that returns ``e + 100``, where the value alone says ``Long64_t``.
+
+    The name is spelt as ROOT spells a jitted column's - ``TClassEdit::ShortType``, which is
+    what ``GetColumnType`` answers with: the source's ``std::vector<int>`` is ``vector<int>``
+    and ``std::string`` is ``string``, while ``ROOT::VecOps::RVec<float>`` is its own name.
+    """
+    declared = getattr(function, "__cxx_returns__", None)
+    if declared is not None and not hasattr(function, "_rdf_return_type"):
+        function._rdf_return_type = typenames.short_type(str(declared), typenames.DROP_STD)
 
 
 def _counted_function(function: Any) -> Any:
@@ -457,11 +628,23 @@ def _folding(function: Callable[[Any, Any], Any]) -> Callable[[Any, Any], Any]:
     return batch
 
 
+def _element_of(accumulator: Any) -> Any:
+    """What a ``std::vector`` of these accumulators holds: a class the translation declared as
+    that class, and a ROOT class of this kit's by the C++ name the object carries, which is
+    what a container of one is made of.
+    """
+    kind = type(accumulator)
+    if hasattr(kind, "_cxx_layout_"):
+        return kind
+    named = getattr(accumulator, "ClassName", None)
+    return str(named()) if named is not None else kind
+
+
 def _vector_merger(function: Callable[[Any], Any]) -> Callable[[Any, Any], Any]:
     def merge(first: Any, second: Any) -> Any:
         from ..stl import std
 
-        kind = "double" if isinstance(first, float) else type(first)
+        kind = "double" if isinstance(first, float) else _element_of(first)
         accumulators = std.vector[kind]([first, second])
         function(accumulators)
         return accumulators[0]

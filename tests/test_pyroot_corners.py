@@ -119,12 +119,12 @@ def test_closing_from_inside_a_directory_goes_back_to_memory():
     out.mkdir("sub").cd()
     out.Close()
     assert ROOT.gDirectory == ROOT.gROOT
-    files._OPEN.append(out)
+    files._OPEN[id(out)] = out
     out._writing = object.__new__(type("Closeable", (), {"close": lambda self: None}))
     out.Close()
-    assert out not in files._OPEN
+    assert id(out) not in files._OPEN
     other = ROOT.TFile("other.root", "RECREATE")
-    files._OPEN.remove(other)
+    del files._OPEN[id(other)]
     ROOT.gROOT.cd()
     other.Close()
 

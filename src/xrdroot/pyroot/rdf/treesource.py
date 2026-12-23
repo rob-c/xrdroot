@@ -79,7 +79,19 @@ def _matched(tree: Any, friend: Any) -> bool:
 
 class _FriendSource(Befriended):
     """``Befriended`` whose friends' columns are known by their bare names too, as a tree's
-    are: the first friend with a column of that name is the one read."""
+    are: the first friend with a column of that name is the one read.
+
+    A friend of another length than the tree's is read as ROOT's reader reads one: a friend
+    that ends before the tree does is ROOT's ``runtime_error`` at the first entry it has no
+    value for - not a column with no value that ``DefaultValueFor`` could give one - and one
+    that goes on past the end of the tree makes the warning ROOT makes of it.
+    """
+
+    def __init__(self, main: Source, friends: Any, name: str = "") -> None:
+        super().__init__(main, friends)
+        #: The tree's own name, which ROOT's warning about a longer friend quotes.
+        self.tree_name = name
+        self._warned = False
 
     def names(self) -> list[str]:
         theirs = [column for one in self.friends for column in one.source.names()]
@@ -90,6 +102,56 @@ class _FriendSource(Befriended):
         if found is not None or name in self.main.names():
             return found
         return next(((one, name) for one in self.friends if name in one.source.names()), None)
+
+    def read(self, name: str, start: int, stop: int) -> Any:
+        self._lengths(name, start, stop)
+        return super().read(name, start, stop)
+
+    def available(self, name: str, start: int, stop: int) -> Any:
+        self._lengths(name, start, stop)
+        return super().available(name, start, stop)
+
+    def _lengths(self, name: str, start: int, stop: int) -> None:
+        """ROOT's refusal of an entry a friend has no value for, and its warning about a
+        friend that outlasts the tree."""
+        found = self._split(name)
+        friend = None if found is None else found[0]
+        if friend is not None and friend.index is None and stop > len(friend.source):
+            raise RuntimeError(
+                f"Cannot read entry {max(start, len(friend.source))} from friend tree "
+                f"'{_friend_name(friend)}'. The friend tree has less entries than the main "
+                f"tree. Make sure all trees of the dataset have the same number of entries."
+            )
+        if self._warned:
+            return
+        longer = [
+            one for one in self.friends
+            if one.index is None and len(one.source) > len(self.main) and start < len(self.main)
+        ]  # fmt: skip
+        if longer:
+            self._warned = True
+            _warn_past_the_end(self.tree_name, len(self.main), _friend_name(longer[0]))
+
+
+def _friend_name(friend: Friend) -> str:
+    """The tree a friend reads, by the name its files give it."""
+    table = getattr(friend.source, "table", None)
+    return str(getattr(table, "name", "") or friend.alias)
+
+
+def _warn_past_the_end(tree: str, entries: int, friend: str) -> None:
+    """ROOT's ``SetEntryBase`` warning about a friend that has entries the tree has not.
+
+    ``Warning in <SetEntryBase>: Last entry available from main tree '<tree>' was <n> but
+    friend tree '<friend>' has more entries beyond the end of the main tree.``
+    """
+    from ..core.messages import message
+
+    message(
+        "Warning", "SetEntryBase",
+        f"Last entry available from main tree '{tree}' was {entries - 1} but friend tree "
+        f"'{friend}' has more entries beyond the end of the main tree.",
+    )  # fmt: skip
 
 
 def source_of(tree: Any) -> Source | None:
@@ -103,4 +165,4 @@ def source_of(tree: Any) -> Source | None:
     if not friends:
         return main
     made = [Friend(alias, source_of(one) or Table(one._xrd), _index(one)) for alias, one in friends]
-    return _FriendSource(main, made)
+    return _FriendSource(main, made, str(tree.GetName()))

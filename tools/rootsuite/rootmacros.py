@@ -21,7 +21,9 @@ from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
+from . import dictgen
 from .cmake import HANDLERS, Directory, parse_arguments
+from .dictgen import GENERATORS
 from .model import Dictionary, Target, Test, kind_of, make_id
 
 __all__ = ["path_name", "sources", "in_test_tree", "register_command", "ROOT_ADD_TEST_KEYWORDS",
@@ -70,17 +72,27 @@ def in_test_tree(relative: str) -> bool:
     return "test" in parts or parts[0] == "roottest"
 
 
+#: ``$<TARGET_OBJECTS:x>``: the objects of the object library ``x``, compiled into a target.
+_OBJECTS = re.compile(r"^\$<TARGET_OBJECTS:([^>]+)>$")
+
+
+def object_libraries(given: list[str]) -> list[str]:
+    """The object libraries a target's sources add through ``$<TARGET_OBJECTS:x>``."""
+    return [match.group(1) for match in map(_OBJECTS.match, given) if match is not None]
+
+
 def sources(self: Directory, given: list[str]) -> list[str]:
     """``ROOT_GET_SOURCES``: globs expanded, each made relative to ROOT's source tree.
 
     A source that does not exist - a ``G__`` dictionary rootcling writes - is
-    kept by name, as the macro keeps it.
+    kept by name, as the macro keeps it. A ``$<TARGET_OBJECTS:x>`` is no path
+    and is not made one: :func:`_target` reads it as the library it is.
     """
     found: list[str] = []
     for entry in given:
         matches = sorted(self.source.glob(entry)) if any(c in entry for c in "*?[") else []
         paths = [str(match) for match in matches] or [entry]
-        found.extend(self.relative_path(path) for path in paths)
+        found.extend(path if _OBJECTS.match(path) else self.relative_path(path) for path in paths)
     return found
 
 
@@ -92,9 +104,16 @@ def _generated(self: Directory, files: list[str]) -> bool:
 
 def _target(self: Directory, name: str, files: list[str], libraries: list[str],
             output: str = "") -> Target:
-    """A target as built here: ``output`` is its file's name, a library's less ``lib``."""
+    """A target as built here: ``output`` is its file's name, a library's less ``lib``.
+
+    ``$<TARGET_OBJECTS:x>`` among its sources is the object library ``x``
+    compiled into it, which here is a library it links: ROOT's own tests add
+    such a dictionary to an executable with no source of its own to compile.
+    """
     self.targets.add(name)
-    return Target(files, list(libraries), _generated(self, files), directory=self.relative,
+    compiled = list(dict.fromkeys([*libraries, *object_libraries(files)]))
+    kept = [file for file in files if not _OBJECTS.match(file)]
+    return Target(kept, compiled, _generated(self, kept), directory=self.relative,
                   output=output or name, includes=self.includes())
 
 
@@ -217,10 +236,51 @@ def _target_includes(self: Directory, args: list[str]) -> None:
 
 
 def _target_sources(self: Directory, args: list[str]) -> None:
-    """``target_sources``: more sources for a test target."""
+    """``target_sources``: more sources for a test target, and the object libraries it takes."""
     target = _built(self, args[0]) if args else None
     if target is not None:
-        target.files.extend(sources(self, [arg for arg in args[1:] if arg not in _SCOPES]))
+        given = sources(self, [arg for arg in args[1:] if arg not in _SCOPES])
+        target.files.extend(name for name in given if not _OBJECTS.match(name))
+        target.libraries.extend(object_libraries(given))
+
+
+def _custom_command(self: Directory, args: list[str]) -> None:
+    """``add_custom_command``: the dictionary a target generates with a generator of its own.
+
+    ``add_custom_command(OUTPUT Dict.cxx COMMAND genreflex Header.h -o Dict.cxx
+    -s Selection.xml)`` names a dictionary no ``ROOT_GENERATE_DICTIONARY`` does,
+    and an ``add_library(Dict OBJECT Dict.cxx)`` then builds it: the command
+    line is all there is to go on, and ``xrdroot build dictionary`` takes the
+    same words.
+    """
+    parsed = parse_arguments(args, [], ["TARGET", "MAIN_DEPENDENCY", "WORKING_DIRECTORY",
+                                        "COMMENT"],
+                             ["COMMAND", "OUTPUT", "BYPRODUCTS", "DEPENDS",
+                              "IMPLICIT_DEPENDS"])
+    words = parsed.get("COMMAND", [])
+    tool = _generator(words)
+    if tool is None:
+        return
+    entry = _generated_dictionary(self, Path(words[tool]).name, words[tool + 1:])
+    for output in parsed.get("OUTPUT", []):
+        if output.endswith((".cxx", ".cpp", ".cc")):
+            self.registry.dictionaries.setdefault(self.relative_path(output), entry)
+
+
+def _generator(words: list[str]) -> int | None:
+    """Which word of a custom command runs a dictionary generator, or ``None`` if none does."""
+    return next((index for index, word in enumerate(words) if Path(word).name in GENERATORS),
+                None)
+
+
+def _generated_dictionary(self: Directory, tool: str, words: list[str]) -> Dictionary:
+    """The dictionary ``tool`` run with ``words`` writes, its paths made the tree's own."""
+    entry = dictgen.dictionary(tool, words)
+    entry.directory, entry.includes = self.relative, self.includes()
+    entry.headers = [self.relative_path(header) for header in entry.headers]
+    entry.linkdef = self.relative_path(entry.linkdef) if entry.linkdef else ""
+    entry.selection = self.relative_path(entry.selection) if entry.selection else ""
+    return entry
 
 
 def _test_subdirectory(self: Directory, args: list[str]) -> None:
@@ -469,6 +529,7 @@ HANDLERS.update(
         "root_generate_dictionary": _generate_dictionary,
         "target_include_directories": _target_includes,
         "target_sources": _target_sources,
+        "add_custom_command": _custom_command,
         "root_executable": _executable,
         "add_executable": _add_executable,
         "root_standard_library_package": _package,

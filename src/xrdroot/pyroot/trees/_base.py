@@ -101,6 +101,7 @@ class ListOf(list, TObject):  # type: ignore[type-arg, misc]  # a list: unhashab
         return len(self)
 
     GetEntriesFast = GetEntries
+    GetEntriesUnsafe = GetEntries
     GetSize = GetEntries
 
     def GetLast(self) -> int:

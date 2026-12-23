@@ -60,4 +60,11 @@ TYPEDEFS = {
     "ULongptr_t": "unsigned long",
     "float_t": "float",  # <cmath>'s, and no wider than the name on a machine ROOT runs on
     "double_t": "double",
+    # ROOT's own enumerations, which a macro writes through a local the translator has to see
+    # as a number: `RNTupleSerializer::DeserializeColumnType(buffer, type)` writes back through
+    # `type`. The ntuple header declares their widths as std::uint32_t / std::int32_t.
+    "ROOT::ENTupleColumnType": "int",
+    "ROOT::ENTupleStructure": "int",
+    "ROOT::EExtraTypeInfoIds": "int",
+    "ROOT::Internal::RNTupleSerializer::EExtraTypeInfoIds": "int",
 }

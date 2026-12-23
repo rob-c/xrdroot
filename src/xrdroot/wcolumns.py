@@ -240,12 +240,21 @@ class HeldCount(_ElementColumn, _Column):
 class StreamedColumn(_ElementColumn, _Variable):
     """Whole objects, each entry the bytes their class's streamer made of one."""
 
-    __slots__ = ("refs",)
+    __slots__ = ("refs", "shape")
 
     def __init__(self, name: str, basket_size: int) -> None:
         super().__init__(name, "B", basket_size)
         #: Where in the bytes gathered an entry refers back to a place of its own.
         self.refs: list[int] = []
+        #: The bytes one entry takes, as ``(the count in front of the values, a value's width)``,
+        #: for the one kind of member whose rows a counter sizes - a ``double *fX; //[fN]``, whose
+        #: streamed bytes are the count and then the values. ``None`` for every other object, whose
+        #: entry no counter can size and whose basket therefore keeps its table.
+        self.shape: tuple[int, int] | None = None
+
+    def row_shape(self) -> tuple[int, int] | None:
+        """The bytes one entry takes when a counter says how many values it holds."""
+        return self.shape
 
     def keep(self, raw: bytes, sizes: np.ndarray[Any, Any] | None) -> None:
         self.refs += [len(self.buffer) + ref for ref in getattr(raw, "refs", ())]

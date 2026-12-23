@@ -12,10 +12,13 @@ once as PyROOT's does - a NumPy array for each entry of a collection - and
 from __future__ import annotations
 
 import functools
+import glob
 import inspect
+import os
 import re
 from collections.abc import Callable, Iterable, Iterator
-from typing import Any
+from typing import Any, NoReturn
+from weakref import WeakSet
 
 import numpy as np
 
@@ -29,28 +32,106 @@ from ...rdf.types import Description as _Description
 from ...stdio import unflushed
 from ...tree import Group, Jagged, TTree
 from ..binding import bind, bind_result
+from ..core.messages import message
 from ..core.objects import typed
 from ..stl import is_vector
 from ..trees import hooks
 from . import naming
 from .asnumpy import AsNumpyResult, column
-from .datasources import RCsvDS, RLazyDS, RSqliteDS, csv_source, lazy_source, sqlite_source
+from .datasources import (
+    RCsvDS,
+    RLazyDS,
+    RNTupleDS,
+    RSqliteDS,
+    csv_source,
+    lazy_source,
+    sqlite_source,
+)
 from .entrywise import overloaded, per_entry
 from .experimental import Experimental
 from .helpers import Not, PassAsVec
-from .histmodels import MODELLED, of_histogram, weighted_by_type
-from .jitted import retried
-from .readers import UNBOUNDED, RDataSource, RNTupleDS, RTrivialDS
+from .histmodels import MODELLED, is_braces, of_braces, of_histogram, weighted_by_type
+from .jitted import JIT_METHODS, early, refused_assignment, refused_undictionaried, retried
+from .readers import UNBOUNDED, RDataSource, RTrivialDS
 from .savegraph import save_graph
 from .snapshot import ESnapshotOutputFormat, RSnapshotOptions
 
-__all__ = ["RDataFrame", "RResultPtr", "RDisplay", "RDF"]
+__all__ = ["RDataFrame", "RInterface", "RResultPtr", "RDisplay", "RDF"]
+
+#: A default argument ROOT's own headers give a value: ``Aggregate`` given no initial value at
+#: all, which is not the same as one given ``0``.
+_NO_START: Any = object()
+
+
+class _Accumulator:
+    """``T &acc``: the cell a translated aggregator writes its total through.
+
+    ROOT's ``Aggregate`` takes the accumulator by reference, so
+    ``[](int &acc, int x) { acc += x; }`` is the shape of every aggregator its own tests
+    write, and the translation of that parameter reads and writes ``acc.value``. The total
+    is what the cell holds when the batch is folded, never the cell itself: a merger of
+    ROOT's takes two ``U``s, as the fold of one batch takes the number it began at.
+
+    Which aggregators those are is read off the names its body mentions, so one that only
+    *reads* a member called ``value`` - ``[](float acc, Row r) { return acc + r.value; }`` -
+    is folded through a cell as well; the cell therefore adds as the number in it does, in
+    either order, and such an aggregator is still the one C++ wrote.
+    """
+
+    __slots__ = ("value",)
+
+    def __init__(self, value: Any) -> None:
+        self.value = value
+
+    def __add__(self, other: Any) -> Any:
+        return self.value + other
+
+    __radd__ = __add__
+
+
+def _accumulated(aggregator: Any) -> Any:
+    """An aggregator as the batch-at-a-time loop calls it: ROOT calls one once for each entry,
+    with the accumulator as it stands - ``std::plus<int>`` adds one value to one, it does not
+    add a whole column to a number - so a batch is folded entry by entry, in order, and the
+    total is the one the aggregator returns where it returns one.
+
+    An aggregator that returns nothing is ROOT's ``void(U &, T)``: it has written its total
+    through the accumulator it was given, which for a class - a ``TGraph`` a macro fills - is
+    the object itself, so the accumulator is the one it was.
+    """
+
+    by_reference = "value" in getattr(getattr(aggregator, "__code__", None), "co_names", ())
+
+    def fold(acc: Any, values: Any) -> Any:
+        if not by_reference:
+            for value in values:
+                made = aggregator(acc, value)
+                acc = acc if made is None else made
+            return acc
+        cell = _Accumulator(acc)
+        for value in values:
+            made = aggregator(cell, value)
+            cell.value = cell.value if made is None else made
+        return cell.value
+
+    return fold
+
+
+def _file_of(value: Any) -> str | None:
+    """``RDataFrame(treename, TFile*)``: the file of a ROOT file object given as a source, by
+    its path - which is what ROOT reads, the object being the open file."""
+    from ..core.files import TFile
+
+    return str(value.GetName()) if isinstance(value, TFile) else None
 
 
 def _unwrapped(value: Any) -> Any:
     """What xrdroot takes for a PyROOT argument: a tree's own, a list for a vector of names."""
     if isinstance(value, (RDataFrame, RResultPtr)):
         return value._inner
+    path = _file_of(value)
+    if path is not None:
+        return path
     if hasattr(value, "_xrd"):
         return value._xrd
     if is_vector(value):
@@ -58,6 +139,41 @@ def _unwrapped(value: Any) -> Any:
     if isinstance(value, StdString):
         return str(value)  # one name - a tree's, a file's, a column's - and not its letters
     return value
+
+
+def _no_columns(helper: Any) -> None:
+    """Refuse a helper ROOT refuses when ``Book`` is given no column list.
+
+    ``CallCreateActionWithoutColsIfPossible`` lets a helper be booked with no columns only
+    when its ``Exec`` can be called with none of them - the slot alone - and raises a
+    ``std::logic_error`` for any other, whose sentence names the helper's type. A helper
+    filled a column at a time (a RooFit one) has no ``Exec`` to be asked about.
+    """
+    run = getattr(helper, "Exec", None)
+    if run is None:
+        return
+    try:
+        parameters = inspect.signature(run).parameters.values()
+    except (TypeError, ValueError):  # the runtime's own function, whose signature Python has not
+        return
+    given = [one for one in parameters
+             if one.default is inspect.Parameter.empty
+             and one.kind in (one.POSITIONAL_ONLY, one.POSITIONAL_OR_KEYWORD)]  # fmt: skip
+    if len(given) > 1:
+        raise RuntimeError(
+            "An action was booked with no input columns, but the action requires columns! "
+            f"The action helper type was {type(helper).__name__}"
+        )
+
+
+def _listed(name: Any) -> str | None:
+    """A column as ``GetColumnNames`` lists it, or ``None`` for one ROOT keeps to itself: the
+    size columns a data source derives, which ``#var`` asks for by another name, and the
+    ``tdfDummy_`` column the loop manager makes for a loop it runs itself."""
+    text = str(name)
+    if text.startswith(SIZE_COLUMNS) or text == DUMMY_COLUMN:
+        return None
+    return text
 
 
 def _file_count(source: Any) -> int:
@@ -108,15 +224,205 @@ def _wrapped(value: Any) -> Any:
     return value
 
 
+#: The standard containers ``Take<V, U>`` may name for the collection it gives, as C++ names
+#: them; anything else is ROOT's default, ``std::vector<V>``.
+CONTAINERS = ("vector", "deque", "list", "forward_list")
+
+
+def _container(kinds: tuple[str, ...], std: Any) -> Any:
+    """The container ``Take`` was asked for: ``Take<V, U>`` gives a ``U`` - a vector,
+    deque, list or forward list of ``V`` - and ``Take<V>`` a ``std::vector<V>``."""
+    outer = kinds[1] if len(kinds) > 1 else "std::vector"
+    named = next((name for name in CONTAINERS if re.search(rf"std::{name}\b", outer)), "vector")
+    return getattr(std, named)
+
+
+def _default_of(kind: str) -> Any:
+    """ROOT's ``T()`` for a column's C++ type: what ``Reduce(f, column)`` starts at.
+
+    ``Reduce(F f, columnName)`` is ``Reduce(f, columnName, T())`` with ``T`` the callable's
+    return type, which for a reduction of one column is the column's own: an empty
+    ``std::string``, not the ``0`` a sum of numbers starts at. Without it, adding the first
+    text to an integer is what the accumulator does - and a test's ``a + b`` fails on it.
+    """
+    from ..stl import std
+
+    inner = kind.removeprefix("std::vector<").removesuffix(">")
+    if kind == "std::string" or kind == "string":
+        return ""
+    if kind.startswith("std::vector<") and kind.endswith(">"):
+        return std.vector[inner]()
+    if kind == "bool":
+        return False
+    return 0.0 if kind in ("double", "float") else 0
+
+
+#: A C++ type name written as a class is: ``TGraph``, ``ROOT::Math::PtEtaPhiMVector``. A
+#: lower-case bare name is a fundamental type or one of the standard library's templates, and
+#: a name with template arguments is more than a default value can be made of here.
+CLASS_NAME = re.compile(r"(?:[A-Za-z_]\w*::)*[A-Z]\w*")
+
+
+def _class_default(kind: str) -> Any:
+    """``T()`` of a class's name: the object ROOT's default constructor makes of it.
+
+    A name that is no class of the namespace's - a number, a template instance, one this kit
+    has no class for - is ``None``: there is no default value to make of it here.
+    """
+    bare = re.sub(r"\b(?:const|volatile)\b", "", kind).replace("&", "").replace("*", "")
+    bare = bare.strip()
+    if not CLASS_NAME.fullmatch(bare):
+        return None
+    from ... import pyroot
+
+    found = getattr(pyroot, bare, None)
+    return None if found is None else found()
+
+
+def _accumulator_start(aggregator: Any) -> Any:
+    """ROOT's ``U()`` for an aggregator: the default value of the type its accumulator is
+    declared with, as ``__cpp_parameters__`` keeps the parameters' C++ types.
+
+    ``Aggregate(U f(U, T), ...)`` begins every slot at ``U()``, so an aggregator that fills a
+    ``TGraph`` begins at ``TGraph()``; one of numbers begins at the nought they add up. An
+    aggregator that is no translation of a macro's - ``std::plus<int>`` written in Python -
+    carries no types, and the nought is the accumulator of every arithmetical one.
+    """
+    declared = getattr(aggregator, "__cpp_parameters__", ())
+    if not declared:
+        return 0
+    kind = str(declared[0])
+    made = _class_default(kind)
+    return _default_of(kind) if made is None else made
+
+
+def _row_of(value: Any, kind: str) -> Any:
+    """One row of a collection column as the ``std::vector`` the column declares.
+
+    The engine hands a collection's row as the NumPy array it read, or as a list, and a
+    callable that ROOT's ``Reduce`` folds asks a row for ``.begin()`` and ``.insert()`` -
+    the ``std::vector``'s calls - so a collection's rows are given as ROOT holds them. A
+    row that is already a container of ROOT's is left alone, and so is a scalar.
+    """
+    from ..stl import std
+
+    if not isinstance(value, (list, tuple, np.ndarray)):
+        return value
+    return std.vector[kind.removeprefix("std::vector<").removesuffix(">")](value)
+
+
+def _folded(function: Any, kind: str) -> Any:
+    """``function`` given every value of a collection column as ROOT gives it: the row's own
+    ``std::vector``, so that adding a row to the accumulator is the C++ ``insert`` it is."""
+    if not kind.startswith("std::vector<"):
+        return function
+
+    def fold(accumulated: Any, row: Any) -> Any:
+        return function(_row_of(accumulated, kind), _row_of(row, kind))
+
+    return fold
+
+
+#: A C++ container's name and the type it holds: ``ROOT::VecOps::RVec<int>`` holds an
+#: ``int``, and ``std::vector<std::vector<float>>`` another container.
+CONTAINER_OF = re.compile(r"^(?:[A-Za-z_]\w*::)*(vector|RVec)\s*<(.*)>$")
+
+#: ROOT's ``RVec`` typedefs, which spell no template argument at all.
+RVEC_ALIASES = {"RVecB": "bool", "RVecC": "char", "RVecD": "double", "RVecF": "float",
+                "RVecI": "int", "RVecL": "long", "RVecLL": "long long",
+                "RVecU": "unsigned int", "RVecUL": "unsigned long",
+                "RVecULL": "unsigned long long"}  # fmt: skip
+
+
+def _element_of(kind: str) -> tuple[str, str] | None:
+    """The container a C++ type names and what it holds, or ``None`` for a type of one value.
+
+    ROOT's typedefs of an ``RVec`` (``ROOT::VecOps::RVecI``) hold the numbers themselves,
+    and name their element as the type the numbers are.
+    """
+    found = CONTAINER_OF.match(kind.strip())
+    if found is not None:
+        return found.group(1), found.group(2).strip()
+    alias = RVEC_ALIASES.get(kind.strip().rsplit("::", 1)[-1])
+    return None if alias is None else ("RVec", alias)
+
+
+def _held(container: str, element: Any) -> Any:
+    """The class a container of ``element`` is: ROOT's ``RVec``, or a ``std::vector``."""
+    from ..stl import std
+    from .rvec import RVec
+
+    return RVec[element] if container == "RVec" else std.vector[element]
+
+
+def _leaf_class(leaf: Any) -> Any:
+    """What one value at the bottom of nested rows is: the numpy dtype, or a ``std::string``."""
+    return "string" if getattr(leaf, "kind", "i") in "OUS" else leaf
+
+
+def _is_container(kind: str) -> bool:
+    """Is a C++ type a run of values - a ``std::vector``, an ``RVec``, or a typedef of one?"""
+    return _element_of(kind) is not None
+
+
+def _row_type(kind: str, leaf: Any) -> Any:
+    """The class one row of a ``Take<V>`` is, when ``V`` is a container of containers: the
+    ``RVec<RVecI>`` a ``Take<RVec<RVecI>>`` gives, down to the dtype of the numbers."""
+    named = _element_of(kind)
+    if named is None:
+        return _leaf_class(leaf)
+    container, element = named
+    return _held(container, _row_type(element, leaf))
+
+
+def _as_run(kind: str, value: Any, leaf: Any) -> Any:
+    """``value`` as C++ holds the type ``kind``: a run of numbers in one container, and a run
+    of runs in that container of the ones its elements are, down to the numbers."""
+    named = _element_of(kind)
+    if named is None:
+        return value
+    items = list(value) if isinstance(value, (list, tuple, np.ndarray)) else [value]
+    container, element = named
+    return _held(container, _row_type(element, leaf))(
+        [_as_run(element, item, leaf) for item in items])
+
+
+def _nested_dtype(values: Any) -> Any:
+    """The dtype the numbers at the bottom of one batch of nested rows are."""
+    found = values
+    while isinstance(found, (list, tuple)) and found:
+        found = found[0]
+    return np.asarray(found).dtype
+
+
+def _row_class(kinds: tuple[str, ...], dtype: Any) -> Any:
+    """The class one row of a ``Take`` is: ``std::vector<V>``, or the ``RVec<V>`` its
+    template argument names.
+
+    ROOT's ``Take<RVecF>`` is a ``std::vector<RVecF>``, so each row is an ``RVecF`` - a
+    collection whose ``==`` is the elementwise comparison ``All(row == other)`` needs, where
+    a ``std::vector``'s is one predicate of the two.
+    """
+    from ..stl import std
+
+    if kinds and "RVec" in kinds[0]:
+        from .rvec import RVec
+
+        return RVec[dtype]
+    return std.vector[dtype]
+
+
 def _vector_of(values: Any, kinds: tuple[str, ...] = ()) -> Any:
-    """What ``Take`` gives back: the ``std::vector`` of a column - numbers, or strings - as
+    """What ``Take`` gives back: the container of a column - numbers, or strings - as
     ROOT's does, so that ``Take['string']('name').at(0)`` reads one.
 
     ``Take<V>`` gives ``std::vector<V>``, so a column of *vectors* asked for as
-    ``Take<std::vector<bool>>`` is a vector of vectors: each row a ``std::vector`` of its own.
-    That is what ROOT's value is, and it is where ``vec.size()`` and ``vec[0].size()`` both
-    answer - the ``Jagged`` a row arrives in is a NumPy array, whose ``size`` is a number and
-    not a call.
+    ``Take<std::vector<bool>>`` is a vector of vectors: each row a ``std::vector`` of its own,
+    or an ``RVec`` when that is the ``V`` asked for. That is what ROOT's value is, and it is
+    where ``vec.size()`` and ``vec[0].size()`` both answer - the ``Jagged`` a row arrives in
+    is a NumPy array, whose ``size`` is a number and not a call. A column of fixed-size C
+    arrays arrives as one array per row and is given the same way, and ``Take<V,
+    std::deque<V>>`` is a deque of those rows.
     """
     if kinds and isinstance(values, (list, Jagged)):
         return _typed_rows(values, kinds[0])
@@ -130,11 +436,29 @@ def _vector_of(values: Any, kinds: tuple[str, ...] = ()) -> Any:
 def _numeric_vector(values: Any) -> Any:
     from ..stl import std
 
-    if values.ndim == 1:
+    if kinds and isinstance(values, Jagged):
+        rows = _row_class(kinds, values.content.dtype)
+        return _container(kinds, std)[rows]([rows(row) for row in values])
+    if isinstance(values, np.ndarray) and values.ndim == 2 and kinds:
+        rows = _row_class(kinds, values.dtype)
+        return _container(kinds, std)[rows]([rows(row) for row in values])
+    named = _element_of(kinds[0]) if kinds else None
+    if named is not None and _is_container(named[1]) and isinstance(values, list):
+        # ``Take<RVec<RVecI>>`` of a column of collections of collections: each row is a
+        # container of the containers its elements are, which one level does not give - and
+        # ``row.size()`` and ``row[0].size()`` both answer only then.
+        dtype = _nested_dtype(values)
+        rows = _row_type(kinds[0], dtype)
+        return _container(kinds, std)[rows]([_as_run(kinds[0], row, dtype) for row in values])
+    if isinstance(values, np.ndarray) and values.ndim == 1:
         if values.dtype.kind in "biuf":
             return std.vector[values.dtype](values)
         if values.dtype.kind in "OUS" and all(isinstance(v, str) for v in values):
-            return std.vector["string"](values)
+            return std.vector["string"](values)  # a column of strings, not of rows
+    if kinds and kinds[0] in ("std::string", "string") and isinstance(values, list):
+        # A frame over a tree gives its strings as a plain list, which is no ROOT value:
+        # Take<std::string> of one is the vector of strings ROOT's is, `.size()` and all.
+        return _container(kinds, std)["string"](values)
     return values
 
 
@@ -159,6 +483,38 @@ class OfResults:
     """What compares with a result pointer as one thing at a result does with another, and
     never with the pointer's value: an ``RResultHandle`` (see :mod:`.handles`), which C++
     makes of the pointer before it compares the two."""
+
+
+def _type_name(inner: Any, name: str) -> str:
+    """What ROOT's ``GetColumnType`` answers for a column: the engine's spelling, or - for a
+    branch of objects, whose own answer is the ``std::string`` of an unknown type - the class
+    its record names, which a jitted function of it takes as a parameter's type."""
+    text = _column_named(inner, name)
+    kind = str(inner.GetColumnType(text))
+    if kind != "std::string":
+        return kind
+    branch = _source_branch(inner._graph, inner._columns[text])
+    if isinstance(branch, Group) and branch.record.branches:
+        # A base branch names its enclosing class. Its children name the base.
+        return str(branch.record.branches[0].classname or kind)
+    named = getattr(branch, "record", None)
+    if named is None or not named.classname or named.classname in ("string", "std::string"):
+        return kind  # a ``std::string`` branch's own answer is the type itself
+    return str(named.classname)
+
+
+class _TypedEngine:
+    """The engine's frame, answering ``GetColumnType`` as this layer answers it: a column of a
+    class the engine has lost the type of is a parameter of that class to a jitted function."""
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+
+    def GetColumnType(self, name: str) -> str:
+        return _type_name(self._inner, name)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
 
 
 def _source_branch(graph: Any, column: Any) -> Any:
@@ -242,10 +598,34 @@ class RResultPtr:
         #: The C++ template arguments the booking named - ``Take['std::vector<bool>']`` - which
         #: say what shape the value is where the data alone would not.
         self._kinds: tuple[str, ...] = kinds
+        #: A lazy ``Snapshot``'s ``(tree, file, mode, rntuple)``, so that a result dropped
+        #: before the write is ever asked for can complain as ROOT's own helper does.
+        self._lazy: tuple[str, str, str, bool] | None = None
         if isinstance(inner, RResultPtr):
             # ``RResultPtr<TH1>(pointer)``: another pointer at the same result and object
             self._inner, self._given = inner._inner, inner._given
             self._taken, self._kinds = inner._taken, inner._kinds
+            self._lazy = inner._lazy
+
+    def __del__(self) -> None:
+        """A lazy ``Snapshot`` dropped without its write: ROOT's helper warns as it is
+        destroyed, naming the tree and file that were never made."""
+        pending = getattr(self, "_lazy", None)
+        if not pending or self._given or self._inner is None:
+            return
+        try:
+            if self._inner.IsReady():
+                return
+            from ..core.messages import message
+
+            tree, filename, mode, rntuple = pending
+            if rntuple:  # ROOT's RNTuple helper says only that the action was not triggered
+                message("Warning", "Snapshot", UNTRIGGERED_SNAPSHOT_RNTUPLE)
+                return
+            created = "updated" if mode.lower() == "update" else "created"
+            message("Warning", "Snapshot", UNTRIGGERED_SNAPSHOT, tree, filename, created)
+        except Exception:  # a pointer nothing can be asked of, or a teardown with no handler
+            return
 
     #: C++'s ``*booked`` reads its value through the macro runtime's cell protocol.
     _cint_cell = True
@@ -258,6 +638,7 @@ class RResultPtr:
         moved = RResultPtr(self)
         self._inner = None
         self._given = []
+        self._lazy = None
         return moved
 
     def __deepcopy__(self, memo: dict[int, Any]) -> RResultPtr:
@@ -282,8 +663,16 @@ class RResultPtr:
             _check_histogram_types(result, self._kinds)
             if self._taken:
                 _check_take(result)
-            self._given.append(self._shown(result.GetValue()))
+            try:
+                value = result.GetValue()
+            except Exception as why:
+                if isinstance(why, FileNotFoundError):
+                    graph = getattr(result, "_graph", None)
+                    raise _unread(why, getattr(graph, "source", None)) from why
+                raise _refused_shape(getattr(result, "_action", None), why) from why
+            self._given.append(self._shown(value))
             bind(type(self._given[0]))
+            _draw_progress(result)
         return self._given[0]
 
     def _booked(self) -> Any:
@@ -292,11 +681,13 @@ class RResultPtr:
         return self._inner
 
     def _shown(self, value: Any) -> Any:
-        """What the loop made, as the PyROOT object of the type that was booked."""
+        """What the loop made, as the PyROOT object of the type that was booked, its axes
+        titled where ROOT titles them."""
         found = _as_named(self._inner, self._kinds, value)
         if isinstance(found, RDisplay):
             _display_types(found, self._inner, self._kinds)
-        return presented(_vector_of(found, self._kinds) if self._taken else found)
+        given = presented(_vector_of(found, self._kinds) if self._taken else found)
+        return _titled(getattr(self._inner, "_action", None), given)
 
     #: ``RResultPtr::kOnce``: a callback for one call, before the loop has read an entry.
     kOnce = 0
@@ -441,6 +832,22 @@ NAMED = frozenset({"Sum", "Min", "Max"})
 REAL = re.compile(r"\b(double|float|Double_t|Float_t|Double32_t|Float16_t)\b")
 
 
+#: ROOT's ``std::runtime_error`` for a ``Stats`` told the type of one column and not of the
+#: other: what was explicit, and what it had then to infer.
+STATS_ONE_TYPE = (
+    "The {} column type is explicit, while the {} is specified to be inferred. This case is "
+    "not supported: please specify both types or none."
+)
+
+
+def _check_stats(kinds: tuple[str, ...], given: list[Any]) -> None:
+    """ROOT refuses ``Stats`` of a value and a weight column when only one of the two types was
+    named - ``Stats<ULong64_t>(\"v\", \"one\")`` - since the type it then has to infer for the
+    other column is one its ``Fill`` cannot be compiled for."""
+    if len(kinds) == 1 and len(given) > 1:
+        raise RuntimeError(STATS_ONE_TYPE.format("value", "weight "))
+
+
 def _as_named(inner: Any, kinds: tuple[str, ...], found: Any) -> Any:
     """A ``Min``, ``Max`` or ``Sum`` as the number ROOT's is: a ``double`` when the booking
     named no type - whatever the column holds, so a ``Max`` of ``int`` prints as
@@ -449,6 +856,22 @@ def _as_named(inner: Any, kinds: tuple[str, ...], found: Any) -> Any:
     if kind not in NAMED or not isinstance(found, int):
         return found
     return float(found) if not kinds or REAL.search(kinds[0]) else found
+
+
+#: The actions whose value is a ``TGraph``: ROOT titles each axis with the column it plots.
+GRAPHS = frozenset({"Graph", "GraphAsymmErrors"})
+
+
+def _titled(action: Any, found: Any) -> Any:
+    """A booked graph's axes named after the columns it plots, as ROOT's are - the first
+    column along x, the second along y - which ROOT's own graph action sets and the engine's
+    has no reason to know."""
+    if getattr(action, "kind", None) not in GRAPHS or not hasattr(found, "GetXaxis"):
+        return found
+    across, up = (column.name for column in action.inputs[:2])
+    found.GetXaxis().SetTitle(across)
+    found.GetYaxis().SetTitle(up)
+    return found
 
 
 def presented(found: Any, style: bool = True) -> Any:
@@ -487,11 +910,64 @@ KEYWORDS = {
 }
 
 
+#: What ROOT prefixes a data source's size column with - ``R_rdf_sizeof_var``, which a frame
+#: knows as ``#var`` - and the short spelling itself: no ``GetColumnNames`` lists either.
+SIZE_COLUMNS = ("R_rdf_sizeof_", "#")
+
+#: The column ROOT keeps for itself, which no listing names. It is exactly this name and not
+#: a prefix: a column a macro calls ``tdfDummy`` or ``tdfDummyX`` is listed as any other.
+DUMMY_COLUMN = "tdfDummy_"
+
+#: What ROOT calls a filter a macro gave no name of its own.
+UNNAMED_FILTER = "Unnamed Filter"
+
+#: The methods that write or keep a column list, which ROOT refuses a size column in.
+SIZE_REFUSING = frozenset({"Cache", "Snapshot"})
+
+#: What a size column is prefixed with: ``#var`` is the ``R_rdf_sizeof_var`` column.
+SIZE_PREFIX = "R_rdf_sizeof_"
+
+#: ``#var`` in a column name or an expression: ROOT's shorthands for the ``R_rdf_sizeof_var``
+#: column a data source offers. Only a name the frame has a size column for is rewritten, so
+#: that the ``#ifdef`` of a jitted expression stays the preprocessor directive it is.
+SIZE_SHORTHAND = re.compile(r"#([A-Za-z_]\w*)")
+
 #: The actions on one column, whose name C++ takes as a ``std::string_view``.
 ONE_COLUMN = frozenset({"Sum", "Mean", "Min", "Max", "StdDev", "Stats", "Take"})
 
+#: ROOT's ``UntypedSnapshotRNTupleHelper`` destructor: a lazy ``Snapshot`` into an RNTuple
+#: that was dropped before the write was ever asked for says only that, and names nothing -
+#: measured on the 6.40.04 oracle beside the tree's own sentence below.
+UNTRIGGERED_SNAPSHOT_RNTUPLE = "A lazy Snapshot action was booked but never triggered."
+
+#: ROOT's ``UntypedSnapshotTTreeHelper`` destructor: a lazy ``Snapshot`` whose result was
+#: dropped before the write was ever asked for says so, naming the tree it would have made.
+UNTRIGGERED_SNAPSHOT = (
+    "A lazy Snapshot action was booked but never triggered. The tree '%s' in output file "
+    "'%s' was not %s. In case it was desired instead, remember to trigger the Snapshot "
+    "operation, by storing its result in a variable and for example calling the GetValue() "
+    "method on it."
+)
+
+#: ROOT's ``UntypedSnapshotTTreeHelper`` opens the output file before the loop runs and
+#: stops with this sentence when the ``TFile`` it made is a zombie: a path that is not there,
+#: or one the process may not write. ``TFile::TFile`` has already said why, which is the
+#: ``SysError`` a macro matches on.
+NOT_WRITTEN = "Snapshot: could not create output file %s"
+
 #: Fundamental and 1-D container Python types that Numba signature inference supports.
 _NUMBA_COMPATIBLE = (bool, int, float, np.generic, np.ndarray)
+
+
+def _unwritable(filename: str, why: OSError) -> NoReturn:
+    """The two things ROOT says of an output file it cannot create: the ``SysError`` the
+    ``TFile`` constructor prints, in its own words, and the ``std::runtime_error`` the
+    snapshot helper throws once the file it opened is a zombie."""
+    from ..core.files import _spoken
+
+    message("SysError", "TFile::TFile", "file %s can not be opened %s", _spoken(filename),
+            os.strerror(why.errno or 0))  # fmt: skip
+    raise RuntimeError(NOT_WRITTEN % filename) from why
 
 
 def _probe_column_type(defined: dict[str, Any], col: str) -> None:
@@ -550,6 +1026,49 @@ def _display_columns(frame: Any, given: list[Any]) -> None:
     given.append(names)
 
 
+def _sized(given: list[Any], frame: Any) -> list[Any]:
+    """``#var`` as ROOT reads it: the ``R_rdf_sizeof_var`` column, in a column name as well as
+    in the text of a jitted expression (``Filter("#var > 3")``).
+
+    ROOT rewrites the shorthand wherever a column is named; a name with no size column behind
+    it is left alone, which is what keeps ``#ifdef``/``#endif`` in an expression the
+    preprocessor's and not a column's.
+    """
+
+    def rewritten(text: str) -> str:
+        def sized(found: re.Match[str]) -> str:
+            name = SIZE_PREFIX + found.group(1)
+            return name if frame.HasColumn(name) else found.group(0)
+
+        return SIZE_SHORTHAND.sub(sized, text)
+
+    def of(value: Any) -> Any:
+        if isinstance(value, str):
+            return rewritten(value)
+        if isinstance(value, list):
+            return [of(each) for each in value]
+        if isinstance(value, tuple):
+            return tuple(of(each) for each in value)
+        return value
+
+    return [of(value) for value in given]
+
+
+def _refuse_size_columns(given: list[Any]) -> None:
+    """ROOT's refusal of a size column asked for by name: it is written through an ``Alias`` of
+    it - ``Alias("n", "#var")`` - and never as itself, so a column list naming it is an error
+    in ROOT's own words."""
+    columns = given[-1] if given else None
+    if not isinstance(columns, (list, tuple)):
+        return
+    refused = [str(each) for each in columns if str(each).startswith("#")]
+    if refused:
+        raise RuntimeError(
+            f"Column name(s) {{{', '.join(refused)}}} will be ignored. Please go through a "
+            f"valid Alias to Snapshot an array size column"
+        )
+
+
 class _Method:
     """A frame's method, called with PyROOT's objects; ``m['double']`` - a macro's C++ template
     arguments - is the same method, since a column's type is read from the data."""
@@ -562,7 +1081,20 @@ class _Method:
     def __call__(self, *arguments: Any, **options: Any) -> Any:
         arguments = _bound_extra(arguments, options.pop("extra_args", None))
         given = weighted_by_type(self.name, _given(self.name, arguments), self.types)
+        if self.name == "Stats":
+            _check_stats(self.types, given)
         frame = getattr(self.found, "__self__", None)
+        if self.name == "Reduce" and len(given) == 2:
+            kind = str(frame.GetColumnType(given[1]))
+            given = [_folded(given[0], kind), given[1], _default_of(kind)]
+        if self.name in SIZE_REFUSING:
+            _refuse_size_columns(given)
+        else:
+            given = _sized(given, frame)
+        if self.name in JIT_METHODS:
+            refused_assignment(frame, self.name, given)
+            refused_undictionaried(frame, self.name, given)
+            given = early(self.name, _TypedEngine(frame), given)
         if self.name == "Display" and "columnList" not in options and "columns" not in options:
             _display_columns(frame, given)
         _check_script_signature(self.name, frame, given)
@@ -596,6 +1128,20 @@ class _Method:
         return type(self)(self.name, self.found, tuple(str(each) for each in given))
 
 
+class _Booked(_Method):
+    """``Book``, whose column list ROOT lets a macro leave out: ``Book<>(helper)`` reads
+    every column the helper asks for, which is none, and a helper that does ask for one is
+    refused as ``CallCreateActionWithoutColsIfPossible`` refuses it. Still a ``_Method`` so
+    that ``Book<R>(...)`` of a macro's template argument books the same action."""
+
+    def __call__(self, *arguments: Any, **options: Any) -> Any:
+        given = list(arguments)
+        if len(given) == 1:
+            _no_columns(given[0])
+            given.append([])
+        return super().__call__(*given, **options)
+
+
 class _Named(_Method):
     """A method ROOT refuses before it does anything, in words its tests read: a column's
     name that is no C++ name, that is taken, or that no column has, and a ``Range`` that
@@ -606,18 +1152,29 @@ class _Named(_Method):
         from .vary import unvaried
 
         inner = self.found.__self__  # type: ignore[attr-defined]
-        naming.CHECKS[self.name](inner, self.name, arguments)
+        sized = tuple(_sized(list(arguments), inner))  # ``#var`` resolved before a name is checked
+        naming.CHECKS[self.name](inner, self.name, sized)
         if self.name.startswith("Redefine"):
-            unvaried(inner, arguments[0] if arguments else None, self.name)
-        return super().__call__(*arguments, **options)
+            unvaried(inner, sized[0] if sized else None, self.name)
+        return super().__call__(*sized, **options)
+
+
+#: The arguments a method is given as they are, by position: ``Aggregate``'s fourth is the
+#: accumulator a macro's own aggregator begins at - a ``TGraph`` it fills - which the engine
+#: hands to that function, so it must stay the object the macro wrote and not this kit's
+#: engine object behind it.
+KEPT = {"Aggregate": (3,)}
 
 
 def _given(name: str, arguments: tuple[Any, ...]) -> list[Any]:
     """A method's arguments as xrdroot takes them - a histogram that is its model as the
     model ROOT makes of one, which is its name, title and bins (see :mod:`.histmodels`)."""
-    given = [_unwrapped(each) for each in arguments]
+    kept = KEPT.get(name, ())
+    given = [each if at in kept else _unwrapped(each) for at, each in enumerate(arguments)]
     if name in MODELLED and given and isinstance(given[0], Histogram):
         given[0] = of_histogram(given[0])
+    if given and is_braces(given[0]) and of_braces(name) is not None:
+        given[0] = of_braces(name)  # ``Histo2D({}, "x", "y")``: ROOT's model of no bins given
     if name in ONE_COLUMN and given and isinstance(given[0], list) and len(given[0]) == 1:
         given[0] = given[0][0]  # ``Sum<double>({"x"})``: the braces make the string itself
     return given
@@ -652,11 +1209,37 @@ def _with_entry_list(frame: Any, arguments: tuple[Any, ...]) -> Any:
     return frame.Filter(lambda entries: np.isin(entries, selected), ["rdfentry_"])
 
 
+def _programs_own(source: Any) -> bool:
+    """Whether ``source`` is a data source a program declared itself, and not one of the kit's.
+
+    A macro's ``struct S : ROOT::RDF::RDataSource`` is translated into a class of the macro's
+    own, while ``RDF.FromCSV``'s, ``FromSqlite``'s and ``RTrivialDS`` are classes of this
+    package that bring a table of columns with them.
+    """
+    if not isinstance(source, RDataSource):
+        return False
+    return not type(source).__module__.startswith("xrdroot.")
+
+
+def _program_source(source: Any) -> Any:
+    """A frame's source for a ``ROOT::RDF::RDataSource`` a macro declared itself, which ROOT's
+    loop drives through the protocol of that source's own (see :mod:`.programsource`)."""
+    from .programsource import ProgramSource
+
+    return ProgramSource(source, max(1, int(_rdf.GetThreadPoolSize())))
+
+
 class RDataFrame:
     """``ROOT.RDataFrame``, and every node a transformation of it makes."""
 
     #: The frame of xrdroot's this one is.
     _inner: Any
+
+    @classmethod
+    def __class_getitem__(cls, node: Any) -> Any:
+        """``RInterface<RLoopManager>``: ROOT's frame is an instantiation of its interface, so a
+        macro that names the template's instantiation gets the frame itself."""
+        return cls
 
     def __new__(cls, *arguments: Any, **options: Any) -> Any:
         """A distributed ``RDataFrame`` when given an ``executor`` - a Dask client - as
@@ -678,22 +1261,35 @@ class RDataFrame:
             self._inner = arguments[0].frame(**options)
             return
         special = source_of(arguments[0]) if len(arguments) == 1 else None
-        given = [special] if special is not None else [_unwrapped(each) for each in arguments[:3]]
-        self._inner = _with_entry_list(_rdf.RDataFrame(*given, **options), arguments)
+        if special is None and len(arguments) == 1 and _programs_own(arguments[0]):
+            given = [_program_source(arguments[0])]
+        else:
+            given = [special] if special is not None else [
+                _unwrapped(each) for each in arguments[:3]]
+        named = len(given) > 1 and isinstance(given[0], str)  # (treename, file or files)
+        if named:
+            given[1] = _as_files(given[1])
+        missing = _not_there(given[1]) if named else None
+        if missing is not None and not isinstance(given[1], list):
+            raise _unopened(missing)
+        try:
+            inner = _rdf.RDataFrame(*given, **options)
+        except (KeyError, AttributeError) as why:  # the file holds no tree of that name
+            if not named:
+                raise
+            raise _no_dataset(given[0], given[1], why) from None
+        self._inner = _with_entry_list(inner, arguments)
+        if missing is not None:  # a chain's member is found missing when the loop reads it
+            self._inner._graph.source.missing_file = missing
 
     def GetColumnType(self, name: str) -> str:
-        """Split objects retain their class even when only the file describes it."""
-        text = str(name)
-        kind = str(self._inner.GetColumnType(text))
+        """Split objects retain their class even when only the file describes it - and an
+        alias is of the type of the column it names, as ROOT answers ``GetColumnType``."""
+        kind = _type_name(self._inner, str(name))
         if kind.startswith("ROOT::RNTupleCardinality<"):
             from .readers import ntuple_column_type
 
             return ntuple_column_type(kind)
-        if kind == "std::string":
-            branch = _source_branch(self._inner._graph, self._inner._columns[text])
-            if isinstance(branch, Group) and branch.record.branches:
-                # A base branch names its enclosing class. Its children name the base.
-                return str(branch.record.branches[0].classname or kind)
         return kind
 
     @classmethod
@@ -704,6 +1300,19 @@ class RDataFrame:
 
     def __repr__(self) -> str:
         return repr(self._inner)
+
+    def GetColumnNames(self) -> list[str]:
+        """Every column this frame can use, in ROOT's own order - a data source's size columns
+        left out. ROOT hides them: ``#var`` is a way of asking for the size of the collection,
+        and a ``Snapshot`` of every column writes the collection, never a count of its rows.
+        """
+        found = [_listed(name) for name in self._inner.GetColumnNames()]
+        return [name for name in found if name is not None]
+
+    def GetDefinedColumnNames(self) -> list[str]:
+        """The columns a ``Define``, ``Redefine`` or ``Alias`` made, ``tdfDummy_`` left out."""
+        found = self._inner.GetDefinedColumnNames()
+        return [name for name in (str(each) for each in found) if name != DUMMY_COLUMN]
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):
@@ -736,6 +1345,35 @@ class RDataFrame:
     def GetNFiles(self) -> int:
         return _file_count(self._inner._graph.source)
 
+    @property
+    def Book(self) -> Any:
+        """``Book(helper)``, booked with ROOT's own default of no column list at all.
+
+        A helper whose ``Exec`` takes only the slot is filled with every entry and needs no
+        columns; one that needs them is refused in ROOT's words, so that a macro's
+        ``EXPECT_THROW(Book(MaxSlotHelper(1u)), std::logic_error)`` hears it. A property, so
+        that ``Book<R>(helper, columns)`` is still read as the method it is.
+        """
+        return _Booked("Book", self._inner.Book)
+
+    def GetFilterNames(self) -> list[str]:
+        """Every filter's name from the head of the graph down to here, and ROOT's own name
+        for a filter a macro gave none.
+
+        At the head - the frame a macro made before any ``Define`` - ROOT lists the filters
+        of *every* branch of the graph, in the order they were made
+        (``RLoopManager::GetFilterNames``); a node lists its own chain's
+        (``RInterface::GetFilterNames``).
+        """
+        from ...rdf.graph import Filter, chain_of
+
+        inner = self._inner
+        nodes = (
+            list(inner._graph.nodes) if inner._node is inner._graph.root
+            else chain_of(inner._node)
+        )  # fmt: skip
+        return [str(node.name or UNNAMED_FILTER) for node in nodes if isinstance(node, Filter)]
+
     def Describe(self) -> RDFDescription:
         description: RDFDescription = _wrapped(self._inner.Describe())
         description._nfiles = self.GetNFiles()
@@ -747,30 +1385,78 @@ class RDataFrame:
     ) -> Any:
         """``Snapshot``: as xrdroot's, with ROOT's ``RSnapshotOptions`` as the fourth argument
         and its column list as a list, a tuple, a vector or a regular expression."""
-        from .snapshot import keywords_of, rvec_branch, storage_options, warn_format, watch_lazy
+        from .snapshot import (
+            ESnapshotOutputFormat,
+            IsInternalColumn,
+            flat_braces,
+            keywords_of,
+            rvec_branch,
+            storage_options,
+            tree_fields,
+            warn_format,
+            warn_of_default_format,
+            warn_of_unused,
+            watch_lazy,
+        )
 
-        columns = _unwrapped(columnNameRegexp)
+        columns = flat_braces(_unwrapped(columnNameRegexp))
         if isinstance(columns, tuple):
             columns = list(columns)
         columns = None if columns == "" else columns
         inner = self._inner
         if columns is None:
             inner, columns = _snapshot_with_friends(inner)
+            # ROOT's own columns are no tree's: ROOT writes none of them unless one is asked
+            # for by name (see ``IsInternalColumn``).
+            columns = [name for name in columns if not IsInternalColumn(name)]
+        if not isinstance(columns, str):  # a regular expression is one name pattern, not names
+            columns = [str(name) for name in columns]
+            inner, columns = _without_dots(inner, columns)
+            columns = _counted_by(inner, columns)
         if isinstance(options, (tuple, list)):
             options = RSnapshotOptions(*options)
         given = {**keywords_of(options), **keywords}
         if options is not None:
             storage_options(options, given)
+            warn_of_unused(options, bool(given.get("rntuple")))
+        warn_of_default_format(
+            inner,
+            int(options.fOutputFormat) if options is not None
+            else ESnapshotOutputFormat.kDefault,
+        )
         if options is None or options.fVector2RVec:
             given["vector_factory"] = rvec_branch
-        from .snapshot import tree_fields
-
         columns = tree_fields(inner, columns, given)
         warn_format(inner, options, given)
+        _refuse_unwritable(inner, columns)
         bind_result("Snapshot", ())
-        result = _Method("Snapshot", inner.Snapshot)(str(treename), str(filename), columns, **given)
+        try:
+            result = _Method("Snapshot", inner.Snapshot)(
+                str(treename), str(filename), columns, **given
+            )
+        except OSError as why:  # a file the write could not make, as ROOT's TFile says it
+            _unwritable(str(filename), why)
         watch_lazy(result, given)
+        if given.get("lazy") and isinstance(result, RResultPtr):
+            result._lazy = (str(treename), str(filename), str(given.get("mode", "RECREATE")),
+                            bool(given.get("rntuple")))  # fmt: skip
         return result
+
+    def Aggregate(
+        self, aggregator: Any, merger: Any, columnName: Any = "", initValue: Any = _NO_START,
+        **keywords: Any,
+    ) -> Any:
+        """``Aggregate(aggregator, merger, column, init)``: given no initial value, ROOT starts
+        every slot's accumulator at ``U()`` - the default value of the aggregator's own
+        accumulator type, which is the type its first parameter is declared with. A
+        translated macro's function keeps that type (see :func:`_accumulator_start`), so an
+        aggregator that fills a ``TGraph`` begins at a ``TGraph`` and one of numbers at zero;
+        a function written here instead, which carries no types, begins at zero as before."""
+        if initValue is _NO_START:
+            initValue = _accumulator_start(aggregator)
+        return _Method("Aggregate", self._inner.Aggregate)(
+            _accumulated(aggregator), merger, columnName, initValue, **keywords
+        )
 
     def Vary(self, *arguments: Any, **keywords: Any) -> RDataFrame:
         """``Vary(column, expression, ...)``: other values for a column, one for each tag,
@@ -786,6 +1472,19 @@ class RDataFrame:
         from .vary import described
 
         return described(self._inner)
+
+    @property
+    def Cache(self) -> _Method:
+        """``Cache``: the columns read now and held in memory, a frame of its own over them.
+
+        ROOT caches through a data source of its own, so the event loop runs when the cache
+        is made - the definitions it read are not read again - and the cached frame's
+        entries start again at nought. ``Cache<int>({"x"})`` names the type each of the
+        cached columns has, which the columns of a cache have no other way to say: their
+        values are what a frame reads, and a cache of ``int``s said ``double`` (see
+        :func:`_cached_frame`).
+        """
+        return _Cached("Cache", functools.partial(_cached_frame, self))
 
     @property
     def HistoND(self) -> _Method:
@@ -830,6 +1529,66 @@ class _SnapshotFrame(RDataFrame):
         return True
 
 
+def _counted_by(inner: Any, columns: list[str]) -> list[str]:
+    """ROOT's ``AddSizeBranches``: the count of a variable-size C array is written too.
+
+    A branch declared ``vec[sz]/F`` cannot be written without the leaf counting its rows, so
+    ``Snapshot`` writes ``sz`` just before ``vec`` even when only ``vec`` was asked for - the
+    reopened frame then has both columns, as ROOT's does.
+    """
+    from ...rdf.graph import SourceColumn, plain
+
+    tree = _rdf._schema(getattr(inner._graph.source, "table", None))
+    if not isinstance(tree, TTree):
+        return columns
+    try:
+        inputs = inner._columns_of(columns, "Snapshot")
+    except Exception:  # a name this frame has no column for: the booking says so in ROOT's words
+        return columns
+    written = list(columns)
+    for index in reversed(range(len(columns))):
+        source = plain(inputs[index])
+        if not isinstance(source, SourceColumn):
+            continue
+        branch = tree.branches.get(tree.qualified.get(source.name, source.name))
+        record = getattr(branch, "record", None)
+        if record is None or record.element is not None or len(record.leaves) != 1:
+            continue  # not a plain branch of one leaf, so not a variable-size C array
+        count = record.leaves[0].count
+        if count is None or count.name in written:
+            continue
+        written.insert(index, count.name)
+    return written
+
+
+def _without_dots(inner: Any, columns: list[str]) -> tuple[Any, list[str]]:
+    """ROOT's ``ReplaceDotWithUnderscore``: ``v.a`` is written as the branch ``v_a``.
+
+    A dot means a leaf of a split branch, which is no name a tree holds a branch of, so
+    ``Snapshot`` writes it with an underscore, says so in ROOT's own ``Info`` line, and does
+    it through an alias - the column read is still ``v.a``, the one written ``v_a``. A name
+    that would then be one the caller already asked for is refused in ROOT's words.
+    """
+    from ..core.messages import message
+
+    written = list(columns)
+    for index, name in enumerate(columns):
+        text = str(name)
+        dot = text.find(".")
+        if dot <= 0 or dot == len(text) - 1:
+            continue
+        renamed = text.replace(".", "_")
+        if renamed in columns:
+            raise RuntimeError(
+                f"Column {text} would be written as {renamed} but this column already "
+                f"exists. Please use Alias to select a new name for {text}"
+            )
+        message("Info", "Snapshot", "Column %s will be saved as %s", text, renamed)
+        inner = inner.Alias(renamed, text)
+        written[index] = renamed
+    return inner, written
+
+
 def _friend_tables(inner: Any) -> list[tuple[str, Any]]:
     """Friend ``(alias, tree)`` pairs on ``inner``'s backing tree, or empty if none."""
     source = getattr(getattr(inner, "_graph", None), "source", None)
@@ -838,12 +1597,10 @@ def _friend_tables(inner: Any) -> list[tuple[str, Any]]:
     return list(friends.items()) if isinstance(friends, dict) and friends else []
 
 
-def _snapshot_with_friends(inner: Any) -> tuple[Any, list[str] | None]:
+def _snapshot_with_friends(inner: Any) -> tuple[Any, list[str]]:
     """Include friend-tree columns in default ``Snapshot``, renaming collisions ``alias_col``."""
-    friends = _friend_tables(inner)
-    if not friends:
-        return inner, None
     cols = list(inner._names(None, None, "Snapshot"))
+    friends = _friend_tables(inner)
     seen = set(cols)
     for alias, tree in friends:
         for col in tree.readable():
@@ -856,6 +1613,106 @@ def _snapshot_with_friends(inner: Any) -> tuple[Any, list[str] | None]:
                 cols.append(clean)
                 seen.add(clean)
     return inner, cols
+
+
+def _cached_frame(
+    frame: Any, columns: Any = None, exclude: Any = None, declared: str | None = None
+) -> Any:
+    """``Cache``: a frame over the columns of ``frame``, read once and kept in memory.
+
+    ROOT books a ``Take`` of each column - which runs no loop by itself - and reads the
+    caches through a data source of its own that asks the takes for their values the first
+    time an entry is read: the loop runs then, not when the cache is made, and a loop run
+    for any other result of the frame fills the cache in the same pass, as ROOT's does.
+    """
+    inner = frame._inner
+    names = inner._names(_unwrapped(columns), _unwrapped(exclude), "Cache")
+    # ``Cache<T>`` is the type every cached column has, and ROOT reads it off the template
+    # argument alone: a column's own answer is what its values are, which a cache keeps but
+    # does not name - an ``int`` column of a cache would say ``double``.
+    types = {name: declared or frame.GetColumnType(name) for name in names}
+    taken = {name: inner.Take(_taken_column(inner, name)) for name in names}
+    made = _rdf.RDataFrame(_CacheSource(taken, types))
+    #: A data source of columns already read holds no branch to write the columns back into.
+    made._graph.whole = False
+    return made
+
+
+def _taken_column(inner: Any, name: str) -> str:
+    """The column a cache takes for the name it was asked for: an alias carries the name of
+    the column it points at, so a ``Take`` of the alias alone would find no column."""
+    from ...rdf.graph import plain
+
+    if name in inner._columns:
+        return name
+    return str(getattr(plain(inner._columns[name]), "name", name))
+
+
+class _Cached(_Method):
+    """``Cache``, whose template argument is the type the cached columns are held as."""
+
+    def __call__(self, *arguments: Any, **options: Any) -> Any:
+        return super().__call__(*arguments, declared=self.types[0] if self.types else None,
+                                **options)
+
+
+class _CacheSource(Columns):
+    """``RCacheDS``: a cache's columns, made of the takes read for the first time.
+
+    ROOT's cache is a data source of the results of a ``Take`` of each column, read when
+    its first entry is - so a ``Define`` the cache holds runs then, once, and a loop run
+    for another result of the same frame fills the cache in that very pass. Until then the
+    source knows the names and types of its columns and nothing of their values, and the
+    number of its entries is the first thing asked of them.
+    """
+
+    def __init__(self, taken: dict[str, Any], types: dict[str, str]) -> None:
+        self._taken = taken
+        super().__init__(_unfilled(types), types, "a cache of columns in memory", "LazyDS")
+
+    def _read(self) -> Columns:
+        """The takes' values, as the columns of a source of their own - once."""
+        taken, self._taken = self._taken, {}
+        held = {name: _object_column(result.GetValue()) for name, result in taken.items()}
+        filled = Columns(held, self.types, "a cache of columns in memory", "LazyDS")
+        self.columns, self.types, self.entries = filled.columns, filled.types, filled.entries
+        return filled
+
+    def __len__(self) -> int:
+        if self._taken:
+            self._read()
+        return int(self.entries)
+
+    def read(self, name: str, start: int, stop: Any) -> Any:
+        if self._taken:
+            self._read()
+        return self.columns[name][start:stop]
+
+
+def _unfilled(types: dict[str, str]) -> dict[str, Any]:
+    """A column of no values, for a source that knows only its columns' names so far.
+
+    Named apart from :func:`_unread`, which builds the refusal of a file that is not there:
+    two helpers of one name meant the cache was filled with its columns' *types*."""
+    return {name: np.zeros(0) for name in types}
+
+
+def _object_column(values: Any) -> Any:
+    """A column of objects kept as objects - an ``object`` array of them.
+
+    NumPy reads an array of iterables - a ``TH1F`` is its bins - as a table of their
+    numbers, so a cached column of them would lose its class; ``Take`` gives the values as
+    a list, and the class each is says whether the column is one of objects at all.
+    """
+    if not isinstance(values, list) or not values:
+        return values
+    first = type(values[0])
+    if not (getattr(first, "__rdf_object__", False) or hasattr(first, "_cxx_layout_")):
+        return values
+    held = np.empty(len(values), dtype=object)
+    for at, value in enumerate(values):
+        held[at] = value
+    return held
 
 
 def columns_of(found: dict[str, Any]) -> dict[str, Any]:
@@ -929,8 +1786,15 @@ def _from_csv(*arguments: Any, **options: Any) -> RDataFrame:
 
 
 def _from_sqlite(fileName: Any, query: Any) -> RDataFrame:
-    """``RDF.FromSqlite``: a frame over the rows an SQL query gives."""
-    return RDataFrame(sqlite_source(fileName, query))
+    """``RDF.FromSqlite``: a frame over an ``RSqliteDS`` of the rows the query gives.
+
+    ROOT makes the source and lets the loop tell it how many slots it runs - which is where
+    the warning its own ``SetNSlots`` writes is emitted - so the frame is built over the
+    source and not over the columns alone.
+    """
+    source = RSqliteDS(fileName, query)
+    source.SetNSlots(max(1, int(_rdf.GetThreadPoolSize())))
+    return RDataFrame(source)
 
 
 def _from_results(*pairs: Any) -> RDataFrame:
@@ -946,10 +1810,286 @@ def _model(*parts: Any) -> Any:
     return tuple(list(part) if isinstance(part, np.ndarray) else part for part in parts)
 
 
+#: The frames ROOT draws a progress bar for (see ``ROOT.RDF.Experimental.AddProgressBar``),
+#: by the graph whose next loop draws it: a bar is drawn once, as ROOT draws one per run.
+PROGRESS: WeakSet[Any] = WeakSet()
+
+#: How wide a bar's filled part may be, as ROOT's is: seventy cells, then the counts.
+BAR = 70
+
+
+def progress_bar(graph: Any) -> None:
+    """Note that the loops of ``graph`` are drawn with a bar, as ROOT's are on ``std::cout``:
+    the line such a run ends with - a full bar and the entries - is printed when its first
+    result is computed, which is all a run nobody watches on a terminal needs."""
+    PROGRESS.add(graph)
+
+
+def draws_progress(graph: Any) -> bool:
+    """Whether this frame's next loop is to end with a line of progress - which is drawn once,
+    as ROOT's bar is one run's."""
+    found = graph in PROGRESS
+    PROGRESS.discard(graph)
+    return found
+
+
+#: What a file name may name and a disk may not have: ROOT's own error says the file is not
+#: there, and its ``TTreeReader`` says so again when the loop finds it missing.
+NOT_THERE = "file %s does not exist"
+
+
+def _local_names(files: Any) -> list[str]:
+    """The local paths a frame's second argument names - not a URL's, which needs no disk, and
+    not a chain spec's ``?#tree`` - as they were given."""
+    made = files if isinstance(files, list) else [files]
+    names = []
+    for each in made:
+        if isinstance(each, str):
+            text = each
+        else:  # a ``TFile`` names itself, as one given as a source does
+            text = str(each.GetName()) if hasattr(each, "GetName") else str(each)
+        if "://" in text or not text:
+            continue
+        names.append(_split_query(text.split("#")[0])[0])
+    return names
+
+
+#: What a file name ROOT reads as a pattern of several: ``TChain::Add`` expands a glob, so
+#: ``dataframe_samplecallback``'s ``prefix*`` names the files it wrote and not a file called
+#: ``prefix*``.
+PATTERN = re.compile(r"[*?[]")
+
+
+def _split_query(name: str) -> tuple[str, str]:
+    """A name as the path of a file and the ``?``-options ROOT reads it with.
+
+    ROOT's ``ExpandGlob`` looks for the ``.root`` a file name ends with and takes the query
+    after it, so that a pattern may hold a ``?`` of its own; a name with no such ending takes
+    the query after its last ``?``. ``dataframe_regression_filenamewildcardquery.root?myq=xyz``
+    is therefore the pattern ``...wildcardquery.root``, and not two files of ``?``.
+    """
+    at = name.find(".root")
+    query = name.find("?", at + len(".root")) if at >= 0 else name.rfind("?")
+    return (name, "") if query < 0 else (name[:query], name[query:])
+
+
+def _as_files(files: Any) -> Any:
+    """A frame's files as the names it reads: a name whose ``?``-options a local path takes
+    none of is the file itself.
+
+    ROOT hands ``expanded + "?query"`` to ``TFile::Open``, which reads the query as options;
+    a local path here names no options, so the file the query was appended to is what is
+    read - and an empty list of files is the ``std::invalid_argument`` ROOT makes of one.
+    """
+    if isinstance(files, list):
+        if not files:
+            raise ValueError("RDataFrame: empty list of input files.")
+        return [name for each in files for name in _read_names(each)]
+    found = _read_names(files)
+    return found[0] if len(found) == 1 else found
+
+
+def _read_names(name: Any) -> list[Any]:
+    """One name as the files it names: itself, or the files of the pattern before its query."""
+    if not isinstance(name, str) or "://" in name:
+        return [name]
+    base, query = _split_query(name)
+    if not query:
+        return [name]
+    found = sorted(each for each in glob.glob(base) if os.path.isfile(each))
+    return found or [base]
+
+
+def _there(name: str) -> bool:
+    """Whether a name a frame was given names a file of the disk - a chain's pattern, which
+    ROOT expands, naming the files it matches."""
+    if not PATTERN.search(name):
+        return os.path.exists(name)
+    return bool(glob.glob(name))
+
+
+def _not_there(files: Any) -> str | None:
+    """The first of a frame's files that is not there, as it was named, or ``None``."""
+    return next((name for name in _local_names(files) if not _there(name)), None)
+
+
+def _unopened(name: str) -> Exception:
+    """ROOT's refusals of a frame of a file that is not there: the ``TFile::TFile`` error and
+    the ``std::runtime_error`` a frame that reads no tree of it is - a single file a frame
+    names is opened when the frame is made, and a chain's members only as the loop gets to
+    them. A pattern that matches nothing is no file that is missing but a glob ROOT refuses
+    before it opens anything at all, in the ``std::invalid_argument`` its loop manager makes."""
+    if PATTERN.search(name):
+        return ValueError(f"RDataFrame: The glob expression '{name}' did not match any files.")
+    message("Error", "TFile::TFile", NOT_THERE, os.path.abspath(name))
+    return RuntimeError(f"RDataFrame: the file {name} does not exist.")
+
+
+#: The suffixes of a C++ source: a class a source declares is one no rootcling dictionary
+#: describes, since a dictionary is made of a header's classes - which is why ROOT has no
+#: ``TClass`` for the struct inside a test body and refuses the three things it cannot do
+#: with such a column.
+SOURCES = (".cxx", ".cc", ".cpp", ".c++", ".C")
+
+#: ROOT's two refusals of a column whose type the interpreter does not know, in
+#: ``RInterface.hxx``'s ``Snapshot`` and ``RDFInterfaceUtils.cxx``'s argument check.
+NO_RUNTIME_TYPE = (
+    'No runtime type information is available for column "%s" with type name "%s". Thus, it '
+    "cannot be written to disk with Snapshot. Make sure to generate and load ROOT "
+    "dictionaries for the type of this column."
+)
+NO_JIT_TYPE = (
+    'The type of custom column "%s" (%s) is not known to the interpreter, but a '
+    "just-in-time-compiled %s call requires this column. Make sure to create and load ROOT "
+    "dictionaries for this column's class."
+)
+
+
+def _undictionaried(inner: Any, name: str) -> str | None:
+    """ROOT's spelling of the class of a ``Define``d column no dictionary describes, if any.
+
+    ROOT compiles every ``Define``, so it knows the column's type as the compiler spells it
+    and asks ``TClass::GetClass`` for a dictionary; a class the program's own source declared
+    has none, which is a column no ``Snapshot`` can write and no jitted expression can take as
+    a parameter. xrdroot's ``Define`` is Python, so the class is the one the function's body
+    makes, and its symbol is that class's place in the translation - a class inside a function
+    body is shown with the ``()`` of the call that made it.
+    """
+    from .entrywise import made_class
+
+    compute = getattr(getattr(inner, "_columns", {}).get(name), "compute", None)
+    if not callable(compute):
+        return None
+    cls = made_class(compute)
+    if cls is None:  # a function that makes no class of its own declares no type of its own
+        return None
+    declared = getattr(cls, "_cxx_decl_", None)
+    if not declared or not str(declared[0]).endswith(SOURCES):
+        return None
+    return str(cls.__qualname__).replace(".<locals>.", "()::").replace(".", "::")
+
+
+def _refuse_unwritable(inner: Any, columns: Any) -> None:
+    """Refuse a ``Snapshot`` of a column whose class no dictionary describes, in ROOT's words.
+
+    ROOT asks the interpreter for each column's type information before it opens the output
+    file - a tree can hold only the classes a dictionary lays out - and it names the column
+    and the type as the compiler spelt it.
+    """
+    for name in columns if isinstance(columns, list) else ():
+        symbol = _undictionaried(inner, name)
+        if symbol is not None:
+            raise RuntimeError(NO_RUNTIME_TYPE % (name, symbol))
+
+
+def _no_dataset(name: str, files: Any, why: Exception) -> Exception:
+    """ROOT's refusal of a frame of a name its first file holds no tree of.
+
+    ``CreateLMFromFile`` looks for a ``TTree`` and then an ``RNTuple`` of the name, and
+    refuses everything else in the ``std::invalid_argument`` its loop manager makes: a name
+    the file holds *as something else* - a ``TNamed``, say - is an unsupported data format,
+    and one it does not hold at all is a dataset it cannot find. The file is asked, rather
+    than the reader's own failure, because what raised there is the reading of the object and
+    not the question of whether there is one.
+    """
+    first = files[0] if isinstance(files, list) else files
+    held = _holds(first, str(name))
+    if held is None:  # a file this reader cannot list: the failure itself is the evidence
+        held = not isinstance(why, KeyError)
+    what = "unsupported data format for" if held else "cannot find"
+    return ValueError(f'RDataFrame: {what} dataset "{name}" in file "{first}".')
+
+
+def _holds(path: Any, name: str) -> bool | None:
+    """Whether a file holds an object of a name at all, whatever its class, or ``None`` for a
+    file this process cannot list - the name says nothing then and the caller falls back."""
+    from ...file import open_root
+
+    try:
+        with open_root(str(path)) as root:
+            return name in root
+    except Exception:  # a file that will not open is no evidence either way
+        return None
+
+
+def _column_named(inner: Any, name: str) -> str:
+    """The column a name stands for: an alias carries the name of the column it names, and
+    the tree a branch's type is asked of knows it by that one."""
+    found = getattr(inner, "_columns", {}).get(name)
+    return str(getattr(found, "name", name))
+
+
+def _unread(why: Exception, source: Any = None) -> Exception:
+    """A file of a chain that is not there when the loop reads it: ROOT's ``TFile`` error and
+    then, in ``TTreeReader``'s or ``TTreeProcessorMT``'s words, the ``std::runtime_error`` the
+    loop throws - the status code of a reader that could not open its file is 5.
+
+    The file is named as the frame was given it - ROOT's ``TTreeProcessorMT`` quotes the name
+    the chain was told - where the source remembers it, and by its path otherwise."""
+    if not isinstance(why, FileNotFoundError):
+        return why
+    name = str(getattr(source, "missing_file", None) or why.filename or why)
+    message("Error", "TFile::TFile", NOT_THERE, os.path.abspath(name))
+    if _rdf.IsImplicitMTEnabled():
+        return RuntimeError(
+            f'TTreeProcessorMT::Process: an error occurred while opening file "{name}"')
+    message(
+        "Warning", "TTreeReader::SetEntryBase()",
+        "There was an issue opening the last file associated to the TChain being processed.",
+    )  # fmt: skip
+    return RuntimeError(
+        "An error was encountered while processing the data. TTreeReader status code is: 5")
+
+
+def _refused_shape(action: Any, why: Exception) -> Exception:
+    """ROOT's ``std::runtime_error`` for a graph whose columns hold different numbers of
+    elements in one entry - ``Graph<std::vector<double>, std::vector<double>>`` of columns of
+    one and two - which ROOT throws when the loop reads the entry and a graph cannot hold."""
+    from ...rdf.values import Mismatch
+
+    if getattr(action, "kind", None) not in GRAPHS or not isinstance(why, Mismatch):
+        return why
+    return RuntimeError(
+        f"RDataFrame::Graph: entry {why.row} holds {why.sizes[0]} values of one column and "
+        f"{why.sizes[1]} of the other, and a graph's points are one per entry of each."
+    )
+
+
+def _drawn_bar(entries: int) -> str:
+    """The line ROOT's bar leaves on the terminal when a run of ``entries`` entries ends."""
+    return f"[{'=' * BAR}] {100.0 if entries else 0.0:6.2f}% ({entries}/{entries})\n"
+
+
+def _draw_progress(result: Any) -> None:
+    """The end of a run ROOT has been asked to draw a bar for, on ``std::cout`` as ROOT's is -
+    which a macro's ``std::cout.rdbuf(...)`` captures, as the ROOT tests' does."""
+    graph = getattr(result, "_graph", None)
+    if graph is None or not draws_progress(graph):
+        return
+    from ...cppstd.streams import cout
+
+    source = getattr(graph, "source", None)
+    entries = len(source) if hasattr(source, "__len__") else 0
+    cout << _drawn_bar(entries)
+
+
 def _run_graphs(results: Iterable[Any]) -> int:
     """``RunGraphs``: the results' loops run together - a booked ``RHist``'s are the columns it
-    is filled from; distributed results' graphs each run on their cluster."""
+    is filled from; distributed results' graphs each run on their cluster.
+
+    A list of no handles, and results whose loops have run already, are warned about first,
+    as ROOT warns: what is left is the work still to do."""
     results = list(results)
+    if not results:
+        message("Warning", "RunGraphs", "Got an empty list of handles, now quitting.")
+        return 0
+    ready = sum(1 for each in results if isinstance(each, RResultPtr) and each.IsReady())
+    if ready:
+        message(
+            "Warning", "RunGraphs",
+            f"Got {len(results)} handles from which {ready} link to results which are "
+            "already ready.",
+        )  # fmt: skip
     if results and "_distrdf" in type(results[0]).__module__:
         from .._distrdf import RunGraphs
 
@@ -989,6 +2129,7 @@ class _RDF:
     RLazyDS = RLazyDS
     RSqliteDS = RSqliteDS
     RCsvDS = RCsvDS
+    RNTupleDS = RNTupleDS
     RTrivialDS = RTrivialDS
     RNTupleDS = RNTupleDS
     TH1DModel = staticmethod(_model)
@@ -1028,3 +2169,8 @@ class _RDF:
 
 #: ``ROOT.RDF``.
 RDF = _RDF()
+
+
+#: ``ROOT::RDataFrame`` is ``ROOT::RInterface<ROOT::Detail::RDF::RLoopManager>``: one class, two
+#: names, and a macro that names the interface or the frame itself gets the same object.
+RInterface = RDataFrame

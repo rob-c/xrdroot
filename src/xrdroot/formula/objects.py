@@ -47,6 +47,12 @@ not on values: what an expression names is read from every entry of the batch
 it is evaluated over. A member that none of the sampled entries holds is a
 member an expression does not know - a collection that is empty for the first
 entries of a file is learned from the first entry that fills it.
+
+A method that works its answer out rather than naming a member - ``genEvent.Weight()``, which
+sums a collection the object holds - is one a file cannot answer: the body lives in the class's
+declaration, not in the file. A session that declared the class in C++ does have the body, so
+that layer registers the answer through :func:`register_class_methods` and the name is offered
+as any other; a run that declared nothing registers nothing and offers members alone.
 """
 
 from __future__ import annotations
@@ -54,13 +60,13 @@ from __future__ import annotations
 import itertools
 import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 
 from ..errors import UnsupportedFeatureError
 
-__all__ = ["Whole", "SAMPLE", "spelled"]
+__all__ = ["Answered", "SAMPLE", "Whole", "learned", "register_class_methods", "spelled"]
 
 #: How ROOT's classes name the member a getter reads: ``GetNtrack()`` is ``fNtrack``
 #: and ``IsValid()`` is ``fIsValid``. Named here because a name learnt from a file
@@ -73,6 +79,39 @@ Array = Any
 #: One basket is read whatever its count, and a collection that is empty in the
 #: first entries still offers its members if a later one is looked at.
 SAMPLE = 8
+
+
+class Answered(NamedTuple):
+    """A method a class answers with no arguments: how to ask one entry's object, and its kind.
+
+    ``ask`` is given the value read for one entry - the record as its members, which is what a
+    whole branch hands over - and gives back what the method returns. ``kind`` is NumPy's letter
+    for the type it returns, which is what says whether an integer method is binned whole.
+    """
+
+    ask: Callable[[Any], Any]
+    kind: str
+
+
+def _no_class_methods(classname: str) -> Mapping[str, Answered]:
+    """The methods of ``classname``, of which nothing is known until a layer above says so."""
+    return {}
+
+
+#: What a class's own methods answer, by class name, asked of the layer that declared the class.
+#: A file carries a class's members and not its method bodies, so this is the only way a name
+#: like ``genEvent.Weight()`` can be read: the declaration says what it does.
+CLASS_METHODS: Callable[[str], Mapping[str, Answered]] = _no_class_methods
+
+
+def register_class_methods(ask: Callable[[str], Mapping[str, Answered]]) -> None:
+    """Say how to ask a class its own methods, from the layer that declared the class.
+
+    Called by the ROOT-facing layer when it loads, and not at all by a session that declares
+    no class - which leaves every whole branch offering the members its file describes.
+    """
+    global CLASS_METHODS
+    CLASS_METHODS = ask
 
 #: The members ``TBits`` keeps, which is how a file's object says it is one: a
 #: ``TBits`` the tree holds is drawn a set bit at a time, and no other object is.
@@ -383,7 +422,7 @@ DERIVED_OPS: dict[str, Callable[..., Array]] = {
 class _Learned:
     """What one whole-object branch offers, as it is learned member by member."""
 
-    __slots__ = ("paths", "dims", "kinds", "derived", "bits")
+    __slots__ = ("paths", "dims", "kinds", "derived", "bits", "methods")
 
     def __init__(self) -> None:
         self.paths: dict[str, tuple[str, tuple[str, ...]]] = {}
@@ -393,6 +432,8 @@ class _Learned:
         self.derived: dict[str, tuple[tuple[str, ...], str]] = {}
         #: The members that are a ``TBits``, against what of its bits each name reads.
         self.bits: dict[str, str] = {}
+        #: The methods the class itself answers, against how to ask it.
+        self.methods: dict[str, Answered] = {}
 
 
 class Whole:
@@ -400,10 +441,12 @@ class Whole:
 
     ``paths`` is what was learned, a name as an expression may write it - bare,
     ``fNtrack``, or with its object in front, ``event.fNtrack`` - against the
-    branch it is read from and the path into each entry's object.
+    branch it is read from and the path into each entry's object. ``methods`` is the
+    names the objects' own classes answer - ``event.Weight`` of a class the session
+    declared - whose reading is the method's call on the object that path reaches.
     """
 
-    __slots__ = ("paths", "dims", "kinds", "derived", "bits")
+    __slots__ = ("paths", "dims", "kinds", "derived", "bits", "methods")
 
     def __init__(
         self,
@@ -412,6 +455,7 @@ class Whole:
         kinds: Mapping[str, str] | None = None,
         derived: Mapping[str, tuple[tuple[str, ...], str]] | None = None,
         bits: Mapping[str, str] | None = None,
+        methods: Mapping[str, Answered] | None = None,
     ) -> None:
         self.paths = dict(paths or {})
         #: How many dimensions each name has, as binding needs it before anything is read.
@@ -421,16 +465,19 @@ class Whole:
         self.derived = dict(derived or {})
         #: The members that are a ``TBits``, against what of its bits each name reads.
         self.bits = dict(bits or {})
+        #: The methods a declared class answers, against how to ask it.
+        self.methods = dict(methods or {})
 
     def __repr__(self) -> str:
         objects = len({branch for branch, _path in self.paths.values()})
-        return f"<Whole {len(self.paths) + len(self.derived)} members of {objects} objects>"
+        counted = len(self.paths) + len(self.derived) + len(self.methods)
+        return f"<Whole {counted} members of {objects} objects>"
 
     def __contains__(self, name: object) -> bool:
-        return name in self.paths or name in self.derived
+        return name in self.paths or name in self.derived or name in self.methods
 
     def __iter__(self) -> Iterator[str]:
-        return itertools.chain(self.paths, self.derived)
+        return itertools.chain(self.paths, self.derived, self.methods)
 
     def whole_number(self, name: str) -> bool:
         """Is the member a whole number, which ROOT bins a whole number wide?
@@ -532,6 +579,8 @@ class Whole:
             members, op = self.derived[name]
             return DERIVED_OPS[op](*(self.read(member, entries) for member in members))
         _branch, path = self.paths[name]
+        if name in self.methods:
+            return _column(name, [self.methods[name].ask(_take(entry, path)) for entry in entries])
         values = [_take(entry, path) for entry in entries]
         if name in self.bits:
             return _bits_column(name, values, self.bits[name])
@@ -669,11 +718,18 @@ def spelled(part: str) -> tuple[str, ...]:
     return (part, f"f{rest}" if prefix == "Get" else f"fIs{rest}")
 
 
-def learned(samples: Mapping[str, Sequence[Any]], taken: Sequence[str] = ()) -> Whole:
+def learned(
+    samples: Mapping[str, Sequence[Any]],
+    taken: Sequence[str] = (),
+    classes: Mapping[str, str] | None = None,
+) -> Whole:
     """The members each whole-object branch offers, from a few values of it, one an entry.
 
     ``taken`` are names that are already something else - a branch of the tree -
     which win over a member of the same name, as ROOT reads the branch first.
+    ``classes`` is the class each branch streamed, for the branches whose class a
+    layer above can answer a method of: a class's own methods are read from the
+    declaration that gave it its body, which no file holds.
     """
     both: dict[str, tuple[str, tuple[str, ...]]] = {}
     dims: dict[str, int] = {}
@@ -685,7 +741,40 @@ def learned(samples: Mapping[str, Sequence[Any]], taken: Sequence[str] = ()) -> 
         _learn(branch, list(values), (), own, 0)
         _members(own, both, dims, kinds, bits, taken)
         _methods(own, both, derived, dims, kinds, taken)
-    return Whole(both, dims, kinds, derived, bits)
+    methods = _answered(samples, both, derived, dims, taken, classes or {})
+    for name, answered in methods.items():
+        kinds[name] = answered.kind
+    return Whole(both, dims, kinds, derived, bits, methods)
+
+
+def _answered(
+    samples: Mapping[str, Sequence[Any]],
+    both: Mapping[str, tuple[str, tuple[str, ...]]],
+    derived: Mapping[str, tuple[tuple[str, ...], str]],
+    dims: dict[str, int],
+    taken: Sequence[str],
+    classes: Mapping[str, str],
+) -> dict[str, Answered]:
+    """The names the branches' own classes answer, offered after every member of every branch.
+
+    A member is read before a method of the same name, as ROOT reads a branch before it looks
+    inside an object, so this runs once the whole tree's members are known. Each method is
+    offered with its object in front - ``genEvent.Weight`` - and bare when nothing else of the
+    tree has that name, which is how ROOT's own formula finds it off a whole branch.
+    """
+    methods: dict[str, Answered] = {}
+    for branch in samples:
+        classname = classes.get(branch, "")
+        if not classname:
+            continue
+        for name, answered in CLASS_METHODS(classname).items():
+            for offer in (f"{branch}.{name}", name):
+                if offer in taken or offer in both or offer in derived or offer in methods:
+                    continue
+                both[offer] = (branch, ())
+                dims[offer] = 0  # one value an entry: a method does not cross a collection
+                methods[offer] = answered
+    return methods
 
 
 def _members(

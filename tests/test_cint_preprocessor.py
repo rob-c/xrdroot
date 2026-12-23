@@ -243,3 +243,12 @@ def test_cling_is_defined_for_the_interpreter_and_not_for_a_library_that_is_comp
     assert words(source) == "cling"
     with using(LIBRARY):
         assert words(source) == "compiled"
+
+
+def test_the_name_a_definition_stands_for_is_stringised_by_the_two_step_macro_cling_has() -> None:
+    """``gInterpreter->Declare(_R_QUOTEVAL_(MYSTRUCT))``: Cling's own two-step stringiser,
+    which quotes what the name *expands to* rather than the name, so a ``#define``d class is
+    handed to ``Declare`` as the text of its own definition (gtest's ``TTreeRegressions``)."""
+    source = '#define MYSTRUCT struct MyStruct { int id; };\nfn(_R_QUOTEVAL_(MYSTRUCT));\n'
+    with using(ROOT_DIALECT):
+        assert words(source) == 'fn ( "struct MyStruct { int id; };" ) ;'

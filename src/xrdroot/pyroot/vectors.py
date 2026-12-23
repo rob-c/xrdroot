@@ -23,7 +23,7 @@ from .products import multiplied
 __all__ = [
     "TArray",
     "TArrayD", "TArrayF", "TArrayI", "TArrayL", "TArrayS", "TArrayC",
-    "TVectorD", "TVectorF", "TVectorT",
+    "TARRAYS", "TVectorD", "TVectorF", "TVectorT",
 ]
 
 
@@ -335,6 +335,18 @@ class TArrayC(TArray):
     """``TArrayC``: an array of chars, as small numbers."""
 
     DTYPE = np.dtype(np.int8)
+
+
+#: ROOT's array classes by the name a branch's class says, which is what a branch of a
+#: ``TArray`` holds and what a reader declared for one is made into.
+TARRAYS: dict[str, type[TArray]] = {
+    "TArrayC": TArrayC,
+    "TArrayS": TArrayS,
+    "TArrayI": TArrayI,
+    "TArrayL": TArrayL,
+    "TArrayF": TArrayF,
+    "TArrayD": TArrayD,
+}
 
 
 class _TVectorT:

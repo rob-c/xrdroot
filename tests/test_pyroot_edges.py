@@ -93,3 +93,16 @@ def test_references_are_filled_however_they_were_made():
     )
     with pytest.raises(TypeError, match="not somewhere to put a number"):
         refs.store(3, 1.0)
+
+
+def test_internal_rdf_get_n_slots_is_the_pool_when_implicit_mt_runs():
+    """ROOT's ``Internal::RDF::GetNSlots()``: one slot without implicit MT, else the pool's
+    size - the number of workers ROOT's loop would take."""
+    ROOT.DisableImplicitMT()
+    expect((ROOT.Internal.RDF.GetNSlots(), 1))
+    ROOT.EnableImplicitMT(3)
+    try:
+        expect((ROOT.Internal.RDF.GetNSlots(), 3))
+    finally:
+        ROOT.DisableImplicitMT()
+    expect((ROOT.Internal.RDF.GetNSlots(), 1))

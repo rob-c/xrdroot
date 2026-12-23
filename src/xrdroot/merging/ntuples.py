@@ -2,12 +2,14 @@
 
 The on-file schema determines the output even if the first input has no
 entries. Rebuild logical fields in bounded batches so the writer can
-recompress pages without losing the dictionary of a streamed class.
+recompress pages without losing the dictionary of a streamed class. What a
+source may say that the first did not is ROOT's own merging mode's to decide:
+``Filter``, ``Strict`` or ``Union``.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
@@ -19,6 +21,7 @@ from pyntuple.schema import TYPE_CHECKSUM
 from ..errors import UnsupportedFeatureError
 from ..rntuple.writer import (
     ENCODINGS,
+    FUNDAMENTALS,
     LOW_PRECISION,
     ArraySpec,
     CollectionSpec,
@@ -33,10 +36,84 @@ if TYPE_CHECKING:  # pragma: no cover - for the type checker, not for running
     from ..rntuple import RNTuple, WritableRNTuple
     from ..writer import WritableDirectory
 
-__all__ = ["NtupleMerge"]
+__all__ = ["FILTER", "STRICT", "UNION", "NtupleMerge", "NtupleMergeRefusal"]
 
 #: How many entries an RNTuple is read at a time.
 STEP = 100_000
+
+#: ROOT's three merging modes, as ``ROOT::Experimental::Internal::ENTupleMergingMode``
+#: numbers them.
+FILTER, STRICT, UNION = 0, 1, 2
+
+#: The C++ type a string field holds, as a field's type name spells it.
+STRING = "std::string"
+
+
+class NtupleMergeRefusal(ValueError):
+    """A source a merge will not take in, in the words ROOT's own merger refuses it in."""
+
+
+def _listed(head: str, fields: Mapping[str, str]) -> str:
+    """ROOT's report of the fields it names: the sentence, then each field's name and type."""
+    return head + "".join(f"\n  {name} : {kind}" for name, kind in fields.items())
+
+
+def _fields_only_in(one: Mapping[str, str], other: Mapping[str, str]) -> dict[str, str]:
+    """The fields of one schema the other has not, by name and C++ type."""
+    return {name: kind for name, kind in one.items() if name not in other}
+
+
+def _incompatible(one: Mapping[str, str], other: Mapping[str, str]) -> str | None:
+    """Why a field both schemas have is not the same field, in ROOT's words, or ``None``."""
+    for name, kind in one.items():
+        theirs = other.get(name)
+        if theirs is not None and theirs != kind:
+            return (f"Field `{name}` has a type incompatible with a previously-seen field "
+                    f"with the same name: (old: {kind}, new: {theirs})")  # fmt: skip
+    return None
+
+
+def _refusal(one: Mapping[str, str], other: Mapping[str, str], mode: int) -> str | None:
+    """Why a source is not the model's, as ROOT's merger reports it, or ``None``.
+
+    A shared field of another C++ type is refused whatever the mode, its pages not being
+    the model's to read; a field of the model the source does not have is refused in
+    ``Filter`` and ``Strict`` alike, and ``Strict`` refuses a source field the model does
+    not have as well. ``Union`` has nothing to refuse: it widens the model instead.
+    """
+    why = _incompatible(one, other)
+    if why is not None:
+        return why
+    if mode == UNION:
+        return None
+    missing = _fields_only_in(one, other)
+    if missing:
+        return _listed("Source RNTuple is missing the following fields:", missing)
+    extra = _fields_only_in(other, one)
+    if mode != STRICT or not extra:
+        return None
+    return _listed("Source RNTuple has extra fields that the destination RNTuple doesn't "
+                   "have:", extra)  # fmt: skip
+
+
+def _default_values(name: str, kind: str, count: int) -> Any:
+    """``count`` values of a field's type, for a source that has none of that field.
+
+    ROOT's union merge gives the entries of a source that has no field of the model's the
+    type's default value, which is zero for a number and empty for a string. A default of
+    any other type is a guess about a layout, and a guess is refused rather than written.
+    """
+    dtype = FUNDAMENTALS.get(kind)
+    if dtype is not None:
+        return np.zeros(count, dtype)
+    if kind == STRING:
+        return [""] * count
+    raise UnsupportedFeatureError(
+        f"a union merge gives the entries of a source that has no {name!r} field the "
+        f"default value of a {kind}, and this merge writes the default of a number and of "
+        f"a string only; merge that source in Filter mode, where its extra fields are "
+        f"passed over"
+    )
 
 
 @contextmanager
@@ -173,14 +250,18 @@ def _values(column: Any, start: int, stop: int) -> Any:
     return [_row(column.node, row) for row in values]
 
 
-def _batch(ntuple: RNTuple, start: int) -> dict[str, Any]:
+def _batch(ntuple: RNTuple, start: int, names: set[str]) -> dict[str, Any]:
     """Use variant tags even for alternatives with indistinguishable Python values."""
     stop = min(start + STEP, len(ntuple))
     return {
         n: _values(col, start, stop)
         for n, col in ntuple.fields.items()
-        if col.node.field.source < 0
+        if n in names and col.node.field.source < 0
     }
+
+
+def _field_types(ntuple: RNTuple) -> dict[str, str]:
+    return {n: col.node.field.type for n, col in ntuple.fields.items()}
 
 
 class NtupleMerge:
@@ -191,14 +272,18 @@ class NtupleMerge:
         directory: WritableDirectory,
         name: str,
         first: RNTuple,
+        mode: int = FILTER,
         *,
         compression: tuple[str | None, int | None] | None = None,
     ) -> None:
         self.directory = directory
         self.name = name
-        self.types = _layouts(first)
+        self.types = _field_types(first)
+        self.layouts = _layouts(first)
         self.description = first.description
         self.compression = compression
+        #: How a source whose fields are not these is taken in, as ROOT's mode says.
+        self.mode = int(mode)
         self.written: WritableRNTuple | None = None
 
     def _declared(self, ntuple: RNTuple) -> WritableRNTuple:
@@ -217,24 +302,62 @@ class NtupleMerge:
                 retained.append(info)
         return self.written
 
+    def _widened(
+        self, ntuple: RNTuple, theirs: Mapping[str, str], layouts: Mapping[str, tuple[Any, ...]]
+    ) -> None:
+        """The model grown by the fields only this source has, as ROOT's union merge does.
+
+        A field added partway through is the writer's own late model extension: the
+        entries written before it existed read as its type's default value, and the footer
+        records what the header did not.
+        """
+        extra = _fields_only_in(theirs, self.types)
+        if self.written is not None and extra:
+            schema = ntuple._store.schema
+            specs = {n: _declaration(ntuple.fields[n].node, schema) for n in extra}
+            self.written.add_fields(specs)
+        self.types = {**self.types, **extra}
+        self.layouts = {**self.layouts, **{n: layouts[n] for n in extra}}
+
+    def _under_every_field(self, batch: Mapping[str, Any], count: int) -> dict[str, Any]:
+        """One source's values under every field the model holds.
+
+        A union merge has fields this source has none of, and every entry the writer is
+        given holds a value for each of them: the type's default, which is what those
+        entries read as.
+        """
+        filled = dict(batch)
+        for name, kind in self.types.items():
+            if name not in filled and name not in self._projected():
+                filled[name] = _default_values(name, kind, count)
+        return filled
+
+    def _projected(self) -> set[str]:
+        return {name for name, layout in self.layouts.items() if layout[6]}
+
     def add(self, ntuple: RNTuple, where: str) -> None:
         """Take in one more RNTuple's entries, after those taken in before."""
-        theirs = _layouts(ntuple)
-        if theirs != self.types:
-            differ = sorted(
-                name
-                for name in set(theirs) | set(self.types)
-                if theirs.get(name) != self.types.get(name)
-            )
-            raise ValueError(
-                f"the RNTuple {where} does not have the fields of the first one merged into "
-                f"it ({', '.join(differ)} differ); RNTuples are merged only when their "
-                f"fields are the same"
-            )
+        theirs = _field_types(ntuple)
+        theirs_layouts = _layouts(ntuple)
+        if theirs_layouts != self.layouts:
+            refused = _refusal(self.types, theirs, self.mode)
+            if refused is not None:
+                raise NtupleMergeRefusal(refused)
+            shared = set(self.types) & set(theirs)
+            differ = sorted(n for n in shared if theirs_layouts[n] != self.layouts[n])
+            if differ:
+                raise NtupleMergeRefusal(
+                    f"the RNTuple {where} does not have the fields of the first one merged into "
+                    f"it ({', '.join(differ)} differ); RNTuples are merged only when their "
+                    f"fields are the same"
+                )
+            self._widened(ntuple, theirs, theirs_layouts)
+        names = set(self.types) & set(theirs)
         with _with_compression(self.directory, self.compression):
             written = self._declared(ntuple)
             for start in range(0, len(ntuple), STEP):
-                written.extend(_batch(ntuple, start))
+                count = min(STEP, len(ntuple) - start)
+                written.extend(self._under_every_field(_batch(ntuple, start, names), count))
 
     def finish(self) -> None:
         """Finish the RNTuple under its own compression before the output file closes."""

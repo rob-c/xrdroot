@@ -45,7 +45,7 @@ def fresh(tmp_path: Any) -> Iterator[None]:
 
 
 def _reset() -> None:
-    for opened in list(files._OPEN):
+    for opened in list(files._OPEN.values()):
         opened.Close()
     reflection.FILE_INFOS.clear()  # the layouts the session's files described
     # What ROOT's lists hold past its memory: a canvas another test left open - and gPad on

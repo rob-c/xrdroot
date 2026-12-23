@@ -213,14 +213,19 @@ def test_read_callbacks_and_registered_members_share_the_loaded_record():
     field.AddReadCallback(lambda obj: setattr(obj.hit, "pos", obj.hit.pos + 1))
     model.RegisterSubfield("event.hit")
     model.RegisterSubfield("event.hit.pos")
-    with pytest.raises(ROOT.RException, match="record member"):
+    with pytest.raises(ROOT.RException, match="cannot register top-level field"):
         model.RegisterSubfield("event")
     with pytest.raises(ROOT.RException, match="registered subfields"):
         ROOT.RNTupleWriter.Recreate(model, "data", "invalid.root")
     assert not Path("invalid.root").exists()
+    with pytest.raises(ROOT.RException, match="already registered"):
+        model.RegisterSubfield("event.hit.pos")
     model.Freeze()
+    frozen = ROOT.RNTupleModel.Create()
+    frozen.MakeField["MeasuredEvent"]("event")
+    frozen.Freeze()
     with pytest.raises(ROOT.RException, match="frozen"):
-        model.RegisterSubfield("event.hit")
+        frozen.RegisterSubfield("event.hit")
     with ROOT.RNTupleReader.Open(model, "events", "events.root") as reader:
         entry = reader.CreateEntry()
         pos = entry.GetToken("event.hit.pos")
@@ -231,7 +236,7 @@ def test_read_callbacks_and_registered_members_share_the_loaded_record():
             reader.LoadEntry(index, entry)
             assert entry.GetPtr(pos).value == 2.5 + index
             assert entry.GetPtr("event.hit") is entry.GetPtr("event").hit
-        with pytest.raises(ROOT.RException, match="parent record"):
+        with pytest.raises(ROOT.RException, match="null pointer"):
             entry.BindValue(pos, None)
     assert seen == [1.5, 2.5]
     bare = ROOT.RNTupleModel.CreateBare()

@@ -57,7 +57,7 @@ from .winfo import INFOS
 from .wmeasure import Measuring, basket_slots, file_named, version
 from .wobjects import IGNORED
 from .wpacking import BASIC
-from .writer import BITS, WBuffer
+from .writer import BITS, WBuffer, layout_of
 
 __all__ = [
     "Spec",
@@ -808,7 +808,12 @@ class Whole(Spec):
 
     def build(self, name: str, basket_size: int) -> Branch:
         column = StreamedColumn(name, self._size(basket_size))
-        checksum, version, _elements = INFOS[self.classname]
+        # A ``TArray`` of ROOT's own is described by a hand-written streamer the harvested table
+        # does not hold, and the file still has to say what the class is: ``layout_of`` asks
+        # the array table too, which is the one a file carrying an array is written from.
+        found = layout_of(self.classname)
+        assert found is not None  # every class a spec is made for has a layout this writer has
+        checksum, version, _elements = found
         btype = CUSTOM if self.custom else MEMBER
         info = ElementInfo(self.classname, "", "", checksum, version, WHOLE, btype, NOT_A_MEMBER)
         if self.object:
@@ -877,9 +882,16 @@ class Described(NamedTuple):
 
 
 def _held(classname: str) -> list[str]:
-    """A class, and every class its members are objects of, as the donors describe them."""
+    """A class, and every class its members are objects of, as the donors describe them.
+
+    A ``TArray`` of ROOT's own has a hand-written streamer and no donor description, and holds
+    no object at all, so it is the one class that is only itself.
+    """
     found = [classname]
-    for kind, _name, _t, _s, _z, _a, _d, _m, typename, _x in INFOS[classname][2]:
+    layout = layout_of(classname)
+    if layout is None:
+        return found
+    for kind, _name, _t, _s, _z, _a, _d, _m, typename, _x in layout[2]:
         if kind in ("TStreamerObject", "TStreamerObjectAny") and typename in INFOS:
             found += [name for name in _held(typename) if name not in found]
     return found

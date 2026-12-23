@@ -17,12 +17,21 @@ address can be, and :mod:`.leaflist` for the leaf lists ``Branch`` takes.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any, NoReturn
 
 from ...objects import DEFAULT_CACHE
 from ...wtree import Friendship
 from ..core.records import recorded
-from .addresses import Collection, Map, Vector, address_of, members_of
+from .addresses import (
+    Collection,
+    Map,
+    Vector,
+    address_of,
+    is_member,
+    members_of,
+    storage_of,
+)
 from .branches import TBranch, TBranchRef
 from .cache import TTreeCache
 from .copying import clone
@@ -124,15 +133,26 @@ def _declared(address: Any, name: str) -> list[Leaf]:
 
 
 def _single_leaf(address: Any, what: str, leaf: Leaf) -> Any:
-    """A signed or unsigned byte leaf may use the entire character buffer, including NULs."""
+    """A signed or unsigned byte leaf may use the entire character buffer, including NULs.
+
+    A leaf list over a translated ``struct`` names its members - ``Branch("v", &v, "a/I")``
+    reads and fills ``v.a`` - and one over an array or a collection names the whole of it.
+    """
     from ...cppstd.buffers import CharBuffer
 
     if isinstance(address, CharBuffer) and leaf.code in ("b", "B"):
         import numpy as np
 
         address = np.asarray(address)
-    if hasattr(type(address), "_cxx_layout_") and hasattr(address, leaf.name):
+    if is_member(address, leaf.name):
         return members_of(address, [leaf.name], [leaf.size], what)[0]
+    if leaf.counter is not None or leaf.size > 1:
+        # A counted or fixed leaf list reads its numbers from the address itself, whatever
+        # class of container the address is: ROOT is handed a pointer to the container's own
+        # buffer, not to the container.
+        memory = storage_of(address, what)
+        if memory is not None:
+            return memory
     return address_of(address, what, leaf.code == "C")
 
 
@@ -154,6 +174,7 @@ def _slot(branch: str, leaf: Leaf, address: Any, title: str | None) -> Slot:
         counter=leaf.counter,
         title=leaf.title if title is None else title,
         own=(leaf.name, leaf.title) if title is not None else None,
+        packed=(leaf.letter, leaf.recipe),
     )
 
 
@@ -208,15 +229,19 @@ def _arranged(address: Any, leaflist: Any, bufsize: int, splitlevel: int) -> tup
 
 
 def _text(value: Any) -> Any:
-    """ROOT's implicit ``const char*``: a ``TString`` is the characters it holds.
+    """ROOT's implicit ``const char*``: a string of C++'s is the characters it holds.
 
     ``tree->Branch(lname, &var, lname)`` with a ``TString`` is ROOT's own idiom - the C++ layer
-    converts it - and a macro that writes one must not be refused for it. Anything else is left as
-    it is, for the layer that refuses it to name.
+    converts it - and a macro that writes one must not be refused for it. So is a name read out
+    of a ``std::vector<std::string>``, which is ``for (const auto &b : names) t.Branch(b, &var)``
+    and the shape ``tree/readspeed``'s own test fills with. Anything else is left as it is, for
+    the layer that refuses it to name.
     """
     from ..core.strings import TString
 
-    return str(value) if isinstance(value, TString) else value
+    if isinstance(value, TString) or (hasattr(value, "c_str") and not isinstance(value, bytes)):
+        return str(value)
+    return value
 
 
 def _is_collection(obj: Any) -> bool:
@@ -263,6 +288,16 @@ class TTree(_Player):
     kSplitCollectionOfPointers = 100
     #: ``TTree::kMaxEntries``: sentinel maximum entry count used by ROOT APIs.
     kMaxEntries = MAX_ENTRIES
+    #: ``TTree::kMaxTreeSize``: the largest file one tree may be, a gigabyte.
+    kMaxTreeSize = 1000000000
+    #: ``TTree::fgMaxTreeSize``: the file size ``TTree::ChangeFile`` would begin a second file
+    #: at. This kit never changes file - a ``Snapshot`` makes the one file ROOT's RDataFrame
+    #: makes whatever the setting - but a macro reads the pair and sets it back, which
+    #: ``RDataFrame``'s own ``SetMaxTreeSizeMT`` does around a snapshot of 20 000 entries.
+    _max_tree_size: int = 1000000000
+    #: The directory :meth:`_laid_out` last told the fill about, so that a fill of millions
+    #: asks the directory once: another directory is looked at again.
+    _laidout_of: Any = None
 
     #: ``fCache``: the ``TTreeCache`` reads go through, made by ``SetCacheSize``.
     _cache: Any = None
@@ -270,6 +305,24 @@ class TTree(_Player):
     _cache_size: int = 0
     #: Whether ``SetCacheSize(0)`` turned the cache off, so that nothing makes one again.
     _cache_off: bool = False
+
+    @staticmethod
+    def GetMaxTreeSize() -> int:
+        """``TTree::GetMaxTreeSize``: how large one file of a tree may be."""
+        return TTree._max_tree_size
+
+    @staticmethod
+    def SetMaxTreeSize(maxsize: int = 1000000000) -> None:
+        """``TTree::SetMaxTreeSize``: the size past which ROOT would begin another file."""
+        size = int(maxsize)
+        if size > TTree.kMaxTreeSize:
+            from ..core.messages import message
+
+            message("Warning", "TTree::SetMaxTreeSize",
+                    "Tree size has to be <= %d. It has been reset to that value",
+                    TTree.kMaxTreeSize)  # fmt: skip
+            size = TTree.kMaxTreeSize
+        TTree._max_tree_size = size
 
     def IsFolder(self) -> bool:
         """``IsFolder``: a tree is opened in a browser, to its branches."""
@@ -352,14 +405,17 @@ class TTree(_Player):
             title = name
             addresses = [address_of(address, what)]
             leaves = _declared(addresses[0], name)
+        # A leaf list that repeats a name the tree has already is a branch whose leaves are
+        # named after it - ROOT-10397's ``n/I:z[n]/F`` beside a branch ``n`` - and then every
+        # leaf of the list is, ``z.n`` and ``z.z``, which is what a reader asks for.
+        listed = len(leaves) > 1 and any(leaf.name in store.slots for leaf in leaves)
         for leaf, one in zip(leaves, addresses, strict=False):
-            self._check_counter(leaf, name)
+            self._check_counter(leaf, name, listed)
             slot = _slot(name, leaf, one, title if len(leaves) == 1 else None)
-            if slot.name in store.slots and len(leaves) > 1:
+            if listed:
                 slot.name = f"{name}.{leaf.name}"
-            slot.typed_member = (
-                hasattr(type(address), "_cxx_layout_") and hasattr(address, leaf.name)
-            )
+                slot.counter = None if leaf.counter is None else f"{name}.{leaf.counter}"
+            slot.typed_member = is_member(address, leaf.name)
             slot.split, slot.basket_size = splitlevel, bufsize
             store.add(slot)
             # A tree filled in memory is read back into the same address it was filled from, as
@@ -385,27 +441,37 @@ class TTree(_Player):
         return made
 
     def _added(self, name: str) -> TBranch:
-        """The branch just added, now that the tree knows of it."""
+        """The branch just added, now that the tree knows of it.
+
+        A branch added before the first entry - the only time one can be added - is laid
+        out from its own slots: nothing has been filled, so no basket has a size, and
+        laying the whole tree out again per branch makes declaring ``n`` of them cost the
+        tree ``n`` times over. A tree with entries, or a branch whose leaves are named
+        after other branches', is read as it was.
+        """
         self._changed()
-        # A scalar has no child branches. Building the entire tree for every new
-        # column makes wide schemas quadratic. TBranch queries live basket sizes later.
-        slot = self._writable("Branch").slots.get(name)
-        if slot is not None and slot.kind == SCALAR and slot.own is not None:
-            single = Store()
-            single.add(slot)
-            return TBranch(self, from_store(single)[0])
-        branch = self.GetBranch(name)
+        found = self._added_layout(name)
+        branch = TBranch(self, found) if found is not None else self.GetBranch(name)
         assert branch is not None
         return branch
 
+    def _added_layout(self, name: str) -> Any:
+        """The layout of the branch just added, when its own slots say it exactly."""
+        from .layout import branch_layout
+
+        if self._store is None or self._store.entries or self._written:
+            return None
+        return branch_layout(self._store, name)
+
     def _require_new(self) -> None:
-        """A branch can be added before the first entry, which is the only time one can."""
-        store = self._writable("Branch")
-        if store.entries:
-            raise ValueError(
-                f"{self._name!r} already has {store.entries} entries, and a branch added now "
-                f"would have none for them; declare every branch before the first Fill"
-            )
+        """A branch of a tree being filled is made here, whether or not it has entries.
+
+        ROOT lets a branch be added after the tree has been filled - a program that fills,
+        writes and fills again makes one - and writes the new branch over every entry, the
+        ones before it existed as a default-constructed value. What is refused is a branch
+        of a tree that was read from a file, which :meth:`_writable` says.
+        """
+        self._writable("Branch")
 
     def _branch_taken(self, name: str) -> bool:
         """Is a branch of this name already there?
@@ -421,20 +487,21 @@ class TTree(_Player):
     def _addressed(self, address: Any, leaves: list[Leaf], what: str) -> list[Any]:
         if len(leaves) == 1:
             return [_single_leaf(address, what, leaves[0])]
-        taken = self._writable("Branch").slots
-        clash = [leaf.name for leaf in leaves if leaf.name in taken]
-        if clash and not _named_members(address, leaves):
-            raise ValueError(
-                f"{what} has leaves {', '.join(clash)}, which this tree has already; a leaf "
-                f"list is written a leaf to a column, so its leaves' names have to be new"
-            )
         return members_of(address, [leaf.name for leaf in leaves], [l.size for l in leaves], what)
 
-    def _check_counter(self, leaf: Leaf, name: str) -> None:
+    def _check_counter(self, leaf: Leaf, name: str, listed: bool = False) -> None:
+        """The counter a counted leaf is read by, which is an integer leaf of this tree.
+
+        A leaf list counts its own leaf by a leaf of the same list - ``n/I:z[n]/F`` counts
+        ``z`` by the branch's own ``n``, whose column is ``z.n`` when the list is named after
+        its branch - and anything else by a leaf another branch declared.
+        """
         if leaf.counter is None:
             return
         slots = self._writable("Branch").slots
-        counter = slots.get(leaf.counter)
+        counter = (slots.get(f"{name}.{leaf.counter}") if listed else None) or slots.get(
+            leaf.counter
+        )
         if counter is None or counter.kind != "scalar" or counter.code not in INTEGERS:
             raise ValueError(
                 f"{leaf.title!r} of the branch {name!r} is counted by {leaf.counter!r}, which "
@@ -447,23 +514,75 @@ class TTree(_Player):
             )
 
     def Fill(self) -> int:
-        """Read every branch's address as one more entry; the bytes it took come back."""
-        store = self._writable("Fill")
-        if self._ref_branch is not None:
-            self._ref_branch.Clear()  # ROOT clears the table before the branches are filled
-        nbytes = int(store.fill())
-        if self._ref_branch is not None:
-            self._ref_branch._account(store)  # every referenced object's branch, this entry
-        self._laid_out(store)
-        self._changed()
+        """Read every branch's address as one more entry; the bytes it took come back.
+
+        A fill of millions comes here once an entry, so what it asks before the branches are
+        read is the one question whose answer can have changed - whether the tree has been
+        given another directory to be laid out in - and what it asks after is the store's
+        own: whether this entry is one there is anything else to do at. The work each of
+        those asks for is in the store, called from here, because a call of a method that
+        only asks another one is half a fill's cost when there are ten million entries.
+        """
+        store = self._store
+        if store is None:
+            store = self._writable("Fill")
+        if self._laidout_of is not self._directory:
+            self._laid_out(store)
+        ref = self._ref_branch
+        if ref is None:  # no TBranchRef: the branches and nothing else, as most fills are
+            nbytes = int(store.fill())
+        else:
+            ref.Clear()  # ROOT clears the table before the branches are filled
+            nbytes = int(store.fill())
+            ref._account(store)  # every referenced object's branch, this entry
+        if store.entries >= store.stop:
+            store.look()
+        # :meth:`_changed` without the call of it: a fill of millions asks this at every entry.
+        self._snapshot = None
+        self._layout_cache = None
+        if self._batch.stop:
+            self._batch.reset()
+        return nbytes
+
+    def _fill_bulk(self, columns: Mapping[str, Any]) -> int | None:
+        """Fill the entries a translated loop works out all at once; the bytes they took.
+
+        The loop has already done, in one array per branch, what its own turns would have
+        done one at a time, so this is the rest of :meth:`Fill` without the read of an
+        address: the store keeps the columns and asks the file what a fill asks at the
+        entries it would have been asked at. ``None``, before anything is kept, when the
+        tree cannot be filled this way - a branch of an object, whose values a table of
+        references fills at every entry, is one; :meth:`~.store.Store.fill_bulk` names the
+        rest.
+        """
+        store = self._store
+        if store is None:
+            store = self._writable("Fill")
+        if self._laidout_of is not self._directory:
+            self._laid_out(store)
+        if self._ref_branch is not None:  # a referenced object's branch, every entry
+            return None
+        nbytes = store.fill_bulk(columns)
+        if nbytes is None:
+            return None
+        self._snapshot = None
+        self._layout_cache = None
+        if self._batch.stop:
+            self._batch.reset()
         return nbytes
 
     def _laid_out(self, store: Any) -> None:
-        """What ROOT's ``Fill`` leaves in the file: the baskets that are full, and the tree
-        saved at its first autoflush - so that the file counts them before any ``Write``."""
-        directory = getattr(self._directory, "_xrd", None)
-        if directory is not None and hasattr(directory, "tree"):
-            store.advance(directory, (self._name, self._title, self._classname))
+        """Tell the fill where the tree is laid out, when the tree is given another directory.
+
+        ROOT's ``Fill`` leaves baskets in the file as they fill and saves the tree at its
+        first autoflush, so that the file counts them before any ``Write``; what that needs
+        of the directory is asked here, once, rather than at every entry - asking a file for
+        the place it writes trees takes a wrapper round its directory.
+        """
+        self._laidout_of = self._directory
+        made = getattr(self._directory, "_xrd", None)
+        directory = made if made is not None and hasattr(made, "tree") else None
+        store.laying_out(directory, (self._name, self._title, self._classname))
 
     def Write(self, name: str | None = None, option: int = 0, bufsize: int = 0) -> int:
         """Write every entry so far into the tree's directory, as a new cycle of it.
@@ -553,8 +672,12 @@ class TTree(_Player):
             self._directory = held
 
     def FlushBaskets(self, create_cluster: bool = True) -> int:
-        """``FlushBaskets``: the entries filled since the last end a cluster of their own."""
-        self._writable("FlushBaskets").flush()
+        """``FlushBaskets``: the entries filled since the last end a cluster of their own.
+
+        ROOT's own argument: the baskets part filled go out either way, and only
+        ``create_cluster`` says whether a cluster ends where they do.
+        """
+        self._writable("FlushBaskets").flush(bool(create_cluster))
         return 0
 
     def AutoSave(self, option: str = "") -> int:
@@ -693,9 +816,14 @@ class TTree(_Player):
         return read_stream(self, stream, str(descriptor), apart)
 
     def SetAutoSave(self, autos: int = -300_000_000) -> None:
-        """``SetAutoSave``: how many entries there are between the tree's own saves, or how many
-        compressed bytes when negative; none at all for 0. ``TTree::Fill`` makes whole
-        clusters of either at the tree's first autoflush."""
+        """``SetAutoSave``: how often ROOT saves the tree's header while it is being filled.
+
+        A positive count is the entries between one save and the next, and the first of them
+        is a flush too - ``TTree::Fill`` settles the tree's clusters there - so a tree told to
+        save every ten entries closes its baskets every ten even when nothing told it when to
+        flush. Zero or less leaves it to the compressed bytes whose passing asks for a save -
+        ROOT's own three hundred million unless told otherwise.
+        """
         store = self._store_if_writable("SetAutoSave")
         if store is not None:
             store.auto_save = int(autos)
@@ -753,13 +881,31 @@ class TTree(_Player):
             if store is not None:
                 store.only_at_cluster = bool(value)
 
+    def SetIOFeatures(self, features: Any) -> None:
+        """``SetIOFeatures``: the bits every basket this tree writes from now on carries.
+
+        ROOT keeps a copy, so a set changed afterwards does not reach the tree - and only the
+        branches made after this are told of it, which here is the baskets written after it:
+        a basket already on file says how it was written and cannot be rewritten.
+        """
+        store = self._store_if_writable("SetIOFeatures")
+        if store is not None:
+            store.io_features = int(getattr(features, "GetFeatures", lambda: features)()) & 0xFF
+
+    def GetIOFeatures(self) -> Any:
+        """``GetIOFeatures``: a copy of the set ``SetIOFeatures`` gave, or ROOT's empty one."""
+        from ..core.tiofeatures import TIOFeatures
+
+        store = self._store_if_writable("GetIOFeatures")
+        bits = int(getattr(store, "io_features", 0)) if store is not None else 0
+        if store is None and self._wrote is not None:
+            bits = int(getattr(self._wrote, "io_features", 0))
+        return TIOFeatures(bits)
+
     def _store_if_writable(self, what: str) -> Any:
         """The writer this tree fills, or ``None`` for a tree read from a file."""
         store = getattr(self, "_store", None)
         return store if store is not None and not getattr(store, "closed", False) else None
-
-    def SetMaxTreeSize(self, maxsize: int = 100_000_000_000) -> None:
-        """How big ROOT lets a file grow before starting another; one file here."""
 
     #: ``TTree::SetBranchStyle``: 1 splits objects into ``TBranchElement``s, 0 into the
     #: ``TBranchObject``s of ROOT 3.

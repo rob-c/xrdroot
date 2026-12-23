@@ -29,6 +29,7 @@ from pycxx.native import Object as NativeObject
 
 from ...cppstd.containers import _Pair, std
 from ...cppstd.objects import ObjectArray, Pair
+from ...errors import UnsupportedFeatureError
 from ...pycxx.runtime.namespace import DECLARED
 from ...pycxx.symbols import member_name
 from ...wclasses import TYPES
@@ -49,6 +50,7 @@ from ...winfo import INFOS
 from ...writer import WBuffer
 from .objects import HEAP_BITS, TNamed, TObject
 from .records import recorded, tobject_members
+from .reflection import NATIVE_CLASSES
 
 __all__ = [
     "declared_class",
@@ -58,6 +60,7 @@ __all__ = [
     "find_class",
     "catalogue_of",
     "instance_of",
+    "object_methods",
     "payload_of",
     "made_from",
     "requested_object",
@@ -128,7 +131,7 @@ def find_class(name: str) -> type | None:
     before they are compared - the bigevent roottest's ``Event::fTemplateMember``
     is reached only by the first and asked for only by the second.
     """
-    from .reflection import NATIVE_CLASSES, selected_names
+    from .reflection import selected_names
 
     name = selected_names(name)[1]
     if name == "TStatistic":
@@ -139,21 +142,22 @@ def find_class(name: str) -> type | None:
     if getattr(native, "_stream_session", None) is not None:
         return native
     held = DECLARED.get(name)
+    declared = len(DECLARED)
     known = _FOUND.get(name)
-    if known is not None and known[0] is held:
-        return cast(type, known[1])  # settled on, and nothing has replaced the entry
+    if known is not None and known[0] is held and known[1] == declared:
+        return cast(type, known[2])  # settled on, and nothing has been declared since
     found = _searched(name, DECLARED)
-    if found is not None and found is held:
-        # the name as C++ declared it, which is the answer a bulk read asks for again
-        _FOUND[name] = (held, found)
+    _FOUND[name] = (held, declared, found)
     return found
 
 
 #: The classes ``find_class`` has settled on by the name it was asked for, with the entry
-#: ``DECLARED`` held at the time. A name declared again is another object, so a cached answer
-#: is only given back while that object is still the one under the name - which is the case
-#: a bulk write or read asks about, ten million times over.
-_FOUND: dict[str, tuple[Any, Any]] = {}
+#: ``DECLARED`` held at the time and how many classes it held then. A name declared again is
+#: another object, and a class declared since can be the answer to a name that had none - so a
+#: cached answer is given back while both are as they were. A class name is asked for by every
+#: class a file's streamer information mentions, at every file opened: a walk over every class
+#: declared, made once per name rather than once per open, is what this keeps.
+_FOUND: dict[str, tuple[Any, int, type | None]] = {}
 
 
 def _searched(name: str, declared: dict[str, Any]) -> type | None:
@@ -1717,3 +1721,112 @@ def _put(target: Any, key: Any, value: Any) -> None:
         target[key] = value
     else:
         target.insert((key, value))
+
+
+# -- a declared class's own methods -------------------------------------------------------------
+
+#: Each declared class's no-argument methods, worked out once: a name against how to ask one
+#: entry's object for what it answers. Held weakly, since a plan says nothing outside the class.
+_METHODS_OF: WeakKeyDictionary[type, dict[str, tuple[Any, str]]] = WeakKeyDictionary()
+
+
+def object_methods(classname: str) -> dict[str, Any]:
+    """The methods the declared class ``classname`` answers, against how to read one of them.
+
+    A file carries a class's members and not its method bodies, so an expression's
+    ``genEvent.Weight()`` can only be read where the session declared the class - the
+    translation has the body, and an object of the class asks it. Only a method that takes no
+    argument is offered: a formula reads a call's arguments as indexes into a member, which is
+    how ROOT's own ``TTreeFormula`` reaches a ``TBits``, and one that takes a number is that
+    member's subscript rather than this.
+
+    Each answer is an :class:`~xrdroot.formula.objects.Answered`, the value it gives for the
+    record read for an entry and NumPy's letter for the kind of number it is - a method that
+    returns a whole number is binned whole by a histogram, as a member of one is. A class the
+    session did not declare, or one whose methods all take arguments, answers nothing.
+    """
+    from ...formula.objects import Answered
+
+    cls = find_class(classname)
+    if cls is None:
+        return {}
+    held = _METHODS_OF.get(cls)
+    if held is None:
+        held = _METHODS_OF[cls] = _answered_by(cls, classname)
+    return {name: Answered(ask, kind) for name, (ask, kind) in held.items()}
+
+
+def _answered_by(cls: type, classname: str) -> dict[str, tuple[Any, str]]:
+    """The methods ``cls`` declares itself or inherits that take no argument, and their kinds."""
+    found: dict[str, tuple[Any, str]] = {}
+    for kind in cls.__mro__:
+        for method in kind.__dict__.get("_cxx_methods_", ()):
+            name, returns, takes, _virtual, is_static, _const, _x, _y, spoken = method
+            if spoken != "function" or takes or is_static:
+                continue
+            ask = getattr(cls, str(name), None)
+            if callable(ask) and str(name) not in found:
+                found[str(name)] = (_asking(classname, str(name)), _kind_of(str(returns)))
+    return found
+
+
+def _asking(classname: str, method: str) -> Callable[[Any], Any]:
+    """How one entry's record is asked ``method``: made into an object of its class, then asked.
+
+    The object is made for each entry and dropped, as ROOT's own formula makes the object it
+    reads into: the record is what a whole branch hands over, one entry at a time.
+    """
+
+    def ask(record: Any) -> Any:
+        made = made_from(classname, _by_declared_base(classname, record))
+        if made is None:
+            raise UnsupportedFeatureError(
+                f"{method}() of {classname} is read from the class the session declared, and "
+                f"this entry was not the record of one: the value read for it is not a "
+                f"mapping of its members, so the object the method needs cannot be made"
+            )
+        return getattr(made, method)()
+
+    return ask
+
+
+def _by_declared_base(classname: str, record: Any) -> Any:
+    """One entry's record keyed by each base class as the class declares it.
+
+    A reader nests a base class's members under the base's own name, which is how ROOT writes
+    them - and a base in a namespace is named there by its own name alone, ``AbstractEvent``
+    for ``DAS::AbstractEvent``, while the declaration that says which members belong to it
+    spells it in full. Only the base levels are renamed: a member that is an object of its own
+    keeps the record it was, which is what its own class is made from.
+    """
+    if not isinstance(record, Mapping):
+        return record
+    cls = find_class(classname)
+    if cls is None:
+        return record
+    _own, bases, _members = cls.__dict__["_cxx_layout_"]
+    named = dict(record)
+    for base in bases:
+        spelled = str(base)
+        bare = spelled.rsplit("::", 1)[-1]
+        if spelled not in named and bare in named:
+            named[spelled] = named.pop(bare)
+    return named
+
+
+def _kind_of(returns: str) -> str:
+    """NumPy's letter for the kind of number a C++ return type is, or ``O`` for anything else."""
+    spelled = _c_name(returns.strip().removeprefix("const ").strip())
+    if spelled == "bool":
+        return "b"
+    if spelled in WIDTHS:
+        return "i" if WIDTHS[spelled][1] else "u"
+    return "d" if spelled in FLOATS else "O"
+
+
+# The formula layer learns a whole branch's names from the values read for it, and a class's
+# own methods are names a file does not describe: they are offered from here, where the
+# declaration that has the bodies lives. Nothing declares a class without this module.
+import xrdroot.formula.objects as _objects  # noqa: E402  (the seam is registered as this loads)
+
+_objects.register_class_methods(object_methods)

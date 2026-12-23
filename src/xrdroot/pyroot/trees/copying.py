@@ -820,10 +820,20 @@ def copy_entries(dest: Any, src: Any, nentries: int = -1, option: str = "") -> i
 
 
 def _subset_columns(backing: Any) -> dict[str, str]:
-    """Map source branch labels to valid writable column names, stripping ``[N]`` suffixes."""
+    """Map source branch labels to valid writable column names, stripping ``[N]`` suffixes.
+
+    A branch of one whole object per entry is left out: its entries are a class's bytes and not
+    the numbers and text a tree of values holds columns of, and its members are no columns
+    beside it when the file keeps the object whole. The view carries the columns beside it, so
+    an expression that names one of those is read; one that asks for the object itself is
+    refused by the formula, as it is for a tree with no view over it at all.
+    """
     mapped: dict[str, str] = {}
     used: set[str] = set()
     for label in backing.readable():
+        branch = backing[label]
+        if getattr(branch, "whole", False):
+            continue
         clean = label.partition("[")[0]
         if clean and clean not in used and not any(bad in clean for bad in "./;[] "):
             mapped[label] = clean
@@ -832,10 +842,17 @@ def _subset_columns(backing: Any) -> dict[str, str]:
 
 
 def subset(backing: Any, rows: Any, name: str) -> Any:
-    """The entries ``rows`` names of a tree, as a tree of their own, read from memory."""
+    """The entries ``rows`` names of a tree, as a tree of their own, read from memory.
+
+    A tree of no columns is one too, and ROOT writes them: the gh20033 test's step one to
+    four files hold a tree filled ``nEntries`` times with nothing in it, the columns its
+    ``Scan`` reads being its friends'. So a view of one is made with no columns rather than
+    refused, which is what the writer asks ``empty`` for.
+    """
     col_map = _subset_columns(backing)
     own = list(col_map)
-    raw = backing.arrays(own, entries=np.asarray(rows, dtype=np.int64))
+    every = np.asarray(rows, dtype=np.int64)
+    raw = backing.arrays(own, entries=every) if own else {}
     read = {col_map[label]: raw[label] for label in own}
     counted = {
         col_map[label]: col_map[backing[label].leaf.count.name]
@@ -855,7 +872,11 @@ def subset(backing: Any, rows: Any, name: str) -> Any:
             if label not in counted.values()
         }
         types = {counter: _code(read[counter]) for counter in counted.values()}
-        tree = out.tree(name, specs, counters=types)
+        tree = out.tree(name, specs, counters=types, empty=not specs)
+        if not specs:
+            for _ in range(len(every)):
+                tree.fill()  # a tree of no columns still counts its entries, as ROOT's does
+            return
         tree.extend({label: read[label] for label in specs})
 
     return memory_tree(name, write)

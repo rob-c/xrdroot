@@ -7,6 +7,7 @@ import pytest
 import xrdroot
 import xrdroot.pyroot as ROOT
 from pyrootsupport import fresh
+from xrdroot.pycxx.runtime.objects import held
 from xrdroot.pyroot.ntuple.views import RNTupleLocalRange
 
 
@@ -63,8 +64,13 @@ def test_a_vector_read_as_a_collection_gives_sizes_ranges_and_items() -> None:
     while it != end:
         walked.append(items(it))
         it += 1
-    assert walked == [1, 2, 3] and list(span) == [0, 1, 2] and span.size() == 3
+    # A range's numbers are the cluster's own, as ROOT's are: the items of the first
+    # cluster are at (0, 0), (0, 1) and (0, 2), and the view reads them by those.
+    assert walked == [1, 2, 3] and span.size() == 3
+    assert list(span) == [ROOT.RNTupleLocalIndex(0, 0), ROOT.RNTupleLocalIndex(0, 1),
+                          ROOT.RNTupleLocalIndex(0, 2)]  # fmt: skip
     assert int(it) == 3 and it == span.end() and it != 3
+    assert held(it) == ROOT.RNTupleLocalIndex(0, 3)
     empty = RNTupleLocalRange(ROOT.kInvalidDescriptorId, ROOT.kInvalidNTupleIndex,
                               ROOT.kInvalidNTupleIndex)  # fmt: skip
     assert empty.size() == 0 and ROOT.NTupleSize_t(4) == 4

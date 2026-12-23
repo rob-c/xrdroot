@@ -59,6 +59,13 @@ class RCompressionSetting:
         kZSTD = 5
         kUndefined = 6
 
+    #: ROOT's ``Compression.h`` nests ``enum EValues`` inside the struct of the same name, so
+    #: ``EAlgorithm::EValues::kZLIB`` is C++ as well as ``EAlgorithm::kZLIB``; the enumerators
+    #: are the ones above, reached by the second name.
+    EAlgorithm.EValues = EAlgorithm
+    ELevel.EValues = ELevel
+    EDefaults.EValues = EDefaults
+
     @staticmethod
     def AlgorithmToString(algorithm: Any) -> str:
         return NAMES.get(int(algorithm), "Undefined compression algorithm")
