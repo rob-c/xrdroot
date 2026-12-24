@@ -174,8 +174,7 @@ def _carried(source: str, namespace: dict[str, Any]) -> str | None:
             function = parse(tokenize(source)).decls[0]
     except Exception:  # a body that will not parse carries nothing
         return None
-    if not isinstance(function, cxx.Function) or function.body is None:
-        return None
+    assert isinstance(function, cxx.Function) and function.body is not None
     call = _sole_call(function.body.body)
     if call is None:
         return None
@@ -207,10 +206,8 @@ def jitted(frame: Any, text: str) -> tuple[Any, list[str]]:
             f"too - {why}") from why
     function = made["rdf_jitted"]
     carried = _carried(source, function.__globals__)
-    batched = compiled(source, used, function)
+    batched = compiled(source, used, function, carried)
     if batched is not None:
-        if carried is not None:  # never over what the batched path already knows
-            batched._rdf_return_type = carried
         return (batched, batched.columns)
     if carried is not None:
         function._rdf_return_type = carried

@@ -137,7 +137,9 @@ def _packed_decl(function: cxx.Function, body: list[Any]) -> tuple[cxx.VarDecl, 
     return decl, width
 
 
-def _packed(function: cxx.Function, used: list[str]) -> _Batched:
+def _packed(function: cxx.Function, used: list[str], carried: str | None = None) -> _Batched:
+    """An ``std::array`` of doubles built a row at a time, its own the type it answers with -
+    an array is no sole call, and the ``carried`` is never one it could be."""
     body = _body(function, 2)
     decl, width = _packed_decl(function, body)
     parts = [_converted(arg, set(used)) for arg in decl.args]
@@ -196,7 +198,7 @@ def _accumulator(node: Any) -> cxx.VarDecl:
     return decl
 
 
-def _folded(function: cxx.Function, used: list[str]) -> _Batched:
+def _folded(function: cxx.Function, used: list[str], carried: str | None = None) -> _Batched:
     body = _body(function, 3)
     if not isinstance(body[1], cxx.RangeFor):
         raise _NotBatched
@@ -218,7 +220,7 @@ def _folded(function: cxx.Function, used: list[str]) -> _Batched:
         value = Evaluator(_scope({decl.name: result}, len(result)), "range-for return").top(finish)
         return to_column(value, len(result))
 
-    return _Batched(batch, [used[position]])
+    return _Batched(batch, [used[position]], carried)
 
 
 def _rows(column: Any) -> tuple[Any, Any]:
@@ -239,7 +241,10 @@ def _summed(mapped: Any, offsets: Any, initial: float) -> Any:
     return out
 
 
-def compiled(source: str, used: list[str], original: Any) -> _Batched | _RandomDraw | None:
+def compiled(source: str, used: list[str], original: Any,
+              carried: str | None = None) -> _Batched | _RandomDraw | None:
+    """The string's fast paths, with the C++ type the translation says a sole call in it
+    answers with - which a batched answer carries for a probe of no entries to read."""
     try:
         with using(plugins.require("interpreter.dialect")()):  # ROOT's, as it was run in
             function = parse(tokenize(source)).decls[0]
@@ -252,8 +257,8 @@ def compiled(source: str, used: list[str], original: Any) -> _Batched | _RandomD
             return drawn
     for make in (_packed, _folded):
         try:
-            return make(function, used)
+            return make(function, used, carried)
         except _NotBatched:
             pass
     from .maskedcall import compiled as masked_call
-    return masked_call(function, used, original)
+    return masked_call(function, used, original, carried)

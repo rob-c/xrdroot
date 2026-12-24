@@ -13,6 +13,12 @@ from ...tree import Jagged
 from .batched import _Batched
 from .entrywise import entrywise
 
+#: ROOT's scalar typedefs, which the frame spells a column's elements with and a mask's
+#: selection is of as much as the standard's own.
+ROOT_NUMBERS = frozenset(
+    {"Double_t", "Float_t", "Int_t", "UInt_t", "Long_t", "ULong_t", "Long64_t",
+     "ULong64_t", "Short_t", "UShort_t", "Char_t", "UChar_t", "Bool_t"})
+
 
 def _numeric_vector(ctype: CType) -> bool:
     if ctype.pointer or ctype.reference or ctype.const:
@@ -23,7 +29,7 @@ def _numeric_vector(ctype: CType) -> bool:
     if name != 'RVec' or len(ctype.args) != 1:
         return False
     item = ctype.args[0]
-    return isinstance(item, CType) and item.arithmetic
+    return isinstance(item, CType) and (item.arithmetic or item.name in ROOT_NUMBERS)
 
 
 def _call(function: cxx.Function) -> tuple[str, list[cxx.Expr]] | None:
@@ -71,7 +77,10 @@ def _arguments(function: cxx.Function, args: list[cxx.Expr],
     return found
 
 
-def compiled(function: cxx.Function, used: list[str], original: Any) -> _Batched | None:
+def compiled(function: cxx.Function, used: list[str], original: Any,
+            carried: str | None = None) -> _Batched | None:
+    """The call a batch can make of a masked selection, with the C++ type the translation
+    says the callee answers with - which the answer carries for a probe to read."""
     call = _call(function)
     if call is None or type(original) is not types.FunctionType:
         return None
@@ -82,11 +91,12 @@ def compiled(function: cxx.Function, used: list[str], original: Any) -> _Batched
     code = original.__code__
     if code.co_names not in ((name,), ('ROOT', name)):
         return None
-    return _bound(original, name, code.co_names == ('ROOT', name), arguments, used)
+    return _bound(original, name, code.co_names == ('ROOT', name), arguments, used, carried)
 
 
 def _bound(original: Any, name: str, rooted: bool,
-           arguments: list[tuple[int, int]], used: list[str]) -> _Batched:
+           arguments: list[tuple[int, int]], used: list[str],
+           carried: str | None = None) -> _Batched:
     from . import entrywise as wrappers
     from . import masknative, rvec
 
@@ -113,7 +123,7 @@ def _bound(original: Any, name: str, rooted: bool,
                     for t, c in arguments]
         return native(*selected)
 
-    return _Batched(batch, used)
+    return _Batched(batch, used, carried)
 
 
 def _filled(columns: tuple[Any, ...]) -> bool:

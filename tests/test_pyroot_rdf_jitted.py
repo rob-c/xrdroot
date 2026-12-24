@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pathlib
+
 import numpy as np
 import pytest
 
@@ -166,3 +168,52 @@ def test_a_probe_of_no_entries_keeps_a_defined_column_to_its_declared_type() -> 
     assert made.GetColumnType("at") == "int"
     assert made.GetColumnType("picked") == "int"
     assert made.AsNumpy(["picked"])["picked"].tolist() == [1, 3]
+
+
+def test_a_column_of_a_masked_call_keeps_the_type_the_function_answers_with() -> None:
+    """A call whose arguments are a collection's elements at a column each - the masked
+    call a batch can make of it - is a column of the type the function answers with too,
+    and not of what an empty probe of its answers would say."""
+    ROOT.gInterpreter.Declare("double FirstOf(const ROOT::RVecF &v)"
+                              " { return v.size() > 0 ? v[0] : -1.0; }")
+    tree = pathlib.Path(__file__).parent / "data" / "small-flat-tree.root"
+    frame = ROOT.RDataFrame("tree", str(tree)).Define("m", "SliceFloat64 > 2")
+    made = frame.Define("at", "FirstOf(SliceFloat64[m])")
+    assert made.GetColumnType("at") == "double"
+    assert made.AsNumpy(["at"])["at"].tolist()[:6] == [-1.0, -1.0, -1.0, 3.0, 4.0, 5.0]
+
+
+def test_a_probe_of_a_python_function_of_no_declared_type_still_types_the_column() -> None:
+    """A function that says no C++ type it answers with is typed by its values alone, a
+    probe of no entries reading an empty column of them - the plain making of a column,
+    which is where the declared types end."""
+    frame = ROOT.RDataFrame(3).Define("n", lambda rdfentry_: rdfentry_ + 1)
+    assert frame.GetColumnType("n") == "ULong64_t"
+    assert frame.AsNumpy(["n"])["n"].tolist() == [1, 2, 3]
+
+
+def test_a_probe_of_a_function_of_a_column_types_it_by_its_values() -> None:
+    """A Python function that says no C++ type is typed by its values, a probe of no
+    entries reading an empty column of them - the plain making of one, which is where
+    the declared types end."""
+    frame = ROOT.RDataFrame(3).Define("x", "1.5").Define("n", lambda x: x * 2)
+    assert frame.GetColumnType("n") == "double"
+    assert frame.AsNumpy(["n"])["n"].tolist() == [3.0, 3.0, 3.0]
+
+
+def test_an_empty_batch_of_a_function_of_no_declared_type_is_an_empty_column() -> None:
+    """A probe of no entries calls the entrywise function with empty columns: with no
+    declared type to keep them to, its answers make an empty column as any other do."""
+    from xrdroot.tree import Jagged
+
+    made = entrywise(lambda v: v[0])
+    empty = Jagged(np.zeros(0, np.float32), np.zeros(1, np.int64))
+    out = made(empty)
+    assert isinstance(out, np.ndarray) and len(out) == 0 and out.dtype == np.float64
+
+    def typed(v):
+        return v[0]
+
+    typed._rdf_return_type = "int"
+    kept = entrywise(typed)(empty)
+    assert kept.dtype == np.int32 and len(kept) == 0
