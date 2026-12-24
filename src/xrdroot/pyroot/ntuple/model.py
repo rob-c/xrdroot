@@ -17,7 +17,7 @@ from typing import Any, ClassVar
 import numpy as np
 
 from ...cppstd.cells import AttrRef, Cell, ItemRef
-from ...errors import UnsupportedFeatureError
+from ...errors import RError, RException, UnsupportedFeatureError
 from ...rntuple.writer import LowPrecisionSpec
 from ..core.objects import typed
 from ..core.stringmembers import MemberString
@@ -78,21 +78,6 @@ __all__ = [
     "kTraitSoACollection",
     "kTraitTrivialType",
 ]
-
-
-class RException(RuntimeError):
-    """``ROOT::RException``: runtime error raised by RNTuple model, field and I/O checks."""
-
-    def what(self) -> str:
-        return str(self)
-
-    def GetError(self) -> RError:
-        """``GetError()``: the error a macro reads the report of - ``ex.GetError().GetReport()``.
-
-        The report is the message this exception was raised with, which is the sentence
-        ROOT's own caller would have printed.
-        """
-        return RError(str(self))
 
 
 class _RValueError(RException, ValueError):
@@ -458,30 +443,6 @@ def _check_indexed_subfields(items: Any) -> list[Any]:
 
 #: The schemas models are made with, one number each: a model and its clones share one.
 _SCHEMAS = itertools.count(1)
-
-
-class RError:
-    """``ROOT::RError``: why a maker has no value, and ROOT's report of it.
-
-    A descriptor builder in ROOT's serializer hands back one of these instead of throwing,
-    so that a caller can ask what is wrong with a field it described - ``GetError()`` -
-    and then say so in its own words or throw it as the validity check does.
-    """
-
-    __slots__ = ("_why",)
-
-    def __init__(self, why: str) -> None:
-        self._why = str(why)
-
-    def GetReport(self) -> str:
-        """``GetReport()``: the sentence naming what is wrong."""
-        return self._why
-
-    def __str__(self) -> str:
-        return self._why
-
-    def __repr__(self) -> str:
-        return f"<RError {self._why!r}>"
 
 
 class RResult:

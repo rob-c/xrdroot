@@ -12,19 +12,23 @@ written over a :class:`~.core.files.TFile`, which holds the format.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any
 
-from ..errors import ROOTError
+from ..errors import RException, ROOTError
 from .core.files import TDirectoryFile, TFile, TKey
 from .core.objects import typed
 
 __all__: list[str] = []  # ROOT keeps the class under ``ROOT::Experimental``, not the namespace
 
 
-class RFileError(ROOTError):
+class RFileError(ROOTError, RException):
     """``ROOT::RException`` as ``RFile`` throws it: a file that would not open, a bad path, or
-    an object that would be written over."""
+    an object that would be written over.
+
+    Also a :class:`ROOTError`, since it is this library refusing too: a script catches it
+    either way, as it would in ROOT.
+    """
 
 
 class RKeyInfo:
@@ -65,6 +69,48 @@ def _parts(path: Any) -> list[str]:
     return parts
 
 
+def _written(directory: TDirectoryFile, name: str, obj: Any, kind: str) -> None:
+    """``obj`` written under ``name``: as the class it is when it says what that is - a ROOT
+    object, whose own name the record carries - and otherwise as the ``kind`` it was put with,
+    which is what a list of ints named ``std::vector<int>`` becomes."""
+    if hasattr(obj, "GetTitle"):
+        directory.WriteTObject(obj, name)
+    else:
+        directory.WriteObjectAny(obj, kind, name)
+
+
+class _Put:
+    """``Put``, in the two forms ROOT's PyROOT pythonization gives it.
+
+    ``Put(path, obj)`` writes ``obj`` as the class it is - a ``str`` as a ``std::string``, a
+    ROOT object as its own class - and refuses with a ``TypeError`` a Python value no ROOT
+    dictionary describes, as ROOT does. ``Put["std::vector<int>"](path, obj)`` names the
+    class instead, which is what a list of ints needs to become a C++ vector.
+    """
+
+    def __init__(self, rfile: RFile) -> None:
+        self._rfile = rfile
+
+    def __call__(self, path: Any, obj: Any, flags: int = 0) -> None:
+        kind = "std::string" if isinstance(obj, str) else self._classname_of(obj)
+        self._rfile._put(path, obj, flags, kind)
+
+    @staticmethod
+    def _classname_of(obj: Any) -> str:
+        """The class ``obj`` is written as, or a ``TypeError`` - as ROOT's own ``Put`` refuses
+        a Python value no dictionary describes."""
+        said: Any = getattr(type(obj), "__cpp_name__", None) or getattr(obj, "ClassName", None)
+        if said is None:
+            raise TypeError(f"type {type(obj)} is not supported by ROOT I/O")
+        return str(said() if callable(said) else said)
+
+    def __getitem__(self, template_arg: Any) -> Callable[..., None]:
+        def put(path: Any, obj: Any, flags: int = 0) -> None:
+            self._rfile._put(path, obj, flags, str(template_arg))
+
+        return put
+
+
 class RFile:
     """``RFile``: a ROOT file, its objects put and got by path."""
 
@@ -73,11 +119,15 @@ class RFile:
     #: ``RFile::EListKeyFlags``: what ``ListKeys`` lists, and whether below the path given.
     kListObjects, kListDirs, kListRecursive = 1 << 0, 1 << 1, 1 << 2
 
+    #: ``Put``, in the two forms ROOT's PyROOT pythonization gives it: shared by every file.
+    Put: _Put
+
     def __init__(self, path: Any, option: str) -> None:
         made = TFile.Open(str(path), option)
         if made is None:
             raise RFileError(f"failed to open the file {str(path)!r} as an RFile ({option})")
         self._file: TFile = made
+        self.Put = _Put(self)
 
     @staticmethod
     def Open(path: Any) -> RFile:
@@ -96,8 +146,8 @@ class RFile:
 
     # -- writing ------------------------------------------------------------------------------
 
-    def Put(self, path: Any, obj: Any, flags: int = 0) -> None:
-        """``Put(path, obj)``: ``obj`` written at ``path``, which must not hold one already."""
+    def _put(self, path: Any, obj: Any, flags: int, kind: str) -> None:
+        """``obj`` written at ``path`` as a ``kind``, which must not hold one already."""
         *above, name = _parts(path)
         if not self._file.IsWritable():
             raise RFileError(f"the RFile {self._file.GetName()!r} was opened to read, so "
@@ -109,21 +159,28 @@ class RFile:
                 raise RFileError(f"the RFile path {str(path)!r} goes through {part!r}, which "
                                  f"is an object, not a directory")  # fmt: skip
             directory = directory.mkdir(part, "", True)
-        self._write(directory, name, obj, flags, str(path))
+        self._write(directory, name, obj, flags, str(path), kind)
 
     def _write(self, directory: TDirectoryFile, name: str, obj: Any, flags: int,
-               path: str) -> None:  # fmt: skip
-        older = directory.GetKey(name)
+               path: str, kind: str) -> None:  # fmt: skip
+        older = self._writable_slot(directory, name, path, flags)
+        _written(directory, name, obj, kind)
+        if older is not None and not flags & RFile.kPutOverwriteKeepCycle:
+            directory._writable().delete(name, older.GetCycle())
+            directory._keys = [key for key in directory._keys if key is not older]
+
+    @staticmethod
+    def _writable_slot(directory: TDirectoryFile, name: str, path: str, flags: int) -> TKey | None:
+        """The key already at ``path``, which this write may go over - or a refusal when it may
+        not, since the path names a directory or an object no ``Overwrite`` allowed."""
+        older: TKey | None = directory.GetKey(name)
         if older is not None and older._is_directory():
             raise RFileError(f"the RFile path {path!r} is a directory, which no object may "
                              f"be written over")  # fmt: skip
         if older is not None and not flags & RFile.kPutAllowOverwrite:
             raise RFileError(f"trying to overwrite the object at {path!r}, of class "
                              f"{older.GetClassName()}: Overwrite() writes over one")  # fmt: skip
-        directory.WriteTObject(obj, name)
-        if older is not None and not flags & RFile.kPutOverwriteKeepCycle:
-            directory._writable().delete(name, older.GetCycle())
-            directory._keys = [key for key in directory._keys if key is not older]
+        return older
 
     def Overwrite(self, path: Any, obj: Any, backupPrevious: bool = True) -> None:
         """``Overwrite(path, obj)``: ``obj`` written at ``path`` over what is there - kept as
@@ -173,10 +230,21 @@ class RFile:
         return None if key is None else RKeyInfo("/".join([*above, name]), key)
 
     def ListKeys(
-        self, basePath: Any = "", flags: int = kListObjects | kListRecursive
+        self,
+        basePath: Any = "",
+        listObjects: bool = True,
+        listDirs: bool = False,
+        listRecursive: bool = True,
     ) -> list[RKeyInfo]:
-        """``ListKeys(basePath, flags)``: the keys below ``basePath``, depth first in the order
-        the file lists them - objects, directories or both, and below them or not."""
+        """``ListKeys(basePath, listObjects, listDirs, listRecursive)``: ROOT's PyROOT
+        pythonization of ``RFile::ListKeys``, which takes three booleans rather than the flags
+        they spell - the objects below ``basePath`` and no directories, all the way down, unless
+        told otherwise."""
+        flags = (
+            (RFile.kListObjects if listObjects else 0)
+            | (RFile.kListDirs if listDirs else 0)
+            | (RFile.kListRecursive if listRecursive else 0)
+        )
         base = "/".join(part for part in str(basePath).split("/") if part)
         directory = self._file.GetDirectory(base) if base else self._file
         if not isinstance(directory, TDirectoryFile):

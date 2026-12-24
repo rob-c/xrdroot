@@ -12,7 +12,14 @@ from __future__ import annotations
 
 from pyrootfile import errors as _pyrootfile
 
-__all__ = ["ROOTError", "FormatError", "UnsupportedFeatureError", "MissingMacroError"]
+__all__ = [
+    "ROOTError",
+    "FormatError",
+    "UnsupportedFeatureError",
+    "MissingMacroError",
+    "RError",
+    "RException",
+]
 
 
 class ROOTError(Exception):
@@ -43,6 +50,51 @@ class MissingMacroError(ROOTError, FileNotFoundError):
         super().__init__(f"there is no macro {path}")
         #: The macro's file as it was asked for, its arguments and ACLiC's ``+`` taken off.
         self.path = path
+
+
+class RError:
+    """``ROOT::RError``: why a maker has no value, and ROOT's report of it.
+
+    A descriptor builder in ROOT's serializer hands back one of these instead of throwing,
+    so a caller can ask what is wrong with a field it described - ``GetError()`` - and then
+    say so in its own words. It lives beside the exception because a ``GetError()`` report
+    and a raised ``RException`` say the same sentence.
+    """
+
+    __slots__ = ("_why",)
+
+    def __init__(self, why: str) -> None:
+        self._why = str(why)
+
+    def GetReport(self) -> str:
+        """``GetReport()``: the sentence naming what is wrong."""
+        return self._why
+
+    def __str__(self) -> str:
+        return self._why
+
+    def __repr__(self) -> str:
+        return f"<RError {self._why!r}>"
+
+
+class RException(RuntimeError):
+    """``ROOT::RException``: what ROOT's C++ layer throws, as Python catches it.
+
+    Every refusal ROOT makes from C++ is one of these, whatever the subsystem - so a script
+    that writes ``except ROOT.RException`` catches a bad file path and a bad ntuple field
+    alike, as it does in ROOT.
+    """
+
+    def what(self) -> str:
+        return str(self)
+
+    def GetError(self) -> RError:
+        """``GetError()``: the error a macro reads the report of - ``ex.GetError().GetReport()``.
+
+        The report is the message this exception was raised with, which is the sentence
+        ROOT's own caller would have printed.
+        """
+        return RError(str(self))
 
 
 #: The reader beneath this library raises these two, not its own, so a catch

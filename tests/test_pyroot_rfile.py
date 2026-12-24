@@ -49,11 +49,11 @@ def test_listing_takes_a_base_path_and_flags_for_directories_and_depth() -> None
         out.Put("top", _hist("top"))
         out.Put("a/b/deep", _hist("deep"))
     read = RFile.Open("f.root")
-    dirs = read.ListKeys("", RFile.kListDirs | RFile.kListRecursive)
+    dirs = read.ListKeys("", listObjects=False, listDirs=True)
     assert [(key.GetPath(), key.GetCategory()) for key in dirs] == [
         ("a", RKeyInfo.kDirectory), ("a/b", RKeyInfo.kDirectory)]  # fmt: skip
     assert [key.GetPath() for key in read.ListKeys("a/b")] == ["a/b/deep"]
-    assert [key.GetPath() for key in read.ListKeys("/", RFile.kListObjects)] == ["top"]
+    assert [key.GetPath() for key in read.ListKeys("/", listRecursive=False)] == ["top"]
     assert read.ListKeys("nowhere") == []
     assert repr(read.GetKeyInfo("a/b/deep")) == "<RKeyInfo a/b/deep;1 of TH1D>"
     assert read.GetKeyInfo("top").GetPath() == "top"
@@ -106,3 +106,26 @@ def test_the_experimental_namespace_has_the_file_and_rntuple_processor() -> None
     assert ROOT.Experimental.RKeyInfo is RKeyInfo
     assert ROOT.Experimental.RNTupleProcessor is ROOT.RNTupleProcessor
     assert ROOT.Experimental.RNTupleOpenSpec is ROOT.RNTupleOpenSpec
+
+
+def test_a_value_no_dictionary_describes_is_put_only_with_its_class_named() -> None:
+    with RFile.Recreate("f.root") as out:
+        for untyped in (2, [2, 3], {"a": 1}):
+            with pytest.raises(TypeError, match="is not supported by ROOT I/O"):
+                out.Put("foo", untyped)
+        out.Put["std::vector<int>"]("bar", [2, 3])
+        out.Put("str", "foobar")
+    with RFile.Open("f.root") as read:
+        assert [(key.GetPath(), key.GetClassName()) for key in read.ListKeys()] == [
+            ("bar", "std::vector<int>"), ("str", "std::string")]  # fmt: skip
+        # A ``std::string`` read back compares with the bytes it was written from, as cppyy's.
+        text = read.Get("str")
+        assert text == b"foobar" and text == "foobar"
+
+
+def test_a_refusal_from_the_file_layer_is_an_r_exception_a_script_can_catch() -> None:
+    with RFile.Recreate("f.root") as out:
+        out.Put("h", _hist("h"))
+    with pytest.raises(ROOT.RException, match="was opened to read"):
+        RFile.Open("f.root").Put("x", _hist())
+    assert issubclass(RFileError, ROOT.RException)

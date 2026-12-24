@@ -938,10 +938,13 @@ def _dressed(classname: str, members: Any, named: str) -> Any:
 
 
 def _value_of(classname: str, members: Any) -> Any:
-    """A class the kit has a value of rather than a class of ours: a ``std::complex<T>``,
-    whose record in a file is its ``_real`` and ``_imag`` - the two numbers of that width
-    made the complex they are - and ``None`` for every other class."""
+    """A class the kit has a value of rather than a class of ours: a ``std::string``, whose
+    record in a file is its bytes and which a script compares with the bytes it wrote;
+    a ``std::complex<T>``, whose record in a file is its ``_real`` and ``_imag`` - the two
+    numbers of that width made the complex they are - and ``None`` for every other class."""
     found = parse_type(classname)
+    if found.name in ("string", "string_view") and not found.stars:
+        return _string_value(members)
     if found.name == "pair" and len(found.args) == 2:
         from .declared import converted
 
@@ -952,6 +955,12 @@ def _value_of(classname: str, members: Any) -> Any:
         return None
     made = std.complex[found.args[0].text()]
     return made(members.get("_real", 0.0), members.get("_imag", 0.0))
+
+
+def _string_value(members: Any) -> Any:
+    """A ``std::string`` read as its text, made the engine's string - which compares equal to the
+    ``bytes`` it was written from, as cppyy's does - and nothing at all for any other record."""
+    return std.string(members) if isinstance(members, str) else None
 
 
 def _items_dressed(classname: str, read: Any) -> Any:
