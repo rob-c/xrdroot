@@ -631,18 +631,33 @@ def test_reader_settled_read_falls_back_when_entry_or_tree_changes() -> None:
     assert vh._read() is None
 
 
-def test_reader_settled_read_writes_scalar_into_holder() -> None:
-    fake_holder = SimpleNamespace(value=0)
-    fake_tree = SimpleNamespace(_read_entry=0, _value_at=lambda col, e: 42)
+def test_reader_settled_read_answers_from_the_leaf_s_block() -> None:
+    reloaded: list[int] = []
+    fake_buffer = SimpleNamespace(
+        entry=7, item=lambda index: 42, reload=lambda entry: reloaded.append(entry)
+    )
+    fake_tree = SimpleNamespace(_read_entry=7, _value_at=lambda col, e: 42)
     fake_reader = SimpleNamespace(
         _reader=SimpleNamespace(_tree=fake_tree),
         _buffered_for=fake_tree,
         kReadSuccess=0,
         _read_status=-1,
     )
-    fn = _settled_read(fake_reader, fake_tree, "h", (int, lambda v: v), fake_holder, None)
+    fn = _settled_read(fake_reader, fake_tree, "h", (int, int), fake_buffer)
     assert fn() == 42
-    assert fake_holder.value == 42
+    assert reloaded == []
+    assert fake_reader._read_status == 0
+    fake_tree._read_entry = 8
+    assert fn() == 42
+    assert reloaded == [8]
+    fake_tree._value_at = lambda col, e: "not this kind"
+    fake_buffer.entry, fake_tree._read_entry = 7, 9
+    assert fn() is None
+    fake_tree._read_entry = -1
+    assert fn() is None
+    fake_tree._read_entry = 9
+    fake_reader._reader = SimpleNamespace(_tree=SimpleNamespace())
+    assert fn() is None
 
 
 def test_reader_caster_readerbuffer_fixed_array_and_direct_matches(tmp_path: Path) -> None:

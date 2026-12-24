@@ -13,7 +13,8 @@ import numpy as np
 import pytest
 
 import xrdroot
-from xrdroot.pyroot import TFile, TTreeReader, TTreeReaderArray
+from xrdroot.pycint.runtime import store_reference
+from xrdroot.pyroot import TFile, TTreeReader, TTreeReaderArray, TTreeReaderValue
 from xrdroot.pyroot.stl import std
 from xrdroot.pyroot.trees import TTree, wrap
 from xrdroot.pyroot.trees import batch as batching
@@ -455,6 +456,33 @@ def test_a_counted_leaf_list_reads_the_memory_of_a_std_array_address(tmp_path) -
         while reader.Next():
             seen.append(list(read))
         assert seen == [[1, 2, 3, 4, 5, 6], [], [1, 2, 3]]
+
+
+def test_a_write_through_a_value_reader_s_pointer_is_part_of_its_entry(tmp_path) -> None:
+    """``(*v)--`` and ``*v = x`` write the entry ROOT's proxy read into memory, and the
+    next ``*v`` hands that memory back until ``Next()`` loads the next entry over it.
+    mp104's f77 fix-up decrements ``(*fIk)`` once per entry and reads the decremented
+    value right after, so a read that re-fetched the stored entry instead would hand the
+    original number back and push a one-based index into a zero-based array."""
+    with TFile(str(tmp_path / "plain.root"), "RECREATE"):
+        made = TTree("t", "plain")
+        number = np.zeros(1, "i")
+        made.Branch("ik", number, "ik/I")
+        for value in (3, 4):
+            number[0] = value
+            made.Fill()
+        made.Write()
+    with TFile.Open(str(tmp_path / "plain.root")) as handle:
+        reader = TTreeReader(handle.Get("t"))
+        ik = TTreeReaderValue["int"](reader, "ik")
+        assert reader.Next()
+        assert ik.__deref__() == 3
+        store_reference(1, ik.Get(), lambda left, right: left - right, True)
+        assert ik.__deref__() == 2
+        ik.Get().value = 7
+        assert ik.__deref__() == 7
+        assert reader.Next()
+        assert ik.__deref__() == 4
 
 
 def test_a_leaf_list_may_repeat_a_leaf_name_of_another_branch(tmp_path) -> None:

@@ -718,16 +718,21 @@ def _branch_of(leaf: Any) -> str:
 
 
 def _settled_read(
-    reader: Any, bounded: Any, column: str, plain: tuple[type, Any], holder: Any, block: Any
+    reader: Any, bounded: Any, column: str, plain: tuple[type, Any], buffer: Any
 ) -> Any:
     """One entry's number, read the way the whole read would have read it.
 
-    The reader's tree and the leaf's block are asked again at every entry, since a chain
-    changes them; anything other than the tree and the block this was settled on, an entry
-    before the first, or a value of another kind than the last entry's answers ``None``, and
-    the whole read runs.
+    The reader's tree is asked again at every entry, since a chain changes it; anything
+    other than the tree this was settled on, an entry before the first, or a value of
+    another kind than the last entry's answers ``None``, and the whole read runs.
+
+    The number comes back out of the leaf's block, not out of the stored entry, so a
+    write the loop made through the reader's pointer - ``(*v)--``, ``*v = x`` - is part
+    of the entry it belongs to, as it is in ROOT, whose proxy reads its entry into
+    memory once and hands ``*value`` back out of that memory until ``Next()`` loads the
+    next entry over it.
     """
-    kind, made = plain
+    kind = plain[0]
 
     def read() -> Any:
         tree = reader._reader._tree
@@ -738,17 +743,15 @@ def _settled_read(
         entry = tree._read_entry
         if entry < 0:
             return None
-        raw = tree._value_at(column, entry)
-        if type(raw) is not kind:
-            return None
-        if holder is not None:
-            value = made(raw)
-            holder.value = value
-        else:
-            block[0] = raw
-            value = made(block[0])
+        if buffer.entry != entry:
+            # The entry moved and the block still holds the last one's numbers: it is
+            # loaded from the stored entry, over what a write left in it.
+            raw = tree._value_at(column, entry)
+            if type(raw) is not kind:
+                return None
+            buffer.reload(entry)
         reader._read_status = reader.kReadSuccess
-        return value
+        return buffer.item(0)
 
     return read
 
@@ -1313,7 +1316,7 @@ class TTreeReaderValue(_Read):
         storage = _settled_storage(buffer)
         if storage is None:
             return None
-        return _settled_read(self, where, self._leaf.column, plain, *storage)
+        return _settled_read(self, where, self._leaf.column, plain, buffer)
 
     def __getattr__(self, name: str) -> Any:
         """``r->ToString()``: C++'s ``operator->`` of a value reader is the object the branch
