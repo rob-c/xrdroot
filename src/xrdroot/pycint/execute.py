@@ -328,11 +328,18 @@ def run_source(
     prepared = normalise_doxygen_blocks(source)
     preload(prepared)
     before = dict(DECLARED) if declares_namespaces(prepared) else None
+    dialect_taken = dialect if dialect is not None else session_dialect()
+    looked_in = _looked_in(dialect_taken)
     with _doxygen_reads():
-        done = _cxx.run_source(
-            prepared, file, args, dialect=dialect or session_dialect(), namespace=root,
-            use_cache=use_cache, call=call, kept=kept,
-        )
+        try:
+            done = _cxx.run_source(
+                prepared, file, args, dialect=dialect_taken, namespace=root,
+                use_cache=use_cache, call=call, kept=kept,
+            )
+        finally:
+            # A macro's ``using namespace`` directives are its own, as a translation unit's
+            # are: what it brought in by them is not in force for what runs after it.
+            dialect_taken.host_object.restore_lookins(looked_in)
     if before is None:
         return done
     source_module = done if isinstance(done, dict) else None
@@ -410,6 +417,7 @@ def run_program(
     # The files are loaded and then started from the first one, and it is that macro which runs:
     # a ``.x`` inside it pushes its own name and finds this one again when it returns.
     with named(session), running(paths[0]), _doxygen_reads():
+        looked_in = _looked_in(dialect)
         try:
             return _cxx.run_program(
                 wheres, args, argv, dialect=dialect, use_cache=use_cache, compiled=compiled
@@ -418,6 +426,16 @@ def run_program(
             if len(wheres) > 1 or GTEST.search(_read(wheres[0])):
                 raise
             return _only_loaded(wheres[0])
+        finally:
+            # A program's ``using namespace`` directives are its own, as a translation unit's
+            # are: what one of its files brought in by them is not in force for the next.
+            dialect.host_object.restore_lookins(looked_in)
+
+
+def _looked_in(dialect: Any) -> tuple[str, ...]:
+    """The host's looked-in namespaces, where it keeps them: a program's ``using namespace``
+    directives are restored to this once it has run."""
+    return tuple(dialect.host_object.looked_in())
 
 
 #: The header of a test program, which is wrong to have no tests.

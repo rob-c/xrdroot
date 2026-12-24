@@ -489,3 +489,18 @@ def test_a_dotted_name_of_a_leaf_that_is_not_alone_on_its_branch_is_left_to_the_
     assert jitted.leaf_paths(engine, "x * 2") == "x * 2"  # no column named at all
     made = frame.Define("y", lambda: 1)
     assert jitted.leaf_paths(made._inner, "y.a") == "y.a"  # no branch behind the column
+
+
+def test_a_programs_using_namespaces_are_its_own_and_do_not_leak(tmp_path, capsys):
+    """A program's ``using namespace`` directives are its own, as a C++ translation unit's
+    are: what the macro above brought in by them is not in force once it has run, and the
+    next one's names - ``ROOT::RVec`` among them - resolve as they did before it."""
+    macro = tmp_path / "leak.C"
+    macro.write_text(
+        "using namespace ROOT::VecOps;\nusing namespace ROOT::Experimental;\n"
+        'void leak() { RVec<int> v{0, 1}; printf("%d\\n", Any(v)); }\n'
+    )
+    cint.run(str(macro))
+    assert capsys.readouterr().out == "1\n"
+    frame = ROOT.RDataFrame(2).Define("v", "ROOT::RVec<float>(2, 41.)")
+    assert all(row.tolist() == [41.0, 41.0] for row in frame.AsNumpy(["v"])["v"])

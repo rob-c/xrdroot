@@ -105,6 +105,18 @@ class RootProxy(HostNamespace):
         """Are names looked up in the session's own ROOT, and not in one a test has bound?"""
         return not self._bound or self._bound[-1] is sys.modules.get(DEFAULT)
 
+    def looked_in(self) -> tuple[str, ...]:
+        """The namespaces a program has said ``using`` for, in the order they are looked in."""
+        return tuple(self._namespaces)
+
+    def restore_lookins(self, namespaces: tuple[str, ...]) -> None:
+        """Put the looked-in namespaces back as they were: a program's ``using namespace``
+        directives are its own, as a C++ translation unit's are, and what it runs them for
+        over - ROOT does not have the next macro look its names up through the last one's."""
+        if self._namespaces != namespaces:
+            object.__setattr__(self, "_namespaces", tuple(namespaces))
+            self._resolved.clear()
+
     def __setattr__(self, name: str, value: Any) -> None:
         """``n = 2`` of a macro's own variable, which pyroot hands out where it has none of the
         name itself, or of one of ROOT's."""
