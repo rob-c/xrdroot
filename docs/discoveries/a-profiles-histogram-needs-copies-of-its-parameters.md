@@ -24,10 +24,12 @@ copy._obs = copy._list_proxy("paramOfInterest", [p.clone(p.GetName()) for p in s
 
 ## How the flat target was established
 
-The cached harness oracle `3.png` for this tutorial (34668 bytes) is a comb of 1600 spikes, but a
-**fresh** oracle run does not reproduce it: the full-flow probe dumped ROOT's own 1600 bin contents
-as essentially all zeros with a single 6.3494e-08 corner, and drawing exactly that grid back in ROOT
-gives a plane at the base with one spike — not a comb. Three ROOT probes pinned the rendering rules:
+The cached harness oracle `3.png` for this tutorial (34668 bytes) is a comb of 1600 spikes, and a
+fresh oracle run reproduces it byte for byte — the comb is ROOT's honest output, not a stale cache.
+The full-flow probe dumped ROOT's own 1600 bin contents as essentially all zeros with a single
+6.3494e-08 corner, while a standalone probe of the same tutorial's field reports a grid every bin of
+which is 6.349546310957521e-08, xrdroot's own value to all 17 digits; ROOT's bins disagree with each
+other only by noise of order 1e-10. Three ROOT probes pinned the rendering rules:
 
 | histogram | ROOT z range | ROOT draws |
 |---|---|---|
@@ -35,9 +37,10 @@ gives a plane at the base with one spike — not a comb. Three ROOT probes pinne
 | every bin 6.3495e-08 except one at 0 | `[0, 1.1×max]` | plane at the top, one drop-to-zero spike |
 | oracle's own grid (zeros + one 6.3494e-08) | `[0, 1.1×max]` | plane at the base, one spike |
 
-So ROOT's `surf` style for a constant field is what xrdroot already draws, and the comb in the cached
-PNG corresponds to neither the grid ROOT produces today nor any of the three. The stale cache entry
-was deleted and the oracle re-run.
+So ROOT's `surf` style for a nearly constant field paints each cell's quadrilateral boundary, which is
+what turns a flat surface into that comb; the comb is a rendering style, not a data question. The
+z-range rules agree, the physics agrees, and what is left is the wireframe itself — see
+`roots-surf-z-range-matches-but-its-wireframe-does-not.md`.
 
 ```mermaid
 flowchart LR
