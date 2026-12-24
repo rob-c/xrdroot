@@ -20,6 +20,7 @@ import numpy as np
 
 from ... import plugins
 from ...errors import UnsupportedFeatureError
+from ...pycxx import nodes as cxx
 from ...rdf.asked import asked
 
 __all__ = ["JIT_METHODS", "early", "expanded", "holds_objects", "jitted", "leaf_paths",
@@ -144,6 +145,48 @@ def _expand_short_names(frame: Any, text: str) -> str:
         text)
 
 
+def _sole_call(statements: list[Any]) -> Any | None:
+    """The one call a single-statement body hands back, or ``None`` for any other shape."""
+    if len(statements) != 1 or not isinstance(statements[0], cxx.Return):
+        return None
+    call = statements[0].value
+    if not isinstance(call, cxx.Call) or not isinstance(call.func, cxx.Name):
+        return None
+    return call
+
+def _carried(source: str, namespace: dict[str, Any]) -> str | None:
+    """The C++ type an ``auto`` function answers with, where its whole body hands back one
+    call to a function the session declared, whose return type the translation kept beside it.
+
+    C++ deduces the ``auto`` from the call's return type, and a column of it is then of
+    the type ROOT's own compilation would have written - not of what an empty probe can
+    tell of the values, which is nothing: a translated ``int`` helper that a frame's
+    string defines from would else be a column of ``double``, and an index one column
+    over is an integer in ROOT however it is read here.
+    """
+    from ...cppstd import typenames
+    from ...pycxx.dialect import using
+    from ...pycxx.parse_decl import parse
+    from ...pycxx.tokens import tokenize
+
+    try:
+        with using(plugins.require("interpreter.dialect")()):
+            function = parse(tokenize(source)).decls[0]
+    except Exception:  # a body that will not parse carries nothing
+        return None
+    if not isinstance(function, cxx.Function) or function.body is None:
+        return None
+    call = _sole_call(function.body.body)
+    if call is None:
+        return None
+    found = namespace.get("ROOT")
+    declared = getattr(found, str(call.func.text), None) if found is not None else None
+    declared = getattr(declared, "__cxx_returns__", None)
+    if declared is None:
+        return None
+    return typenames.short_type(str(declared), typenames.DROP_STD)
+
+
 def jitted(frame: Any, text: str) -> tuple[Any, list[str]]:
     """The C++ ``text`` as a function of the frame's columns it names, and those columns."""
     from .batched import compiled
@@ -163,8 +206,15 @@ def jitted(frame: Any, text: str) -> tuple[Any, list[str]]:
             f"evaluate it a batch at a time, and as a C++ function of its columns it failed "
             f"too - {why}") from why
     function = made["rdf_jitted"]
+    carried = _carried(source, function.__globals__)
     batched = compiled(source, used, function)
-    return (batched, batched.columns) if batched is not None else (function, used)
+    if batched is not None:
+        if carried is not None:  # never over what the batched path already knows
+            batched._rdf_return_type = carried
+        return (batched, batched.columns)
+    if carried is not None:
+        function._rdf_return_type = carried
+    return (function, used)
 
 
 def sampled(text: str) -> Any:

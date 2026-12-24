@@ -138,3 +138,31 @@ def test_a_string_that_assigns_to_a_column_is_refused_as_root_refuses_it() -> No
         _frame().Filter("x = 42")
     # a declaration of a local that is no column is what ROOT compiles happily
     assert _frame().Filter("bool out = x > 1.5; return out;").Count().GetValue() == 2
+
+
+def test_a_column_of_a_sole_call_is_of_the_type_the_call_answers_with() -> None:
+    """``auto`` is deduced from the return in C++: a frame's string that only hands back one
+    call to a function a script declared is a column of that function's own type - an
+    ``int`` helper makes an integer column, which an indexing expression accepts, where the
+    values alone tell a probe nothing, an empty batch having none of them."""
+    ROOT.gInterpreter.Declare("int WhereItIs() { return 0; }")
+    frame = _frame().Define("at", "WhereItIs()").Define("v", "ROOT::RVecI{1, 2, 3}")
+    assert frame.GetColumnType("at") == "int"
+    assert frame.Filter("v[at] == 1").Count().GetValue() == 4
+    alone, _columns = jitted.jitted(frame._inner, "ROOT::Math::Pi()")
+    assert getattr(alone, "_rdf_return_type", None) is None  # nothing the namespace types
+    macro, _columns = jitted.jitted(frame._inner, "#define SQ(x) ((x)*(x))\nreturn SQ(x);")
+    assert getattr(macro, "_rdf_return_type", None) is None  # a macro's body parses as none
+
+
+def test_a_probe_of_no_entries_keeps_a_defined_column_to_its_declared_type() -> None:
+    """``GetColumnType`` reads a batch of no entries to type a column by: a column defined
+    from a declared ``int`` helper stays an integer there, and the expression indexing a
+    collection by it types - as ROOT's compilation has it - rather than every answer of no
+    values reading as ``double``, which the indexing then refuses."""
+    ROOT.gInterpreter.Declare("int FirstOf(const ROOT::RVecI &v) { return 0; }")
+    frame = ROOT.RDF.FromNumpy({"v": np.array([[1, 2], [3, 4]], dtype=np.int32)})
+    made = frame.Define("at", "FirstOf(v)").Define("picked", "v[at]")
+    assert made.GetColumnType("at") == "int"
+    assert made.GetColumnType("picked") == "int"
+    assert made.AsNumpy(["picked"])["picked"].tolist() == [1, 3]

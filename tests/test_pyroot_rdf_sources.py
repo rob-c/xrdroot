@@ -407,3 +407,13 @@ def test_a_name_a_file_holds_as_something_else_is_not_a_dataset(tmp_path: Any) -
             'RDataFrame: unsupported data format for dataset "tnamed" in file')):  # fmt: skip
         ROOT.RDataFrame("tnamed", str(path))
     assert ROOT.RDataFrame("events", str(path)).Count().GetValue() == 10
+
+
+def test_a_frame_takes_its_files_from_any_iterable_as_roots_does(tmp_path):
+    """``RDataFrame``'s files are any range of names in C++ - a generator or a tuple as
+    much as a list, as df104 and df103 hand them over."""
+    one, two = tmp_path / "one.root", tmp_path / "two.root"
+    for path in (one, two):
+        ROOT.RDataFrame(10).Define("x", "1.").Snapshot("t", str(path), ["x"])
+    assert ROOT.RDataFrame("t", (str(p) for p in (one, two))).Count().GetValue() == 20
+    assert ROOT.RDataFrame("t", (str(one), str(two))).Count().GetValue() == 20

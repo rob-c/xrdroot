@@ -2079,6 +2079,10 @@ def _as_files(files: Any) -> Any:
         if not files:
             raise ValueError("RDataFrame: empty list of input files.")
         return [name for each in files for name in _read_names(each)]
+    if not isinstance(files, (str, bytes)) and isinstance(files, Iterable):
+        # a frame takes any iterable of names, as ROOT's does - a generator of them
+        # as much as a list, as the ATLAS analyses hand over
+        return _as_files(list(files))
     found = _read_names(files)
     return found[0] if len(found) == 1 else found
 

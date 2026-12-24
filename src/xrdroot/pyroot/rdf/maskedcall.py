@@ -101,7 +101,8 @@ def _bound(original: Any, name: str, rooted: bool,
     fallback = entrywise(original)
 
     def batch(*columns: Any) -> Any:
-        if (original.__code__ is not code
+        if (not _filled(columns)
+                or original.__code__ is not code
                 or vars(wrappers).get('_made') is not vars(rvec).get('_made')
                 or masknative.callee(original, name, rooted) is None
                 or not masknative.accepts(columns, vars(rvec).get('_made'))):
@@ -113,6 +114,13 @@ def _bound(original: Any, name: str, rooted: bool,
         return native(*selected)
 
     return _Batched(batch, used)
+
+
+def _filled(columns: tuple[Any, ...]) -> bool:
+    """Whether the batch holds an entry at all: a probe of none goes the plain way, whose
+    answer keeps the type the function declared rather than the masked call's, which knows
+    no dtype of an empty collection."""
+    return any(len(each) for each in columns)
 
 
 def _aligned(columns: tuple[Any, ...], arguments: list[tuple[int, int]]) -> bool:

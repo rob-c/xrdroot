@@ -101,14 +101,46 @@ def entrywise(function: Callable[..., Any], slot: bool = False,
     @functools.wraps(function)
     def batch(*given: Any) -> Any:
         first, columns = (list(given[:1]), given[1:]) if slot else ([], given)
-        rows = zip(*(entries(c) for c in columns), strict=False)
+        rows = list(zip(*(entries(c) for c in columns), strict=False))
+        if not rows:
+            empty = _empty_answer(function)
+            if empty is not None:
+                return empty  # a probe of no entries reads a column of the declared type
         return _column([function(*first, *([] if counted else values)) for values in rows])
 
     if not slot:  # a frame then calls it in turn with those defined beside it
         batch._rdf_by_entry = ByEntry(  # type: ignore[attr-defined]
-            (lambda _: function()) if counted else function, entries, _column
+            (lambda _: function()) if counted else function, entries, _answering(function)
         )
     return batch
+
+
+def _answering(function: Callable[..., Any]) -> Callable[[list[Any]], Any]:
+    """What a batch's answers make, with a probe of no answers kept to the type the function
+    declared - which the plain making of a column cannot know from no values at all."""
+
+    def answered(results: list[Any]) -> Any:
+        if not results:
+            empty = _empty_answer(function)
+            if empty is not None:
+                return empty
+        return _column(results)
+
+    return answered
+
+
+def _empty_answer(function: Callable[..., Any]) -> Any | None:
+    """An empty column of the C++ type the function says it answers with, or ``None`` where it
+    says nothing.
+
+    A probe of no entries reads a batch of every defined column, and an answer with no
+    type would be a column of ``double`` - ``np.asarray`` of an empty list - where the
+    real one is an ``int``, which an expression then refuses to index a collection by,
+    as the tutorial whose helper picks a lepton does.
+    """
+    declared = getattr(function, "_rdf_return_type", None)
+    of = NUMBERS.get(str(declared)) if declared is not None else None
+    return np.zeros(0, np.dtype(of)) if of else None
 
 
 def _pack_jagged(results: list[Any]) -> Jagged | None:
