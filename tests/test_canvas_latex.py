@@ -7,14 +7,19 @@ Helvetica's widths. Laid out here in the first Helvetica installed, each is
 ROOT's to the fraction of a pixel ROOT keeps. Where only a wider face is
 installed - matplotlib's DejaVu Sans, which is a tenth or so wider and taller
 - each is held to a quarter of ROOT's instead, which is what the layout,
-rather than the face, is answerable for.
+rather than the face, is answerable for. So it is where the FreeType doing
+the measuring is an older one than the references were measured with, which
+rounds some of the same advances a 64th apart and tips a form a whole pixel
+wider.
 """
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
+from matplotlib import ft2font
 
 from xrdroot.canvas import fonts
 from xrdroot.canvas.latex import formula_form
@@ -22,6 +27,16 @@ from xrdroot.canvas.latex import formula_form
 #: Whether ROOT's 4x is a face with Helvetica's widths here, as it was where ROOT measured.
 HELVETICA = Path(fonts.face(42)).stem.lower().replace(" ", "").startswith(
     ("helvetica", "texgyreheros", "nimbussans", "arial")
+)
+#: Whether the FreeType measuring the face is the one the references were measured with:
+#: matplotlib 3.11's, FreeType 2.14, whose every unhinted advance 2.13 also rounds to.
+#: Python 3.10's last matplotlib (3.10) carries the older FreeType 2.6, which rounds
+#: some a 64th apart, and a script shrunk on its own measure lands a size apart - so
+#: there, as where a wider face stands in, the layout rather than the measure is held
+#: to a quarter. ``XRDROOT_TEST_OTHER_MACHINE`` denies it, to try the tolerance here.
+MEASURED_FT = (
+    tuple(int(one) for one in ft2font.__freetype_version__.split(".")[:2]) >= (2, 13)
+    and not os.environ.get("XRDROOT_TEST_OTHER_MACHINE")
 )
 #: The pad ROOT measured in: a 700 by 500 canvas's, less its window's edges.
 PAD = (696, 472)
@@ -55,8 +70,13 @@ MEASURED = [
 
 
 def roots(value: float) -> object:
-    """ROOT's measure, to the hundredth of a pixel with Helvetica and to a quarter without."""
-    return pytest.approx(value, abs=0.01) if HELVETICA else pytest.approx(value, rel=0.25)
+    """ROOT's measure, to the hundredth of a pixel with Helvetica and this FreeType, and
+    to a quarter of it without either."""
+    return (
+        pytest.approx(value, abs=0.01)
+        if HELVETICA and MEASURED_FT
+        else pytest.approx(value, rel=0.25)
+    )
 
 
 @pytest.mark.parametrize(("text", "width", "height"), MEASURED)

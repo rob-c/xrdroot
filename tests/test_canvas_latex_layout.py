@@ -15,9 +15,11 @@ a face of Helvetica's widths is installed, and to a quarter elsewhere, as
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
+from matplotlib import ft2font
 
 from test_canvas_draw import NDC, fills, lines, make, prim, texts, written
 from xrdroot.canvas import fonts
@@ -29,6 +31,16 @@ HELVETICA = (
     .stem.lower()
     .replace(" ", "")
     .startswith(("helvetica", "texgyreheros", "nimbussans", "arial"))
+)
+#: Whether the FreeType measuring the face is the one the references were measured with:
+#: matplotlib 3.11's, FreeType 2.14, whose every unhinted advance 2.13 also rounds to.
+#: Python 3.10's last matplotlib (3.10) carries the older FreeType 2.6, which rounds
+#: some a 64th apart, and a script shrunk on its own measure lands a size apart - so
+#: there, as where a wider face stands in, the layout rather than the measure is held
+#: to a quarter. ``XRDROOT_TEST_OTHER_MACHINE`` denies it, to try the tolerance here.
+MEASURED_FT = (
+    tuple(int(one) for one in ft2font.__freetype_version__.split(".")[:2]) >= (2, 13)
+    and not os.environ.get("XRDROOT_TEST_OTHER_MACHINE")
 )
 #: The pad ROOT measured in: a 700 by 500 canvas's, less its window's edges.
 PAD = (696, 472)
@@ -48,8 +60,13 @@ def form(text, size=0.05, font=42):
 
 
 def roots(value):
-    """ROOT's measure, to the hundredth of a pixel with Helvetica and to a quarter without."""
-    return pytest.approx(value, abs=0.01) if HELVETICA else pytest.approx(value, rel=0.25)
+    """ROOT's measure, to the hundredth of a pixel with Helvetica and this FreeType, and
+    to a quarter of it without either."""
+    return (
+        pytest.approx(value, abs=0.01)
+        if HELVETICA and MEASURED_FT
+        else pytest.approx(value, rel=0.25)
+    )
 
 
 def test_a_script_of_a_script_shrinks_until_it_is_a_third_and_more_as_small_then_stays():
