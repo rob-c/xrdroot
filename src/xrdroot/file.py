@@ -16,13 +16,14 @@ import itertools
 import os
 import struct
 import weakref
+from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any
 
 from .buffer import Buffer, as_datetime
 from .compression import decompress
 from .errors import FormatError, UnsupportedFeatureError
 from .streaming import Stream, vector_read
-from .transport import parse
+from .transport import mirrored, parse
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -42,6 +43,15 @@ OPENED: weakref.WeakValueDictionary[int, ROOTFile] = weakref.WeakValueDictionary
 _ORDER = itertools.count()
 
 
+#: How many bytes of a remote file one mirror copy may hold: a dataset file is
+#: worth a copy however big it is, and whatever opens the file reads the remote
+#: one rather than refuse to open a bigger file at all.
+MIRROR_LIMIT = 1 << 32
+
+#: How much of a remote file is read at a time while its copy is being made.
+MIRROR_STEP = 1 << 20
+
+
 class Reopener:
     """How to get another handle on the same file, in another process.
 
@@ -56,12 +66,50 @@ class Reopener:
         self.config = config
 
     def __call__(self) -> IO[bytes]:
+        mirror = mirrored(self.target)
+        if mirror is not None and mirror.is_file():
+            return open(mirror, "rb")
         url = parse(self.target)
         if url.is_local:
             return open(url.path, "rb")
         from xrdclient.io import open_url
 
-        return open_url(url, "rb", config=self.config)
+        handle = open_url(url, "rb", config=self.config)
+        return handle if mirror is None else _kept(handle, mirror)
+
+
+def _kept(handle: IO[bytes], mirror: Path) -> IO[bytes]:
+    """``handle``'s file copied into the mirror and opened there - or ``handle``
+    itself, where the copy cannot be made: the mirror is a convenience, and a
+    file it cannot hand over locally is still read remotely.
+
+    The copy is made beside its own place and moved over it whole, so a reader
+    that comes while another is copying finds either no file or all of one.
+    """
+    made: Path | None = None
+    try:
+        handle.seek(0, 2)
+        size = handle.tell()
+        handle.seek(0)
+        if size > MIRROR_LIMIT:
+            return handle
+        mirror.parent.mkdir(parents=True, exist_ok=True)
+        made = mirror.with_name(f"{mirror.name}.{os.getpid()}.tmp")
+        with open(made, "wb") as kept:
+            while True:
+                chunk = handle.read(MIRROR_STEP)
+                if not chunk:
+                    break
+                kept.write(chunk)
+        made.replace(mirror)
+        made = None
+    except OSError:
+        if made is not None:
+            with contextlib.suppress(OSError):
+                made.unlink(missing_ok=True)
+        return handle
+    handle.close()
+    return open(mirror, "rb")
 
 
 #: How many read-ahead windows one source keeps: 16 MB of a file at a time.

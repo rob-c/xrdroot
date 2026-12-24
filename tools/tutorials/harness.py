@@ -401,6 +401,11 @@ class Harness:
         # xrdroot has none of its own, so it is told where the ones being run
         # are, and both sides read the same files.
         env.setdefault("ROOT_TUTORIAL_DIR", self._tutorial_dir())
+        # The datasets the tutorials read over the network are mirrored locally, so
+        # that a tutorial's verdict says what the code did, not what the link did:
+        # each remote file is copied on its first opening and read from the mirror
+        # ever after, the oracle's own outputs being cached the same way.
+        env.setdefault("XRDROOT_REMOTE_MIRROR", str(self.settings.cache / "mirror"))
         # ``python3`` is the Python of each side, and what one of them cannot import
         # neither does.
         own = Path(self.settings.xrdroot_python).parent
