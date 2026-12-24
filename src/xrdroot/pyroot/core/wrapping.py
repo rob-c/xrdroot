@@ -100,6 +100,12 @@ def from_members(classname: str, members: Any) -> Any:
     return factory(held) if isinstance(held, (dict, list)) else None
 
 
+#: Classes whose own module is being imported right now. A key is read while its class's name is
+#: looked up, and looking that name up reads the open files - which would read the same key
+#: again, for ever. A class already being resolved answers none, and the read goes on.
+_RESOLVING: set[str] = set()
+
+
 def _late_registered(classname: str) -> Callable[[Any], Any] | None:
     """The factory a class's own module registers, imported now that a file names the class.
 
@@ -108,9 +114,16 @@ def _late_registered(classname: str) -> Callable[[Any], Any] | None:
     module that registers how a ``TGeometry`` is made - imported when the cast names the
     class - is too late for the reading unless the reading asks for the class itself.
     """
+    if classname in _RESOLVING:
+        return None
     import xrdroot.pyroot as namespace  # asked for a name, it gathers the module holding it
 
-    if getattr(namespace, classname, None) is None:
+    _RESOLVING.add(classname)
+    try:
+        found = getattr(namespace, classname, None)
+    finally:
+        _RESOLVING.discard(classname)
+    if found is None:
         return None
     return FROM_MEMBERS.get(classname)
 

@@ -34,6 +34,9 @@ class TPave(Drawn):
     classname = "TPave"
     groups: ClassVar[tuple[str, ...]] = ("line", "fill")
     fields: ClassVar[dict[str, type]] = PAVE_FIELDS
+    #: A pave holds its own name, so one made without corners says it has none: ROOT's
+    #: ``TPave()`` answers ``""`` while ``TPave(x1, y1, x2, y2)`` names itself ``TPave``.
+    keeps_name = True
 
     def __init__(
         self, x1: float = 0.0, y1: float = 0.0, x2: float = 0.0, y2: float = 0.0,

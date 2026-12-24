@@ -38,6 +38,7 @@ from typing import Any
 import numpy as _np
 
 from ...compression import spelled
+from ...cppstd.cells import Cell
 from ...cppstd.containers import std
 from ...errors import ROOTError, UnsupportedFeatureError
 from ...remote import WebFile, fetch, is_remote
@@ -567,10 +568,23 @@ class TDirectoryFile(TDirectory):
 
     # -- writing ----------------------------------------------------------------------------
 
+    def WriteObject(self, obj: Any, name: Any = None, option: Any = "", bufsize: int = 0) -> int:
+        """``WriteObject(obj, name)``: ``obj`` written here, as ROOT's templated overload does.
+
+        ROOT resolves ``WriteObject(&value, "name")`` to the template that asks the dictionary
+        for ``T``'s class, so a ``std::string`` is written as the class ``string`` and a
+        container as its own class - not as a ``TObject``, which is the other overload. A
+        translated ``&value`` names a cell that holds it.
+        """
+        held = obj.value if isinstance(obj, Cell) else obj
+        own = held.GetName() if name is None and _named(held) else name
+        return self.WriteTObject(held, own, option)
+
     def WriteTObject(self, obj: Any, name: Any = None, option: Any = "", bufsize: int = 0) -> int:
         """``WriteTObject``: ``obj`` written here under ``name`` or its own, as the next cycle."""
+        obj = obj.value if isinstance(obj, Cell) else obj
         writer = self._writable()
-        called = str(name) if name else (obj.GetName() or obj.ClassName())
+        called = str(name) if name else _made_name(obj)
         if writer is None:
             message(
                 "Error",
@@ -585,14 +599,29 @@ class TDirectoryFile(TDirectory):
         encoded = _encode_cutflow(obj, called)
         if encoded is not None:
             obj = encoded
+        if self._write_known(writer, obj, called):
+            return 1
+        return self._write_boxed(writer, obj, called)
+
+    def _write_known(self, writer: Any, obj: Any, called: str) -> bool:
+        """``obj`` written as the class it says it is, if a route here knows that class."""
         declared = payload_of(obj)
         if declared is not None:  # an object of a class C++ declared, by its declaration
             writer.write(called, declared, title=declared.title)
             key = self._note_key(called, declared.title, declared.classname)
             key._key = _Written(declared)
-            return 1
+            return True
         if self._write_container(writer, obj, called):
-            return 1
+            return True
+        if hasattr(obj, "GetTitle"):
+            return False  # an object of ROOT's own, written below as its own class's record
+        # A value of no class of ROOT's own - a ``std::string``, a ``complex<float>`` - is
+        # written as the class it is, which is what ROOT's templated overload does with it.
+        self._write_any(_declared_name(obj), obj, called)
+        return True
+
+    def _write_boxed(self, writer: Any, obj: Any, called: str) -> int:
+        """An object of ROOT's own, written as the record its own class makes of it."""
         known = len(writer._file._processes())
         from ..graphics.padfile import _boxed
 
@@ -2037,6 +2066,25 @@ def _a_container(found: type) -> bool:
     class for ``complex<double>`` too, and that one has no item kind at all.
     """
     return any(one is not None for one in _kinds_of(found))
+
+
+def _named(obj: Any) -> bool:
+    """Whether ``obj`` of ROOT's own says what it is called."""
+    return hasattr(obj, "GetName")
+
+
+def _made_name(obj: Any) -> str:
+    """The name a key carries when none is given: the object's own, empty or not, which is what
+    ROOT's ``WriteTObject`` takes, and the class it is for a value that has no name at all.
+    """
+    if not _named(obj):
+        return _declared_name(obj)
+    return str(obj.GetName())
+
+
+def _declared_name(obj: Any) -> str:
+    """The C++ class ``obj`` is written as: the name its Python class carries, or its own."""
+    return str(getattr(type(obj), "__cpp_name__", "")) or type(obj).__name__
 
 
 def _a_container_object(obj: Any, spelled: str) -> bool:

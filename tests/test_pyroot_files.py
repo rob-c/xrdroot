@@ -479,6 +479,43 @@ def test_writeobjectany_writes_a_complex_under_the_class_name_it_is_handed():
             expect((data[at : at + key.nbytes - key.keylen].hex(), payload))
 
 
+def test_writeobject_of_a_value_writes_the_class_that_value_is():
+    """``WriteObject(&foo, "foo")`` reaches ROOT's templated overload, not the ``TObject``
+    one: the key of a ``std::string`` has the class ``string`` and a container's its own
+    class, and each reads back as the value written. A translated ``&foo`` arrives as the
+    cell that holds it, which is unwrapped before the key is made."""
+    from xrdroot.cppstd.cells import Cell
+
+    out = ROOT.TFile("values.root", "RECREATE")
+    expect(
+        (out.WriteObject(Cell(ROOT.std.string("foo")), "foo"), 1),
+        (out.WriteObject(ROOT.std.vector["int"]([10, 20]), "vecint"), 1),
+        (out.GetKey("foo").GetClassName(), "string"),
+        (out.GetKey("foo").GetTitle(), ""),
+        (out.GetKey("vecint").GetClassName(), "vector<int>"),
+    )
+    out.Close()
+    held = ROOT.TFile("values.root")
+    expect(
+        (str(held.Get("foo")), "foo"),
+        (list(held.Get("vecint")), [10, 20]),
+    )
+    held.Close()
+
+
+def test_a_value_written_without_a_name_is_keyed_by_the_class_it_is():
+    """``WriteObject(&foo)`` of a value that has no name of its own - a ``std::string`` has none -
+    takes the class it is for the key's name, the way ROOT takes an object's own name and, one
+    that holds none, the name of its class."""
+    out = ROOT.TFile("valueless.root", "RECREATE")
+    expect((out.WriteTObject(ROOT.std.string("foo")), 1))
+    expect((out.GetKey("string").GetClassName(), "string"))
+    out.Close()
+    held = ROOT.TFile("valueless.root")
+    expect((str(held.Get("string")), "foo"))
+    held.Close()
+
+
 def test_writeobjectany_writes_a_standard_container_as_writeobject_does():
     """Whatever it is called - ``std::vector<float>`` - the key's class is ``vector<float>``,
     and the payload is the one of ROOT 6.40.04's file: no byte count, a version of 0, how many

@@ -94,6 +94,10 @@ class Drawn:
     defaults: ClassVar[dict[str, Any]] = {}
     #: Members with a Set and a Get of their own: ``"X1"`` is ``SetX1`` of ``fX1``.
     fields: ClassVar[dict[str, type]] = {}
+    #: Whether ROOT's class keeps a name of its own. A ``TLine`` made without one asks its class
+    #: for the name, while a ``TPave`` - whose ``GetName`` hands back its own empty ``fName`` -
+    #: answers nothing, and ROOT writes no name into the key it makes.
+    keeps_name: ClassVar[bool] = False
 
     def __init__(self, **members: Any) -> None:
         start: dict[str, Any] = {"fName": "", "fTitle": "", "fBits": HEAP, "fUniqueID": 0}
@@ -164,7 +168,12 @@ class Drawn:
     # -- TObject --------------------------------------------------------------
 
     def GetName(self) -> str:
-        return str(self.members.get("fName", ""))
+        """``TObject::GetName``: what the object is called, which for one that keeps no name of its
+        own is its class's - so a ``TLine`` made unnamed is called ``TLine``, and a key written for
+        it carries that name too.
+        """
+        name = str(self.members.get("fName", ""))
+        return name if name or self.keeps_name else self.classname
 
     def SetName(self, name: str) -> None:
         self.members["fName"] = str(name)
@@ -244,4 +253,6 @@ class Drawn:
 
     def __repr__(self) -> str:
         name = self.GetName()
-        return f"<{self.classname} {name!r}>" if name else f"<{self.classname}>"
+        if not name or name == self.classname:  # an unnamed one is named after its class
+            return f"<{self.classname}>"
+        return f"<{self.classname} {name!r}>"
