@@ -19,7 +19,7 @@ from typing import Any
 
 from ..pycxx import gtest_macros
 from ..pycxx.ctype import CType
-from ..pycxx.dialect import Dialect, Prelude
+from ..pycxx.dialect import Dialect, Prelude, using
 from ..pycxx.variables import SESSION, VARIABLES, keep_variables
 from . import emit, returned
 from .layouts import LAYOUTS
@@ -761,6 +761,17 @@ def _library_constant(name: str) -> int | None:
 
 
 #: ROOT's dialect of C++.
+def _session() -> Any:
+    """The ROOT dialect active for a translated program's run, not only for its writing.
+
+    An overload's candidates are ranked when the program runs, and a string class's
+    fit to a ``const char *`` parameter is the dialect's own promise - ``TString`` converts
+    as C++ converts it - so the dialect a program was translated in stays the one its
+    calls are dispatched in, past the translation that would otherwise end with it.
+    """
+    return using(ROOT)
+
+
 ROOT = Dialect(
     name="root",
     translator="xrdroot.pycint",
@@ -874,6 +885,7 @@ ROOT = Dialect(
     loaded=_loaded,
     parsed=_parsed,
     noted=_noted,
+    session=_session,
     sources=(Path(__file__).parent,),
 )
 

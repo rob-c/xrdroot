@@ -475,3 +475,33 @@ def test_a_call_inside_a_generic_lambda_keeps_the_run_s_dispatcher() -> None:
     python = translate(source, "t.C")
     assert "kind(x)" in python
     assert "kind__" not in python.split("def t")[1]
+
+
+def test_a_tstring_argument_is_dispatched_by_the_dialect_a_program_runs_in(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A dialect's string class fits a ``const char *`` parameter by the dialect's own
+    promise, and the promise has to hold when the program runs, not only while it is
+    translated: the session runs in its dialect.  ``StandardHypoTestInvDemo.C`` hands
+    ``SetParameter`` a ``TString`` against four overloads, and the one ROOT picks by the
+    class's own conversion was refused before the run kept the dialect."""
+    source = """
+    struct Tool {
+       void SetParameter(const char *name, const char *value);
+       void SetParameter(const char *name, int value);
+    };
+    void Tool::SetParameter(const char *name, const char *value) {
+       printf("%s=%s\\n", name, value);
+    }
+    void Tool::SetParameter(const char *name, int value) {
+       printf("%s=%d\\n", name, value);
+    }
+    void t() {
+       Tool tool;
+       TString where("res.root");
+       tool.SetParameter("file", where);
+       tool.SetParameter("count", 3);
+    }
+    """
+    run_source(source, "t.C")
+    assert "file=res.root\ncount=3" in capsys.readouterr().out

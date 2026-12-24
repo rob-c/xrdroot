@@ -28,6 +28,7 @@ from typing import Any
 
 from ..errors import MissingMacroError
 from ..pycxx import execute as _cxx
+from ..pycxx.dialect import using
 from ..pycxx.errors import MacroError, NothingToRun, Refusal
 from ..pycxx.runtime.namespace import DECLARED
 from ..pycxx.runtime.objects import static_storage
@@ -155,7 +156,8 @@ def arguments(text: str) -> tuple[Any, ...]:
     python = translation(source, "<arguments>", dialect=DIALECT).python
     taken: list[Any] = []
     namespace: dict[str, Any] = {"__name__": "__cint_arguments__"}
-    exec(compile(python, "<arguments>", "exec"), namespace)
+    with using(DIALECT):
+        exec(compile(python, "<arguments>", "exec"), namespace)
     namespace["ROOT"] = _Taker(taken)
     namespace["__arguments"]()
     return tuple(taken[0]) if taken else ()

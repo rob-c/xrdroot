@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from ...cppstd.cells import Cell
+from ...pycxx.dialect import using
 from ...pycxx.errors import CxxError as CintError
 from ...pycxx.errors import Refusal
 from ...pycxx.runtime.namespace import DECLARED
@@ -160,7 +161,8 @@ class Unit:
         self.code: dict[tuple[str, int, int], str] = {}
         self.dumps: dict[tuple[str, int, int], str] = {}
         made, _ = translate_declaring("", FILE)
-        exec(compile(made.python, "<ROOT_prompt header>", "exec"), self.namespace)
+        with using(session_dialect()):
+            exec(compile(made.python, "<ROOT_prompt header>", "exec"), self.namespace)
 
     def name(self, stem: str) -> str:
         """A name no other input used: for a wrapper function, or a value's capture."""
@@ -362,16 +364,20 @@ class Unit:
     def _define(self, made: Any, selected: list[ast.stmt], label: str) -> None:
         """Run an input's statements in two: up to the last function it defines, and those
         after, which are to find that function in one set with the others of its name that
-        the inputs and the macros before it defined."""
+        the inputs and the macros before it defined. Both run in the session's dialect, as
+        every run of translated code does: an overload is chosen by the dialect's promises,
+        a string class fitting a ``const char *``, and a call this input makes to a
+        function an earlier one defined is dispatched by it too."""
         functions = {name: notes for name, notes in made.functions.items()
                      if not name.startswith("xrdroot_")}  # fmt: skip
         last = max((index for index, statement in enumerate(selected, start=1)
                     if _defines(statement, functions)), default=0)  # fmt: skip
         refresh_functions(self.namespace)
-        for part in (selected[:last], selected[last:]):
-            code = compile(ast.Module(body=part, type_ignores=[]), label, "exec")
-            exec(code, self.namespace)
-            declare_functions(self.namespace, functions)
+        with using(session_dialect()):
+            for part in (selected[:last], selected[last:]):
+                code = compile(ast.Module(body=part, type_ignores=[]), label, "exec")
+                exec(code, self.namespace)
+                declare_functions(self.namespace, functions)
 
     def _located(self, why: BaseException) -> tuple[str, int] | None:
         """The C++ line ``why`` was raised at: of the innermost prompt line it went through."""
