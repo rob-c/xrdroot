@@ -27,3 +27,13 @@ sequenceDiagram
 
 `(T *)0` and `(T *)nullptr` both name the class; an address of an object is passed as the object,
 as before.
+
+## The other side: a library that receives one
+
+A null of a class has nothing of that class's own — no `GetNodes`, no `GetTopNode` — so a
+method that guards only `if geometry is None` never sees it. `RGeomDescription::Build` was such
+a method: `d.Build((TGeoVolume *)nullptr)` fell through to the branch that describes a volume
+and died asking a `NullPointer` for its nodes. A null of the class a parameter expects means
+"nothing here", exactly as `None` does, so `Build` answers both the same way — nothing
+described, the limits the caller set untouched — and `eve7_geometry_keep` prints ROOT's
+`novol 0 lev 7 n 70 f 77 seg 9 top 0 stack 0` again.

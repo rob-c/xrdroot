@@ -94,3 +94,22 @@ class _Handed:
 
     def __init__(self, classname, members):
         self.classname, self.members = classname, members
+
+
+def test_a_null_geometry_builds_nothing_and_leaves_the_limits_a_caller_set(geometry):
+    """``Build((TGeoVolume *)nullptr)``: ROOT's ``nullptr`` arrives as the translator's null of
+    its class, which is neither ``None`` nor a volume, and describes no node at all."""
+    from pycxx.runtime.objects import null_of
+
+    made = ROOT.RGeomDescription()
+    made.Build(geometry)
+    assert made.GetNumNodes() == 2
+    made.SetVisLevel(7)
+    made.SetMaxVisNodes(70)
+    made.SetNSegments(9)
+    made.Build(null_of("TGeoVolume"))
+    assert not made.IsBuild()
+    assert (made.GetVisLevel(), made.GetMaxVisNodes(), made.GetNSegments()) == (7, 70, 9)
+    made.Build(geometry)
+    made.Build(null_of("TGeoManager"))
+    assert not made.IsBuild()

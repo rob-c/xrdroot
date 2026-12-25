@@ -17,6 +17,7 @@ import numpy as np
 
 from ...errors import UnsupportedFeatureError
 from ...geom.description import ALWAYS, AT_THE_BOTTOM, NEVER, Description, Entry, Place, WrongChild
+from ...pycxx.runtime.objects import NullPointer
 from ..core.refs import load, store
 from ..geom.manager import current_manager
 from .geomtold import Config, Solids, base_of, drawing, item_of, json_of
@@ -161,9 +162,15 @@ class RGeomDescription:
 
     def Build(self, geometry: Any, name: Any = "") -> None:
         """``Build(manager, volume)``: the whole geometry, only the first place of the volume
-        named drawn of it; or ``Build(volume)``, that volume and what is in it."""
+        named drawn of it; or ``Build(volume)``, that volume and what is in it.
+
+        A null ``TGeoVolume *`` or ``TGeoManager *`` - what ``Build((TGeoVolume *)nullptr)``
+        hands over - is no geometry at all: nothing is described, and the limits a caller set
+        stay as they were. Such a pointer arrives as the translator's null of its class, which
+        is not ``None`` and has nothing of the geometry's own to ask.
+        """
         self._forget()
-        if geometry is None:
+        if geometry is None or isinstance(geometry, NullPointer):
             return
         if not hasattr(geometry, "GetTopNode"):
             self._describe(None, geometry)
