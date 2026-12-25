@@ -259,7 +259,7 @@ def test_a_field_made_from_a_type_name_comes_back_in_a_result() -> None:
     # descriptor builder's is the ``RError`` saying why there is none.
     assert isinstance(result, RResult) and result.IsValid() and result.GetError() is None
     field = result.Unwrap()
-    assert "RField" in result.Inspect() and "RResult" in repr(result)
+    assert result.Inspect() is field and "RResult" in repr(result)
     assert type(field) is ROOT.RField and isinstance(field, RFieldBase)
     assert (field.GetFieldName(), field.GetTypeName(), field.GetDescription()) == (
         "pt", "std::vector<float>", "momenta")  # fmt: skip

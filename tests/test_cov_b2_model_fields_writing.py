@@ -290,7 +290,9 @@ def test_enum_class_call_and_error_result_formatting() -> None:
     assert str(err) == "something went wrong"
     assert "something went wrong" in repr(err)
     bad = RResult(error=err)
-    assert bad.Inspect() == "something went wrong"
+    with pytest.raises(RException) as raised:
+        bad.Inspect()
+    assert raised.value.what().startswith("something went wrong")
     assert "RError" in repr(bad)
 
 

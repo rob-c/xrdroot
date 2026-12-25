@@ -20,6 +20,7 @@ from ...cppstd.cells import AttrRef, Cell, ItemRef
 from ...errors import RError, RException, UnsupportedFeatureError
 from ...rntuple.writer import LowPrecisionSpec
 from ..core.objects import typed
+from ..core.results import RResult as _RResult
 from ..core.stringmembers import MemberString
 from ..stl import std
 from .fields import (
@@ -446,7 +447,7 @@ def _check_indexed_subfields(items: Any) -> list[Any]:
 _SCHEMAS = itertools.count(1)
 
 
-class RResult:
+class RResult(_RResult):
     """``ROOT::RResult<T>``: what a maker that can fail hands back - the value, or why none.
 
     ``RFieldBase::Create`` returns one because the type name it is given may be
@@ -455,41 +456,22 @@ class RResult:
     handing back a result that has no field in it, so every one made here does. A
     descriptor builder hands back an error instead, since what it refuses is a
     descriptor a program made rather than a type name a program asked for.
+
+    What it throws over an error is the ntuple layer's, which is also a Python
+    ``ValueError``: the name a caller gave is a value, and Python's own callers catch
+    those. Everything else - ``Forward``, ``ForwardError``, the error a scope's end
+    throws over a result nobody read - is the foundation layer's, in
+    :class:`xrdroot.pyroot.core.results.RResult`.
     """
 
-    def __init__(self, value: Any = None, error: str | None = None) -> None:
-        self._value = value
-        self._error = None if error is None else RError(error)
+    def _thrown(self) -> RException:
+        """The exception an error is thrown as, with the report a macro reads kept whole.
 
-    def Unwrap(self) -> Any:
-        """``Unwrap()``: the value, as ROOT hands it over and throws where it has none."""
-        if self._error is not None:
-            raise _RValueError(self._error.GetReport())
-        return self._value
-
-    def ThrowOnError(self) -> Any:
-        """``ThrowOnError()``: the value, or the exception saying why there is none."""
-        return self.Unwrap()
-
-    def IsValid(self) -> bool:
-        return self._error is None
-
-    def GetError(self) -> RError | None:
-        """``GetError()``: why there is no value, and nothing at all when there is one."""
-        return self._error
-
-    def Inspect(self) -> str:
-        if self._error is not None:
-            return self._error.GetReport()
-        return str(self._value)
-
-    def __bool__(self) -> bool:
-        return self._error is None
-
-    def __repr__(self) -> str:
-        if self._error is not None:
-            return f"<RResult {self._error!r}>"
-        return f"<RResult {self._value!r}>"
+        The error itself is handed over, not its report: a caller catches this and asks
+        ``GetError().GetStackTrace()``, as ``gtest/core/foundation/testException`` does.
+        """
+        assert self._error is not None
+        return _RValueError(self._error)
 
 
 class _FieldObject:

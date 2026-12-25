@@ -98,6 +98,11 @@ PREDEFINED = f"""
    v void Streamer(TBuffer &b) {{ TClass::GetClass(#name)->Streamer(this, b); }}
 #define ClassDef(name, version) R__CLASS_VERSION(version) R__CLASS_INFO(name)
 #define ClassDefOverride(name, version) R__CLASS_VERSION(version) R__CLASS_INFO(name)
+#define R__LOG_PRETTY_FUNCTION __PRETTY_FUNCTION__
+#define R__LOG_AT {{R__LOG_PRETTY_FUNCTION, __FILE__, __LINE__}}
+#define R__FAIL(msg) ROOT::RError(msg, R__LOG_AT)
+#define R__FORWARD_RESULT(res) std::move(res.Forward(R__LOG_AT))
+#define R__FORWARD_ERROR(res) res.ForwardError(std::move(res), R__LOG_AT)
 #define ClassDefNV(name, version) R__CLASS_VERSION(version) R__CLASS_INFO_IMPL(name, )
 #define ClassDefInline(name, version) R__CLASS_VERSION(version) R__CLASS_INFO(name)
 #define ClassDefInlineOverride(name, version) R__CLASS_VERSION(version) R__CLASS_INFO(name)
@@ -809,6 +814,12 @@ LIBRARY_CONSTANTS: dict[str, int] = {
 }
 
 
+def _discarded(ctype: str) -> str | None:
+    """The method that ends a temporary of ``ctype``, for a class whose value does something
+    at the ``;`` that destroys it: a result nobody read throws over the error it carries."""
+    return "_destruct" if ctype == "ROOT::RResult" else None
+
+
 def _library_constant(name: str) -> int | None:
     """The number ROOT gives a constant a macro never sees declared: an enumerator of an
     enumeration ROOT's headers define and a macro includes by angle bracket, which a
@@ -966,6 +977,7 @@ ROOT = Dialect(
             "TIter",
             "RNTupleWriter",
             "RFieldObject",
+            "ROOT::RResult",  # which throws over an error nobody read as its scope ends
             "RFile",
             "RPageSourceFile",
             "RPageSinkFile",
@@ -994,6 +1006,8 @@ ROOT = Dialect(
     ),
     assigned_pattern=ASSIGNED,
     number_filled=NUMBER_FILLED,
+    wrapped_values=re.compile(r"^ROOT::RResult$"),
+    discarded=_discarded,
     containers=frozenset({"RVec", *TYPED_VECTORS}),
     typed_containers=TYPED_VECTORS,
     logical_objects=frozenset({"TCut"}),

@@ -280,6 +280,7 @@ nav:
   - "An unnamed leaf in a leaf list is legal and warned about": discoveries/an-unnamed-leaf-in-a-leaf-list-is-legal-and-warned-about.md
   - "A clone carries its source's reference table": discoveries/a-clone-carries-its-sources-reference-table.md
   - "An overlap check samples the surface a shape is drawn at": discoveries/an-overlap-check-samples-the-surface-a-shape-is-drawn-at.md
+  - "A result nobody reads throws at the semicolon that destroys it": discoveries/a-result-nobody-reads-throws-at-the-semicolon-that-destroys-it.md
   - Instructions:
       - Triage merge conflicts before delegating: instructions/triage-merge-conflicts-mechanically-before-delegating-and-never.md
   - "A NumPy 2 breakage needs a second venv": instructions/a-second-venv-built-as-ci-builds-it-is-the-only-way-to-see-a-numpy-2.md

@@ -24,6 +24,7 @@ FAMILIES = (
     "cformat",
     "cmemory",
     "messages",
+    "results",
     "tminuit",
     "minuit",
     "fumili",
