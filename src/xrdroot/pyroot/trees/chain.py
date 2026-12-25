@@ -448,12 +448,47 @@ class TChain(TTree):
         nentries: int = TTree.kMaxEntries,
         firstentry: int = 0,
     ) -> int:
+        """``TChain::Draw``: nothing is drawn where no file has been added, and nothing is said.
+
+        ROOT's chain draws through the tree its first element holds, and a chain without files
+        holds none - so ``ch->Add("MC2*.root")``, a pattern that matches nothing, leaves a chain
+        that a ``Draw`` quietly answers ``-1`` for, as roottest's ``testFriend3.cc`` needs.
+        """
+        if not self._files:
+            return -1
         chosen = super().Draw(varexp, selection, option, nentries, firstentry)
         if nentries:
             last = int(firstentry) + int(nentries) - 1
             all_files = nentries < 0 or last >= self.GetEntries()
             self._report_through(len(self._files) - 1 if all_files else self._home(last)[0])
         return chosen
+
+    def Scan(
+        self,
+        varexp: str = "",
+        selection: str = "",
+        option: str = "",
+        nentries: int = TTree.kMaxEntries,
+        firstentry: int = 0,
+    ) -> int:
+        """``TChain::Scan`` on a chain with no files yet: ROOT prints no table and no complaint."""
+        if not self._files:
+            return -1
+        return super().Scan(varexp, selection, option, nentries, firstentry)
+
+    def Project(
+        self,
+        hname: str,
+        varexp: str,
+        selection: str = "",
+        option: str = "",
+        nentries: int = TTree.kMaxEntries,
+        firstentry: int = 0,
+    ) -> int:
+        """``TChain::Project`` with no files yet: no histogram, and no word of it."""
+        if not self._files:
+            return -1
+        return super().Project(hname, varexp, selection, option, nentries, firstentry)
 
     def GetTreeNumber(self) -> int:
         """Which file the entry last read is in, counting from zero."""

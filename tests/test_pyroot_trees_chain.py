@@ -50,12 +50,12 @@ def files(tmp_path):
 def test_a_chain_adds_files_by_name_by_wildcard_and_by_another_chain(files, tmp_path):
     chain = TChain("events")
     assert (chain.GetEntries(), chain.GetNtrees()) == (0, 0)
-    with pytest.raises(ValueError, match="has no files; Add some first"):
-        chain.Draw("x")
     added = (chain.Add(files[0]), chain.Add(str(tmp_path / "run[12].root")))
     assert (added, chain.GetNtrees(), chain.GetEntries()) == ((1, 2), 3, 30)
     assert [element.GetTitle() for element in chain.GetListOfFiles()] == files
     assert chain.GetListOfFiles()[0].GetName() == "events"
+    assert chain.Project("projected", "x", "", "goff") == 30
+    assert ROOT.gROOT.FindObject("projected").GetEntries() == 30
     other = TChain("events")
     added = (other.Add(chain), other.AddFile(files[0], -1, "events"))
     assert (added, other.GetEntries(), other.GetEntries("x < 5")) == ((3, 1), 40, 10)
@@ -64,6 +64,20 @@ def test_a_chain_adds_files_by_name_by_wildcard_and_by_another_chain(files, tmp_
     assert (named.GetEntries(), other.ClassName()) == (PER_FILE, "TChain")
     for each in (chain, other, named):
         each._xrd.close()
+
+
+def test_a_chain_with_no_files_draws_scans_and_projects_nothing_and_says_nothing(tmp_path, capsys):
+    """ROOT's ``TChain`` draws through the tree its first element holds, and a chain that a pattern
+    matched nothing for holds none - so ``testFriend3.cc``'s ``ch->Draw`` returns quietly, and its
+    ``ch->AddFriend("ntp2")`` finds the in-memory chain of that name and takes it as a friend,
+    leaving nothing for the macro to fail on."""
+    chain, friend = TChain("ntp1"), TChain("ntp2")
+    assert chain.Add(str(tmp_path / "MC2*.root")) == 0
+    assert (chain.Draw("ntp2.runNumber"), chain.Scan("x"), chain.Project("h", "x")) == (-1, -1, -1)
+    chain.AddFriend("ntp2")
+    assert chain.Draw("ntp2.runNumber") == -1
+    assert capsys.readouterr().out == ""
+    assert (friend.GetEntries(), chain.GetNtrees()) == (0, 0)
 
 
 def _chained(files):
