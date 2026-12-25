@@ -177,14 +177,20 @@ def test_an_efficiencys_intervals_follow_its_statistic_option():
     assert e.GetTotalHistogram().GetEntries() == 6
 
 
-def test_an_efficiencys_posterior_and_interval_are_read_from_its_bits():
-    """ROOT keeps four settings in ``fBits``: the posterior's mode, the shortest interval, a
-    prior per bin and whether the counts are weighted. ``SetPosteriorMode`` sets the first two
-    at once, and a frequentist method has no posterior to quote the mode of."""
+def an_efficiency_of_four_passes_of_four(option):
+    """Four passes of four trials under one statistic option, which every interval below shares."""
     e = ROOT.TEfficiency("eff", "", 1, 0, 1)
     for _ in range(4):
         e.Fill(True, 0.5)
-    e.SetStatisticOption(ROOT.TEfficiency.kBJeffrey)
+    e.SetStatisticOption(option)
+    return e
+
+
+def test_an_efficiencys_settings_are_bits_in_its_own_word():
+    """ROOT keeps four settings in ``fBits``: the posterior's mode, the shortest interval, a
+    prior per bin and whether the counts are weighted - and each setter leaves the other three
+    as it found them."""
+    e = an_efficiency_of_four_passes_of_four(ROOT.TEfficiency.kBJeffrey)
     expect(
         (e.GetEfficiency(1), 0.9),
         (bool(e.UsesPosteriorMode()), False),
@@ -192,25 +198,6 @@ def test_an_efficiencys_posterior_and_interval_are_read_from_its_bits():
         (bool(e.UsesPosteriorAverage()), True),
         (bool(e.UsesCentralInterval()), True),
     )
-    e.SetPosteriorMode()
-    expect(
-        (e.GetEfficiency(1), 1.0),
-        (bool(e.UsesPosteriorMode()), True),
-        (bool(e.UsesShortestInterval()), True),
-        (bool(e.UsesCentralInterval()), False),
-    )
-    # ROOT's shortest interval for Beta(4.5, 0.5) - Jeffrey's prior on four passes of four
-    # trials - is [0.889248604642417, 1], quoted from the mode the efficiency is now: the
-    # top end *is* the mode, so that error bar is exactly nought. The lower end differs from
-    # ROOT's in the sixteenth figure alone, where the Beta quantile's own rounding sits.
-    assert e.GetEfficiencyErrorLow(1) == pytest.approx(0.11075139535758316, rel=1e-12)
-    assert e.GetEfficiencyErrorUp(1) == 0.0
-    e.SetCentralInterval()
-    assert (e.UsesShortestInterval(), e.UsesCentralInterval()) == (False, True)
-    # The central interval's ends are measured from the mean, and the mode reads them from
-    # itself: ROOT answers a negative upper bar here, and so does this.
-    assert e.GetEfficiencyErrorLow(1) == pytest.approx(0.20792549758500301, rel=1e-12)
-    assert e.GetEfficiencyErrorUp(1) == pytest.approx(-0.0046948161680874234, rel=1e-12)
     e.SetPosteriorAverage(False)
     assert e.UsesPosteriorMode()
     e.SetPosteriorAverage()
@@ -219,8 +206,36 @@ def test_an_efficiencys_posterior_and_interval_are_read_from_its_bits():
     assert e.UsesShortestInterval()
     e.SetShortestInterval(False)
     assert e.UsesCentralInterval()
+    # A frequentist interval has no posterior to quote a mode of.
     e.SetStatisticOption(ROOT.TEfficiency.kFCP)
     assert (e.UsesPosteriorMode(), e.UsesShortestInterval()) == (False, False)
+
+
+def test_the_shortest_interval_is_measured_from_the_mode_the_efficiency_now_is():
+    """``SetPosteriorMode`` sets the mode and the shortest interval at once. ROOT's shortest
+    interval for Beta(4.5, 0.5) - Jeffrey's prior on four passes of four trials - is
+    [0.889248604642417, 1], and the top end *is* the mode, so that bar is exactly nought."""
+    e = an_efficiency_of_four_passes_of_four(ROOT.TEfficiency.kBJeffrey)
+    e.SetPosteriorMode()
+    expect(
+        (e.GetEfficiency(1), 1.0),
+        (bool(e.UsesPosteriorMode()), True),
+        (bool(e.UsesShortestInterval()), True),
+        (bool(e.UsesCentralInterval()), False),
+    )
+    assert e.GetEfficiencyErrorLow(1) == pytest.approx(0.11075139535758316, rel=1e-12)
+    assert e.GetEfficiencyErrorUp(1) == 0.0
+
+
+def test_the_central_interval_is_measured_from_the_mean_and_read_from_the_mode():
+    """The central interval's ends are measured from the posterior's mean while the mode reads
+    them from itself, so ROOT answers a negative upper bar here, and so does this."""
+    e = an_efficiency_of_four_passes_of_four(ROOT.TEfficiency.kBJeffrey)
+    e.SetPosteriorMode()
+    e.SetCentralInterval()
+    assert (e.UsesShortestInterval(), e.UsesCentralInterval()) == (False, True)
+    assert e.GetEfficiencyErrorLow(1) == pytest.approx(0.20792549758500301, rel=1e-12)
+    assert e.GetEfficiencyErrorUp(1) == pytest.approx(-0.0046948161680874234, rel=1e-12)
 
 
 def test_a_frequentist_interval_is_read_off_the_counts_root_leaves_to_it():
