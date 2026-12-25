@@ -12,6 +12,7 @@ macro passes it.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from typing import Any
 
 from ...cppstd import typenames
@@ -34,6 +35,70 @@ def _written_into(target: Any, text: str) -> None:
         target.assign(text)
     elif hasattr(target, "value"):
         target.value = text
+
+
+#: The part of a type name that may be a typedef: an identifier, and the namespaces in front
+#: of it - ``std::Something_t``.
+_IDENTIFIER = re.compile(r"[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*")
+
+#: How a resolved name spells the 64-bit integers, whichever C++ keyword stood for them: ROOT's
+#: own name for the type, which is what its typedefs point back at.
+_RESPELLED = (("unsigned long long", "ULong64_t"), ("long long", "Long64_t"))
+
+#: The fundamental type keywords. One of these is half of a type - ``unsigned`` of ``unsigned
+#: long int`` - and so never a typedef, whatever the type table spells the whole of it with.
+_KEYWORDS = frozenset({
+    "bool", "char", "char16_t", "char32_t", "char8_t", "double", "float", "int", "long",
+    "short", "signed", "unsigned", "void", "wchar_t",
+})
+
+
+def _typedef_of(name: str, table: Mapping[str, str]) -> str | None:
+    """What ``name`` is a typedef of, or nothing when no typedef the session has covers it.
+
+    A name written without its namespace is looked for by its last part, which is how the
+    typedefs a namespace declared - ``namespace std { typedef Something Something_t; }`` -
+    answer to the bare name, as ROOT answers them.
+    """
+    if name in _KEYWORDS:
+        return None
+    if name in table:
+        return table[name]
+    bare = name.rpartition("::")[2]
+    return next(
+        (target for key, target in table.items() if key.rpartition("::")[2] == bare), None
+    )
+
+
+def _typedefs_resolved(text: str, table: Mapping[str, str], template_args: bool) -> str:
+    """``text`` with each typedef in it written as the type it stands for.
+
+    Nothing else about the spelling changes: the pointers, the references and the spaces
+    between them stay as they were written, because names are all ROOT promises to resolve -
+    roottest's ``execResolveTypedef`` holds it to ``const int* const &`` for a name spelt that
+    way. An argument of a template is left alone unless the caller asks for it.
+    """
+    out: list[str] = []
+    copied = depth = 0
+    for match in _IDENTIFIER.finditer(text):
+        depth += text.count("<", copied, match.start()) - text.count(">", copied, match.start())
+        target = None if depth and not template_args else _typedef_of(match[0], table)
+        out.append(text[copied : match.start()])
+        out.append(match[0] if target is None else target)
+        copied = match.end()
+    out.append(text[copied:])
+    return "".join(out)
+
+
+def resolve_typedef(name: str, resolve_template_args: bool = True) -> str:
+    """The name a session's typedefs resolve ``name`` to - ``TClassEdit::ResolveTypedef``'s
+    work, in the one place that knows the type names a declaration has added."""
+    from .reflection import TYPEDEFS
+
+    spelled = _typedefs_resolved(name.strip(), TYPEDEFS, resolve_template_args)
+    for keyword, rooteq in _RESPELLED:
+        spelled = re.sub(rf"\b{keyword}\b", rooteq, spelled)
+    return spelled
 
 
 #: Direct bases of the standard streams, before substituting their character type.
@@ -158,6 +223,26 @@ class TClassEdit:
         if not alone:
             _written_into(target, normal)
         return normal
+
+    @staticmethod
+    def ResolveTypedef(name: Any, written: Any = NO_NAME, resolveTemplateArgs: bool = True) -> str:
+        """``ResolveTypedef(name)``: the name with every typedef in it written as the type it
+        stands for - into ``written``, when one is given, as ROOT's other form does - and
+        handed back, so a caller with a name and no local can use it.
+
+        ROOT promises to change nothing else about the spelling, which is why a name it is
+        given must already be nearly normal - but its 64-bit integers come back as ROOT's own
+        names for them, ``long long`` resolving to ``Long64_t``, which is the one place a
+        typedef does not simply put its target in place. ``resolveTemplateArgs`` (ROOT's
+        second form, written alone) keeps the arguments of a template as written.
+        """
+        if isinstance(written, bool):
+            written, resolveTemplateArgs = NO_NAME, written
+        alone = isinstance(written, _NoName)
+        resolved = resolve_typedef(str(name), bool(resolveTemplateArgs))
+        if not alone:
+            _written_into(written, resolved)
+        return resolved
 
     @staticmethod
     def CleanType(name: Any, *rest: Any) -> str:

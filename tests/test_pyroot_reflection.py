@@ -18,16 +18,16 @@ from pyrootsupport import expect, fresh
 from xrdroot import streamers
 from xrdroot.pycint.execute import run_source
 from xrdroot.pycxx.runtime.namespace import DECLARED
-from xrdroot.pyroot.core import reflection, troot
+from xrdroot.pyroot.core import declared, reflection, troot
 
 DATA = pathlib.Path(__file__).parent / "data"
 SOURCE = (DATA / "declared_objects.C").read_text()
+
 
 def _reflection():  # the module these tests reach into
     from xrdroot.pyroot.core import reflection
 
     return reflection
-
 
 
 @pytest.fixture(autouse=True)
@@ -39,6 +39,7 @@ def _fresh(tmp_path):
     described = dict(reflection.DESCRIBED)
     built = set(reflection.BUILT)
     reloaded = set(reflection.RELOADED)
+    registered = set(reflection.REGISTERED)
     enums = dict(troot._ENUMS)
     troot._ENUMS.clear()
     yield from fresh(tmp_path)
@@ -56,6 +57,8 @@ def _fresh(tmp_path):
     reflection.BUILT.update(built)
     reflection.RELOADED.clear()
     reflection.RELOADED.update(reloaded)
+    reflection.REGISTERED.clear()
+    reflection.REGISTERED.update(registered)
     reflection.DISAGREED.clear()
     reflection.GENERATED.clear()
     reflection.INTERPRETED_METHODS.clear()
@@ -177,9 +180,10 @@ def test_a_template_instance_is_found_by_the_double32_spelling_its_linkdef_asked
         ([(m.GetName(), m.GetTypeName()) for m in members],
          [("value", "Double32_t"), ("reg", "double")]),
     )  # fmt: skip
-    assert found.GetStreamerInfo().GetCheckSum() == ROOT.TClass.GetClass(
-        "Holder<double>"
-    ).GetCheckSum()
+    assert (
+        found.GetStreamerInfo().GetCheckSum()
+        == ROOT.TClass.GetClass("Holder<double>").GetCheckSum()
+    )
 
 
 def test_a_name_that_is_not_a_template_instance_finds_nothing_by_its_plain_spelling():
@@ -468,7 +472,10 @@ def test_a_data_type_is_a_fundamental_type_named_and_sized_as_root_has_it():
     assert (short.GetAlignOf(), short.Size()) == (2, 2)  # ``short``, on the 64-bit oracle
     assert (short.GetTypeName(), short.GetFullTypeName()) == ("short", "short")
     assert [ROOT.TDataType.GetDataType(code).GetName() for code in (1, 8, 18, 4)] == [
-        "char", "double", "bool", "long",
+        "char",
+        "double",
+        "bool",
+        "long",
     ]
     assert ROOT.TDataType.GetDataType(4).Size() == 8  # ``long`` on the 64-bit oracle
     assert ROOT.TDataType().Size() == 0
@@ -691,6 +698,7 @@ def test_a_file_layout_differing_from_the_one_in_memory_names_the_file(capfd):
     the class has in memory records a member at another width, and ``CompareContent``, which
     sets that member's two declarations out - once for the class, not once for each file."""
     run_source(VERSED, "versed.C", call=False)
+    ROOT.TClass("Versed").GetStreamerInfo()
     reflection.note_file_infos([("Versed", (0x1234567, 1, (LONG64,)))], "one.root")
     reflection.note_file_infos([("Versed", (0x7654321, 1, (LONG64,)))], "two.root")
     printed = capfd.readouterr().err
@@ -701,7 +709,7 @@ def test_a_file_layout_differing_from_the_one_in_memory_names_the_file(capfd):
     )
     assert (
         "Warning in <TStreamerInfo::CompareContent>: The following data member of\n"
-        "the on-file layout version 1 of class 'Versed' differs from\n"
+        "the on-file layout version 1 of class 'Versed' differs from \n"
         "the in-memory layout version 1:\n   Long64_t a; //\nvs\n   int a; //" in printed
     )
 
@@ -712,6 +720,8 @@ def test_a_member_as_wide_either_way_is_not_reported(capfd):
     under a type code today's ROOT no longer writes for it, and ``io/evolution/ClonesArrayEvo``
     reads such a file and prints nothing - and a class with no layout in memory is not
     reported either."""
+    reflection.FILE_INFOS.pop("Versed", None)
+    reflection.DISAGREED.discard("Versed")
     run_source(VERSED, "versed.C", call=False)
     reflection.note_file_infos([("Versed", (0x1234, 1, (AS_WIDE,)))], "one.root")
     assert "BuildCheck" not in capfd.readouterr().err
@@ -724,6 +734,7 @@ def test_a_layout_whose_file_is_unknown_names_no_file(capfd, monkeypatch):
     which file it was read from is answered with the members alone."""
     monkeypatch.setattr(streamers, "LAST_SOURCE", "")
     run_source(VERSED, "versed.C", call=False)
+    ROOT.TClass("Versed").GetStreamerInfo()
     reflection.note_file_infos([("Versed", (0x1234, 1, (LONG64,)))])
     printed = capfd.readouterr().err
     assert "BuildCheck" not in printed and "   Long64_t a; //" in printed
@@ -734,6 +745,7 @@ def test_the_last_file_read_names_the_layout_it_described(capfd, monkeypatch):
     the one :mod:`xrdroot.streamers` read those layouts from."""
     monkeypatch.setattr(streamers, "LAST_SOURCE", "read.root")
     run_source(VERSED, "versed.C", call=False)
+    ROOT.TClass("Versed").GetStreamerInfo()
     reflection.note_file_infos([("Versed", (0x1234, 1, (LONG64,)))])
     assert "class Versed read from the file read.root" in capfd.readouterr().err
 
@@ -758,10 +770,7 @@ def test_a_files_instance_of_a_dictionarys_template_needs_no_dictionary(capfd):
     read the file before loading the library print."""
     described = [("edm::Ref<vector<int> >", (0x251EA0D5, 11, ()))]
     reflection.note_file_infos(described)
-    assert (
-        "no dictionary for class edm::Ref<vector<int> > is available"
-        in capfd.readouterr().err
-    )
+    assert "no dictionary for class edm::Ref<vector<int> > is available" in capfd.readouterr().err
     ROOT.TClassTable.Add("Ref", 11)
     reflection.note_file_infos(described)
     assert capfd.readouterr().err == ""
@@ -792,8 +801,10 @@ def test_a_root_class_the_kit_streams_needs_no_dictionary(capfd):
     """ROOT's own classes have the dictionaries its libraries were built with, and the kit
     knows them by what it streams: the layout ``TH1F`` is written with, ``TBasket``'s reader,
     ``THnSparseD``'s branches and ``TRef``'s."""
-    described = [(name, (index, 1, ())) for index, name in enumerate(
-        ("TH1F", "TBasket", "THnSparseD", "TRef"))]
+    described = [
+        (name, (index, 1, ()))
+        for index, name in enumerate(("TH1F", "TBasket", "THnSparseD", "TRef"))
+    ]
     reflection.note_file_infos(described)
     assert capfd.readouterr().err == ""
 
@@ -842,9 +853,11 @@ WITH_REF = "pair<First,ProbeRef>"
 def _offsets_printed(capfd):
     """The offset each element line of a layout's listing names."""
     ROOT.TClass.GetClass(WITH_REF).GetStreamerInfo().ls()
-    return [int(line.split("offset=")[1].split()[0])
-            for line in capfd.readouterr().out.splitlines()
-            if "offset=" in line and " i= " not in line]
+    return [
+        int(line.split("offset=")[1].split()[0])
+        for line in capfd.readouterr().out.splitlines()
+        if "offset=" in line and " i= " not in line
+    ]
 
 
 #: The same two members as an emulation spells them: the enum kept as the unsigned type it was
@@ -1309,7 +1322,7 @@ def test_a_map_of_pointers_written_object_wise_reads_pair_by_pair():
     from xrdroot.interp import _pointer_map
 
     step = _pointer_map("map<int,TNamed*>", type("Source", (), {"streamers": dict})(), ())
-    raw = bytes.fromhex("4000000e" "000a" "00000001" "00000007" "00000000")
+    raw = bytes.fromhex("4000000e000a000000010000000700000000")
     assert step(Buffer(raw), {}) == [(7, None)]
     assert _pointer_map("map<int,TNamed>", None, ()) is None
 
@@ -1327,7 +1340,6 @@ def test_an_array_lists_what_it_holds_and_passes_over_its_empty_slots(capsys):
 
 def _evo_declared():
     run_source(VERSIONS % "int", "evo.C", call=False)
-
 
 
 STREAMED = r"""
@@ -1499,9 +1511,7 @@ def test_a_method_is_found_by_name_and_prototype_and_says_what_it_returns():
     holder = _holder()
     nonconst = holder.GetMethodWithPrototype("data", "")
     assert (nonconst.GetName(), nonconst.GetReturnTypeName()) == ("data", "int&")
-    assert (nonconst.GetPrototype(), nonconst.GetClass()) == (
-        "int& Holder::data()", holder
-    )
+    assert (nonconst.GetPrototype(), nonconst.GetClass()) == ("int& Holder::data()", holder)
     const = holder.GetMethodWithPrototype("data", "", True)
     assert const.GetReturnTypeName() == "int"
     assert holder.GetMethodWithPrototype("data", "int&") is None  # a parameter, not a return
@@ -1628,7 +1638,11 @@ def test_a_base_and_a_pointer_to_a_class_are_missing_and_a_number_is_no_class():
     found = ROOT.THashTable()
     ROOT.TClass.GetClass("Derived").GetMissingDictionaries(found)
     assert sorted(item.GetName() for item in found) == [
-        "Base", "Box<Element>", "Derived", "Element"]
+        "Base",
+        "Box<Element>",
+        "Derived",
+        "Element",
+    ]
 
 
 def test_a_hash_table_says_itself_when_it_holds_nothing():
@@ -1640,6 +1654,8 @@ def test_a_hash_table_says_itself_when_it_holds_nothing():
     assert not held.Empty()
     held.Clear()
     assert held.Empty()
+
+
 #: A file's layout of a versioned class, naming the member ``int myvar_one`` where the class
 #: in memory declares ``double mydouble_two`` - ``roottest``'s ``checkWarn``, whose class is
 #: given a version of its own in each macro.
@@ -1653,13 +1669,44 @@ def _renamed_class(name, spelling):
 
 def test_a_member_the_file_names_differently_is_set_against_the_class_s_own(capfd):
     """``roottest``'s ``checkWarn`` opens a file recording ``int myvar_one`` where the class in
-    memory declares ``double mydouble_two``: ROOT pairs the two members by where each comes,
-    not by name, and sets the two declarations out."""
+    memory declares ``double mydouble_two``: once the class's streamer information has been asked
+    for, its layout sits at the version's slot, so ROOT pairs the two members by where each comes
+    - not by name - and sets the two declarations out."""
     _renamed_class("Renamed", "double mydouble_two")
+    ROOT.TClass("Renamed").GetStreamerInfo()
     reflection.note_file_infos([("Renamed", (0x1234567, 1, (ON_FILE_INT,)))], "data1.root")
     printed = capfd.readouterr().err
     assert "Warning in <TStreamerInfo::BuildCheck>:" in printed
     assert "   int myvar_one; //\nvs\n   double mydouble_two; //" in printed
+
+
+def test_a_class_nobody_asked_about_leaves_the_file_its_version_s_slot(capfd):
+    """``checkWarn``'s second case compiles the class and opens the file without asking for its
+    streamer information first: ROOT finds that version's slot empty, keeps the file's layout as
+    that version's own, and says the class should be given the next version - and the member the
+    class declares under another name is the one the file's layout is missing."""
+    _renamed_class("Fresh", "double mydouble_two")
+    reflection.note_file_infos([("Fresh", (0x1234567, 1, (ON_FILE_INT,)))], "data1.root")
+    printed = capfd.readouterr().err
+    assert (
+        "Warning in <TStreamerInfo::BuildCheck>: \n"
+        "   The StreamerInfo of class Fresh read from file data1.root\n"
+        "   has the same version (=1) as the active class but a different checksum.\n"
+        "   You should update the version to ClassDef(Fresh,2)." in printed
+    )
+    assert (
+        "the in-memory layout version 1 of class 'Fresh' is missing from \n"
+        "the on-file layout version 1:\n   int myvar_one; //" in printed
+    )
+
+
+def test_a_class_a_header_only_declares_keeps_the_file_s_layout_quietly(capfd):
+    """``datamodelevolution``'s ``test3`` opens a file of classes its headers declare and nothing
+    versions: ROOT emulates such a class from the file's own layout, so the file's layout is that
+    class's, whatever checksum the class in memory computes, and no version is to be updated."""
+    run_source("class Bare { public: int myvar_one; };", "bare.h", call=False)
+    reflection.note_file_infos([("Bare", (0x1234567, 1, (ON_FILE_INT,)))], "data1.root")
+    assert "Bare" not in capfd.readouterr().err
 
 
 def test_a_member_named_in_both_layouts_is_never_paired_by_position(capfd):
@@ -1692,7 +1739,7 @@ def test_a_dictionary_loaded_after_the_file_is_a_post_load_check(capfd):
     )
     assert (
         "Warning in <TStreamerInfo::CompareContent>: The following data member of\n"
-        "the in-memory layout version 1 of class 'Renamed' is missing from\n"
+        "the in-memory layout version 1 of class 'Renamed' is missing from \n"
         "the on-file layout version 1:\n   int myvar_one; //" in printed
     )
 
@@ -1764,8 +1811,9 @@ def test_an_element_a_file_spelled_another_way_names_the_type_in_memory(capsys):
     today = [("TStreamerBasicType", "first", "", 13, 4, 0, 0, (0,) * 5, "AnEnum", ())]
     from xrdroot.pyroot.core.reflection import TStreamerInfo
 
-    TStreamerInfo("Spelled", (0xB15D1241, 2, tuple(spelled)), built=True, from_file=True,
-                  memory=tuple(today)).ls()
+    TStreamerInfo(
+        "Spelled", (0xB15D1241, 2, tuple(spelled)), built=True, from_file=True, memory=tuple(today)
+    ).ls()
     printed = capsys.readouterr().out
     assert "  AnEnum         first           offset=  0 type= 3 newtype=13" in printed
     assert "   i= 0, first           type=203, offset=  0, len=1, method=0" in printed
@@ -2009,9 +2057,7 @@ def test_a_members_offset_is_the_layouts_and_zero_where_no_layout_is_known() -> 
     puts its own ``int arr[3]`` at 72 - and the pointer is at 16 because it needs eight bytes of
     alignment after twelve.
     """
-    ROOT.gInterpreter.Declare(
-        "struct UnableProbe { int n[3]; TObject *o; TString text; };"
-    )
+    ROOT.gInterpreter.Declare("struct UnableProbe { int n[3]; TObject *o; TString text; };")
     offsets = {
         one.GetName(): one.GetOffset()
         for one in ROOT.TClass.GetClass("UnableProbe").GetListOfDataMembers()
@@ -2041,8 +2087,7 @@ def test_a_derived_classs_offsets_begin_after_its_base() -> None:
     """A base is not a member, but it takes room: ``OffDerived``'s own ``c`` starts at 16, where
     ``OffBase`` - an ``int`` and a ``double`` - ends, which is what ROOT says for the same pair."""
     ROOT.gInterpreter.Declare(
-        "struct OffBase { int a; double b; };"
-        "struct OffDerived : OffBase { int c; };"
+        "struct OffBase { int a; double b; };struct OffDerived : OffBase { int c; };"
     )
     found = {
         one.GetName(): one.GetOffset()
@@ -2066,7 +2111,6 @@ def test_a_default_made_pair_holds_a_zero_of_each_member() -> None:
     assert ROOT.TClass.GetClass("pair<std::string,int>").New() == Pair("", 0)
     assert ROOT.TClass.GetClass("pair<Some,double>").New() == Pair(None, 0.0)
     assert ROOT.TClass.GetClass("pair<pair<int,int>,double>").New() == Pair(Pair(0, 0), 0.0)
-
 
 
 def test_a_method_reports_how_many_parameters_its_declaration_names():
@@ -2173,8 +2217,12 @@ def test_callfunc_set_func_proto_suspend_autoparsing_and_methodcall_execute():
     ROOT.gInterpreter.CallFunc_SetFuncProto(cf, ci_str, "other", "", 0)
     bad_name = ROOT.gInterpreter.CallFunc_IsValid(cf)
     ROOT.gInterpreter.CallFunc_SetFuncProto(
-        cf, ci_str, "basic_string<char,char_traits<char>,allocator<char> >",
-        "const string&", 0, ROOT.kExactMatch,
+        cf,
+        ci_str,
+        "basic_string<char,char_traits<char>,allocator<char> >",
+        "const string&",
+        0,
+        ROOT.kExactMatch,
     )
     ok_copy = ROOT.gInterpreter.CallFunc_IsValid(cf)
 
@@ -2184,7 +2232,12 @@ def test_callfunc_set_func_proto_suspend_autoparsing_and_methodcall_execute():
     ROOT.gInterpreter.CallFunc_SetFuncProto(cf, ci_vec, "at", "unsigned int", 0)
     ok_at = ROOT.gInterpreter.CallFunc_IsValid(cf)
     assert (ok_str, bad_ns, bad_name, ok_copy, bad_tp, ok_at) == (
-        True, False, False, True, False, True,
+        True,
+        False,
+        False,
+        True,
+        False,
+        True,
     )
 
     ci_obj = ROOT.TObject.Class().GetClassInfo()
@@ -2235,3 +2288,293 @@ def test_dot_u_unloads_dot_x_executed_macro_and_cppyy_python_owns(tmp_path):
     cppyy_py.pythonized(_Plain, "_Plain")
     cppyy_py.pythonized(_Owned, "_Owned")
     assert (_Plain.__python_owns__, _Owned.__python_owns__) == (True, False)
+
+
+#: The class a file is written with: one member kept in a container, one a class declaring an
+#: array still converts - ``roottest``'s ``OrderClass`` has the same pair the other way round.
+ORDERED_WRITTEN = r"""
+#include "TFile.h"
+#include <vector>
+
+class OrderedValues {
+public:
+   std::vector<int> fArray;
+   int fN;
+   void Fill(int n) { fArray.push_back(11); fArray.push_back(22); fN = n; }
+};
+
+void write_ordered(const char *name) {
+   TFile *file = new TFile(name, "RECREATE");
+   OrderedValues first;
+   first.Fill(2);
+   OrderedValues second;
+   second.Fill(5);
+   file->WriteObject(&first, "first");
+   file->WriteObject(&second, "second");
+   file->Close();
+}
+"""
+
+#: The class the session declares instead, the container its own element type as an array.
+ORDERED_READ = r"""
+#include <vector>
+
+class OrderedValues {
+public:
+   int fArray[2];
+   int fN;
+};
+
+void ordered_reader() {}
+"""
+
+
+def test_a_member_kept_in_a_container_is_skipped_read_into_a_class_declaring_an_array(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``roottest``'s ``OrderClass``: a file written from a class holding ``std::vector<int>
+    fArray`` read into one declaring ``int fArray[2]``. ``TStreamerInfo::BuildOld`` cannot
+    convert a container into an array, so it warns once and leaves the member at what the class's
+    constructor made it, while the members it can convert - ``fN`` here - are read as ever. The
+    second object read out of the file says nothing: the conversion is refused once for a class
+    and member, not once for every record that holds it.
+    """
+    from xrdroot.pycint.execute import load
+
+    monkeypatch.setattr(declared, "_REFUSED_CONVERSIONS", set())
+    run_source(ORDERED_WRITTEN, "write_ordered.C", ("ordered.root",))
+    pathlib.Path("read_ordered.C").write_text(ORDERED_READ, encoding="utf-8")
+    load("read_ordered.C+")
+    opened = ROOT.TFile.Open("ordered.root")
+    first, second = opened.Get("first"), opened.Get("second")
+    err = capsys.readouterr().err
+    assert (list(first.fArray), first.fN, list(second.fArray), second.fN) == (
+        [0, 0],
+        2,
+        [0, 0],
+        5,
+    )
+    assert (
+        err.count(
+            "Cannot convert OrderedValues::fArray from type: vector<int> to type: int, skip element"
+        )
+        == 1
+    )
+
+
+# -- a class that became versioned after files of it were read -------------------
+
+
+def _versioned_class(name, version):
+    """A class the session has a layout of its own for, ``ClassDef``'d at ``version``."""
+    run_source(VERSED.replace("Versed", name).replace(", 1);", f", {version});"),
+               f"{name}.C", call=False)  # fmt: skip
+
+
+#: A member a file records that the class in memory does not declare at all.
+EXTRA = ("TStreamerBasicType", "extra", "", 3, 4, 1, 0, (0, 0, 0, 0, 0), "int", ())
+
+
+def test_a_file_layout_alike_the_class_s_own_keeps_the_class_s_own_and_says_nothing(capfd):
+    """ROOT's transitional class: loaded after files of it were, it holds a layout at the slot
+    a later file's would take, so the file's is dropped. The two read alike here - the same
+    member, recorded from the same version - and ROOT says nothing at all."""
+    _versioned_class("Seated", 3)
+    ROOT.TClass("Seated").GetStreamerInfo()
+    reflection.note_file_infos([("Seated", (0x11, 1, (LONG64,)))], "one.root")
+    reflection.note_file_infos([("Seated", (0x22, 1, (LONG64,)))], "two.root")
+    capfd.readouterr()
+    reflection.note_file_infos([("Seated", (0x33, 2, (LONG64,)))], "three.root")
+    assert capfd.readouterr().err == ""
+    assert [found[1] for found in reflection.FILE_INFOS["Seated"]] == [1, 2]  # not a third
+
+
+def test_a_transitioned_class_is_told_its_unversioned_layouts_are_too_many(capfd):
+    """ROOT's own words for the state: a class gone from unversioned to versioned, with too
+    many non-versioned layouts loaded for the versioned ones to be read - and the file's
+    layout dropped, its members set against the class's own by name and by place."""
+    _versioned_class("Transed", 3)
+    ROOT.TClass("Transed").GetStreamerInfo()
+    reflection.note_file_infos([("Transed", (0x11, 1, (LONG64,)))], "one.root")
+    reflection.note_file_infos([("Transed", (0x22, 1, (AS_WIDE,)))], "two.root")
+    capfd.readouterr()
+    reflection.note_file_infos([("Transed", (0x33, 2, (LONG64, EXTRA)))], "three.root")
+    printed = capfd.readouterr().err
+    assert (
+        "Warning in <TStreamerInfo::BuildCheck>: \n"
+        "   The class Transed transitioned from not having a specified class version\n"
+        "   to having a specified class version (the current class version is 3).\n"
+        "   However too many different non-versioned layouts of the class have been\n"
+        "   loaded so far.  This prevent the proper reading of objects written with\n"
+        "   the class layout version 2, in particular from the file:\n"
+        "   three.root.\n" in printed
+    )
+    assert (
+        "the on-file layout version 2 of class 'Transed' differs from \n"
+        "the in-memory layout version 2:\n   Long64_t a; //\nvs\n   Int_t a; //" in printed
+    )
+    assert (
+        "of class 'Transed' is missing from \nthe on-file layout version 2:\n   int extra; //"
+        in printed
+    )
+
+
+def test_a_compiled_library_s_list_of_classes_may_hold_an_empty_place(monkeypatch):
+    """ACLiC answers with a semicolon separated list of everything its translation unit
+    declared, the headers it included too, and an empty place in that list is no class."""
+    looked = []
+    monkeypatch.setattr(reflection, "_post_load_check", looked.append)
+    reflection.note_compiled_classes("First;;Second;")
+    assert looked == ["First", "Second"]
+
+
+def test_an_offset_nothing_laid_out_is_spelled_as_the_reference_listing_spells_it():
+    """``checkWarn1``'s reference output prints ``n/a`` where a member was never given an
+    offset, and every member that was prints its place."""
+    assert reflection._offset_column(None) == "n/a"
+    assert reflection._offset_column(7) == "  7"
+    assert reflection._offset_column(1024) == "1024"
+
+
+# -- the layout a conversion rule reads by --------------------------------------
+
+
+CONVERSIONS = """
+class ConversionSource {
+public:
+   int a = 1;
+   ClassDef(ConversionSource, 7);
+};
+
+class ConversionForeign {
+public:
+   int a = 1;
+};
+
+class ConversionTarget {
+public:
+   int a = 1;
+   ClassDef(ConversionTarget, 4);
+};
+"""
+
+
+def test_a_conversion_s_layout_is_asked_for_at_the_version_its_source_recorded():
+    """``TVirtualStreamerInfo::GetConversionStreamerInfoFor``: the source class's layout as the
+    rule reads it. A class without ``ClassDef`` is asked at ``-1``, the version it has, and a
+    rule of no particular version answers it; a class of the session's own is asked at the
+    version the checksum's layout carries. A source no rule of the class names has none, and
+    asking twice answers the one object."""
+    from xrdroot.pyroot.core import schemarules
+
+    run_source(CONVERSIONS, "conversions.C", call=False)
+    for source in ("ConversionSource", "ConversionForeign"):
+        schemarules.register_rule(f'sourceClass="{source}" targetClass="ConversionTarget"')
+    target = ROOT.TClass("ConversionTarget")
+    assert target.GetConversionStreamerInfo(  # a class no rule of it names
+        "ConversionElsewhere", 1
+    ) is None
+    assert ROOT.TClass("ConversionNowhere").GetConversionStreamerInfo("ConversionSource", 1) is None
+    foreign = target.FindConversionStreamerInfo("ConversionForeign", 0x1234)
+    assert (foreign.GetName(), foreign.GetClassVersion()) == ("ConversionForeign", -1)
+    criteria, version, _members = ROOT.TClass("ConversionSource")._layout()
+    recorded = target.FindConversionStreamerInfo("ConversionSource", criteria)
+    assert (recorded.GetName(), recorded.GetClassVersion()) == ("ConversionSource", version)
+    assert target.FindConversionStreamerInfo("ConversionSource", 0x999).GetClassVersion() == 7
+    assert recorded is target.FindConversionStreamerInfo("ConversionSource", criteria)
+
+
+def test_a_place_both_layouts_fill_alike_is_passed_over_and_only_the_rest_named(capfd):
+    """The two layouts are walked place by place, and where both hold the same member there is
+    nothing to say: the walk goes on to the place only the file fills, which is the one named."""
+    _versioned_class("Agreed", 3)
+    ROOT.TClass("Agreed").GetStreamerInfo()
+    reflection.note_file_infos([("Agreed", (0x11, 1, (LONG64,)))], "one.root")
+    reflection.note_file_infos([("Agreed", (0x22, 1, (AS_WIDE,)))], "two.root")
+    capfd.readouterr()
+    reflection.note_file_infos([("Agreed", (0x33, 2, (AS_WIDE, EXTRA)))], "three.root")
+    printed = capfd.readouterr().err
+    assert "   int extra; //" in printed
+    assert "vs" not in printed  # the member both layouts hold at the first place is not named
+
+
+#: roottest's ``directory/withautoadd``: a class whose ``DirectoryAutoAdd`` member a directory
+#: calls as an object of it is added to one, and two classes that have no such member.
+AUTO_ADDED = """
+class AutoAdded {
+public:
+   void DirectoryAutoAdd(int where) { printf("DirectoryAutoAdd %d\\n", where); }
+};
+
+class AddedDerived : public AutoAdded {
+public:
+   int fValue;
+};
+
+class NotAutoAdded {
+public:
+   int fValue;
+};
+"""
+
+
+def test_a_class_says_what_a_directory_calls_as_an_object_of_it_is_added(capfd):
+    """``GetDirectoryAutoAdd`` is the wrapper ROOT's dictionary makes of the class's own
+    ``DirectoryAutoAdd`` member, called with the object and the directory adding it; a class
+    with no such member answers ``nullptr`` and a directory leaves it alone."""
+    run_source(AUTO_ADDED, "autoadd.C", call=False)
+    added = ROOT.TClass.GetClass("AutoAdded")
+    added.GetDirectoryAutoAdd()(added.New(), 4)  # what a directory does as the object is added
+    assert capfd.readouterr().out.splitlines() == ["DirectoryAutoAdd 4"]
+    derived = ROOT.TClass.GetClass("AddedDerived")
+    derived.GetDirectoryAutoAdd()(derived.New(), 5)  # found up the bases, as ROOT's search is
+    assert capfd.readouterr().out.splitlines() == ["DirectoryAutoAdd 5"]
+    assert ROOT.TClass.GetClass("NotAutoAdded").GetDirectoryAutoAdd() is None
+    assert ROOT.TClass.GetClass("NoSuchClassAtAll").GetDirectoryAutoAdd() is None
+
+
+def test_a_class_can_be_told_whether_its_objects_may_be_split():
+    """``SetCanSplit``: 0 refuses the split of the class's objects for good and 1 forces it,
+    and a negative value hands the question back to the class's dictionary - which is why a
+    histogram, whose streamer is its own, is not split until it is told it may be.
+
+    roottest's ``writeMemberWise`` writes one key of a file member-wise and the next whole from
+    the same class, and reads both back."""
+    histogram = ROOT.TClass.GetClass("TH1F")
+    assert not histogram.CanSplit()
+    histogram.SetCanSplit(1)
+    assert histogram.CanSplit()
+    histogram.SetCanSplit(0)
+    assert not histogram.CanSplit()
+    histogram.SetCanSplit(-1)
+    assert not histogram.CanSplit()  # the dictionary's own answer again
+
+
+COLLECTION_CONTENT = """
+class CollectionContent {
+public:
+   int fId;
+};
+"""
+
+
+def test_a_class_is_read_and_written_as_the_collection_its_proxy_was_copied_from():
+    """``CopyCollectionProxy``: roottest's ``execWriteCustomCollection`` lays a class out as
+    ``vector<Content>`` is and copies that container's proxy onto it, because no dictionary of
+    the class's own says so. ``GetCollectionProxy`` then answers the copy itself - the object
+    the test re-points at its own class - where a class of no container answers ``nullptr``."""
+    run_source(COLLECTION_CONTENT, "customcollection.C", call=False)
+    from xrdroot.pyroot.core.collectionproxy import TVirtualCollectionProxy
+
+    made = ROOT.TClass.GetClass("CollectionContent")
+    assert made.GetCollectionProxy() is None
+    vector = ROOT.TClass.GetClass("vector<int>").GetCollectionProxy()
+    made.CopyCollectionProxy(vector)
+    copied = made.GetCollectionProxy()
+    expect(
+        (copied is made.GetCollectionProxy(), True),  # the copy, not one made per ask
+        (copied is vector, False),
+        (copied.GetCollectionClass().GetName(), "vector<int>"),
+    )
+    made.CopyCollectionProxy(TVirtualCollectionProxy())  # a proxy of no collection at all
+    assert made.GetCollectionProxy().GetCollectionClass().GetName() == ""

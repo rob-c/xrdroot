@@ -122,9 +122,7 @@ def note_typedefs(declared: Mapping[str, str]) -> None:
     the translator made of it - ``MyVec__double`` - which no type name spells, and the class
     itself is found under the name C++ gave it.
     """
-    TYPEDEFS.update(
-        (name, target) for name, target in declared.items() if "__" not in target
-    )
+    TYPEDEFS.update((name, target) for name, target in declared.items() if "__" not in target)
 
 
 #: Each class template a dictionary loaded here declares, by its qualified name: its
@@ -392,6 +390,13 @@ RELOADED: set[str] = set()
 #: ``fOnFileClassVersion`` 1 - a file's copy - and nothing is built. The warning is once per class.
 BUILT: set[str] = set()
 
+#: The classes a program has asked ROOT's streamer information of. Asking registers the class's own
+#: layout in ``TClass::fStreamerInfo`` at the slot its version gives it, so a file's layout of that
+#: version later meets the class's own there rather than a free slot it takes: ``roottest``'s
+#: ``AddVersion-1-6`` asks before it opens anything and is told the layouts differ by checksum,
+#: while ``checkWarn``'s second case opens the file first and is told to take the next version.
+REGISTERED: set[str] = set()
+
 #: The flat lists of persistent data members built so far, by class: ``BuildRealData`` builds
 #: one and ``GetListOfRealData`` hands it back, as ROOT caches it with the class.
 REAL_INFOS: dict[str, list[Any]] = {}
@@ -540,6 +545,20 @@ def note_declarations(source: str, module: dict[str, Any]) -> None:
             INTERPRETED.add(_known_as(str(getattr(cls, "__cpp_name__", name))))
 
 
+def global_function_template(name: str) -> Any:
+    """The ``TFunctionTemplate`` for the function template a declaration made at global scope
+    under ``name``, or nothing when the session has no such template.
+
+    ROOT keeps a macro's own functions in the interpreter's table, which is what
+    ``TROOT::GetFunctionTemplate`` searches before it searches the classes; a declaration here
+    leaves them in the namespace it translated to, which is what :data:`DECLARED` is.
+    """
+    from ...cppstd.objects import function_template
+
+    made = DECLARED.get(str(name))
+    return TFunctionTemplate(str(name)) if isinstance(made, function_template) else None
+
+
 def remove_provider(provider: str) -> None:
     """Unloading the last provider returns an included class to interpreted state."""
     for name in list(PROVIDERS):
@@ -571,6 +590,27 @@ def note_generated_dictionary(classes: Any, provider: str = "") -> None:
             _post_load_check(known)
 
 
+def note_compiled_classes(classes: Any) -> None:
+    """Note the classes a compiled library defines - a semicolon separated list of names -
+    as ones ``TClass`` now holds a ``ClassDef`` of, without claiming a dictionary for them.
+
+    ROOT keeps those two apart: a class a library compiled is one ``TClass`` describes with the
+    library's version and checksum, and it is a *dictionary* only if rootcling was asked to
+    write one for I/O. ACLiC compiles every class its translation unit declares, the headers it
+    ``#include`` s included, so a class of an included header whose layout a file described at
+    another checksum is the disagreement ``TClass::PostLoadCheck`` reports - ``roottest``'s
+    ``meta/evolution/checkWarn0`` reads ``data1.root`` and then loads a macro over a header
+    declaring the class again - whether or not the class was selected for I/O.
+
+    Asking ``TClass`` for its state still answers ``kInterpreted`` for such a class, which is
+    what ``roottest``'s ``meta/tclass/execInterpClassNew`` checks: nothing was generated here, so
+    nothing is claimed.
+    """
+    for name in str(classes).split(";"):
+        if name.strip():
+            _post_load_check(_known_as(name))
+
+
 def _post_load_check(name: str) -> None:
     """``TClass::PostLoadCheck``: the class's dictionary has arrived, so the layouts a file
     gave it can at last be held against the class in memory.
@@ -597,8 +637,10 @@ def _post_load_check(name: str) -> None:
 def _layout_of_version(name: str, mine: Layout) -> Layout | None:
     """The layout a file gave ``name`` of the version the class in memory has, if its
     checksum is not the class's own - the disagreement ``PostLoadCheck`` is about."""
-    return next((info for info in FILE_INFOS.get(name, [])
-                 if info[1] == mine[1] and info[0] != mine[0]), None)
+    return next(
+        (info for info in FILE_INFOS.get(name, []) if info[1] == mine[1] and info[0] != mine[0]),
+        None,
+    )
 
 
 def _post_load_warnings(name: str, mine: Layout, on_file: Layout) -> None:
@@ -613,18 +655,29 @@ def _post_load_warnings(name: str, mine: Layout, on_file: Layout) -> None:
     ``myvar_one`` after loading the class that declares ``mydouble_two``.
     """
     DISAGREED.add(name)
-    message("Warning", "TClass::PostLoadCheck",
-            "\n   The StreamerInfo version %d for the class %s which was read\n"
-            "   from a file previously opened has the same version as the active class\n"
-            "   but a different checksum. You should update the version to ClassDef(%s,%d).\n"
-            "   Do not try to write objects with the current class definition,\n"
-            "   the files will not be readable.\n",
-            on_file[1], name, name, on_file[1] + 1)
-    message("Warning", "TStreamerInfo::CompareContent",
-            "The following data member of\nthe in-memory layout version %d of class '%s' "
-            "is missing from\nthe on-file layout version %d:\n   %s",
-            on_file[1], name, mine[1],
-            "\n   ".join(_declaration(element) for element in _lost(mine, on_file)))
+    message(
+        "Warning",
+        "TClass::PostLoadCheck",
+        "\n   The StreamerInfo version %d for the class %s which was read\n"
+        "   from a file previously opened has the same version as the active class\n"
+        "   but a different checksum. You should update the version to ClassDef(%s,%d).\n"
+        "   Do not try to write objects with the current class definition,\n"
+        "   the files will not be readable.\n",
+        on_file[1],
+        name,
+        name,
+        on_file[1] + 1,
+    )
+    message(
+        "Warning",
+        "TStreamerInfo::CompareContent",
+        "The following data member of\nthe in-memory layout version %d of class '%s' "
+        "is missing from \nthe on-file layout version %d:\n   %s",
+        on_file[1],
+        name,
+        mine[1],
+        "\n   ".join(_declaration(element) for element in _lost(mine, on_file)),
+    )
 
 
 def _lost(mine: Layout, on_file: Layout) -> list[Element]:
@@ -695,6 +748,7 @@ def forget_dictionaries() -> None:
     NATIVE_CLASSES.clear()
     PCM_CLASSES.clear()
     _FOUND_CLASSES.clear()
+    REGISTERED.clear()
 
 
 def note_file_infos(
@@ -705,7 +759,9 @@ def note_file_infos(
     A layout already met, by its checksum, is not noted again, nor is one the class in memory
     has: a class with ``ClassDef`` by its version, one without by its checksum. A class
     nothing in memory describes is emulated from its files, and ROOT numbers its layouts as
-    they come, so a second layout of a version already taken gets the next number.
+    they come, so a second layout of a version already taken gets the next number - but a layout
+    the file numbered itself keeps its own, which is how a version a class wrote twice is the
+    collision ``TStreamerInfo::BuildCheck`` warns about rather than a second entry.
 
     ``source`` is the file they were read from - the source itself, or its name - which the
     ``BuildCheck`` warning names, so a layout of a version the class has in memory but of a
@@ -728,7 +784,8 @@ def note_file_infos(
 def _note_layout(
     name: str, checksum: int, version: int, elements: tuple[Element, ...], origin: str
 ) -> None:
-    """Note one layout a file describes, unless it is one met already or the class has it."""
+    """Note one layout a file describes at the slot ROOT gives it, unless it is one met already
+    or one ROOT keeps another layout of."""
     #: What the layout says about the class is worked out when it is first met and only then:
     #: a file of a few branches describes the same two dozen classes at every open, and a
     #: program that opens a thousand files would otherwise measure every one of them again.
@@ -736,14 +793,26 @@ def _note_layout(
         DESCRIBED[name] = _describable(name, elements)
     if (name, checksum) not in FROZEN_OFFSETS:
         FROZEN_OFFSETS[(name, checksum)] = _accumulated([element_of(e) for e in elements])
-    met = _met(name, (checksum, version, elements), origin)
-    if met or _in_memory(name, checksum, version):
+    on_file: Layout = (checksum, version, elements)
+    if any(_same_layout(name, found, on_file) for found in FILE_INFOS.get(name, [])):
         return
-    held = FILE_INFOS[name]
-    taken = {found[1] for found in held}
-    slot = _free_version(name, version, taken)
-    held.append((checksum, slot, elements))
-    RECORDED.setdefault(name, {})[(slot, checksum)] = version
+    held = FILE_INFOS.setdefault(name, [])
+    slot = _free_version(name, version, {found[1] for found in held})
+    seated = _seated(name, slot, held)
+    if seated is not None:
+        # ROOT's slot already holds a layout, so the file's is dropped rather than listed
+        _unseated(name, slot, seated, on_file, origin)
+    elif _reserved(name, slot, on_file, origin):
+        # ROOT takes the file's layout as the class's version's, its own not being built yet
+        _record(name, slot, on_file)
+    elif not _in_memory(name, checksum, version):
+        _record(name, slot, on_file)
+
+
+def _record(name: str, slot: int, on_file: Layout) -> None:
+    """File a layout at the slot ROOT lists it at, remembering the version it recorded there."""
+    FILE_INFOS[name].append((on_file[0], slot, on_file[2]))
+    RECORDED.setdefault(name, {})[(slot, on_file[0])] = on_file[1]
 
 
 def _note_built(name: str) -> None:
@@ -850,22 +919,6 @@ def _origin(source: Any) -> str:
     return LAST_SOURCE
 
 
-def _met(name: str, on_file: Layout, origin: str) -> bool:
-    """Whether a layout a file describes is one already met - reported here, or already held.
-
-    ROOT warns about a class once, so a layout it has reported, and one :func:`_same_layout`
-    says the class already holds, are both met; the disagreement with the class in memory is
-    reported as the file is opened, which is where ROOT reports it.
-    """
-    held = FILE_INFOS.setdefault(name, [])
-    met = any(_same_layout(name, found, on_file) for found in held) or name in DISAGREED
-    mine = _disagreement_with(name, on_file, met)
-    if mine is not None:
-        DISAGREED.add(name)
-        _disagreement(name, mine, on_file, origin)
-    return met
-
-
 def _describable(name: str, elements: tuple[Element, ...]) -> str | None:
     """How the session described the class when this layout was read - and so how ROOT laid it out.
 
@@ -945,29 +998,6 @@ def _same_layout(name: str, held: Layout, on_file: Layout) -> bool:
     return RECORDED.get(name, {}).get((held[1], held[0]), held[1]) <= 1
 
 
-def _differing(mine: Layout, on_file: Layout) -> list[tuple[Element, Element]]:
-    """The members of the file's layout ROOT says the class in memory declares differently,
-    each with the class's own member it is set against.
-
-    A member of a number differs when the file records it at another *width*: ROOT reports
-    ``AddVersion-1-6``'s ``int a`` against ``Long64_t a`` and stays silent about
-    ``AddVersion-3-6``'s ``long a`` against ``Long64_t a``, which is as wide. Anything else
-    differs when its type is spelled as another type, a typedef resolved: an old file spells
-    ``Int_t`` under a type code today's ROOT no longer writes for it
-    (``io/evolution/ClonesArrayEvo`` reads one and prints nothing), so the code an element
-    carries is not a difference, and a pointer or a ``TString`` is as wide on the machine that
-    wrote the file as on this one.
-    """
-    here = {element[1]: element for element in mine[2]}
-    named = {element[1] for element in on_file[2]}
-    found = []
-    for index, element in enumerate(on_file[2]):
-        ours = here.get(element[1]) or _renamed(mine, named, index)
-        if ours is not None and _differs(element, ours):
-            found.append((element, ours))
-    return found
-
-
 def _renamed(mine: Layout, named: set[str], index: int) -> Element | None:
     """The class's member a file's member is set against when the two spell it differently.
 
@@ -998,46 +1028,140 @@ def _spelled(typename: str) -> str:
     """A type name with ROOT's numeric typedefs resolved, ``UChar_t*`` being
     ``unsigned char*``."""
     base = typename.rstrip("*")
-    return TYPEDEFS.get(base, base) + typename[len(base):]
+    return TYPEDEFS.get(base, base) + typename[len(base) :]
 
 
-def _disagreement_with(name: str, on_file: Layout, met: bool) -> Layout | None:
-    """The layout the class has in memory, when the one a file describes disagrees with it in
-    the way ROOT reports as the file is opened - a version the class versions, a checksum of
-    its own, and a member it declares differently.
+def _seated(name: str, slot: int, held: list[Layout]) -> Layout | None:
+    """The layout ROOT finds where a file's would go: one a file recorded at that slot already,
+    or the class's own where a program has asked for its streamer information, since ROOT
+    registers that layout at the slot the class's version gives it and keeps it there.
 
-    A class already reported is not reported again: ``AddVersion-1-6`` reads
-    ``myclass1.root`` and then ``myclass2.root``, whose own layout of the class differs from
-    the class in memory just as much, and warns about the first file only.
+    A class in memory that versions nothing is looked up by checksum instead, and a record whose
+    checksum matches none of those takes a free slot rather than a layout's place - which is why
+    ``checkWarn``'s unversioned ``data``, a class of the same files, is listed without a word.
     """
-    current = TClass(name)._layout()
-    if met or current is None or not TClass(name)._versioned():
+    if not TClass(name)._versioned():
         return None
-    same_version, differs = current[1] == on_file[1], current[0] != on_file[0]
-    if same_version and differs and _differing(current, on_file):
-        return current
-    return None
+    for found in held:
+        if found[1] == slot:
+            return found
+    mine = TClass(name)._layout()
+    if mine is None or slot != mine[1] or name not in REGISTERED:
+        return None
+    return mine
 
 
-def _disagreement(name: str, mine: Layout, on_file: Layout, origin: str) -> None:
-    """The two warnings ROOT prints for a file whose layout of a versioned class disagrees
-    with the one in memory: ``BuildCheck``, which says the checksums differ and names the
-    file, and ``CompareContent``, which sets out each member the two record differently.
+def _unseated(name: str, slot: int, seated: Layout, on_file: Layout, origin: str) -> None:
+    """``TStreamerInfo::BuildCheck`` where a file's layout meets one ROOT holds at its slot: the
+    layout already there stays, and ROOT says once per class why the file's was not listed."""
+    if name in DISAGREED:
+        return
+    if _same_content(seated, on_file):
+        # the two layouts read alike, so ROOT keeps the one it holds and says nothing
+        return
+    DISAGREED.add(name)
+    _unseated_warning(name, slot, seated, origin)
+    _compare_content(name, slot, seated, on_file)
 
-    ROOT prints them when it opens the file, and the in-memory layout stays the current one -
-    which is why the class's layouts are listed afterwards as they were before the file was
-    read, the file's own for that version dropped.
+
+def _unseated_warning(name: str, slot: int, seated: Layout, origin: str) -> None:
+    """The wording of that warning. A record the class never versioned, made to give way to one
+    it did, is a class ROOT calls transitional: too many unversioned layouts have been loaded
+    for the versioned ones to be read. Any other collision is the two layouts' checksums."""
+    if _transitioned(name, slot, seated):
+        message(
+            "Warning",
+            "TStreamerInfo::BuildCheck",
+            "\n   The class %s transitioned from not having a specified class version\n"
+            "   to having a specified class version (the current class version is %d).\n"
+            "   However too many different non-versioned layouts of the class have been\n"
+            "   loaded so far.  This prevent the proper reading of objects written with\n"
+            "   the class layout version %d, in particular from the file:\n"
+            "   %s.\n"
+            "   To work around this issue, load fewer 'old' files in the same ROOT session.",
+            name,
+            TClass(name).GetClassVersion(),
+            slot,
+            origin,
+        )
+    elif origin:
+        message(
+            "Warning",
+            "TStreamerInfo::BuildCheck",
+            "\n   The StreamerInfo for version %d of class %s read from the file %s\n"
+            "   has a different checksum than the previously loaded StreamerInfo.\n"
+            "   Reading objects of type %s from the file %s\n"
+            "   (and potentially other files) might not work correctly.\n"
+            "   Most likely the version number of the class was not properly\n"
+            "   updated [See ClassDef(%s,%d)].",
+            slot,
+            name,
+            origin,
+            name,
+            origin,
+            name,
+            slot,
+        )
+
+
+def _transitioned(name: str, slot: int, seated: Layout) -> bool:
+    """Did the layout ROOT holds record itself as version 1 at a slot that is not 1 - the state
+    ROOT calls a transitional class, gone from unversioned to versioned?"""
+    recorded = RECORDED.get(name, {}).get((slot, seated[0]), seated[1])
+    return slot != 1 and recorded == 1
+
+
+def _reserved(name: str, slot: int, on_file: Layout, origin: str) -> bool:
+    """``TStreamerInfo::BuildCheck`` where a file's layout takes the slot the class's own version
+    leaves free: ROOT keeps the file's as that version's - the class's own is not built yet - and
+    says the class should be given the next version, unless the members compare alike after all."""
+    mine = TClass(name)._layout()
+    if mine is None or not _reserved_slot(name, mine, slot, on_file, origin):
+        return False
+    if _same_content(mine, on_file):
+        return False
+    DISAGREED.add(name)
+    message(
+        "Warning",
+        "TStreamerInfo::BuildCheck",
+        "\n   The StreamerInfo of class %s read from file %s\n"
+        "   has the same version (=%d) as the active class but a different checksum.\n"
+        "   You should update the version to ClassDef(%s,%d).\n"
+        "   Do not try to write objects with the current class definition,\n"
+        "   the files will not be readable.\n",
+        name,
+        origin,
+        slot,
+        name,
+        slot + 1,
+    )
+    _compare_content_by_name(name, slot, mine, on_file)
+    return True
+
+
+def _reserved_slot(name: str, mine: Layout, slot: int, on_file: Layout, origin: str) -> bool:
+    """Is the layout the file holds the class's own version's, the slot free for it?
+
+    Only a class that declares a ``ClassDef`` has a layout of its own to compare a file's with:
+    a class a header merely declares is foreign, and ROOT emulates its members from the file
+    itself, so nothing disagrees - ``datamodelevolution``'s ``test3`` opens a file of four such
+    classes and reads one of them without a word about the rest.
     """
-    if origin:
-        message("Warning", "TStreamerInfo::BuildCheck",
-                "\n   The StreamerInfo for version %d of class %s read from the file %s\n"
-                "   has a different checksum than the previously loaded StreamerInfo.\n"
-                "   Reading objects of type %s from the file %s\n"
-                "   (and potentially other files) might not work correctly.\n"
-                "   Most likely the version number of the class was not properly\n"
-                "   updated [See ClassDef(%s,%d)].",
-                on_file[1], name, origin, name, origin, name, on_file[1])
-    _compare_content(name, mine, on_file)
+    return (bool(origin) and name not in DISAGREED and not TClass(name).IsForeign()
+            and TClass(name)._versioned()
+            and slot == mine[1] and mine[0] != on_file[0])  # fmt: skip
+
+
+def _same_content(mine: Layout, on_file: Layout) -> bool:
+    """Would ``CompareContent`` find the two layouts alike? ROOT compares their content with its
+    warning off and says nothing where the members agree, whatever the checksums answer - set
+    against the class in memory by name, as it is when it is handed the class."""
+    here = {element[1]: element for element in mine[2]}
+    for element in on_file[2]:
+        ours = here.get(element[1])
+        if ours is None or _differs(element, ours):
+            return False
+    return not _lost(on_file, mine)
 
 
 def _declaration(element: Element) -> str:
@@ -1047,17 +1171,64 @@ def _declaration(element: Element) -> str:
     return f"{member.GetTypeName()} {member.GetFullName()}; //{member.GetTitle()}"
 
 
-def _compare_content(name: str, mine: Layout, on_file: Layout) -> None:
-    """``TStreamerInfo::CompareContent``: each member of a versioned class whose type the file
-    records differently from the class in memory, the two declarations one above the other -
-    called for a file whose layout differs, which is what :func:`_differing` says."""
-    differ = _differing(mine, on_file)
-    message("Warning", "TStreamerInfo::CompareContent",
-            "The following data member of\nthe on-file layout version %d of class '%s' "
-            "differs from\nthe in-memory layout version %d:\n   %s\nvs\n   %s",
-            on_file[1], name, mine[1],
-            "\n   ".join(_declaration(theirs) for theirs, _ours in differ),
-            "\n   ".join(_declaration(ours) for _theirs, ours in differ))
+def _compare_content(name: str, slot: int, seated: Layout, on_file: Layout) -> None:
+    """``TStreamerInfo::CompareContent`` against a layout ROOT holds at a file's slot: the two are
+    set against each other by the **place** their members come in, so a place both fill with
+    different members differs, and a place only the file fills is one the class is missing."""
+    named = {element[1] for element in on_file[2]}
+    here = {element[1]: element for element in seated[2]}
+    for index, element in enumerate(on_file[2]):
+        ours = here.get(element[1]) or _renamed(seated, named, index)
+        if ours is None:
+            _missing_message(name, slot, element)
+        elif element[1] != ours[1] or _differs(element, ours):
+            _differs_message(name, slot, element, ours)
+
+
+def _compare_content_by_name(name: str, slot: int, mine: Layout, on_file: Layout) -> None:
+    """``CompareContent`` against the class in memory, set against it by **name**: ROOT walks the
+    file's members and stops at the first the class does not declare or declares otherwise."""
+    here = {element[1]: element for element in mine[2]}
+    for element in on_file[2]:
+        ours = here.get(element[1])
+        if ours is None:
+            _missing_message(name, slot, element)
+            return
+        if _differs(element, ours):
+            _differs_message(name, slot, element, ours)
+            return
+
+
+def _missing_message(name: str, slot: int, element: Element) -> None:
+    """The warning for a member of the file's layout the class in memory does not declare - the
+    one member VOID's ``CompareContent`` sets out without a counterpart, which it names by the
+    class's version because that is the version the file's layout is read at."""
+    message(
+        "Warning",
+        "TStreamerInfo::CompareContent",
+        "The following data member of\nthe in-memory layout version %d of class '%s' "
+        "is missing from \nthe on-file layout version %d:\n   %s",
+        slot,
+        name,
+        slot,
+        _declaration(element),
+    )
+
+
+def _differs_message(name: str, slot: int, theirs: Element, ours: Element) -> None:
+    """The warning for a member both layouts have and record differently, the two declarations one
+    above the other: the file's first, as ROOT prints them."""
+    message(
+        "Warning",
+        "TStreamerInfo::CompareContent",
+        "The following data member of\nthe on-file layout version %d of class '%s' "
+        "differs from \nthe in-memory layout version %d:\n   %s\nvs\n   %s",
+        slot,
+        name,
+        slot,
+        _declaration(theirs),
+        _declaration(ours),
+    )
 
 
 #: The room ROOT's ``TClass::fStreamerInfo`` has before it grows - measured on the 6.40 oracle,
@@ -1109,12 +1280,16 @@ def _free_version(name: str, version: int, taken: set[int]) -> int:
     A file written by a class the library has a version of its own for says version 1 - ROOT
     records what the class was before ``RootClassVersion`` gave it a number - so the layout
     belongs above the in-memory one. A class nothing describes is emulated from its files and
-    ROOT numbers its layouts as they come, so a version already taken gets the next number.
+    ROOT numbers its layouts as they come, so a version already taken gets the next number -
+    but only for a layout the file left unnumbered, since one the file numbered itself keeps
+    that number and a version taken twice is the collision ``BuildCheck`` keeps the first for.
     """
     current = TClass(name)._layout()
     if current is not None and current[1] > 1 and version <= 1:
         taken.add(current[1])
         return next(number for number in range(1, len(taken) + 2) if number not in taken)
+    if version >= 2:
+        return version
     return max(taken) + 1 if version in taken and _emulated(name) else version
 
 
@@ -1530,11 +1705,28 @@ def _template(name: str) -> bool:
 def _nonclass_member(name: str) -> bool:
     """A member lookup after a standard container only finds its nested class types."""
     owner, separator, member = name.rpartition(">::")
-    return bool(separator and _template(owner) and ">" not in member and member not in {
-        "iterator", "const_iterator", "reverse_iterator", "const_reverse_iterator",
-        "allocator_type", "value_type", "key_type", "mapped_type", "node_type",
-        "key_compare", "value_compare", "hasher", "key_equal", "insert_return_type",
-    })
+    return bool(
+        separator
+        and _template(owner)
+        and ">" not in member
+        and member
+        not in {
+            "iterator",
+            "const_iterator",
+            "reverse_iterator",
+            "const_reverse_iterator",
+            "allocator_type",
+            "value_type",
+            "key_type",
+            "mapped_type",
+            "node_type",
+            "key_compare",
+            "value_compare",
+            "hasher",
+            "key_equal",
+            "insert_return_type",
+        }
+    )
 
 
 class ClassInfo:
@@ -1588,9 +1780,7 @@ class TDataType(TNamed):
     code ROOT keeps for it, which is how a branch, a leaf and a streamer name what they hold.
     """
 
-    def __init__(
-        self, name: str = "", code: int = 0, size: int = 0, type_name: str = ""
-    ) -> None:
+    def __init__(self, name: str = "", code: int = 0, size: int = 0, type_name: str = "") -> None:
         super().__init__(str(name), str(name))
         self._code = int(code)
         self._size = int(size)
@@ -1659,7 +1849,7 @@ def selected_names(text: str) -> tuple[str, str]:
     count, defaults = SELECTIONS[head]
     args = [str(arg) for arg in parse(text).arguments if str(arg)]
     params = CLASS_TEMPLATES.get(head, ([], []))[0]
-    for default in defaults[len(args):]:
+    for default in defaults[len(args) :]:
         if not default:
             break
         args.append(_substituted(default, dict(zip(params, args, strict=False))))
@@ -1788,13 +1978,51 @@ gClassTable = TClassTable("TClassTable", "")
 
 
 #: ROOT classes that declare a custom ``Streamer`` member (``HasCustomStreamerMember()``).
-CUSTOM_STREAMER_CLASSES = frozenset({
-    "TObject", "TString", "TTree", "TBranch", "TBranchElement", "TEntryList", "TBasket",
-    "TClonesArray", "TObjArray", "TList", "THashList", "TMap", "TRef", "TRefArray",
-    "TDirectoryFile", "TFile", "TStreamerInfo", "TFormula", "TF1", "TGraph", "TH1",
-    "TH1C", "TH1S", "TH1I", "TH1F", "TH1D", "TH2", "TH2C", "TH2S", "TH2I", "TH2F", "TH2D",
-    "TH3", "TH3C", "TH3S", "TH3I", "TH3F", "TH3D", "TProfile", "TProfile2D", "TProfile3D",
-})
+CUSTOM_STREAMER_CLASSES = frozenset(
+    {
+        "TObject",
+        "TString",
+        "TTree",
+        "TBranch",
+        "TBranchElement",
+        "TEntryList",
+        "TBasket",
+        "TClonesArray",
+        "TObjArray",
+        "TList",
+        "THashList",
+        "TMap",
+        "TRef",
+        "TRefArray",
+        "TDirectoryFile",
+        "TFile",
+        "TStreamerInfo",
+        "TFormula",
+        "TF1",
+        "TGraph",
+        "TH1",
+        "TH1C",
+        "TH1S",
+        "TH1I",
+        "TH1F",
+        "TH1D",
+        "TH2",
+        "TH2C",
+        "TH2S",
+        "TH2I",
+        "TH2F",
+        "TH2D",
+        "TH3",
+        "TH3C",
+        "TH3S",
+        "TH3I",
+        "TH3F",
+        "TH3D",
+        "TProfile",
+        "TProfile2D",
+        "TProfile3D",
+    }
+)
 
 #: Every ``TClass`` instantiated via :meth:`TClass.GetClass`, keyed by normalised class name.
 LOADED_CLASSES: dict[str, TClass] = {}
@@ -1818,9 +2046,11 @@ def _python_bases(python: Any) -> list[str]:
     if python is None:
         return []
     named = vars(python).get("_root_bases_")
-    return list(named) if named else [
-        base.__name__ for base in python.__bases__ if issubclass(base, TObject)
-    ]
+    return (
+        list(named)
+        if named
+        else [base.__name__ for base in python.__bases__ if issubclass(base, TObject)]
+    )
 
 
 def _registered_class(name: str, python: type | None = None) -> TClass:
@@ -1841,13 +2071,24 @@ def _vector_dictionary(name: str) -> bool:
     """The GenVector templates with built-in ROOT coordinate dictionaries."""
     head, _, coords = name.partition("<")
     return head in {
-        "ROOT::Math::DisplacementVector3D", "ROOT::Math::PositionVector3D",
-        "ROOT::Math::DisplacementVector2D", "ROOT::Math::PositionVector2D",
+        "ROOT::Math::DisplacementVector3D",
+        "ROOT::Math::PositionVector3D",
+        "ROOT::Math::DisplacementVector2D",
+        "ROOT::Math::PositionVector2D",
     } and coords.replace(" ", "") in {
-        "ROOT::Math::Cartesian3D<double>>", "ROOT::Math::Polar3D<double>>",
-        "ROOT::Math::Cylindrical3D<double>>", "ROOT::Math::CylindricalEta3D<double>>",
-        "ROOT::Math::Cartesian2D<double>>", "ROOT::Math::Polar2D<double>>",
+        "ROOT::Math::Cartesian3D<double>>",
+        "ROOT::Math::Polar3D<double>>",
+        "ROOT::Math::Cylindrical3D<double>>",
+        "ROOT::Math::CylindricalEta3D<double>>",
+        "ROOT::Math::Cartesian2D<double>>",
+        "ROOT::Math::Polar2D<double>>",
     }
+
+
+#: The layouts a ``#pragma read`` rule makes of its source class: ROOT emulates one
+#: ``TVirtualStreamerInfo`` per rule and answers that same one every time it is asked, so
+#: the key is the target class, the source class and the source's version.
+_CONVERSIONS: dict[tuple[str, str, int], Any] = {}
 
 
 class TClass(TNamed):
@@ -1959,8 +2200,12 @@ class TClass(TNamed):
         such a class is what that file says. A standard container is described by
         the interpreter from its template's definition, as ROOT's is.
         """
-        return (self._class() is not None or self._name in INFOS or _template(self._name)
-                or _instance_types(self._name) is not None)
+        return (
+            self._class() is not None
+            or self._name in INFOS
+            or _template(self._name)
+            or _instance_types(self._name) is not None
+        )
 
     def IsLoaded(self) -> bool:
         """A declaration in an included header alone does not load a dictionary."""
@@ -2091,6 +2336,55 @@ class TClass(TNamed):
         info = self._layout()
         return info[0] if info is not None else 0
 
+    def FindConversionStreamerInfo(self, classname: Any, checksum: int) -> Any:
+        """``FindConversionStreamerInfo``: the layout of ``classname`` a rule converts from.
+
+        A ``#pragma read sourceClass="B" targetClass="A"`` tells this class how to read a
+        ``B``, so reading one asks for the layout of ``B`` as the rule leaves it. The answer
+        is one emulated layout per rule, which is why asking twice answers the same object:
+        roottest's ``misc/execConversions.cxx`` calls this twice and refuses a second one.
+        """
+        source = TClass(str(classname))
+        return self.GetConversionStreamerInfo(source.GetName(), source._version_for(int(checksum)))
+
+    def GetConversionStreamerInfo(self, classname: Any, version: int) -> Any:
+        """``GetConversionStreamerInfo``: the rule's layout of ``classname`` at ``version``.
+
+        ``None`` where no rule of this class names ``classname`` as the class it reads from;
+        a foreign source class is asked at ``-1``, the version a class without ``ClassDef``
+        has, and a rule of no particular version answers it.
+        """
+        from .schemarules import rules_for
+
+        source, wanted = str(classname).strip(), int(version)
+        target = self.GetName()
+        declared = rules_for(target, create=False)
+        if declared is None or not any(
+            rule.GetSourceClass() == source and (wanted < 0 or rule.TestVersion(wanted))
+            for rule in declared.FindRules(source)
+        ):
+            return None
+        held = _CONVERSIONS.get((target, source, wanted))
+        if held is None:
+            held = _CONVERSIONS[(target, source, wanted)] = TVirtualStreamerInfo(
+                source, (TClass(source).GetCheckSum(), wanted, ())
+            )
+        return held
+
+    def _version_for(self, checksum: int) -> int:
+        """The version this class's layout at ``checksum`` has, or ``-1`` for a foreign class.
+
+        A class declared without ``ClassDef`` keeps no version of its own - ROOT answers
+        ``-1`` for it - while a class with one is asked which of its layouts carries the
+        checksum a file recorded.
+        """
+        if self.IsForeign():
+            return -1
+        info = self._layout()
+        if info is not None and int(info[0]) == int(checksum):
+            return int(info[1])
+        return self.GetClassVersion()
+
     def _declaration(self) -> tuple[str, int, str]:
         """Where a class was declared, excluding the interpreter's unnamed input."""
         file, line, kind = getattr(self._declared(), "_cxx_decl_", ("", -1, "class"))
@@ -2122,20 +2416,72 @@ class TClass(TNamed):
     GetClassSize = Size
 
     def CanSplit(self) -> bool:
+        """``CanSplit``: may a member-wise write split an object of this class into its members?
+
+        A class with a streamer of its own is written whole, and so is one with a base that is;
+        ``SetCanSplit`` overrides both answers, as ROOT's flag does.
+        """
+        decided = getattr(self, "_can_split", -1)
+        if decided >= 0:
+            return decided == 1
         if self._name in _CUSTOM_STREAMER_CLASSES:
             return False
-        return not any(base.GetName() in _CUSTOM_STREAMER_CLASSES or not base.CanSplit()
-                       for base in self._base_classes())
+        return not any(
+            base.GetName() in _CUSTOM_STREAMER_CLASSES or not base.CanSplit()
+            for base in self._base_classes()
+        )
+
+    def SetCanSplit(self, canSplit: Any) -> None:
+        """``SetCanSplit``: 0 refuses the split of this class's objects for good and 1 forces
+        it, whatever the class's own dictionary would say; a negative value hands the question
+        back to that dictionary, which is where it starts.
+
+        roottest's ``writeMemberWise`` uses it to write one key of a file member-wise and the
+        next whole, from the same class, and reads both back.
+        """
+        self._can_split = int(canSplit)
+
+    def GetDirectoryAutoAdd(self) -> Any:
+        """``GetDirectoryAutoAdd``: what a directory calls on an object of this class as it is
+        added to one - the class's own ``DirectoryAutoAdd`` member, for which ROOT's dictionary
+        generates the wrapper ``ROOT::DirAutoAdd_t`` - or ``nullptr`` for a class with no such
+        member, which is a class a directory leaves alone.
+        """
+        cls = self._class()
+        member = getattr(cls, "DirectoryAutoAdd", None) if cls is not None else None
+        return member
 
     def GetCollectionProxy(self) -> Any:
         """``GetCollectionProxy``: for a standard container, what iterates it - and null for a
-        ``pair``, an ``array`` or a ``bitset``, which ROOT does not call collections."""
+        ``pair``, an ``array`` or a ``bitset``, which ROOT does not call collections.
+
+        A class a proxy was copied onto answers that proxy, which is what makes a class of its
+        own read and written as the container it is laid out as.
+        """
+        copied = getattr(self, "_collection_proxy", None)
+        if copied is not None:
+            return copied
         head = self._name.removeprefix("std::").split("<", 1)[0]
         if not _template(self._name) or head not in COLLECTIONS:
             return None
         from .collectionproxy import TVirtualCollectionProxy
 
         return TVirtualCollectionProxy(self._name)
+
+    def CopyCollectionProxy(self, other: Any) -> None:
+        """``CopyCollectionProxy``: this class is read and written as the collection ``other``
+        describes, though no dictionary of its own says so - it is laid out as that container
+        is, and ROOT borrows the container's proxy for it.
+
+        The copy keeps the container's spelling, which is where its kind and the type of its
+        elements are read from; the collection class it answers is the one it was copied from,
+        which is why roottest's ``execWriteCustomCollection`` points ROOT's own proxy at the
+        class afterwards.
+        """
+        from .collectionproxy import TVirtualCollectionProxy
+
+        source = other.GetCollectionClass()
+        self._collection_proxy = TVirtualCollectionProxy("" if source is None else source.GetName())
 
     def GetActualClass(self, obj: Any) -> TClass:
         """``GetActualClass``: the class the object really is, one derived from this or this.
@@ -2249,8 +2595,14 @@ class TClass(TNamed):
             return self._file_layout()
         if not self.IsVersioned():
             return current
-        return next((info for info in FILE_INFOS.get(self._name, [])
-                     if info[1] == current[1] and info[0] != current[0]), current)
+        return next(
+            (
+                info
+                for info in FILE_INFOS.get(self._name, [])
+                if info[1] == current[1] and info[0] != current[0]
+            ),
+            current,
+        )
 
     def GetStreamerInfo(self, version: int = 0) -> TStreamerInfo | None:
         """``GetStreamerInfo``: the layout of the class in memory - or, given a version, the
@@ -2319,8 +2671,9 @@ class TClass(TNamed):
         if (DESCRIBED.get(self._name) != "declaration" and not self._reemulated()
                 and not self._own_dictionary()):  # fmt: skip
             return None
-        own = next((info for info in FILE_INFOS.get(self._name, [])
-                    if _emulated_spelling(info[2])), None)
+        own = next(
+            (info for info in FILE_INFOS.get(self._name, []) if _emulated_spelling(info[2])), None
+        )
         return None if own is None else own[2]
 
     def _held(self) -> tuple[Any, list[TStreamerInfo], dict[int, TStreamerInfo]]:
@@ -2449,6 +2802,9 @@ class TClass(TNamed):
         """
         from .collections import TObjArray
 
+        #: Asking registers the class's own layout at its slot, as ``TClass::GetStreamerInfo``
+        #: does, which is what makes a file read afterwards a collision rather than a free slot.
+        REGISTERED.add(self._name)
         signature, held, _by_version = self._held()
         kept = self.__dict__.get("_infos_kept")
         if kept is not None and kept[0] == signature:
@@ -2610,8 +2966,9 @@ class TClass(TNamed):
     def GetDataMember(self, name: Any) -> TDataMember | None:
         """``GetDataMember``: a member by name - this class's or a base's, as ROOT finds one."""
         wanted = str(name).split("[")[0]
-        return next((m for m in self.GetListOfAllPublicDataMembers() if m.GetName() == wanted),
-                    None)
+        return next(
+            (m for m in self.GetListOfAllPublicDataMembers() if m.GetName() == wanted), None
+        )
 
     def GetDataMemberOffset(self, name: Any) -> int:
         """``GetDataMemberOffset(name)``: where a data member starts in the object, in bytes.
@@ -2836,10 +3193,12 @@ class TClass(TNamed):
         pointer = args[0] + "*"
         assigned = self._name + "&&" if head == "unique_ptr" else "const " + self._name + "&"
         methods: list[tuple[str, str, tuple[str, ...], bool]] = [
-            ("get", pointer, (), True), ("operator->", pointer, (), True),
+            ("get", pointer, (), True),
+            ("operator->", pointer, (), True),
             ("operator=", self._name + "&", (assigned,), False),
             ("swap", "void", (self._name + "&",), False),
-            ("reset", "void", (), False), ("operator bool", "bool", (), True),
+            ("reset", "void", (), False),
+            ("operator bool", "bool", (), True),
         ]
         if head == "unique_ptr":
             methods.append(("release", pointer, (), False))
@@ -2923,7 +3282,8 @@ class TClass(TNamed):
         if kept is None:
             kept = TEMPLATES[cls] = [
                 TFunctionTemplate(each[0], self, tuple(each))
-                for each in cls.__dict__.get("_cxx_methods_", ()) if each[7]
+                for each in cls.__dict__.get("_cxx_methods_", ())
+                if each[7]
             ]
         return next((each for each in kept if each.GetName() == str(name)), None)
 
@@ -3007,7 +3367,8 @@ class TClass(TNamed):
 
     def __eq__(self, other: object) -> bool:
         return isinstance(other, TClass) and (self._name, self._file_only) == (
-            other._name, other._file_only
+            other._name,
+            other._file_only,
         )
 
     def __hash__(self) -> int:
@@ -3549,10 +3910,7 @@ class TStreamerInfo(TNamed):
         mine = cls._layout()
         compared = self._from_file and not self._as_read and cls.IsVersioned()
         return (
-            compared
-            and mine is not None
-            and mine[1] == self._version
-            and mine[0] != self._checksum
+            compared and mine is not None and mine[1] == self._version and mine[0] != self._checksum
         )
 
     def _new_types(self) -> list[int]:
@@ -3644,6 +4002,16 @@ class TVirtualStreamerInfo(TStreamerInfo):
         """``SetFactory``: there is one way to describe classes here."""
 
 
+#: ``TStreamerInfo``'s element offset when the layout's elements were never laid out: the
+#: reference ``roottest``'s ``checkWarn1`` was made against prints this instead of a number.
+_UNLAID_OFFSET = "n/a"
+
+
+def _offset_column(offset: int | None) -> str:
+    """An offset's place in a listing: the number, or ``n/a`` for one nothing has laid out."""
+    return _UNLAID_OFFSET if offset is None else f"{offset:3d}"
+
+
 class TStreamerElement(TNamed):
     """``TStreamerElement``: one base or data member of a class's layout."""
 
@@ -3697,6 +4065,16 @@ class TStreamerElement(TNamed):
 
     def GetClassPointer(self) -> TClass | None:
         return TClass.GetClass(self._typename.rstrip("*"))
+
+    def GetClass(self) -> TClass | None:
+        """``GetClass``: the ``TClass`` of the member's type, or ``nullptr`` for a number.
+
+        A container's is the container's own class and not the held type's - ROOT asks for
+        the type name's class, which is why ``roottest``'s ``cling/stl/map`` asks it of a
+        ``map<int,map<int,int> >`` member to show that map has a collection proxy and is not
+        emulated, a question about the map and not about the ``int`` it holds.
+        """
+        return self.GetClassPointer()
 
     def _sequence(self) -> str:
         return ""
@@ -3864,6 +4242,7 @@ def _preferred(candidates: list[Any], isconst: bool) -> Any:
     A const object's is a const - or a static - function; a non-const object's is the non-const
     overload, as C++ prefers it, and a const one where that is all the class declares.
     """
+
     def rank(found: Any) -> int:
         signature = found._signature
         const = signature is not None and signature[3]
@@ -4152,13 +4531,19 @@ _BUILTIN_SIGNATURES: dict[str, tuple[tuple[Any, ...], ...]] = {
     "TH1": (
         ("Reset", "void", ("const char*",), False, False, False, False, False, "method", 1),
         (
-            "Divide", "Bool_t", ("const TF1*", "Double_t"),
-            False, False, False, False, False, "method", 1,
+            "Divide",
+            "Bool_t",
+            ("const TF1*", "Double_t"),
+            False,
+            False,
+            False,
+            False,
+            False,
+            "method",
+            1,
         ),
     ),
-    "TH1F": (
-        ("Reset", "void", ("const char*",), False, False, False, False, False, "method", 1),
-    ),
+    "TH1F": (("Reset", "void", ("const char*",), False, False, False, False, False, "method", 1),),
 }
 
 
@@ -4180,9 +4565,7 @@ def _load_container(text: str) -> None:
         gSystem.Load(f"lib{head}Dict")
 
 
-def _lookup_registered(
-    text: str, load: bool, spelled: Any, silent: bool = False
-) -> TClass | None:
+def _lookup_registered(text: str, load: bool, spelled: Any, silent: bool = False) -> TClass | None:
     """Autoload ``text`` when asked, returning ``None`` for enumerations."""
     _autoload_shared_lib(text, load, spelled)
     if _is_registered_enum(text):
@@ -4247,15 +4630,47 @@ _STL_CLASS_SIZES: dict[str, int] = {
 }
 
 #: ROOT classes with custom streamers that forbid branch splitting (ROOT-10728).
-_CUSTOM_STREAMER_CLASSES: frozenset[str] = frozenset({
-    "TH1", "TH1C", "TH1S", "TH1I", "TH1F", "TH1D", "TH1L",
-    "TH2", "TH2C", "TH2S", "TH2I", "TH2F", "TH2D", "TH2L",
-    "TH3", "TH3C", "TH3S", "TH3I", "TH3F", "TH3D", "TH3L",
-    "TProfile", "TProfile2D", "TProfile3D",
-    "TGraph", "TGraphErrors", "TGraphAsymmErrors", "TGraph2D",
-    "TFormula", "TF1", "TF2", "TF3",
-    "TClonesArray", "TObjArray", "TList", "THashList", "TString",
-})
+_CUSTOM_STREAMER_CLASSES: frozenset[str] = frozenset(
+    {
+        "TH1",
+        "TH1C",
+        "TH1S",
+        "TH1I",
+        "TH1F",
+        "TH1D",
+        "TH1L",
+        "TH2",
+        "TH2C",
+        "TH2S",
+        "TH2I",
+        "TH2F",
+        "TH2D",
+        "TH2L",
+        "TH3",
+        "TH3C",
+        "TH3S",
+        "TH3I",
+        "TH3F",
+        "TH3D",
+        "TH3L",
+        "TProfile",
+        "TProfile2D",
+        "TProfile3D",
+        "TGraph",
+        "TGraphErrors",
+        "TGraphAsymmErrors",
+        "TGraph2D",
+        "TFormula",
+        "TF1",
+        "TF2",
+        "TF3",
+        "TClonesArray",
+        "TObjArray",
+        "TList",
+        "THashList",
+        "TString",
+    }
+)
 
 
 class TListOfDataMembers(TList):
