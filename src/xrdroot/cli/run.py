@@ -219,6 +219,9 @@ def run(args: argparse.Namespace) -> int:
         return 0
     ordered_output()
     with started(["root.exe", "-b", "-q", *args.macro]):
+        from ..pycint.library.loading import warn_duplicate_rootmaps
+
+        warn_duplicate_rootmaps()
         return _program(args, paths, given, argv)
 
 

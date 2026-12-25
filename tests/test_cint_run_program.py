@@ -133,6 +133,27 @@ def test_quitting_after_a_macro_still_prints_and_exits_with_what_it_returned(
     assert run_and_quit(f"{path}+") == 7
     assert capsys.readouterr().out == "(int) 7\n"
 
+def test_a_rootmap_claiming_one_class_twice_is_warned_about_before_the_program_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The interpreter reads the rootmaps on the search path as it starts, so a class two
+    libraries both claim is reported before the program's own first line - and only once, the
+    second section finding the class already associated."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "fakelib.rootmap").write_text(
+        "[ fakelib.so ]\nclass MyFakeClass\n\n[ anotherfakelib.so ]\nclass MyFakeClass\n"
+    )
+    path = write(tmp_path, "quiet.cxx", 'int main() { printf("ran\\n"); return 0; }\n')
+    assert main(["run", "-n", str(path)]) == 0
+    out, err = capsys.readouterr()
+    assert (out, err) == (
+        "ran\n",
+        "Warning in <TInterpreter::ReadRootmapFile>: While processing ./fakelib.rootmap, "
+        "class MyFakeClass was found to be associated to anotherfakelib.so although it is "
+        "already associated to fakelib.so\n",
+    )
+
+
 def test_a_program_s_output_is_written_a_line_at_a_time(monkeypatch):
     """``print`` and the kit's own writes share one stream, as a C++ program's ``std::cout`` is.
 
