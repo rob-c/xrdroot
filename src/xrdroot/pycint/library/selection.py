@@ -25,6 +25,7 @@ __all__ = [
     "patterned",
     "selected",
     "linkdef_rules",
+    "linkdef_class_rules",
     "xml_rules",
     "xml_class_rules",
     "xml_pattern_rules",
@@ -76,9 +77,7 @@ def _streamer_mode(opts: str | None) -> str:
     return mode[1] if mode else ""
 
 
-def _parse_link_body(
-    action: str, opts: str | None, body: str
-) -> LinkDefRule | None:
+def _parse_link_body(action: str, opts: str | None, body: str) -> LinkDefRule | None:
     """Turn one matched ``#pragma link`` body into a :class:`LinkDefRule`."""
     tokens = body.strip().split(None, 1)
     if not tokens:
@@ -118,6 +117,22 @@ def parse_linkdef(text: str) -> list[LinkDefRule]:
 def linkdef_rules(text: str) -> list[str]:
     """The types a LinkDef's ``#pragma link C++`` lines select, by name, options taken off."""
     return [found["name"].rstrip(OPTIONS).strip() for found in LINK.finditer(text)]
+
+
+def linkdef_class_rules(text: str) -> list[str]:
+    """The classes a LinkDef's ``#pragma link C++`` lines select, by name, options taken off.
+
+    ``TClass`` answers for a class and for nothing else, so a namespace, enum or typedef rule
+    is left out; so is a name carrying ``*``, which is a wildcard rootcling expands over the
+    classes it compiled and no class list here can spell. ACLiC reads ``#pragma link`` from the
+    macro it compiles - ROOT's own ``crtdbg.C`` asks for its class that way - and that pragma is
+    what makes the class one the library dictionaries.
+    """
+    return [
+        found["name"].rstrip(OPTIONS).strip()
+        for found in LINK.finditer(text)
+        if found["kind"] in ("class", "struct") and "*" not in found["name"]
+    ]
 
 
 #: What genreflex leaves out of a selection file: comments, and ``<exclusion>`` sections.
@@ -200,9 +215,7 @@ def parse_selection_xml(text: str) -> dict[str, Any]:
     included_chunk = _EXCLUSION_BLOCK.sub("", no_comments)
     selected_entries = _collect_genreflex_tags(included_chunk)
     transient = [
-        entry["attributes"]["name"]
-        for entry in selected_entries
-        if _is_transient_member(entry)
+        entry["attributes"]["name"] for entry in selected_entries if _is_transient_member(entry)
     ]
     return {"selected": selected_entries, "excluded": excluded, "transient": transient}
 
@@ -213,8 +226,10 @@ def xml_attributes(text: str) -> dict[str, dict[str, str]]:
     for element in ELEMENT.finditer(IGNORED.sub("", text)):
         if element["tag"] not in ("class", "struct"):
             continue
-        pairs = {m.group(1): (m.group(2) if m.group(2) is not None else m.group(3))
-                 for m in ATTR.finditer(element["attributes"])}
+        pairs = {
+            m.group(1): (m.group(2) if m.group(2) is not None else m.group(3))
+            for m in ATTR.finditer(element["attributes"])
+        }
         name = pairs.pop("name", None)
         if name and pairs:
             found[name] = pairs
@@ -381,9 +396,7 @@ def _linkdef_attributes(text: str) -> tuple[dict[str, dict[str, str]], set[str]]
     return attrs, excluded
 
 
-def _merge_selection_xml(
-    text: str, attrs: dict[str, dict[str, str]], excluded: set[str]
-) -> None:
+def _merge_selection_xml(text: str, attrs: dict[str, dict[str, str]], excluded: set[str]) -> None:
     """Merge class, field, rootmap, exclusion, and transient metadata from selection XML."""
     for mapping_src in (xml_attributes(text), xml_field_attributes(text), _xml_rootmap_meta(text)):
         for key, mapping in mapping_src.items():

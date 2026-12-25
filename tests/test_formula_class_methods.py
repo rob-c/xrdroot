@@ -52,6 +52,20 @@ struct AbstractEvent {
 };
 struct GenEvent : public AbstractEvent {
 };
+//: A class whose getters give back members of its own, as ``Event::GetHistogram()`` gives
+//: back ``fH``: the rest of an expression is read off the member, not off the method.
+//: It is called ``Bearing`` rather than ``Axis`` so that declaring it here leaves the name
+//: ``Axis`` - which the kit's own modules hold for a helper - as unknown as they found it.
+struct Bearing { double fXmax{9.5}; Bearing *Next() const { return nullptr; } };
+struct Holder {
+   Bearing *fAxis{nullptr};
+   Bearing *fMissing{nullptr};
+   std::vector<Bearing> fAxes;
+   Holder() : fAxis(new Bearing()) {}
+   Bearing *GetAxis() const { return fAxis; }
+   Bearing *First() const { return &fAxes.front(); }
+   Bearing *Deep() const { return fMissing->Next(); }
+};
 }
 """
 
@@ -59,6 +73,10 @@ struct GenEvent : public AbstractEvent {
 #: class - its base's members under the base's own name, which is how ROOT writes them.
 FLAT = {"weights": [{"v": 3, "i": 3}, {"v": 9, "i": 9}]}
 RECORD = {"AbstractEvent": FLAT}
+
+#: One entry's record of the class whose getters give back its own members: the axis read from
+#: the file, and a collection a getter can ask the front of - empty for an entry that has none.
+HELD = {"fAxis": {"fXmax": 2.5}}
 
 
 def test_a_declared_class_answers_the_methods_that_take_no_argument():
@@ -134,3 +152,67 @@ def test_a_method_is_a_name_of_the_whole_branch_that_only_its_class_can_answer()
     assert found.owner(["genEvent", "Weight"]) is not None
     plain = Whole()
     assert "genEvent.Weight" not in plain and list(plain) == []
+
+
+def test_a_getter_that_gives_back_a_member_is_read_through_that_member():
+    """``Event::GetHistogram()`` answers with the ``fH`` member itself, so an expression that
+    reads further - ``GetHistogram().GetXaxis()`` - reads that member's axis. The class is
+    asked which member a getter gives back, and the rest of the name is read off it, rather
+    than guessed from what follows."""
+    found = object_methods("DAS::Holder")
+    assert found["GetAxis"].gives(HELD) == "fAxis"
+    whole = learned({"holder": [HELD]}, (), {"holder": "DAS::Holder"})
+    assert whole.calls == {"GetAxis": "fAxis"}
+    assert whole.member(["GetAxis", "fXmax"]) == "fAxis.fXmax"
+    assert whole.member(["holder", "GetAxis", "fXmax"]) == "holder.fAxis.fXmax"
+    assert "GetAxis" not in whole  # an object is not a column of its own
+
+
+def test_a_getter_that_gives_back_something_the_entry_does_not_hold_names_no_member():
+    """A method that works an object out - or hands back a member's element rather than the
+    member - gives nothing for the rest of an expression to be read off, so it stays a name
+    of its own and no member is offered in its place."""
+    found = object_methods("DAS::Holder")
+    assert found["First"].gives({"fAxes": [{"fXmax": 1.0}]}) == ""
+    assert found["First"].gives({"fAxes": []}) == ""
+    whole = learned({"holder": [HELD]}, (), {"holder": "DAS::Holder"})
+    assert whole.through_calls(["GetAxis", "nothing"]) is None
+
+
+def test_a_getter_of_a_record_that_is_not_one_names_no_member():
+    """The object a getter is asked of is made from one entry's record, so a value that is no
+    record of members names nothing for a formula to read - and neither does a method that
+    cannot be asked at all, as one reaching through a pointer the entry never had."""
+    found = object_methods("DAS::Holder")
+    assert found["GetAxis"].gives(["not", "a", "record"]) == ""
+    assert found["Deep"].gives(HELD) == ""
+
+
+def test_a_method_of_a_branch_with_no_sampled_entry_is_not_offered():
+    """What a whole branch offers is learned from the entries read for it, so a branch that
+    handed over none offers nothing: there is no object to ask, and no name to read."""
+    whole = learned({"holder": []}, (), {"holder": "DAS::Holder"})
+    assert list(whole) == [] and whole.calls == {}
+
+
+def test_a_method_read_through_a_member_of_several_steps_names_the_member_it_reaches():
+    """A getter that gives back an object holding the member an expression wants is read
+    through both steps of the path, as a chain of members is."""
+    whole = Whole(
+        {"fH.fAxis.fXmax": ("event", ("fH", "fAxis", "fXmax"))},
+        {"fH.fAxis.fXmax": 0},
+        calls={"GetHistogram": "fH.fAxis"},
+    )
+    assert whole.member(["GetHistogram", "fXmax"]) == "fH.fAxis.fXmax"
+
+
+def test_a_member_read_through_a_getter_is_spelled_with_the_names_the_tree_holds():
+    """The member a getter gives back is read the way any member is, so a getter inside the
+    path after it - ``GetAxis()`` naming ``fAx`` - is spelled as the tree spells it, as it
+    would be outside the call."""
+    whole = Whole(
+        {"event.fH.fAx.fXmax": ("event", ("fH", "fAx", "fXmax"))},
+        {"event.fH.fAx.fXmax": 0},
+        calls={"GetHistogram": "fH"},
+    )
+    assert whole.member(["event", "GetHistogram", "GetAxis", "GetXmax"]) == "event.fH.fAx.fXmax"

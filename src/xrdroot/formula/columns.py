@@ -26,7 +26,7 @@ import numpy as np
 from ..errors import UnsupportedFeatureError
 from ..jagged import Jagged
 
-__all__ = ["Layout", "layout"]
+__all__ = ["Layout", "WholeObjectColumn", "layout"]
 
 Array = Any
 
@@ -116,12 +116,29 @@ def _is_level(name: str, values: list[Any]) -> bool:
     return bool(rows) and rows[0]
 
 
+class WholeObjectColumn(UnsupportedFeatureError):
+    """A column of whole objects rather than of values: what ``Scan`` prints as ``0``.
+
+    An expression cannot do arithmetic on an object, so the formula engine refuses such a
+    column - but ``TTree::Scan`` does not stop there, ROOT printing the pointer a member of
+    a split object branch was written as, which is what roottest's ``test2`` reads as ``0``
+    under ``ACache::persist``. That is the one caller that catches this, by the name of the
+    column the engine refused, which is how it knows where to put its zeros.
+    """
+
+    def __init__(self, name: str, reason: str) -> None:
+        super().__init__(reason)
+        #: The column the engine refused, as the caller's own names spell it.
+        self.column = name
+
+
 def _leaves(name: str, values: list[Any]) -> Array:
     if any(isinstance(value, dict) for value in values):
-        raise UnsupportedFeatureError(
+        raise WholeObjectColumn(
+            name,
             f"{name!r} holds whole objects or maps, one dictionary per value, which an "
             f"expression cannot do arithmetic on; name a member of one instead, as "
-            f"{name}.member, or read the column itself with arrays()"
+            f"{name}.member, or read the column itself with arrays()",
         )
     if values and all(isinstance(value, str) for value in values):
         return np.asarray(values, dtype=str)

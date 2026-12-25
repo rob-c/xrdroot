@@ -286,6 +286,7 @@ def _declare(loaded: Loaded) -> None:
     DIALECT.noted(loaded.library.template_notes)
     _aliased(loaded)
     _dictionaried(loaded)
+    _note_compiled(loaded)
     _attributed(loaded)
     _enumerated(loaded)
     _ruled(loaded)
@@ -406,9 +407,8 @@ def _selected_class(loaded: Loaded, value: Any) -> bool:
     if loaded.library.kind != "aclic" or loaded.library.selected:
         return True
     filename = getattr(value, "_cxx_decl_", (loaded.library.file,))[0]
-    return (
-        Path(filename).resolve() == Path(loaded.library.file).resolve()
-        or not filename.endswith((".h", ".hh", ".hpp", ".hxx"))
+    return Path(filename).resolve() == Path(loaded.library.file).resolve() or not filename.endswith(
+        (".h", ".hh", ".hpp", ".hxx")
     )
 
 
@@ -432,9 +432,7 @@ def _dictionaried(loaded: Loaded) -> None:
     plain one the class is declared by here.
     """
     declared = [
-        as_written(name)
-        for name, value in loaded.module.items()
-        if _selected_class(loaded, value)
+        as_written(name) for name, value in loaded.module.items() if _selected_class(loaded, value)
     ]
     selected = loaded.library.selected
     wanted = {each.partition("<")[0].split("::")[-1].strip() for each in selected}
@@ -446,6 +444,29 @@ def _dictionaried(loaded: Loaded) -> None:
     FORWARD.update(set(declared).difference(classes))
     _note_unselected_dict(loaded, selected)
     note_generated_dictionary(";".join(classes), loaded.library.name)
+
+
+def _note_compiled(loaded: Loaded) -> None:
+    """Tell ``TClass`` the classes this library compiled, headers included.
+
+    ACLiC compiles the macro's whole translation unit, so a class an ``#include``d header
+    declares is one this library now describes - with its version and checksum, which is what
+    ``TClass::PostLoadCheck`` holds a file's layout against. No dictionary is claimed: what
+    ``GenerateDictionary`` adds, :func:`_dictionaried` has already noted, and a class compiled
+    but not selected for I/O still answers ``kInterpreted``, as ``execInterpClassNew`` checks.
+    """
+    if loaded.library.kind != "aclic":
+        return
+    compiled = [
+        as_written(name)
+        for name, value in loaded.module.items()
+        if isinstance(value, type) and getattr(value, "__module__", None) == MODULE
+    ]
+    if not compiled:
+        return
+    from ...pyroot.core.reflection import note_compiled_classes
+
+    note_compiled_classes(";".join(compiled))
 
 
 class _GlobalVar:

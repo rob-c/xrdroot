@@ -31,7 +31,7 @@ from .formula import Formula, compile_formula
 from .objects import SAMPLE, Whole, _whole, learned
 from .ops import truth
 
-__all__ = ["select", "TreeNames", "dimensions", "one_entry"]
+__all__ = ["select", "passing", "TreeNames", "dimensions", "one_entry"]
 
 Array = Any
 
@@ -416,3 +416,58 @@ def select(
     if selection is not None:
         columns = _cut(columns, *read.evaluate(selection, masked=True))
     return convert(columns, library)
+
+
+def _kept_elements(numbers: Array, values: Jagged, valid: Any) -> tuple[Array, dict[int, Array]]:
+    """The entries a cut over elements keeps, and which of each entry's own elements.
+
+    ``values`` is the cut's value for every element of every entry and ``valid`` which of
+    them were readable at all; an entry is kept when any of its elements passed, and the
+    elements an entry keeps are numbered from the start of that entry's collection, which
+    is the place a ``TEntryListArray`` records and has to look up again.
+    """
+    count = len(values)
+    if not count:
+        return np.zeros(0, np.int64), {}
+    passing = valid.content & truth(values.content)
+    row = np.repeat(np.arange(count, dtype=np.int64), values.lengths())
+    inside = row[passing]
+    place = np.arange(len(row), dtype=np.int64)[passing] - values.offsets[:-1][inside]
+    order = np.argsort(inside, kind="stable")
+    split = np.cumsum(np.bincount(inside, minlength=count))[:-1]
+    kept = np.flatnonzero(np.bincount(row[passing], minlength=count))
+    found = {
+        int(numbers[entry]): chunk
+        for entry, chunk in enumerate(np.split(place[order], split))
+        if len(chunk)
+    }
+    return np.asarray(numbers[kept], dtype=np.int64), found
+
+
+def passing(
+    source: Any,
+    cut: str,
+    entry_start: int = 0,
+    entry_stop: int | None = None,
+    *,
+    entries: Any = None,
+    aliases: Mapping[str, str] | None = None,
+) -> tuple[Array, dict[int, Array]]:
+    """Which entries ``cut`` keeps, and within each of them which elements it keeps.
+
+    ``TTree::Draw(">>list", cut, "entrylistarray")`` makes a ``TEntryListArray``, which is
+    a list of entries that also says which element of each entry's collection the cut kept:
+    a selection over a collection's elements throws some of them away and keeps the entry,
+    and a list of the entries alone would draw back elements the cut had dropped. An entry
+    number here is one of ``source``'s; an element's place is within that entry's own
+    collection. A cut over numbers rather than collections keeps whole entries, and the
+    second half of the answer is then empty.
+    """
+    known = TreeNames(source)
+    selection = compile_formula(cut, known, aliases=aliases)
+    read = _Read(source, entry_start, entry_stop, entries, known.whole)
+    values, valid = read.evaluate(selection, masked=True)
+    if not isinstance(values, Jagged):
+        kept = np.flatnonzero(np.asarray(valid) & truth(np.asarray(values)))
+        return np.asarray(read.numbers[kept], dtype=np.int64), {}
+    return _kept_elements(read.numbers, values, valid)

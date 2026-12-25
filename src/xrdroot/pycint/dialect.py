@@ -53,8 +53,7 @@ TEMPLATES = frozenset(
     TCpu TCuda TReference TCpuMatrix TCpuTensor TCpuBuffer TDeepNet TNet ATensor
     TGeneralLayer VGeneralLayer TDenseLayer TBatchNormLayer TConvLayer TMaxPoolLayer
     TReshapeLayer TTensorDataLoader TDataLoader TSGD TAdam TAdagrad TRMSProp TAdadelta
-    SofieFunctor"""
-    .split()
+    SofieFunctor""".split()
 )
 
 #: ROOT's version as Cling reports it, ``ROOT_VERSION(6, 40, 4)``.
@@ -175,8 +174,12 @@ TEST_HEADERS = ("gtest/gtest.h", "gmock/gmock.h", "ROOT/TestSupport.hxx", "ROOTU
 OUT_OF_SCOPE = (
     (re.compile(r"^(?:Q[A-Z]\w*|Qt\w+/.*)$"), "a Qt widget program, which builds against Qt"),
     (re.compile(r"^(?:sycl/.*|CL/sycl\.hpp)$"), "a SYCL program, which runs on a device queue"),
-    (re.compile(r"^TR(?:Interface|Object|FunctionExport|FunctionImport|DataFrame|Internal\w*)\.h$"),
-     "a program in R, which runs where an R interpreter is installed"),
+    (
+        re.compile(
+            r"^TR(?:Interface|Object|FunctionExport|FunctionImport|DataFrame|Internal\w*)\.h$"
+        ),
+        "a program in R, which runs where an R interpreter is installed",
+    ),
     (re.compile(r"^(?:TMPIFile|mpi)\.h$"), "an MPI program, whose ranks mpirun starts"),
 )
 
@@ -297,7 +300,8 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     ("HSV2RGB", 6): (3, 4, 5),
     ("RGB2HSV", 6): (3, 4, 5),
     ("GetRGB", 3): (0, 1, 2),
-    ("DecayShift", 3): (0, 1, 2), ("GetCoeff", 3): (1, 2),  # a decay channel's, a chain's
+    ("DecayShift", 3): (0, 1, 2),
+    ("GetCoeff", 3): (1, 2),  # a decay channel's, a chain's
     ("GetHLS", 3): (0, 1, 2),
     ("AbsPixeltoXY", 4): (2, 3),
     ("GetPadPar", 4): (0, 1, 2, 3),
@@ -381,21 +385,26 @@ RETURNED = {
     ("TDecompSVD", "GetSig"): "TVectorD",
     **{("TDecompLU", name): "TMatrixD" for name in ("GetLU", "Invert")},
     ("TDecompChol", "GetU"): "TMatrixD",
-    **{(kind, "str"): "std::string" for kind in ("HijackMessageStream",
-                                                  "RooHelpers::HijackMessageStream")},
+    **{
+        (kind, "str"): "std::string"
+        for kind in ("HijackMessageStream", "RooHelpers::HijackMessageStream")
+    },
     **{(kind, "Invert"): "TMatrixDSym" for kind in ("TDecompChol", "TDecompBK")},
     **{("RNTupleWriter", name): "RNTupleWriter" for name in ("Recreate", "Append")},
-    **{("RNTupleParallelWriter", name): "RNTupleParallelWriter"
-       for name in ("Recreate", "Append")},
+    **{("RNTupleParallelWriter", name): "RNTupleParallelWriter" for name in ("Recreate", "Append")},
     #: A fill context is a ``shared_ptr`` in ROOT; here the context is the object itself, as
     #: every smart pointer's object is, so giving the pointer up is giving the context up -
     #: which is what flushes what it gathered, in the order its holder was let go.
-    **{(kind, "CreateFillContext"): "RNTupleFillContext"
-       for kind in ("RNTupleWriter", "RNTupleParallelWriter")},
+    **{
+        (kind, "CreateFillContext"): "RNTupleFillContext"
+        for kind in ("RNTupleWriter", "RNTupleParallelWriter")
+    },
     ("RField", "CreateObject"): "RFieldObject",
-    **{(kind, name): "ROOT::Internal::RPageRef"
-       for kind in ("RPagePool", "ROOT::Internal::RPagePool")
-       for name in ("GetPage", "RegisterPage")},
+    **{
+        (kind, name): "ROOT::Internal::RPageRef"
+        for kind in ("RPagePool", "ROOT::Internal::RPagePool")
+        for name in ("GetPage", "RegisterPage")
+    },
     **{("RFile", name): "RFile" for name in ("Open", "Update", "Recreate")},
     #: Where a base class's part of an object starts, in bytes - so ``((char*)obj) + offset`` is
     #: the base's address, which is how roottest's ``datamodelevolution`` generator walks a
@@ -415,11 +424,30 @@ RETURNED = {
     #: A graph's points and bars are pointers into storage the graph owns, so a program hands one
     #: to an algorithm: ``std::is_sorted(graph.GetX(), graph.GetX() + n)`` is a range of the
     #: points, and every kind of bar the family has answers with its own array.
-    **{(kind, name): "Double_t*"
-       for kind in ("TGraph", "TGraphErrors", "TGraphAsymmErrors", "TGraphBentErrors",
-                    "TGraphMultiErrors")
-       for name in ("GetX", "GetY", "GetEX", "GetEY", "GetEXlow", "GetEXhigh", "GetEYlow",
-                    "GetEYhigh", "GetEXlowd", "GetEXhighd", "GetEYlowd", "GetEYhighd")},
+    **{
+        (kind, name): "Double_t*"
+        for kind in (
+            "TGraph",
+            "TGraphErrors",
+            "TGraphAsymmErrors",
+            "TGraphBentErrors",
+            "TGraphMultiErrors",
+        )
+        for name in (
+            "GetX",
+            "GetY",
+            "GetEX",
+            "GetEY",
+            "GetEXlow",
+            "GetEXhigh",
+            "GetEYlow",
+            "GetEYhigh",
+            "GetEXlowd",
+            "GetEXhighd",
+            "GetEYlowd",
+            "GetEYhighd",
+        )
+    },
 }
 
 #: What a tensor's ``GetData`` points to, by every name a program may use for its class.
@@ -444,7 +472,9 @@ DATA_MEMBERS = {
     (f"{_scope}GNN_Data", _member): f"RTensor<{_kind}>"
     for _scope in ("", "SOFIE::", "Experimental::SOFIE::", "TMVA::Experimental::SOFIE::")
     for _member, _kind in (
-        ("node_data", "float"), ("edge_data", "float"), ("global_data", "float"),
+        ("node_data", "float"),
+        ("edge_data", "float"),
+        ("global_data", "float"),
         ("edge_index", "int"),
     )
 }
@@ -452,9 +482,11 @@ DATA_MEMBERS = {
 #: join a ``Long64_t`` to a ``std::string``, which C++ has no operator for - the translation
 #: writes it in decimal, as it does every ``std::string + n`` (:func:`_decimal`).
 DATA_MEMBERS.update(
-    {(scope + "RDatasetSpec::REntryRange", member): "long long"
-     for scope in ("", "ROOT::RDF::Experimental::")
-     for member in ("fBegin", "fEnd")}
+    {
+        (scope + "RDatasetSpec::REntryRange", member): "long long"
+        for scope in ("", "ROOT::RDF::Experimental::")
+        for member in ("fBegin", "fEnd")
+    }
 )
 
 #: ROOT's methods that answer a ``const char *`` in every class that has one.
@@ -497,6 +529,7 @@ ASSIGNED = re.compile(
     r"|(?:Transform|Translation|Plane)3D)$",
     re.S,
 )
+
 
 #: The member aliases of TMVA's DNN classes, each the C++ type it stands for as a function of
 #: the arguments of the template instance the class is - ``TCpu<double>::Matrix_t`` is a
@@ -640,8 +673,10 @@ def _precision_types(fields: list[Any], templates: set[str]) -> None:
 
     for field in fields:
         kind = field.ctype
-        if kind.name in templates and all(isinstance(arg, CType) for arg in kind.args) and any(
-            getattr(arg, "written", "") in ("Double32_t", "Float16_t") for arg in kind.args
+        if (
+            kind.name in templates
+            and all(isinstance(arg, CType) for arg in kind.args)
+            and any(getattr(arg, "written", "") in ("Double32_t", "Float16_t") for arg in kind.args)
         ):
             names = [arg.written or spelled(arg, {}) or arg.name for arg in kind.args]
             kind.written = f"{kind.name}<{', '.join(names)}>"
@@ -671,9 +706,7 @@ def _qualify_default(ctype: Any, scope: tuple[str, ...], local: set[str]) -> str
     return f"{qualified}<>" if getattr(ctype, "written", "").endswith("<>") else qualified
 
 
-def _template_note(
-    decl: Any, scope: tuple[str, ...], local: set[str]
-) -> dict[str, Any]:
+def _template_note(decl: Any, scope: tuple[str, ...], local: set[str]) -> dict[str, Any]:
     """Build the manifest note for one primary class template declaration."""
     from ..pycxx.typeids import spelled
 
@@ -793,20 +826,26 @@ ROOT = Dialect(
     host_object=HOST,
     constants={"kTRUE": "True", "kFALSE": "False", "kNPOS": "npos"},
     library_constant=_library_constant,
-    functions={"R__ASSERT": "cassert",
-               # The C library's <cstdlib> pair, whose unqualified spellings the ROOT
-               # host answers in std: the division helper the runtime itself keeps is
-               # not what a program's ``div(17, 5)`` asks for.
-               "labs": "ROOT.std.labs", "llabs": "ROOT.std.llabs",
-               "div": "ROOT.std.div", "ldiv": "ROOT.std.ldiv",
-               "lldiv": "ROOT.std.lldiv"},
+    functions={
+        "R__ASSERT": "cassert",
+        # The C library's <cstdlib> pair, whose unqualified spellings the ROOT
+        # host answers in std: the division helper the runtime itself keeps is
+        # not what a program's ``div(17, 5)`` asks for.
+        "labs": "ROOT.std.labs",
+        "llabs": "ROOT.std.llabs",
+        "div": "ROOT.std.div",
+        "ldiv": "ROOT.std.ldiv",
+        "lldiv": "ROOT.std.lldiv",
+    },
     # SOFIE's code calls it on a vector of the namespace's own structures.
-    associated={"OrganizeMemory": "TMVA::Experimental::SOFIE::OrganizeMemory",
-                "RColumnElementBase": "ROOT::Internal::RColumnElementBase",
-                "RColumnElement": "ROOT::Internal::RColumnElement",
-                "RPageSink": "ROOT::Internal::RPageSink",
-                "RPageSource": "ROOT::Internal::RPageSource",
-                "RByteSwap": "ROOT::Internal::RByteSwap"},
+    associated={
+        "OrganizeMemory": "TMVA::Experimental::SOFIE::OrganizeMemory",
+        "RColumnElementBase": "ROOT::Internal::RColumnElementBase",
+        "RColumnElement": "ROOT::Internal::RColumnElement",
+        "RPageSink": "ROOT::Internal::RPageSink",
+        "RPageSource": "ROOT::Internal::RPageSource",
+        "RByteSwap": "ROOT::Internal::RByteSwap",
+    },
     member_pattern=re.compile(r"^f[A-Z]\w*$"),
     # ``TObject``'s, which say whose message it is - ``Info in <MySelector::Begin>`` - where
     # the functions of the same names in ``TError.h`` say what they are given.
@@ -839,31 +878,80 @@ ROOT = Dialect(
     refilled=REFILLED,
     layouts=LAYOUTS,
     string_classes=frozenset({"TString"}),
+    # ``TCut`` is a selection written as text, and C++ builds one from a character array with
+    # its own constructor wherever one is wanted - ``TestAddAndSubtract(tree, "x > 1", ...)``.
+    # Nothing here infers a class from a ``str``, so the parameter would arrive as the text
+    # itself and ``c1 || c2`` would be Python's ``|`` on two strings.
+    text_built=frozenset({"TCut"}),
     buffer_methods=frozenset(
         # ``Recv``, ``RecvRaw`` and ``ReadString`` write into the ``char`` array a macro hands
         # them, which is memory to fill rather than text: ``char str[32]`` is a buffer here.
         # ``getline`` is the stream's own writer into one, which the engine's runtime fills.
-        {"Branch", "SetBranchAddress", "DecodeNameCycle", "Recv", "RecvRaw", "ReadString",
-         "getline"}
+        {
+            "Branch",
+            "SetBranchAddress",
+            "DecodeNameCycle",
+            "Recv",
+            "RecvRaw",
+            "ReadString",
+            "getline",
+        }
     ),
     buffer_functions=frozenset({"memset", "memcpy", "copy"}),
     string_methods={"Data": _data},
-    guards=frozenset({"TFile", "TMemFile", "FileRaii", "ROOT::TestSupport::FileRaii",
-                     "TH1F", "TH1D", "TH1I", "TH1S", "TH1C", "TH1L",
-                     "TH2F", "TH2D", "TH2I", "TH2S", "TH2C", "TH2L",
-                     "TH3F", "TH3D", "TH3I", "TH3S", "TH3C", "TH3L",
-                     "TIter", "RNTupleWriter", "RFieldObject", "RFile",
-                     "RPageSourceFile", "RPageSinkFile", "ROOT::Internal::RPageRef",
-                     "RNTupleParallelWriter", "RNTupleFillContext",
-                     "RNTupleView", "RNTupleViewBase",  # whose scope's end lets a field go
-                     "TServerSocket", "TTaskGroup", "TThread", "ROOT::Experimental::TTaskGroup",
-                     "TList", "THashList", "TObjArray",  # which delete what they own
-                     "ofstream", "std::ofstream"}),  # TIter deletes the iterator it holds
-    value_readers=frozenset({"TTreeReaderValue", "TTreeReaderValueFast",
-                             "ROOT::Experimental::TTreeReaderValueFast"}),
+    guards=frozenset(
+        {
+            "TFile",
+            "TMemFile",
+            "FileRaii",
+            "ROOT::TestSupport::FileRaii",
+            "TH1F",
+            "TH1D",
+            "TH1I",
+            "TH1S",
+            "TH1C",
+            "TH1L",
+            "TH2F",
+            "TH2D",
+            "TH2I",
+            "TH2S",
+            "TH2C",
+            "TH2L",
+            "TH3F",
+            "TH3D",
+            "TH3I",
+            "TH3S",
+            "TH3C",
+            "TH3L",
+            "TIter",
+            "RNTupleWriter",
+            "RFieldObject",
+            "RFile",
+            "RPageSourceFile",
+            "RPageSinkFile",
+            "ROOT::Internal::RPageRef",
+            "RNTupleParallelWriter",
+            "RNTupleFillContext",
+            "RNTupleView",
+            "RNTupleViewBase",  # whose scope's end lets a field go
+            "TServerSocket",
+            "TTaskGroup",
+            "TThread",
+            "ROOT::Experimental::TTaskGroup",
+            "TList",
+            "THashList",
+            "TObjArray",  # which delete what they own
+            "ofstream",
+            "std::ofstream",
+        }
+    ),  # TIter deletes the iterator it holds
+    value_readers=frozenset(
+        {"TTreeReaderValue", "TTreeReaderValueFast", "ROOT::Experimental::TTreeReaderValueFast"}
+    ),
     array_readers=frozenset({"TTreeReaderArray"}),
-    held_results=frozenset({"RResultPtr", "RDF::RResultPtr", "ROOT::RDF::RResultPtr",
-                            "RFieldObject"}),
+    held_results=frozenset(
+        {"RResultPtr", "RDF::RResultPtr", "ROOT::RDF::RResultPtr", "RFieldObject"}
+    ),
     assigned_pattern=ASSIGNED,
     number_filled=NUMBER_FILLED,
     containers=frozenset({"RVec", *TYPED_VECTORS}),

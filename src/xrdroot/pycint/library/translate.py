@@ -149,11 +149,16 @@ EXTRA_INCLUDE = re.compile(r'^[ \t]*#[ \t]*pragma[ \t]+extra_include[ \t]*"([^"]
 #: compile share is the pass that defines ``__ROOTCLING__``, which is what guards the pragma.
 READ_PRAGMA = re.compile(
     r"^[ \t]*#[ \t]*pragma[ \t]+read[ \t]+"
-    r'(?P<fields>(?:\w+[ \t]*=[ \t]*"[^"]*"[ \t]*)+);?[ \t]*$',
+    r'(?P<fields>(?:\w+[ \t]*=[ \t]*"(?:[^"\\]|\\.)*"[ \t]*)+);?[ \t]*$',
     re.M,
 )
-#: One field of a rule: its name, and its value without the quotes.
-RULE_FIELD = re.compile(r"(\w+)[ \t]*=[ \t]*\"([^\"]*)\"")
+#: One field of a rule: its name, and its value as the pragma quotes it - a rule's ``code``
+#: is C++ source held in a quoted field, so its own quotes arrive escaped (``\"``) and the
+#: field runs on past them.
+RULE_FIELD = re.compile(r"(\w+)[ \t]*=[ \t]*\"((?:[^\"\\]|\\.)*)\"")
+#: A field's value with the pragma's quoting taken off: ``\"`` is a quote the C++ text holds
+#: and ``\\`` a backslash, exactly as ROOT's own reader of the pragma unquotes them.
+_UNQUOTED = re.compile(r"\\(.)")
 
 
 #: Single-line trailing Doxygen block comments (``/*!<! ... */``, ``/**<! ... */``) rewritten
@@ -214,7 +219,10 @@ def rename_rules(source: str) -> list[dict[str, Any]]:
     joined = re.sub(r"\\\r?\n", " ", source)
     found: list[dict[str, Any]] = []
     for pragma in READ_PRAGMA.finditer(joined):
-        fields = dict(RULE_FIELD.findall(pragma.group("fields")))
+        fields = {
+            name: _UNQUOTED.sub(r"\1", value)
+            for name, value in RULE_FIELD.findall(pragma.group("fields"))
+        }
         rule = _renamed_of(fields)
         if rule is not None:
             found.append(rule.as_stored())

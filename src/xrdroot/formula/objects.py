@@ -87,10 +87,14 @@ class Answered(NamedTuple):
     ``ask`` is given the value read for one entry - the record as its members, which is what a
     whole branch hands over - and gives back what the method returns. ``kind`` is NumPy's letter
     for the type it returns, which is what says whether an integer method is binned whole.
+    ``gives`` says, for a method that gives back an object, which member of the entry that
+    object is - ``Event::GetHistogram()`` returning ``fH`` - so that the rest of an expression
+    is read off that member rather than guessed from what follows it.
     """
 
     ask: Callable[[Any], Any]
     kind: str
+    gives: Callable[[Any], str] | None = None
 
 
 def _no_class_methods(classname: str) -> Mapping[str, Answered]:
@@ -112,6 +116,7 @@ def register_class_methods(ask: Callable[[str], Mapping[str, Answered]]) -> None
     """
     global CLASS_METHODS
     CLASS_METHODS = ask
+
 
 #: The members ``TBits`` keeps, which is how a file's object says it is one: a
 #: ``TBits`` the tree holds is drawn a set bit at a time, and no other object is.
@@ -383,7 +388,8 @@ DERIVED: dict[str, tuple[tuple[str, ...], str]] = {
 def _derived_methods(values: set[str], crossed: bool) -> list[tuple[str, tuple[str, ...], str]]:
     """A collection can supply a histogram mean, but has no single direction."""
     return [
-        (method, needs, op) for method, (needs, op) in DERIVED.items()
+        (method, needs, op)
+        for method, (needs, op) in DERIVED.items()
         if (not crossed or op == "mean") and values.issuperset(needs)
     ]
 
@@ -414,8 +420,12 @@ def _mean(sum_wx: Array, sum_w: Array) -> Array:
 
 #: How each :data:`DERIVED` method combines the members it reads.
 DERIVED_OPS: dict[str, Callable[..., Array]] = {
-    "mean": _mean, "theta": _theta, "phi": _phi, "mag2": _mag2,
-    "mag": lambda x, y, z: np.sqrt(_mag2(x, y, z)), "perp": np.hypot,
+    "mean": _mean,
+    "theta": _theta,
+    "phi": _phi,
+    "mag2": _mag2,
+    "mag": lambda x, y, z: np.sqrt(_mag2(x, y, z)),
+    "perp": np.hypot,
 }
 
 
@@ -444,9 +454,12 @@ class Whole:
     branch it is read from and the path into each entry's object. ``methods`` is the
     names the objects' own classes answer - ``event.Weight`` of a class the session
     declared - whose reading is the method's call on the object that path reaches.
+    ``calls`` is the methods that give back a member of the object they are called on -
+    ``GetHistogram`` returning ``fH`` - against that member, which is what an expression
+    reading further - ``GetHistogram().GetXaxis()`` - is read through.
     """
 
-    __slots__ = ("paths", "dims", "kinds", "derived", "bits", "methods")
+    __slots__ = ("paths", "dims", "kinds", "derived", "bits", "methods", "calls")
 
     def __init__(
         self,
@@ -456,6 +469,7 @@ class Whole:
         derived: Mapping[str, tuple[tuple[str, ...], str]] | None = None,
         bits: Mapping[str, str] | None = None,
         methods: Mapping[str, Answered] | None = None,
+        calls: Mapping[str, str] | None = None,
     ) -> None:
         self.paths = dict(paths or {})
         #: How many dimensions each name has, as binding needs it before anything is read.
@@ -467,6 +481,8 @@ class Whole:
         self.bits = dict(bits or {})
         #: The methods a declared class answers, against how to ask it.
         self.methods = dict(methods or {})
+        #: The methods that give back a member, against the member's path.
+        self.calls = dict(calls or {})
 
     def __repr__(self) -> str:
         objects = len({branch for branch, _path in self.paths.values()})
@@ -503,6 +519,37 @@ class Whole:
         :meth:`answered` - has the names of the rest of the expression say
         which member ROOT's method gives back.
         """
+        for name in self.written(parts):
+            if name in self:
+                return name
+        found = self.through_calls(parts)
+        if found is not None:
+            return found
+        for name in self.answered(parts):
+            if name in self:
+                return name
+        return None
+
+    def through_calls(self, parts: Sequence[str]) -> str | None:
+        """The member ``parts`` names once a method that gives a member back is read as it.
+
+        A class the session declared answers ``GetHistogram()`` with the ``fH`` member
+        itself, so the rest of the expression is read off ``fH`` - as ROOT reads it, which
+        asks the class rather than guessing from what follows. Only a method the class was
+        found to give a member back from is read this way; one that works its answer out
+        gives nothing to read further and is a column of its own.
+        """
+        for at, part in enumerate(parts):
+            given = self.calls.get(part)
+            if given is None:
+                continue
+            found = self._spelled((*parts[:at], *given.split("."), *parts[at + 1 :]))
+            if found is not None:
+                return found
+        return None
+
+    def _spelled(self, parts: Sequence[str]) -> str | None:
+        """The member ``parts`` spells, reading no method through the member it gives back."""
         for name in self.written(parts):
             if name in self:
                 return name
@@ -736,45 +783,87 @@ def learned(
     kinds: dict[str, str] = {}
     derived: dict[str, tuple[tuple[str, ...], str]] = {}
     bits: dict[str, str] = {}
+    calls: dict[str, str] = {}
     for branch, values in samples.items():
         own = _Learned()
         _learn(branch, list(values), (), own, 0)
         _members(own, both, dims, kinds, bits, taken)
         _methods(own, both, derived, dims, kinds, taken)
-    methods = _answered(samples, both, derived, dims, taken, classes or {})
+    methods = _answered(samples, _Offer(taken, both, derived, dims), classes or {}, calls)
     for name, answered in methods.items():
         kinds[name] = answered.kind
-    return Whole(both, dims, kinds, derived, bits, methods)
+    return Whole(both, dims, kinds, derived, bits, methods, calls)
+
+
+class _Offer(NamedTuple):
+    """The names a whole branch's class adds to a tree's, as the tree's are learned.
+
+    ``both``, ``dims`` and ``derived`` are the members already learned, and ``taken`` the
+    names a branch of the tree already has: a method is offered into the same table as a
+    member, so what is offered is read the same way whatever it came from.
+    """
+
+    taken: Sequence[str]
+    both: dict[str, tuple[str, tuple[str, ...]]]
+    derived: Mapping[str, tuple[tuple[str, ...], str]]
+    dims: dict[str, int]
 
 
 def _answered(
     samples: Mapping[str, Sequence[Any]],
-    both: dict[str, tuple[str, tuple[str, ...]]],
-    derived: Mapping[str, tuple[tuple[str, ...], str]],
-    dims: dict[str, int],
-    taken: Sequence[str],
+    offer: _Offer,
     classes: Mapping[str, str],
+    calls: dict[str, str],
 ) -> dict[str, Answered]:
     """The names the branches' own classes answer, offered after every member of every branch.
 
     A member is read before a method of the same name, as ROOT reads a branch before it looks
     inside an object, so this runs once the whole tree's members are known. Each method is
     offered with its object in front - ``genEvent.Weight`` - and bare when nothing else of the
-    tree has that name, which is how ROOT's own formula finds it off a whole branch.
+    tree has that name, which is how ROOT's own formula finds it off a whole branch. A method
+    that gives back an object is not a column but a member's other name, and is kept in
+    ``calls`` against the member to read the rest of an expression through.
     """
     methods: dict[str, Answered] = {}
-    for branch in samples:
+    for branch, values in samples.items():
         classname = classes.get(branch, "")
-        if not classname:
-            continue
-        for name, answered in CLASS_METHODS(classname).items():
-            for offer in (f"{branch}.{name}", name):
-                if offer in taken or offer in both or offer in derived or offer in methods:
-                    continue
-                both[offer] = (branch, ())
-                dims[offer] = 0  # one value an entry: a method does not cross a collection
-                methods[offer] = answered
+        if classname and values:  # nothing to ask of a branch that handed over no entry
+            _offered(branch, CLASS_METHODS(classname), values[0], offer, methods, calls)
     return methods
+
+
+def _offered(
+    branch: str,
+    answered_by: Mapping[str, Answered],
+    sample: Any,
+    offer: _Offer,
+    methods: dict[str, Answered],
+    calls: dict[str, str],
+) -> None:
+    """One branch's class's methods, each a member's other name or a column of its own."""
+    for name, answered in answered_by.items():
+        given = answered.gives(sample) if answered.gives is not None else ""
+        if given:
+            calls.setdefault(name, given)
+            continue
+        _column_of(branch, name, answered, offer, methods)
+
+
+def _column_of(
+    branch: str, name: str, answered: Answered, offer: _Offer, methods: dict[str, Answered]
+) -> None:
+    """One method offered as a name of its branch, under both its spellings, if nothing has it."""
+    for spelled_out in (f"{branch}.{name}", name):
+        if (
+            spelled_out in offer.taken
+            or spelled_out in offer.both
+            or spelled_out in offer.derived
+            or spelled_out in methods
+        ):
+            continue
+        offer.both[spelled_out] = (branch, ())
+        offer.dims[spelled_out] = 0  # one value an entry: a method does not cross a collection
+        methods[spelled_out] = answered
 
 
 def _members(

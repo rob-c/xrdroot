@@ -68,6 +68,20 @@ int geo::inner::Depth() { return 2; }
 int CountShapes() { return geo::Shape::count; }
 """
 
+#: A header that declares one schema-evolution rule, and the file that implements it - so the
+#: unit is built from the header twice, once as an input and once as what its .cxx includes.
+RULED_H = """\
+#ifndef RULED_H
+#define RULED_H
+class Ruled {
+public:
+   int x;
+   int z;
+};
+#pragma read sourceClass="Ruled" source="int x" targetClass="Ruled" target="z"
+#endif
+"""
+
 #: What rootcling is asked to select: one class there, one not.
 LINKDEF = """\
 #ifdef __CLING__
@@ -146,6 +160,18 @@ def test_a_dictionary_is_the_translation_of_its_files_and_what_they_declare(
         sources, translator_version())  # fmt: skip
     stored = json.loads(where.read_text())
     assert stored["sources"] == ["Shapes.h", "Shapes.cxx"]  # relative: movable as a whole
+
+
+def test_a_rule_a_header_declares_is_kept_once_although_the_header_is_built_twice() -> None:
+    """``rootcling`` is handed every file of the unit, and a translation unit includes the header
+    whose declarations it implements, so that header is read twice. A rule it declares is one
+    rule all the same: a dictionary that kept it twice would move a member twice."""
+    header = write("Ruled.h", RULED_H)
+    write("Ruled.cxx", '#include "Ruled.h"\nint RuledCount() { return 1; }\n')
+    build_dictionary("Ruled", [header, Path("Ruled.cxx")])
+    library = read(Path("libRuled.xrdlib"))
+    assert library is not None
+    assert library.rules == [{"targetClass": "Ruled", "source": "x", "target": "z"}]
 
 
 def test_a_selection_file_is_genreflex_and_a_library_has_no_rootmap(

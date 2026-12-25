@@ -38,7 +38,7 @@ from .manifest import (
     write_rootmap,
 )
 from .selection import (
-    linkdef_rules,
+    linkdef_class_rules,
     parse_linkdef,
     requested,
     selected,
@@ -100,8 +100,12 @@ def _template_notes(notes: Any) -> dict[str, Any]:
 
 
 def _unit(
-    name: str, files: Sequence[Path], includes: Sequence[Path], *,
-    prefix: str = "", suffix: str = "",
+    name: str,
+    files: Sequence[Path],
+    includes: Sequence[Path],
+    *,
+    prefix: str = "",
+    suffix: str = "",
 ) -> tuple[Library, Declared]:
     """``files`` translated as one unit into the library ``name``, and what they declare.
     What the translator refuses is raised as it refuses it: a build that cannot be done,
@@ -118,9 +122,27 @@ def _unit(
         headers=headers, digest=digest(inputs + headers),
         translator=translator_version(), names=found.top, namespaces=found.namespaces,
         classes=found.classes, enums=[note.as_stored() for note in found.enums],
-        rules=rename_rules(source), aliases=found.aliases, functions=made.functions,
+        rules=_rules_declared([*inputs, *headers]), aliases=found.aliases, functions=made.functions,
         templates=found.templates, template_notes=_template_notes(made.notes),
     ), found  # fmt: skip
+
+
+def _rules_declared(paths: Sequence[str]) -> list[dict[str, Any]]:
+    """Every ``#pragma read`` rule the unit declares, read off each file it was built from and
+    each header it read.
+
+    rootcling reads a header into a dictionary exactly as it reads the file that includes it,
+    so a rule a header declares is one the dictionary carries. roottest's data-model
+    evolution keeps all of its rules in ``DataModelV1.h``, which a macro only includes, and
+    the rules of ``00/test1`` are what makes a transient member come back reset and a cache
+    come back filled from what the file kept.
+    """
+    found: list[dict[str, Any]] = []
+    for path in paths:
+        for rule in rename_rules(Path(path).read_text(encoding="utf-8", errors="replace")):
+            if rule not in found:
+                found.append(rule)
+    return found
 
 
 def _absolute(paths: list[str]) -> list[str]:
@@ -190,8 +212,7 @@ def _generated(classes: list[str], headers: str) -> Library:
     defines, includes = _flags()
     files = _headers(headers, includes)
     suffix = "".join(
-        f"typedef {name} __dictionary_type_{i};\n"
-        for i, name in enumerate(classes) if "<" in name
+        f"typedef {name} __dictionary_type_{i};\n" for i, name in enumerate(classes) if "<" in name
     )
     library, found = _unit("AutoDict", files, includes, prefix="".join(defines), suffix=suffix)
     absent = _unused(classes, found)
@@ -238,9 +259,7 @@ _STL_INST = re.compile(
     r"pair|tuple|bitset)\s*<"
 )
 #: Matches simple C++ ``typedef <target> <alias>;`` lines in headers.
-_TYPEDEF_LINE = re.compile(
-    r"^\s*typedef\s+(?P<target>[^;]+?)\s+(?P<alias>[A-Za-z_]\w*)\s*;", re.M
-)
+_TYPEDEF_LINE = re.compile(r"^\s*typedef\s+(?P<target>[^;]+?)\s+(?P<alias>[A-Za-z_]\w*)\s*;", re.M)
 
 
 def _qualified_target(name: str, target: str, classes: Sequence[str]) -> str:
@@ -403,8 +422,7 @@ def _report_selected(
         shown, root_name = _space_template(target), _compact_template(target)
         if alias:
             sys.stdout.write(
-                f"Selected class (through typedef/alias {alias}) -> {shown} "
-                f"for ROOT: {root_name}\n"
+                f"Selected class (through typedef/alias {alias}) -> {shown} for ROOT: {root_name}\n"
             )
         else:
             sys.stdout.write(f"Selected class -> {shown} for ROOT: {root_name}\n")
@@ -552,9 +570,7 @@ def _append_unique_rules(library: Library, rules: list[dict[str, Any]]) -> None:
             library.rules.append(rule)
 
 
-def _attach_rules(
-    library: Library, linkdef: Path | None, selection: Path | None
-) -> None:
+def _attach_rules(library: Library, linkdef: Path | None, selection: Path | None) -> None:
     """Attach LinkDef alias targets and LinkDef/XML schema-evolution rules to ``library``."""
     if linkdef is not None:
         text = linkdef.read_text(encoding="utf-8")
@@ -571,8 +587,7 @@ def _write_dict_source(library: Library, files: Sequence[Path], target: Path) ->
     header = files[0].name if files else ""
     classes = library.selected or library.classes
     lines = [
-        f'class __attribute__((annotate("$clingAutoload${header}")))  {cls};'
-        for cls in classes
+        f'class __attribute__((annotate("$clingAutoload${header}")))  {cls};' for cls in classes
     ]
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
@@ -691,9 +706,17 @@ def build_dictionary(
     _warned(_dictionary_warnings(files, asked, found, parsed, genreflex), strict.fail_on_warnings)
     library.libraries = _joined(existing, libraries)
     return _finish_dictionary(
-        library, place, files=inputs, found=found, linkdef=linkdef, selection=selection,
-        rootmap=rootmap, rootmap_file=rootmap_file, dict_source=dict_source,
-        verbose=verbose, debug=debug,
+        library,
+        place,
+        files=inputs,
+        found=found,
+        linkdef=linkdef,
+        selection=selection,
+        rootmap=rootmap,
+        rootmap_file=rootmap_file,
+        dict_source=dict_source,
+        verbose=verbose,
+        debug=debug,
     )
 
 
@@ -774,7 +797,7 @@ def _aclic_selected(raw_text: str, found: Declared) -> list[str]:
     """Classes ACLiC gives a dictionary to: macro-local classes plus ``#pragma link``."""
     stripped = re.sub(r"^\s*#\s*include\b.*$", "", raw_text, flags=re.M)
     own = declared_in(stripped).classes
-    linked = [rule for rule in linkdef_rules(raw_text) if "*" not in rule]
+    linked = linkdef_class_rules(raw_text)
     chosen = list(dict.fromkeys([*own, *linked]))
     return chosen if chosen and len(chosen) < len(found.classes) else []
 
@@ -803,7 +826,8 @@ def build_aclic(
         made.returns, sources=inputs, headers=headers, digest=digest(inputs + headers),
         translator=translator_version(),
         names=found.top, namespaces=found.namespaces, classes=found.classes, rootmap=False,
-        enums=[note.as_stored() for note in found.enums], rules=rename_rules(text),
+        enums=[note.as_stored() for note in found.enums],
+        rules=_rules_declared([*inputs, *headers]),
         aliases=found.aliases, functions=made.functions, selected=own_selected,
         templates=found.templates, template_notes=_template_notes(made.notes),
     )  # fmt: skip
