@@ -339,7 +339,19 @@ def _at_fill(value: Any, kind: str) -> Any:
     items may be objects that change, a histogram filled again."""
     if kind != ROWS:
         return value
-    return [copy.deepcopy(one) for one in value]
+    return [copy.deepcopy(_row_item(one)) for one in value]
+
+
+def _row_item(value: Any) -> Any:
+    """One item of a container a branch holds: an object of one of ROOT's own classes as the
+    record its layout writes - a ``std::vector<TNamed>`` keeps its names that way - and
+    anything else as it is, since one of this writer's classes carries its bytes already.
+    """
+    if hasattr(value, "_xrd") or hasattr(value, "classname") or not hasattr(value, "GetUniqueID"):
+        return value
+    from ..core.records import recorded
+
+    return recorded(value, None)
 
 
 def _kind(code: str, address: Address, size: int, counter: str | None) -> str:

@@ -884,3 +884,33 @@ def test_a_stream_of_numbers_is_read_with_a_macros_delimiter(tmp_path):
     assert t.ReadStream(ROOT.istringstream("1,2\n3,4\n"), "x/I:y/F", ord(",")) == 2
     got = _written(tmp_path, t)
     assert got["x"].tolist() == [1, 3] and got["y"].tolist() == [2.0, 4.0]
+
+
+def test_a_container_branch_keeps_a_roots_own_object_as_the_record_it_writes(tmp_path) -> None:
+    """A ``std::vector<TNamed>`` member is filled with ROOT's own objects, which carry no
+    members of this writer's naming and no bytes of their own: the record its layout writes is
+    what the branch keeps - and what was written is read back. An object of this writer's own
+    classes keeps itself, bytes already its, and so does a number, which is no row at all.
+    """
+    from xrdroot.pyroot.trees.store import _row_item
+
+    named = ROOT.TNamed("first", "a name")
+    kept = _row_item(named)
+    assert kept.classname == "TNamed" and kept.members["fName"] == "first"
+    histogram = ROOT.TH1F("counted_by_a_branch", "counted", 3, 0.0, 1.0)
+    assert _row_item(histogram) is histogram
+    histogram.Delete()
+    assert _row_item(kept) is kept
+    assert _row_item(7) == 7
+
+    vector = std.vector["TNamed"]()
+    vector.push_back(named)
+    tree = TTree("t", "t")
+    tree.Branch("names", vector)
+    tree.Fill()
+    assert tree.GetEntries() == 1
+    with xrdroot.create(str(tmp_path / "names.root")) as f:
+        tree.SetDirectory(f)
+        assert tree.Write() > 0
+    written = xrdroot.open_root(tmp_path / "names.root")
+    assert written.tree("t").num_entries == 1

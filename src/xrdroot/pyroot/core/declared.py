@@ -848,15 +848,22 @@ def _root_object(value: Any, classname: str, catalogue: Catalogue) -> Any:
 
 
 def _clones(value: Any, catalogue: Catalogue) -> Clones:
-    """A ``TClonesArray`` of objects of a declared class, each as an instance of it."""
+    """A ``TClonesArray`` as the objects it holds: each an instance of a class the program
+    declares, or of one of ROOT's as the members its layout names - a ``TClonesArray`` of
+    ``TNamed`` inside a macro's own class holds ROOT's objects, which no catalogue here
+    declares."""
     held = str(value._class)
+    name = str(getattr(value, "_name", "")) or held + "s"
+    raw = list(value)[: value.GetEntriesFast()]
+    if catalogue.declared(held) is None and held in INFOS and held not in STRINGS:
+        rows = [None if item is None else Instance(held, root_row(item, held)) for item in raw]
+        return Clones(held, name, rows, value._bypass)
     if held not in catalogue.declarations:
         cls = find_class(held)
         if cls is not None:
             catalogue.declarations.update(catalogue_of(cls).declarations)
-    items = [None if item is None else instance_of(item, held, catalogue)
-             for item in list(value)[: value.GetEntriesFast()]]  # fmt: skip
-    return Clones(held, str(getattr(value, "_name", "")) or held + "s", items, value._bypass)
+    items = [None if item is None else instance_of(item, held, catalogue) for item in raw]
+    return Clones(held, name, items, value._bypass)
 
 
 def _moment(value: Any) -> datetime.datetime:

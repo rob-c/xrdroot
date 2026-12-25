@@ -20,6 +20,7 @@ from ...tree import BasketIOFeatures
 from ..core.hooks import update_pad
 from ..core.messages import Error
 from ..core.references import IS_REFERENCED, NUMBER_MASK
+from ..core.strings import TString
 from ._base import ListOf, _TObjectLike
 from .layout import BranchInfo, LeafInfo
 from .store import OBJECT
@@ -62,7 +63,7 @@ class TLeaf(_TObjectLike):
     def GetTypeName(self) -> str:
         return self._info.typename
 
-    def GetFullName(self) -> str:
+    def GetFullName(self) -> TString:
         """``GetFullName``: the leaf's name with its branch's whole path, as ROOT joins the two.
 
         A leaf of a leaf list is ``branch.leaf``, and a branch whose own name already ends in
@@ -72,22 +73,25 @@ class TLeaf(_TObjectLike):
         branch ``i``, whose own short name is ``x`` too; a collection's one leaf is its
         count, named after the branch with an underscore - ``vec_`` in the branch ``vec`` -
         which is ``TLeafElement::GetFullName``'s answer for a branch of ``fType`` 3 or 4.
+
+        It is a ``TString`` and not a ``str`` because ROOT's header declares one: a macro
+        prints ``leaf->GetFullName().Data()``.
         """
         path = self._path()
         own = path.rpartition(".")[2] or path
         if self._info.vector or self._info.name in (f"{path}_", f"{own}_"):
-            return f"{path.rstrip('.')}_"  # the leaf of the count
+            return TString(f"{path.rstrip('.')}_")  # the leaf of the count
         if self._classname == "TLeafElement":
-            return path
+            return TString(path)
         if path.endswith("."):
-            return path + self.GetName()
-        return f"{path}.{self.GetName()}"
+            return TString(path + self.GetName())
+        return TString(f"{path}.{self.GetName()}")
 
     def _path(self) -> str:
         """The whole path of the branch this leaf belongs to, which is the branch's own name
         for a leaf read on its own."""
         branch = self.GetBranch()
-        return branch.GetFullName() if branch is not None else self._info.branch
+        return str(branch.GetFullName()) if branch is not None else self._info.branch
 
     def GetBranch(self) -> TBranch | None:
         """The branch the leaf belongs to: the one it was listed under, or the tree's own of
@@ -322,7 +326,7 @@ class TBranch(_TObjectLike):
         """
         return self._info.fid
 
-    def GetFullName(self) -> str:
+    def GetFullName(self) -> TString:
         """``fFullName``: the whole path the branch is reached by - ``o.fV`` for a member of a
         split object, and ``jets.`` for a branch a macro named with its trailing dot.
 
@@ -330,8 +334,10 @@ class TBranch(_TObjectLike):
         the short name is the member alone (``fV``); every branch hands its whole path to
         ``GetFullName``, which is what a macro prints beside the leaf's own full name
         (``execGetBranch`` prints ``branch full name: p.f``) and what it looks one up by.
+        The answer is a ``TString``, which is what ``TBranch.h`` declares and what
+        ``execLeafFullName``'s ``GetFullName().Data()`` asks of it.
         """
-        return self._info.full_name or self._name
+        return TString(self._info.full_name or self._name)
 
     def GetClonesName(self) -> str:
         """``fClonesName``: the class of the objects a ``TClonesArray`` branch holds.

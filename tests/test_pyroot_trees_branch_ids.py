@@ -357,3 +357,22 @@ def test_a_reader_of_a_dotted_name_binds_the_branch_the_path_names(split_tree) -
         (int(member.Get().value), -1),
         (int(top.Get().value), 1),
     )
+
+
+def test_a_full_name_is_the_t_string_root_declares_and_not_a_plain_string(split_tree) -> None:
+    """``TBranch.h`` and ``TLeaf.h`` both declare ``TString GetFullName() const``, so a macro
+    prints ``leaf->GetFullName().Data()`` - ``execLeafFullName`` does, once a leaf. A ``str``
+    has no ``Data`` and the macro died on it; the ``TString`` compares equal to its text, which
+    is what every caller here wants of it."""
+    from xrdroot.pyroot.core.strings import TString
+
+    beneath = split_tree.GetBranch("i").GetListOfBranches()
+    leaf = beneath.FindObject("x").GetListOfLeaves()[0]
+    branch = leaf.GetBranch()
+    assert branch is not None
+    expect(
+        (isinstance(leaf.GetFullName(), TString), True),
+        (isinstance(branch.GetFullName(), TString), True),
+        (leaf.GetFullName().Data(), "i.x"),
+        (branch.GetFullName().Data(), "i.x"),
+    )

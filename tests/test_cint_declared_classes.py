@@ -285,3 +285,60 @@ def test_a_push_of_another_type_builds_the_class_a_vector_stores(capfd):
 
     written = open_root("held.root")
     assert written.tree("heldtree").num_entries == 3
+
+
+BRANCHING_ROOTS_OWN = r"""
+#include "TNamed.h"
+#include "TClonesArray.h"
+#include "TTree.h"
+#include "TLeaf.h"
+#include "TBranch.h"
+class HeldNames {
+public:
+   std::vector<TNamed> fVector;
+   TClonesArray fArray{"TNamed"};
+   void Init(int size) {
+      for (int i = 0; i < size; ++i) {
+         auto *n = static_cast<TNamed *>(fArray.ConstructedAt(i));
+         n->SetName(TString::Format("named#%d", i));
+         fVector.push_back(*n);
+      }
+   }
+};
+void heldbranch() {
+   TFile f("names.root", "RECREATE");
+   TClonesArray arr("TNamed", 3);
+   for (int i = 0; i < 3; ++i) {
+      auto *n = static_cast<TNamed *>(arr.ConstructedAt(i));
+      n->SetName(TString::Format("named#%d", i));
+   }
+   HeldNames h;
+   h.Init(5);
+   TTree t("t", "t");
+   t.Branch("arr", &arr);
+   t.Branch("nested.", &h);
+   t.Branch("vec", &h.fVector);
+   t.Fill();
+   TLeaf *leaf = (TLeaf *) t.GetListOfLeaves()->At(0);
+   printf("first %s %s %s\n", leaf->GetName(), leaf->GetFullName().Data(),
+          leaf->GetBranch()->GetFullName().Data());
+   t.Write();
+   f.Close();
+}
+"""
+
+
+def test_a_clones_array_and_a_vector_of_roots_own_objects_are_branched_and_filled(capfd):
+    """roottest's ``execLeafFullName`` branches a ``TClonesArray`` of ``TNamed`` and a macro
+    class's ``std::vector<TNamed>``. Every item of such a container is one of ROOT's own
+    objects and not one of this writer's classes, so the fill keeps it as the record its
+    layout writes - the members ``TNamed``'s streamer names - and the object branch writes.
+    """
+    run_source(BRANCHING_ROOTS_OWN, "heldbranch.C")
+    out, _ = capfd.readouterr()
+    assert out.splitlines() == ["first arr_ arr_ arr"]
+
+    from xrdroot.file import open_root
+
+    written = open_root("names.root")
+    assert written.tree("t").num_entries == 1
