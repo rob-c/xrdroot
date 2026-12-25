@@ -181,7 +181,7 @@ def test_a_source_dependency_becomes_a_compile_step_and_names_are_prefixed(tree)
     assert helper.builds == (("roottest/root/io", "aclic", "<build>/roottest/root/io/helper.C+kc"),)
     assert "compile-macro-helper.C-fixture" in read.fixtures_required
     assert (read.files, read.args[-1], read.passrc, read.will_fail) == (
-        ("roottest/root/io/read.C",), f"{tree}/roottest/root/io/read.C+(1, 2)", 3, True)
+        ("roottest/root/io/read.C",), "read.C+(1, 2)", 3, True)
 
 
 def test_enable_if_drops_a_roottest_the_features_do_not_enable(tree):
@@ -191,7 +191,14 @@ def test_enable_if_drops_a_roottest_the_features_do_not_enable(tree):
 def test_a_roottest_macro_is_root_exe_with_the_macrotest_lines_then_its_own_options(tree):
     args = by_id(tree)["roottest/root/io/staged"].args
     assert args[:2] == ("-e", 'gSystem->SetBuildDir("<build>/roottest/root/io",true)')
-    assert args[-5:] == ("-e", "#define STAGE 1", "-q", "-b", f"{tree}/roottest/root/io/run.C")
+    assert args[-5:] == ("-e", "#define STAGE 1", "-q", "-b", "run.C")
+
+
+def test_a_macro_is_named_by_the_word_its_cmakelists_wrote(tree):
+    """ROOT answers ``Processing runConst.C...`` for the word ctest hands it, so a test that is
+    given a path prints one: ``cling/const/good1.output`` is the reference that shows it."""
+    test = by_id(tree)["roottest/root/io/staged"]
+    assert test.args[-1] == "run.C" and test.files == ("roottest/root/io/run.C",)
 
 
 def test_a_command_test_checks_its_output_only_when_it_has_a_reference(tree):

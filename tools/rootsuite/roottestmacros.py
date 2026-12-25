@@ -301,19 +301,18 @@ def _root_options(self: Directory, parsed: dict[str, list[str]]) -> list[str]:
 
 
 def _called(self: Directory, macro: str, parsed: dict[str, list[str]]) -> str:
-    """The macro as ``root.exe`` is given it: its real path, ``+`` kept, ``MACROARG`` called.
+    """The macro as ``root.exe`` is given it: the word CMake wrote, ``MACROARG`` called.
 
-    Only a C++ macro is made a path; anything else - a command - is passed as written.
+    ctest runs a test in its own directory, so ``ROOTTEST_ADD_TEST(run1 MACRO runConst.C)`` hands
+    ``root.exe`` the word ``runConst.C`` and ROOT answers ``Processing runConst.C...`` - which is
+    what the committed references say. Turning it into a path would print one, so the word goes
+    on as written and the runner's working directory is the directory it names it from; anything
+    that is not a C++ macro - a command - is passed as written too.
     """
-    plain, paren, inline = macro.partition("(")
-    path = plain.rstrip("+")
-    if not path.endswith(_CXX):
+    path = macro.partition("(")[0]
+    if not parsed.get("MACROARG"):
         return macro
-    real = path if path.startswith("<build>/") else str(self.path(path).resolve())
-    called = real + plain[len(path):]
-    if parsed.get("MACROARG"):
-        return f"{called}({parsed['MACROARG'][0]})"
-    return called + paren + inline
+    return f"{path}({parsed['MACROARG'][0]})"
 
 
 def _judging(self: Directory, parsed: dict[str, list[str]]) -> dict[str, object]:

@@ -299,7 +299,7 @@ def test_roottest_macros_name_their_files_and_pass_commands_through(roottest):
     assert (cmd.args[-1], cmd.files, cmd.working_dir) == (".x", (), "")
     assert (cmd.copy, cmd.precmd, cmd.postcmd) == (("roottest/io/d.root",), ("sh", "p.sh"),
                                                     ("sh", "q.sh"))
-    assert found["roottest/io/inline"].args[-1] == f"{roottest}/roottest/io/run.C(3)"
+    assert found["roottest/io/inline"].args[-1] == "run.C(3)"
     assert found["roottest/io/py"].args == ("-x",)
 
 
