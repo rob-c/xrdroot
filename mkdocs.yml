@@ -69,6 +69,7 @@ nav:
       - "A Scan column's title is the branch and its leaf": discoveries/a-scans-column-title-is-the-branch-and-its-leaf.md
       - "An RVec of characters is a vector of numbers": discoveries/an-rvec-of-characters-is-a-vector-of-numbers.md
       - "A container's value_type is the argument of its instantiation": discoveries/a-containers-value-type-is-the-argument-of-its-instantiation.md
+      - "A null pointer keeps the class its cast named": discoveries/a-null-pointer-keeps-the-class-its-cast-named.md
       - "A split object names its members twice": discoveries/a-split-object-names-its-members-twice.md
       - "A container of a macro's class builds what is pushed into it": discoveries/a-container-of-a-macros-class-builds-what-is-pushed-into-it.md
       - "One engine's tag bump is every dependent engine's release": discoveries/one-engines-tag-bump-is-every-dependent-engines-release.md
