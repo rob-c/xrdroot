@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import importlib
+import os
 from typing import Any
 
 import pytest
+from pycxx.std.cerrno import c_errno
 
 import xrdroot.pyroot as ROOT
 from pyrootsupport import expect, fresh
@@ -134,6 +136,9 @@ def test_printf_with_its_newline_is_rooot_printf(capsys):
 
 
 def test_messages_go_to_standard_error_in_roots_words(capsys):
+    # ROOT reads errno when the message is made, so a fresh zero is what a caller who set none
+    # leaves behind; the reason is strerror's, whatever this platform calls it.
+    c_errno.value = 0
     ROOT.Info("here", "value %d", 3)
     ROOT.Warning("There::fn", "careful")
     ROOT.Error("", "plain %s", "text")
@@ -144,7 +149,7 @@ def test_messages_go_to_standard_error_in_roots_words(capsys):
         "Info in <here>: value 3",
         "Warning in <There::fn>: careful",
         "Error: plain text",
-        "SysError in <sys>: oops",
+        f"SysError in <sys>: oops {os.strerror(0)}",
         "Break in <brk>: stop",
     ]
 

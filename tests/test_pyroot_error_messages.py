@@ -63,7 +63,7 @@ def test_a_translated_sys_error_names_the_meaning_of_the_errno_it_left_behind(
         messages.kSysError,
         False,
         "where",
-        f"file x.root ({os.strerror(numbers.ENOENT)})",
+        f"file x.root {os.strerror(numbers.ENOENT)}",
     )
 
 
@@ -141,7 +141,7 @@ def test_a_macro_that_says_something_while_the_session_stands_asks_the_c_library
 ) -> None:
     monkeypatch.setattr(messages, "MINIMAL_ERROR_HANDLER", False)
     run_source('void say() { errno = 2; SysError("say", "message"); }', file="say.C")
-    assert seen[-1] == (messages.kSysError, False, "say", f"message ({os.strerror(2)})")
+    assert seen[-1] == (messages.kSysError, False, "say", f"message {os.strerror(2)}")
 
 
 def test_the_default_handler_writes_a_translated_message_as_root_writes_it(

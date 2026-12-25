@@ -211,10 +211,12 @@ def Error(location: Any, fmt: Any, *args: Any) -> None:
 def SysError(location: Any, fmt: Any, *args: Any) -> None:
     """``SysError(location, fmt, ...)``: a message about a failed call, and why it failed.
 
-    ROOT appends ``errno``'s meaning to the caller's words - ``file not found (No such file or
-    directory)`` - because a system call's failure is only readable with it, and reads the
-    variable when the message is made, so a caller that set it is obeyed. While ``TROOT`` is
-    being destroyed the C library is not asked for the text and the number is given instead:
+    ROOT appends ``errno``'s meaning to the caller's words - ``file not found No such file or
+    directory`` - because a system call's failure is only readable with it, and reads the
+    variable when the message is made, so a caller that set it is obeyed. The reason follows a
+    space and no punctuation, which is what ``ErrorHandler`` writes when a system-message handler
+    is installed: ``snprintf(buf + nWritten, …, " %s", sysHandler())``. While ``TROOT`` is being
+    destroyed there is no handler to ask, and ROOT's own fallback is the number in parentheses:
     ``file not found (errno: 42)``.
     """
     message("SysError", location, "%s%s", _words(fmt, args), _errno_note())
@@ -226,11 +228,11 @@ def _words(fmt: Any, args: tuple[Any, ...]) -> str:
 
 
 def _errno_note() -> str:
-    """What ``SysError`` adds: errno's meaning, or its number while ``TROOT`` is going."""
+    """What ``SysError`` adds: errno's meaning after a space, or its number while ``TROOT`` goes."""
     number = errno_number()
     if MINIMAL_ERROR_HANDLER:
         return f" (errno: {number})"
-    return f" ({os.strerror(number)})"
+    return f" {os.strerror(number)}"
 
 
 def errno_number() -> int:
