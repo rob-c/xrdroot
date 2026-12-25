@@ -11,7 +11,14 @@ from typing import Any
 
 import numpy as np
 
-from ...efficiency import METHODS, Efficiency
+from ...efficiency import (
+    BIN_PRIOR,
+    METHODS,
+    POSTERIOR_MODE,
+    SHORTEST_INTERVAL,
+    USE_WEIGHTS,
+    Efficiency,
+)
 from .histcore import axis_specs
 from .objects import TAttFill, TAttLine, TAttMarker, TNamed, renamed
 from .wrapping import adopt, register, remember, unwrap, wrap
@@ -150,13 +157,103 @@ class TEfficiency(TNamed, TAttLine, TAttFill, TAttMarker):
         self._xrd.members["fBeta_beta"] = float(beta)
 
     def GetBetaAlpha(self, bin: int = -1) -> float:
+        """``GetBetaAlpha``: one bin's own prior, or with no bin the one every bin starts with."""
+        pairs = self._bin_priors()
+        if 0 <= int(bin) < len(pairs):
+            return float(pairs[int(bin)][0])
         return float(self._xrd.members.get("fBeta_alpha", 1.0))
 
     def GetBetaBeta(self, bin: int = -1) -> float:
+        """``GetBetaBeta``, the second shape of the same prior."""
+        pairs = self._bin_priors()
+        if 0 <= int(bin) < len(pairs):
+            return float(pairs[int(bin)][1])
         return float(self._xrd.members.get("fBeta_beta", 1.0))
+
+    def _bin_priors(self) -> list[Any]:
+        """``fBeta_bin_params``: the priors given bin by bin, which there are none of until
+        :meth:`SetBetaBinParameters` is called."""
+        return list(self._xrd.members.get("fBeta_bin_params", ()))
+
+    def SetBetaBinParameters(self, bin: int, alpha: float, beta: float) -> None:
+        """``SetBetaBinParameters``: a Beta prior of its own for one bin - every bin before it
+        that has none takes this one, as ROOT's resize does - and the bit that says the priors
+        are per bin rather than the one ``SetBetaAlpha``/``SetBetaBeta`` set."""
+        pairs = self._bin_priors()
+        while len(pairs) <= int(bin):
+            pairs.append([float(alpha), float(beta)])
+        pairs[int(bin)] = [float(alpha), float(beta)]
+        self._xrd.members["fBeta_bin_params"] = pairs
+        self._set_bits(BIN_PRIOR, True)
+
+    def SetPosteriorMode(self, on: bool = True) -> None:
+        """``SetPosteriorMode``: quote the mode of the posterior rather than its mean, which is
+        how ROOT's ``kPosteriorMode`` bit reads, and the shortest interval with it."""
+        self._set_bits(POSTERIOR_MODE | SHORTEST_INTERVAL, on)
+
+    def SetPosteriorAverage(self, on: bool = True) -> None:
+        """``SetPosteriorAverage``: quote the mean of the posterior, the default, and with
+        ``on`` false the mode."""
+        self._set_bits(POSTERIOR_MODE, not on)
+
+    def SetShortestInterval(self, on: bool = True) -> None:
+        """``SetShortestInterval``: the shortest interval holding the level rather than the
+        central one. A shortest interval is not worked out here, so asking for one refuses."""
+        self._set_bits(SHORTEST_INTERVAL, on)
+
+    def SetCentralInterval(self, on: bool = True) -> None:
+        """``SetCentralInterval``: the interval with equal tails, which is ROOT's default."""
+        self._set_bits(SHORTEST_INTERVAL, not on)
+
+    def SetUseWeightedEvents(self, on: bool = True) -> None:
+        """``SetUseWeightedEvents``: read the two histograms as weighted, whose intervals ROOT
+        works out by a normal approximation over the weighted sums that this reader does not
+        reproduce - the bit is kept, so a saved object reads back as it was written, and asking
+        for an interval refuses."""
+        self._set_bits(USE_WEIGHTS, on)
+
+    def SetWeight(self, weight: float) -> None:
+        """``SetWeight``: the weight every event of the efficiency is counted with."""
+        self._xrd.members["fWeight"] = float(weight)
+
+    def GetWeight(self) -> float:
+        return float(self._xrd.members.get("fWeight", 1.0))
+
+    def _engine_bits(self) -> int:
+        """The bits the object was saved with, which are the engine's own word and the one
+        every interval reads its settings from."""
+        named = self._xrd.members.get("TNamed", {})
+        return int(named.get("fBits", 0))
+
+    def _set_bits(self, bits: int, on: bool) -> None:
+        """Turn the settings ``bits`` on or off where the intervals read them, and in this
+        object's own word, so that ``TestBit`` answers what was set."""
+        named = self._xrd.members.setdefault("TNamed", {})
+        held = self._engine_bits()
+        named["fBits"] = held | bits if on else held & ~bits
+        self.SetBit(bits, on)
 
     def UsesBayesianStat(self) -> bool:
         return METHODS[self.GetStatisticOption()] in ("jeffreys", "uniform", "bayesian")
+
+    def UsesPosteriorMode(self) -> bool:
+        """``UsesPosteriorMode``: whether the mode of the posterior is quoted, which only a
+        Bayesian method has a posterior to quote one of."""
+        return bool(self._engine_bits() & POSTERIOR_MODE) and self.UsesBayesianStat()
+
+    def UsesShortestInterval(self) -> bool:
+        return bool(self._engine_bits() & SHORTEST_INTERVAL) and self.UsesBayesianStat()
+
+    def UsesPosteriorAverage(self) -> bool:
+        return not self.UsesPosteriorMode()
+
+    def UsesCentralInterval(self) -> bool:
+        return not self.UsesShortestInterval()
+
+    def UsesWeights(self) -> bool:
+        """``UsesWeights``: whether the histograms are read as weighted, which
+        ``FillWeighted`` sets as it fills."""
+        return bool(self._engine_bits() & USE_WEIGHTS)
 
     def CreateGraph(self, option: str = "") -> Any:
         """``CreateGraph``: a ``TGraphAsymmErrors`` of the bins anything was tried in."""

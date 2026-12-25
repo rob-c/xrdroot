@@ -7,7 +7,7 @@ import pytest
 
 import xrdroot.pyroot as ROOT
 from pyrootsupport import expect, fresh
-from xrdroot import Efficiency, Histogram
+from xrdroot import Efficiency, Histogram, UnsupportedFeatureError
 from xrdroot.pyroot.core import fits, treelinks, wrapping
 from xrdroot.pyroot.graphics import hook
 
@@ -175,6 +175,70 @@ def test_an_efficiencys_intervals_follow_its_statistic_option():
     e.Add(other)
     e += other
     assert e.GetTotalHistogram().GetEntries() == 6
+
+
+def test_an_efficiencys_posterior_and_interval_are_read_from_its_bits():
+    """ROOT keeps four settings in ``fBits``: the posterior's mode, the shortest interval, a
+    prior per bin and whether the counts are weighted. ``SetPosteriorMode`` sets the first two
+    at once, and a frequentist method has no posterior to quote the mode of."""
+    e = ROOT.TEfficiency("eff", "", 1, 0, 1)
+    for _ in range(4):
+        e.Fill(True, 0.5)
+    e.SetStatisticOption(ROOT.TEfficiency.kBJeffrey)
+    expect(
+        (e.GetEfficiency(1), 0.9),
+        (bool(e.UsesPosteriorMode()), False),
+        (bool(e.UsesShortestInterval()), False),
+        (bool(e.UsesPosteriorAverage()), True),
+        (bool(e.UsesCentralInterval()), True),
+    )
+    e.SetPosteriorMode()
+    expect(
+        (e.GetEfficiency(1), 1.0),
+        (bool(e.UsesPosteriorMode()), True),
+        (bool(e.UsesShortestInterval()), True),
+        (bool(e.UsesCentralInterval()), False),
+    )
+    with pytest.raises(UnsupportedFeatureError, match="shortest Bayesian interval"):
+        e.GetEfficiencyErrorLow(1)
+    e.SetCentralInterval()
+    assert (e.UsesShortestInterval(), e.UsesCentralInterval()) == (False, True)
+    assert e.GetEfficiencyErrorLow(1) > 0.2
+    e.SetPosteriorAverage(False)
+    assert e.UsesPosteriorMode()
+    e.SetPosteriorAverage()
+    assert e.GetEfficiency(1) == 0.9
+    e.SetShortestInterval()
+    assert e.UsesShortestInterval()
+    e.SetShortestInterval(False)
+    assert e.UsesCentralInterval()
+    e.SetStatisticOption(ROOT.TEfficiency.kFCP)
+    assert (e.UsesPosteriorMode(), e.UsesShortestInterval()) == (False, False)
+
+
+def test_an_efficiencys_weights_and_priors_per_bin_are_kept_too():
+    e = ROOT.TEfficiency("w", "", 2, 0, 2)
+    e.Fill(True, 0.5)
+    expect(
+        (e.GetWeight(), 1.0),
+        (bool(e.UsesWeights()), False),
+        (e.GetBetaAlpha(), 1.0),
+    )
+    e.SetWeight(2.5)
+    e.SetUseWeightedEvents()
+    expect((e.GetWeight(), 2.5), (bool(e.UsesWeights()), True))
+    e.SetUseWeightedEvents(False)
+    assert not e.UsesWeights()
+    e.SetBetaBinParameters(0, 2.0, 3.0)
+    e.SetBetaBinParameters(3, 4.0, 5.0)
+    expect(
+        (e.GetBetaAlpha(0), 2.0),
+        (e.GetBetaBeta(0), 3.0),
+        (e.GetBetaAlpha(2), 4.0),
+        (e.GetBetaBeta(3), 5.0),
+        (e.GetBetaAlpha(), 1.0),
+        (e.GetBetaBeta(), 1.0),
+    )
 
 
 def test_an_efficiency_from_two_histograms_is_checked_first():

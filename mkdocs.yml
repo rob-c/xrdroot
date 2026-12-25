@@ -258,6 +258,7 @@ nav:
   - "An isolated-import test resolves the engines through the editable install": gotchas/an-isolated-import-test-resolves-the-engines-through-the.md
   - "An isolate child reads the engines of whichever checkout the venv was installed from": gotchas/an-isolate-child-reads-the-engines-of-whichever-checkout-the.md
   - "An isolation floor shrinks when the scope list is complete": discoveries/an-isolation-floor-shrinks-when-the-scope-list-is-complete.md
+  - "A TEfficiency's settings are bits in its own saved word": discoveries/a-tefficiencys-settings-are-bits-in-its-own-word.md
   - Instructions:
       - Triage merge conflicts before delegating: instructions/triage-merge-conflicts-mechanically-before-delegating-and-never.md
   - "A NumPy 2 breakage needs a second venv": instructions/a-second-venv-built-as-ci-builds-it-is-the-only-way-to-see-a-numpy-2.md
