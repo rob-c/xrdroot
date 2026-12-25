@@ -265,6 +265,38 @@ def test_a_leaf_list_leaf_with_no_name_is_warned_about_by_its_number(capsys):
     assert t.GetEntries() == 1
 
 
+def test_a_run_of_colons_in_a_leaf_list_is_one_leaf_per_token_as_root_reads_it(capsys):
+    """Three colons make two unnamed leaves, not one: ROOT reads one leaf per token.
+
+    The oracle on ``"n/I:::/F"`` makes a branch of four leaves and warns about the numbers
+    1, 2 and 3, so a run must never be collapsed - the count a ``Scan`` prints and the
+    bytes a reader finds both come from the tokens the list was written with.
+    """
+    t = TTree("T", "test tree")
+    hits = np.zeros(1, np.int32)
+    branch = t.Branch("b", hits, "n/I:::/F")
+    assert capsys.readouterr().err.splitlines() == [
+        f"Warning in <TBranch::TBranch>: No name was given to the leaf number '{number}' in the "
+        "leaflist of the branch 'b'."
+        for number in (1, 2, 3)
+    ]
+    assert [leaf.GetName() for leaf in branch.GetListOfLeaves()] == ["n", "_1", "_2", "_3"]
+    t.Fill()
+    assert t._store.columns()["b._3"] == [np.float32(0.0)]
+
+
+def test_a_leaf_list_over_one_number_reads_that_number_for_every_leaf_of_it(capsys):
+    """A macro hands ``Branch`` one number's address and ROOT reads the list on past it, into
+    memory the macro never gave it; here every leaf of the list reads that one number."""
+    t = TTree("T", "test tree")
+    one = Cell(np.int32(5))
+    branch = t.Branch("b", one, "a/I:c/I")
+    capsys.readouterr()
+    assert [leaf.GetName() for leaf in branch.GetListOfLeaves()] == ["a", "c"]
+    t.Fill()
+    assert [list(row) for row in t._store.columns()["b"]] == [[5, 5]]
+
+
 def test_only_a_branch_of_several_leaves_is_titled_by_a_leaf_list():
     import io
 

@@ -74,6 +74,7 @@ nav:
       - "A .rootrc line needs no punctuation, and the user's file is ROOTENV_USER_PATH": discoveries/a-rootrc-line-needs-no-punctuation-and-the-users-file-is-rootenv-user-path.md
       - "A split object names its members twice": discoveries/a-split-object-names-its-members-twice.md
       - "A member branch's name is short and its path is how it is reached": discoveries/a-member-branchs-name-is-short-and-its-path-is-how-it-is-reached.md
+      - "A leaf list's colons are one leaf per token, and a clone fills after its source reads": discoveries/a-leaf-lists-colons-are-one-leaf-per-token.md
       - "ROOT's name splitting is bracket-aware, and a declared typedef reaches two tables": discoveries/roots-name-splitting-is-bracket-aware-and-a-declared-typedef-reaches-two-tables.md
       - "A branch's path names no leaf, and a leaf answers its own name": discoveries/a-branchs-path-names-no-leaf-and-a-leaf-answers-its-own-name.md
       - "A container of ROOT's own objects is written as the records its layout makes": discoveries/a-container-of-roots-own-objects-is-written-as-the-records-its-layout-makes.md

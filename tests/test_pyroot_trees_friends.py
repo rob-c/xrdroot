@@ -421,6 +421,21 @@ def test_a_clone_copies_a_branch_of_whole_objects_as_the_bytes_it_holds(tmp_path
         assert clone._store.columns()["p"] == [b"one", b"two", b"two"]
 
 
+def test_a_clone_of_a_read_tree_fills_only_once_its_source_has_read_an_entry(tmp_path):
+    """A clone copies the *address* its source's branches were declared with, so for a tree read
+    from a file it has none until the source reads: ROOT's ``execbref`` is the other way round,
+    and a fill before any ``GetEntry`` has no entry to copy and says so."""
+    path = _write(tmp_path, _parent(), "read")
+    with xrdroot.open_root(path) as f:
+        source = wrap(f["T"])
+        clone = source.CloneTree(0)
+        with pytest.raises(ValueError, match="has read none yet"):
+            clone.Fill()
+        source.GetEntry(2)
+        clone.Fill()
+        assert clone._store.columns()["Event"] == [2]
+
+
 def test_a_copy_tree_of_whole_objects_keeps_the_entries_the_cut_keeps(tmp_path):
     entries = [b"one", b"two", b"three"]
     with xrdroot.open_root(_written_whole_objects(tmp_path, entries)) as f:

@@ -73,6 +73,21 @@ def test_a_tree_moved_to_a_file_hands_its_branches_that_one_and_empties_the_name
         held.Close()
 
 
+def test_a_tree_moved_into_a_memory_directory_hands_its_branches_that_directory(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A directory in memory is no file, so the branch keeps its name and is handed the
+    directory itself - ROOT's ``SetFile`` of the tree's own, which for memory is not a file."""
+    monkeypatch.chdir(tmp_path)
+    file, tree, branch = _filled()
+    inside = ROOT.TDirectory("sub", "sub")
+    assert inside.GetFile() is None
+    tree.SetDirectory(inside)
+    assert tree.GetDirectory() is inside
+    assert (branch.GetFileName(), branch.GetFile() is inside) == ("", True)
+    file.Close()
+
+
 def test_a_written_tree_leaves_the_file_of_a_branch_apart_open_and_in_the_list(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

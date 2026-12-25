@@ -94,18 +94,14 @@ SIZES = re.compile(r"\[([^\[\]]+)\]")
 
 
 def _parts(text: str) -> list[str]:
-    """The leaf list's parts, a run of colons being the one empty leaf ROOT reads there.
+    """The leaf list's parts, every empty token between two colons being a leaf of its own.
 
     ``"n/I::/F"`` is three leaves - ``n``, one that names nothing, and one that names
-    nothing but says ``F`` - because ROOT's scanner takes the empty token between the
-    two colons once. It warns about each unnamed leaf by its number, which is why the
-    run must not be split twice.
+    nothing but says ``F`` - and ``"n/I:::/F"`` is four, because ROOT's scanner reads one
+    leaf per token however many colons stand together: two colons make one unnamed leaf
+    and three make two, each warned about by its own number.
     """
-    parts: list[str] = []
-    for part in text.split(":"):
-        if part or not parts or parts[-1]:
-            parts.append(part)
-    return parts
+    return text.split(":")
 
 
 class Leaf(NamedTuple):
