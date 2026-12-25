@@ -73,6 +73,7 @@ from .shapes import (
     TGeoTube,
     TGeoTubeSeg,
 )  # fmt: skip
+from .units import TGeant4Unit, TGeoUnit
 from .vertex import Geom
 from .volumes import (
     TGeoNode,
@@ -88,6 +89,7 @@ __all__ = [
     "TGeoManager", "gGeoManager", "TVirtualGeoPainter", "TGeoIterator", "TGeoIteratorPlugin",
     "TGeoElement", "TGeoIsotope", "TGeoElementTable", "TGeoElementRN", "TGeoDecayChannel",
     "TGeoBatemanSol", "TGeoElemIter", "TGeoMaterial", "TGeoMixture", "TGeoMedium",
+    "TGeoUnit", "TGeant4Unit",
     "TGeoMatrix", "TGeoIdentity", "TGeoTranslation", "TGeoRotation", "TGeoCombiTrans",
     "TGeoHMatrix", "TGeoScale", "gGeoIdentity",
     "TGeoShape", "TGeoBBox", "TGeoArb8", "TGeoTrd1", "TGeoTrd2", "TGeoPara", "TGeoTrap",

@@ -18,7 +18,7 @@ from typing import Any
 
 from ...errors import UnsupportedFeatureError
 from ..core.collections import THashList, TObjArray
-from ..core.messages import Info
+from ..core.messages import Fatal, Info
 from ..core.objects import TNamed
 from .aligning import Aligning
 from .changes import changed
@@ -34,7 +34,7 @@ __all__ = ["TGeoManager", "gGeoManager", "current_manager", "TVirtualGeoPainter"
 _CURRENT: list[TGeoManager] = []
 #: ``TGeoManager::SetVerboseLevel``'s level - reports are said at 1 and above - and
 #: ``SetExportPrecision``'s digits, kept to be asked back.
-_SETTINGS = {"verbose": 1, "precision": 17}
+_SETTINGS = {"verbose": 1, "precision": 17, "units": 1, "units_locked": False}
 #: Whether the navigator's cache has been built yet: ROOT makes room for one depth of geometry
 #: per process, so only the first geometry is told what depth that is.
 _CACHE = {"said": False}
@@ -74,6 +74,9 @@ class TVirtualGeoPainter(TNamed):
 
 class TGeoManager(Makers, OpticalTables, Aligning):
     """``TGeoManager(name, title)``: a geometry, made current as it is made."""
+
+    #: ``EDefaultUnits``: which lengths a material's radiation and interaction lengths are in.
+    kG4Units, kRootUnits = range(2)
 
     def __init__(self, name: Any = "Geometry", title: Any = "default geometry",
                  _hello: bool = True) -> None:  # fmt: skip
@@ -417,6 +420,39 @@ class TGeoManager(Makers, OpticalTables, Aligning):
             "of every shape and which xrdroot.pyroot does not have; FindNode says which volume a "
             "point is in, and drawing the volumes shows where they meet."
         )
+
+    @staticmethod
+    def LockDefaultUnits(new_value: bool) -> bool:
+        """Whether the system of units was locked, and lock or unlock it as ``new_value`` says."""
+        was = _SETTINGS["units_locked"]
+        _SETTINGS["units_locked"] = bool(new_value)
+        return bool(was)
+
+    @staticmethod
+    def GetDefaultUnits() -> int:
+        return int(_SETTINGS["units"])
+
+    @staticmethod
+    def SetDefaultUnits(new_value: int) -> None:
+        """Change the system of units once, before any element or material is made.
+
+        Asking for the system already in force locks it, as ROOT's own does - which is how a
+        script pins the units before making anything - and asking for another once it is
+        locked ends the program.
+        """
+        if _SETTINGS["units"] == new_value:
+            _SETTINGS["units_locked"] = True
+            return
+        if _SETTINGS["units_locked"]:
+            Fatal("TGeoManager", "The system of units may only be changed once, \n"
+                  "BEFORE any elements and materials are created! \n"
+                  "Alternatively unlock the default units at own risk.")  # fmt: skip
+            return
+        if new_value == TGeoManager.kG4Units:
+            Info("TGeoManager", "Changing system of units to Geant4 units (mm, ns, MeV).")
+        elif new_value == TGeoManager.kRootUnits:
+            Info("TGeoManager", "Changing system of units to ROOT units (cm, s, GeV).")
+        _SETTINGS["units"] = int(new_value)
 
     @staticmethod
     def SetVerboseLevel(level: int = 1) -> None:

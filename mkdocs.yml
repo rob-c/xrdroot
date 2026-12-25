@@ -90,6 +90,7 @@ nav:
       - "A container of ROOT's own objects is written as the records its layout makes": discoveries/a-container-of-roots-own-objects-is-written-as-the-records-its-layout-makes.md
       - "A container of a macro's class builds what is pushed into it": discoveries/a-container-of-a-macros-class-builds-what-is-pushed-into-it.md
       - "A braced list is built one level at a time": discoveries/a-braced-list-is-built-one-level-at-a-time.md
+      - "A geometry's units are two namespaces, and a construction locks them": discoveries/a-geometrys-units-are-two-namespaces-and-a-construction-is-what-locks-them.md
       - "One engine's tag bump is every dependent engine's release": discoveries/one-engines-tag-bump-is-every-dependent-engines-release.md
       - "A page reference is a C++ local, and its scope's end gives the page back": discoveries/a-page-reference-is-a-cpp-local-whose-scope-end-gives-the-page-back.md
       - "A pad's tick values come from the span it is drawn in": gotchas/a-pads-tick-values-come-from-the-span-it-is-drawn-in.md

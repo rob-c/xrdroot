@@ -12,7 +12,8 @@ from typing import Any
 
 from ..core.messages import Error, Fatal
 from ..core.objects import TNamed
-from .units import ALPHA_RCL2, FINE_STRUCTURE
+from .units import current as _the_units
+from .units import lock as _lock_units
 
 __all__ = ["TGeoElement", "TGeoIsotope", "coulomb", "element_table"]
 
@@ -23,7 +24,8 @@ LIGHT = ((5.31, 6.144), (4.79, 5.621), (4.74, 5.805), (4.71, 5.924))
 def coulomb(z: float) -> float:
     """``TGeoMaterial::Coulomb``: the correction for an electron being near a nucleus's charge,
     EGS's formula 2.7.17."""
-    square = (FINE_STRUCTURE * z) * (FINE_STRUCTURE * z)
+    az = float(_the_units().fine_structure_const) * z
+    square = az * az
     fourth = square * square
     return (0.0083 * fourth + 0.20206 + 1.0 / (1.0 + square)) * square - (
         0.0020 * fourth + 0.0369
@@ -39,7 +41,8 @@ def _tsai(z: int, correction: float) -> float:
         radiating, pairs = LIGHT[z - 1]
     else:
         radiating, pairs = math.log(184.15) - third, math.log(1194.0) - 2 * third
-    return 4 * ALPHA_RCL2 * z * (z * (radiating - correction) + pairs)
+    constant = float(_the_units().alpha_rcl2)
+    return 4 * constant * z * (z * (radiating - correction) + pairs)
 
 
 def element_table() -> Any:
@@ -58,6 +61,7 @@ class TGeoElement(TNamed):
 
     def __init__(self, name: Any = "", title: Any = "", z: int = 0, *masses: float) -> None:
         super().__init__(name, title)
+        _lock_units()
         self._z = int(z) if masses else 0
         self._a = float(masses[-1]) if masses else 0.0
         self._n = int(masses[0]) if masses else 0
@@ -65,6 +69,9 @@ class TGeoElement(TNamed):
         self._expected = 0 if masses else int(z)
         self._isotopes: list[tuple[TGeoIsotope, float]] = []
         self._defined = self._used = False
+        #: The Coulomb correction and Tsai's cross-section, as they stood when it was made.
+        self._coulomb = self._radtsai = 0.0
+        self.ComputeDerivedQuantities()
 
     def Z(self) -> int:
         return self._z
@@ -100,6 +107,7 @@ class TGeoElement(TNamed):
             weight = sum(share for _isotope, share in self._isotopes)
             self._a = sum(share * one.GetA() for one, share in self._isotopes) / weight
             self._n = int(self.Neff())
+        self.ComputeDerivedQuantities()
 
     def Neff(self) -> float:
         """The number of nucleons, averaged over the isotopes there are."""
@@ -123,13 +131,18 @@ class TGeoElement(TNamed):
     # -- what is worked out from it -----------------------------------------------
 
     def ComputeDerivedQuantities(self) -> None:
-        """Worked out whenever they are asked for, so there is nothing to do ahead of it."""
+        """What is worked out once, when the element is made: the Coulomb correction and Tsai's
+        cross-section, from the units' fine-structure and radiation constants as they stood at
+        that moment. A later switch of units leaves them as they are, as in ROOT, and so the
+        Tsai factors belong to the element rather than to the call."""
+        self._coulomb = coulomb(self._z)
+        self._radtsai = _tsai(self._z, self._coulomb)
 
     def GetfCoulomb(self) -> float:
-        return coulomb(self._z)
+        return self._coulomb
 
     def GetfRadTsai(self) -> float:
-        return _tsai(self._z, coulomb(self._z))
+        return self._radtsai
 
     # -- whether a material has it --------------------------------------------------
 
@@ -163,6 +176,7 @@ class TGeoIsotope(TNamed):
     def __init__(self, name: Any = "", z: int = 0, n: int = 0, a: float = 0.0) -> None:
         super().__init__(name, "")
         self._z, self._n, self._a = int(z), int(n), float(a)
+        _lock_units()
         if not str(name):
             return
         if self._z < 1:

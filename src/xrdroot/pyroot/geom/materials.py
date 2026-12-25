@@ -28,6 +28,8 @@ from ..core.objects import TAttFill, TNamed
 from .elements import TGeoElement, coulomb
 from .optical import Propertied
 from .units import AMU, AVOGADRO, GRAM_PER_CM2
+from .units import current as _the_units
+from .units import lock as _lock_units
 
 __all__ = ["TGeoMaterial", "TGeoMixture", "TGeoMedium"]
 
@@ -39,6 +41,17 @@ ALR2AV, AL183, AL1440 = 1.39621e-03, 5.20948, 7.27239
 LAMBDA0 = 35.0 * GRAM_PER_CM2
 #: The temperature and pressure a material is at when it is not said: ROOT's standard ones.
 STP = (273.15, 6.32420e8)
+
+
+#: What a derived length is when nothing in the mixture makes one: ROOT's ``DBL_MAX``, which its
+#: ``ComputeRadiationLength`` uses where ``SetRadLen`` uses :data:`BIG`. They are different
+#: numbers because two ROOT sources chose different ones.
+LARGEST = sys.float_info.max
+
+
+def _centimetre() -> float:
+    """The current unit system's centimetre, which lengths worked out here are counted in."""
+    return float(_the_units().cm)
 
 
 def _manager() -> Any:
@@ -107,6 +120,7 @@ class TGeoMaterial(Propertied, TAttFill):
                              self.GetName(), self._z)  # fmt: skip
             self.GetElement().SetUsed()
         self._index = manager.AddMaterial(self)
+        _lock_units()
 
     def GetA(self) -> float:
         return self._a
@@ -139,6 +153,15 @@ class TGeoMaterial(Propertied, TAttFill):
             self._radlen = self._a / (ALR2AV * self._density * _screened(self._z))
         if intlen >= 0:
             self._intlen = _interaction(_target(self._density, self.GetElement()))
+        self._lengths_are_worked_out(radlen, intlen)
+
+    def _lengths_are_worked_out(self, radlen: float, intlen: float) -> None:
+        """What ``SetRadLen`` works out is in TGeo's own lengths: say it in the units in force."""
+        centimetre = _centimetre()
+        if radlen >= 0:
+            self._radlen *= centimetre
+        if intlen >= 0:
+            self._intlen *= centimetre
 
     def _vacuum(self, radlen: float, intlen: float) -> None:
         if radlen < -1e5 or intlen < -1e-5:
@@ -280,6 +303,8 @@ class TGeoMixture(TGeoMaterial):
         #: The element each part was given as; ``None`` for one given as ``(a, z)`` so far,
         #: and no list at all before any was given as an element.
         self._held: list[Any] | None = None
+        #: How many atoms of each part a cubic centimetre holds, once asked for.
+        self._per_volume: list[float] = []
 
     # -- its parts --------------------------------------------------------------------
 
@@ -397,8 +422,55 @@ class TGeoMixture(TGeoMaterial):
             target += _target(self._density * weight, self.GetElement(at))
             inverse += _screened(z) / a * weight
         inverse *= ALR2AV * self._density
-        self._radlen = BIG if inverse <= 0 else 1.0 / inverse
-        self._intlen = _interaction(target)
+        centimetre = _centimetre()
+        self._radlen = BIG if inverse <= 0 else 1.0 / inverse * centimetre
+        self._intlen = _interaction(target) * centimetre
+
+    def _atoms_per_volume(self) -> list[float]:
+        """How many atoms of each part a cubic centimetre of the mixture holds, as Geant4 counts
+        them: the density, the part's share of it by mass, and the mass of one mole of it.
+
+        ROOT reads Avogadro from the system in force here; both systems spell it the same
+        number, so the one constant stands for either."""
+        return [AVOGADRO * self._density * weight / element.A()
+                for weight, element in zip(self._weights, self._elements_held(),
+                                           strict=True)]  # fmt: skip
+
+    def ComputeDerivedQuantities(self) -> None:
+        """Count the atoms and work both lengths out Geant4's way, which is a different route
+        from the one ``AddElement`` takes: Tsai's cross-section per atom rather than Geant3's
+        formula over the whole mixture. The two answers differ, and a mixture asks for this one
+        itself."""
+        self._per_volume = self._atoms_per_volume()
+        weight = sum(self._weights)
+        if abs(weight - 1) > 0.001:
+            self.Warning("ComputeDerivedQuantities", "Mixture %s: sum of weights is: %g",
+                    self.GetName(), weight)  # fmt: skip
+        self.ComputeRadiationLength()
+        self.ComputeNuclearInterLength()
+
+    def ComputeRadiationLength(self) -> None:
+        """Geant4's radiation length: each part's atoms per volume times Tsai's cross-section,
+        which is a square centimetre's worth, so it is divided by the centimetre squared of the
+        system in force before the length is said in that system's centimetres."""
+        square = float(_the_units().cm2)
+        inverse = sum(atoms * element.GetfRadTsai() / square
+                      for atoms, element in zip(self._per_volume, self._elements_held(),
+                                                strict=True))  # fmt: skip
+        self._radlen = LARGEST if inverse <= 0 else 1.0 / inverse * _centimetre()
+
+    def ComputeNuclearInterLength(self) -> None:
+        """Geant4's interaction length: a hydrogen nucleus is one nucleon and every other is the
+        two-thirds power of its effective number, which is what a nucleus looks like to a
+        hadron."""
+        two_thirds = 2.0 / 3.0
+        inverse = 0.0
+        for atoms, element in zip(self._per_volume, self._elements_held(), strict=True):
+            nucleons = element.Neff()
+            first = int(element.Z() + 0.5) == 1
+            inverse += atoms * (nucleons if first else math.exp(two_thirds * math.log(nucleons)))
+        inverse *= AMU / LAMBDA0
+        self._intlen = LARGEST if inverse <= 0 else 1.0 / inverse * _centimetre()
 
     def GetNelements(self) -> int:
         return len(self._as)
