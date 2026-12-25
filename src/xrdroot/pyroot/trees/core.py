@@ -198,6 +198,12 @@ class _TreeCore(_TObjectLike):
         from .friends import index_of
 
         made._index = index_of(source)
+        if made._index is not None:
+            # An index read back knows no tree until it is told: ROOT's ``TTreeIndex::Print``
+            # heads its table with the tree's name and title, so a tree read from file printed
+            # "*    Index of Tree: " where roottest/root/tree/cloning's index.ref has
+            # "*    Index of Tree: tree/with index".
+            made._index.SetTree(made)
         made._aliases = dict(getattr(source, "aliases", {}))
         return made
 

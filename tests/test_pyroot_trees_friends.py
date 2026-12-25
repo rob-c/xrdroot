@@ -553,9 +553,11 @@ def _friend_of(parent: TTree, cut: str) -> TTree:
     return friend
 
 
-def test_an_index_is_written_with_its_tree_and_found_again_when_it_is_read(tmp_path):
+def test_an_index_is_written_with_its_tree_and_found_again_when_it_is_read(tmp_path, capsys):
     """``TF->BuildIndex(...); TF->Write()``, as ``tree109_friend.C`` writes it: the file keeps
-    the ``TTreeIndex``, sorted by its values, and the tree read back finds entries by it."""
+    the ``TTreeIndex``, sorted by its values, and the tree read back finds entries by it - and
+    prints the tree's name and title over its table, ``roottest/root/tree/cloning``'s
+    ``index.ref`` heads its own ``tree/with index``."""
     parent = _parent()
     friend = parent.CopyTree("Event % 3 == 0")
     friend.SetName("TF")
@@ -569,6 +571,8 @@ def test_an_index_is_written_with_its_tree_and_found_again_when_it_is_read(tmp_p
         assert list(record.entries[:3]) == [6, 5, 4] and list(record.minors[:2]) == [-18, -15]
         assert read.GetEntryNumberWithIndex(1, -9) == 3
         assert "TVirtualIndex" in f._source.streamers()  # described as ROOT describes it
+        read.GetTreeIndex().Print()
+        assert "*    Index of Tree: TF/test friend trees" in capsys.readouterr().out
     assert wrap(xrdroot.open_root(_write(tmp_path, reversed_events, "plain"))["TF"])._index is None
 
 
