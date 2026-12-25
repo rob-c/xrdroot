@@ -2362,6 +2362,41 @@ def test_a_member_kept_in_a_container_is_skipped_read_into_a_class_declaring_an_
     )
 
 
+#: A class of three numbers, so a question asked once for each member of it is asked three
+#: times for each record read into it.
+COUNTED = r"""
+class Counted {
+public:
+   int fA;
+   int fB;
+   int fC;
+};
+
+void counted_probe() {}
+"""
+
+
+def test_a_files_spelling_of_a_class_is_asked_for_once_for_each_record_filled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ROOT works a file's spelling of a class out once for a record, not once for each of the
+    class's members: reading ``roottest``'s container of a thousand ``Track``s record by record
+    walked every layout the class has a thousand times for every member of it, which was four
+    fifths of a twenty-second read. Asked about a class the file spells no member of as a
+    collection, the answer converts every member as ever."""
+    run_source(COUNTED, "counted.C")
+    asked: list[str] = []
+    original = declared._file_spellings
+    monkeypatch.setattr(
+        declared, "_file_spellings",
+        lambda cls: asked.append(cls.__name__) or original(cls),
+    )  # fmt: skip
+    rows = [{"fA": 1, "fB": 2, "fC": 3}, {"fA": 4, "fB": 5, "fC": 6}]
+    read = [declared.made_from("Counted", row) for row in rows]
+    assert [(one.fA, one.fB, one.fC) for one in read] == [(1, 2, 3), (4, 5, 6)]
+    assert asked == ["Counted", "Counted"]
+
+
 # -- a class that became versioned after files of it were read -------------------
 
 

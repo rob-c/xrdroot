@@ -60,6 +60,8 @@ nav:
       - "ROOT 7's legend is a pave of entries whose samples come from the drawables": discoveries/root-7s-legend-is-a-pave-of-entries-whose-samples-come-from-the-drawables.md
       - "ROOT 7's RFile is pythonized, not a plain method set": discoveries/root-7s-rfile-is-pythonized-not-a-plain-method-set.md
       - "ROOT's surf z range already matches; its wireframe does not": discoveries/roots-surf-z-range-matches-but-its-wireframe-does-not.md
+      - "A file's spelling of a class is asked for once for each record": discoveries/a-files-spelling-of-a-class-is-asked-for-once-per-record.md
+      - "ROOT accepts an old checksum as a legacy one, then says nothing": discoveries/root-accepts-an-old-checksum-as-a-legacy-one-and-then-says-nothing.md
       - "A pad's tick values come from the span it is drawn in": gotchas/a-pads-tick-values-come-from-the-span-it-is-drawn-in.md
       - "A QPixmap and a QImage rasterise antialiased polygons differently": gotchas/a-qpixmap-and-a-qimage-rasterise-antialiased-polygons.md
       - "A frame's cost is the process's CPU time, not the wall clock": gotchas/a-frames-cost-is-process-time-not-the-wall-clock-on-a-shared-machine.md

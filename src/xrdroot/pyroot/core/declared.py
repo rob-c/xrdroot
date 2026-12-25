@@ -1084,13 +1084,17 @@ def _fill(obj: Any, cls: type, row: Mapping[str, Any]) -> None:
     for base in bases:
         _fill_base(obj, cls, str(base), row.get(str(base)))
     filled = dict(row)
+    # Asked once for the object rather than once for each of its members: ROOT asks a file's
+    # record for the member's spelling as it lays the record out, and a class of nine numbers
+    # read object by object would walk every layout it has nine times for every object.
+    spelled = _file_spellings(cls)
     for name, attribute, made in _fills_of(cls):
         if name not in row:
             name = _dimensioned(name, row)
         if name not in row:
             name = _moved_from(cls, name, row) or name
         if name in row:
-            if not _convertible(cls, name, row[name]):
+            if name in spelled and not _convertible(cls, name, row[name]):
                 continue
             setattr(obj, attribute, made(row[name], getattr(obj, attribute, None)))
             filled[name] = getattr(obj, attribute)
