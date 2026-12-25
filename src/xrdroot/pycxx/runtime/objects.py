@@ -42,6 +42,9 @@ from pycxx.runtime.objects import (
     CppException as CppException,
 )
 from pycxx.runtime.objects import (
+    NullPointer as NullPointer,
+)
+from pycxx.runtime.objects import (
     Overloaded as Overloaded,
 )
 from pycxx.runtime.objects import (
@@ -153,6 +156,9 @@ from pycxx.runtime.objects import (
     moved_in as moved_in,
 )
 from pycxx.runtime.objects import (
+    null_of as null_of,
+)
+from pycxx.runtime.objects import (
     pointee as pointee,
 )
 from pycxx.runtime.objects import (
@@ -249,6 +255,7 @@ __all__ = [
     "inherited",
     "iota_range",
     "iterate",
+    "null_of",
     "pointee",
     "postinc",
     "preinc",
@@ -266,6 +273,7 @@ __all__ = [
     "uninstantiated",
     "value_copy",
     "what_of",
+    "NullPointer",
     "STATIC",
     "exiting",
     "sizeof_value",

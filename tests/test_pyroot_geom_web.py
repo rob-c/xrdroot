@@ -99,7 +99,7 @@ class _Handed:
 def test_a_null_geometry_builds_nothing_and_leaves_the_limits_a_caller_set(geometry):
     """``Build((TGeoVolume *)nullptr)``: ROOT's ``nullptr`` arrives as the translator's null of
     its class, which is neither ``None`` nor a volume, and describes no node at all."""
-    from pycxx.runtime.objects import null_of
+    from xrdroot.pycxx.runtime.objects import null_of
 
     made = ROOT.RGeomDescription()
     made.Build(geometry)
