@@ -3211,18 +3211,17 @@ class TClass(TNamed):
 
     def _made_methods(self, cls: type) -> list[Any]:
         """The ``TMethod`` of each function ``cls`` describes, then one a Python name alone made."""
-        found: list[Any] = []
-        spelled: set[str] = set()
         every = list(cls.__dict__.get("_cxx_methods_", ()))
         raw_sigs = [signature for signature in every if not signature[7]]
         raw_sigs.extend(_BUILTIN_SIGNATURES.get(cls.__name__, ()))
-        for signature in (*every, *raw_sigs):
-            # A member function template is listed by ``GetFunctionTemplate``, not here - but its
-            # Python attribute is no method of the class either.
-            spelled.add(_python_name(signature[0]))
-        for signature in raw_sigs:
-            found.append(TMethod(signature[0], self, tuple(signature)))
+        found = [TMethod(signature[0], self, tuple(signature)) for signature in raw_sigs]
         found.extend(self._implicit_specials(cls.__name__, raw_sigs))
+        found.extend(self._python_only(cls, _spelled_names(every, raw_sigs)))
+        return found
+
+    def _python_only(self, cls: type, spelled: set[str]) -> list[Any]:
+        """The ``TMethod`` of each attribute the class has only because Python gave it the name."""
+        found: list[Any] = []
         for name in sorted(vars(cls)):
             # Each overload's generated helper is already represented by its C++ signature.
             public = re.sub(r"__[0-9]+$", "", name)
@@ -4301,6 +4300,15 @@ class _OwnSpecials(NamedTuple):
     destructor: bool
 
 
+def _spelled_names(every: Any, raw_sigs: Any) -> set[str]:
+    """The Python names the class's signatures already account for.
+
+    A member function template is listed by ``GetFunctionTemplate``, not here - but its Python
+    attribute is no method of the class either.
+    """
+    return {_python_name(signature[0]) for signature in (*every, *raw_sigs)}
+
+
 def _special(name: str, written: str, kind: str) -> tuple[Any, ...]:
     """The ``_cxx_methods_`` row of one special member C++ declares for a class."""
     if kind == "assignment":
@@ -4318,6 +4326,25 @@ def _takes(signatures: Any, called: str, written: str) -> bool:
     )
 
 
+def _copy_spelled(name: str, signatures: Any) -> tuple[bool, bool]:
+    """Whether the class spells a copy constructor and whether it spells a copy assignment."""
+    copy_ctor = _takes(signatures, name, f"const {name}&") or _takes(signatures, name, f"{name}&")
+    copy_assign = _takes(signatures, "operator=", f"const {name}&") or _takes(
+        signatures, "operator=", f"{name}&"
+    )
+    return copy_ctor, copy_assign
+
+
+def _move_spelled(name: str, signatures: Any) -> bool:
+    """Whether the class spells a move constructor or a move assignment."""
+    return _takes(signatures, name, f"{name}&&") or _takes(signatures, "operator=", f"{name}&&")
+
+
+def _moves_left(copy_ctor: bool, copy_assign: bool, move: bool, destructor: bool) -> bool:
+    """Whether C++ leaves the move pair to be made: nothing of the other four is spelled."""
+    return not (move or destructor or copy_ctor or copy_assign)
+
+
 def _own_specials(name: str, signatures: Any) -> _OwnSpecials:
     """Which special members a class declares, and so which ones the compiler's are.
 
@@ -4326,17 +4353,14 @@ def _own_specials(name: str, signatures: Any) -> _OwnSpecials:
     copy pair is absent unless spelled, the move pair unless spelled **and** nothing of the
     other three is.
     """
-    copy_ctor = _takes(signatures, name, f"const {name}&") or _takes(signatures, name, f"{name}&")
-    copy_assign = _takes(signatures, "operator=", f"const {name}&") or _takes(
-        signatures, "operator=", f"{name}&"
-    )
-    move = _takes(signatures, name, f"{name}&&") or _takes(signatures, "operator=", f"{name}&&")
+    copy_ctor, copy_assign = _copy_spelled(name, signatures)
+    move = _move_spelled(name, signatures)
     destructor = any(signature[0] == f"~{name}" for signature in signatures)
     taken = any(signature[-1] == "constructor" for signature in signatures)
     return _OwnSpecials(
         default=not taken,
         copies=not copy_ctor and not copy_assign,
-        moves=not (move or destructor or copy_ctor or copy_assign),
+        moves=_moves_left(copy_ctor, copy_assign, move, destructor),
         destructor=not destructor,
     )
 

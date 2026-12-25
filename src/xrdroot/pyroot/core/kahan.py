@@ -39,6 +39,10 @@ class KahanSum:
     subscript reaches this one class and ``Accumulate`` is its own.
     """
 
+    #: The running sum and the carry C++ keeps beside it; both are ``T`` in ROOT's template.
+    fSum: Any
+    fCarry: Any
+
     def __init__(self, initialValue: Any = 0.0, carry: Any = None) -> None:
         """``KahanSum(initialValue = T{})`` - and ``KahanSum(other)``, which C++ reads as the
         copy constructor, since a sum is the exact match a ``T`` conversion never wins."""
