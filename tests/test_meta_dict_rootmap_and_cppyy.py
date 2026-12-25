@@ -19,7 +19,12 @@ from xrdroot.pycint.library.manifest import generate_rootmap, read, write_rootma
 from xrdroot.pycint.library.selection import selection_metadata
 from xrdroot.pyroot.core.objects import SetOwnership, get_ownership
 from xrdroot.pyroot.core.rangecast import _bit_index, _class_status_bits, _hierarchy_names
-from xrdroot.pyroot.core.reflection import LOADED_CLASSES, TClass, TListOfFunctions
+from xrdroot.pyroot.core.reflection import (
+    LOADED_CLASSES,
+    TClass,
+    TClassTable,
+    TListOfFunctions,
+)
 from xrdroot.pyroot.core.troot import _ENUMS, TEnum
 
 
@@ -182,12 +187,113 @@ def test_status_bits_checker_detects_clean_and_overlapping_classes() -> None:
     assert ROOT.ROOT.Detail.TStatusBitsChecker.Check("int") is True
     assert ROOT.ROOT.Detail.TStatusBitsChecker.Check(TClass.GetClass("TObject")) is True
 
+    # A bit a class repeats on purpose is not a report: TStreamerElement's kHasRange and
+    # kDoNotDelete both repeat a TObject bit, and ROOT names them in EStatusBitsDupExceptions.
+    assert ROOT.ROOT.Detail.TStatusBitsChecker.Check("TStreamerElement") is True
+
     ROOT.gInterpreter.Declare(
         "struct StatusOverlapDemo : public TObject {\n"
         "  enum EStatusBits { kOverlap13 = BIT(13) };\n"
         "};\n"
     )
     assert ROOT.ROOT.Detail.TStatusBitsChecker.Check("StatusOverlapDemo") is False
+
+
+def test_the_status_bits_checker_words_a_duplicate_the_way_root_does(capsys) -> None:
+    ROOT.gInterpreter.Declare(
+        "struct StatusOverlapWorded : public TObject {\n"
+        "  enum EStatusBits { kOverlap13 = BIT(13) };\n"
+        "};\n"
+    )
+
+    assert ROOT.ROOT.Detail.TStatusBitsChecker.Check("StatusOverlapWorded") is False
+    printed = capsys.readouterr().err
+    assert (
+        "Error in <TStatusBitsChecker>: In StatusOverlapWorded class hierarchy, "
+        "there are duplicates bits:" in printed
+    )
+    assert "   Bit  13 used in StatusOverlapWorded as kOverlap13" in printed
+    assert "   Bit  13 used in TObject as kInvalidObject" in printed
+
+
+def test_a_class_that_names_its_repeat_bit_in_the_exceptions_enum_is_not_reported(capsys) -> None:
+    """``EStatusBitsDupExceptions`` is honoured constant by constant, and is found in the same
+    table ``EStatusBits`` comes from: ROOT's own ``TStreamerElement`` declares its two
+    deliberate repeats that way, and a class that does the same is checked clean while its
+    bit is still registered against it."""
+    ROOT.gInterpreter.Declare(
+        "struct StatusDupNamed : public TObject {\n"
+        "  enum EStatusBits { kRepeat13 = BIT(13) };\n"
+        "  enum EStatusBitsDupExceptions { kRepeat13 = BIT(13) };\n"
+        "};\n"
+    )
+
+    assert ROOT.ROOT.Detail.TStatusBitsChecker.Check("StatusDupNamed", True) is True
+    printed = capsys.readouterr().out
+    assert "Bit  13 declared in StatusDupNamed as kRepeat13" in printed
+    assert "Bit  13 declared in TObject as kInvalidObject" in printed
+
+
+def test_a_verbose_status_bits_check_prints_every_bit_of_the_hierarchy(capsys) -> None:
+    assert ROOT.ROOT.Detail.TStatusBitsChecker.Check("TStreamerElement", True) is True
+    assert capsys.readouterr().out == (
+        "Bit   0 declared in TObject as kCanDelete\n"
+        "Bit   3 declared in TObject as kMustCleanup\n"
+        "Bit   4 declared in TObject as kIsReferenced\n"
+        "Bit   5 declared in TObject as kHasUUID\n"
+        "Bit   6 declared in TStreamerElement as kHasRange\n"
+        "Bit   6 declared in TObject as kCannotPick\n"
+        "Bit   8 declared in TObject as kNoContextMenu\n"
+        "Bit   9 declared in TStreamerElement as kCache\n"
+        "Bit  10 declared in TStreamerElement as kRepeat\n"
+        "Bit  11 declared in TStreamerElement as kRead\n"
+        "Bit  12 declared in TStreamerElement as kWrite\n"
+        "Bit  13 declared in TStreamerElement as kDoNotDelete\n"
+        "Bit  13 declared in TObject as kInvalidObject\n"
+        "Bit  14 declared in TStreamerElement as kWholeObject\n"
+        "Bit  21 declared in TStreamerElement as kWarned\n"
+    )
+
+
+def test_checking_all_classes_gives_each_hierarchy_a_register_of_its_own(
+    monkeypatch, capsys
+) -> None:
+    # The dictionary table is walked by name and every class it answers is checked; two
+    # unrelated classes may claim one bit, so a fresh Registry per class is what makes ROOT's
+    # whole-table check come back clean.
+    asked: list[str] = []
+    real = TClass.GetClass
+
+    def noted(name: Any, load: bool = True, silent: bool = False) -> Any:
+        asked.append(str(name))
+        return None if str(name) == "NoSuchClassInAnyTable" else real(name, load, silent)
+
+    monkeypatch.setattr(TClass, "GetClass", staticmethod(noted))
+    monkeypatch.setattr(
+        TClassTable,
+        "GetTable",
+        staticmethod(lambda: ["TObject", "NoSuchClassInAnyTable", "TStreamerElement"]),
+    )
+    assert ROOT.ROOT.Detail.TStatusBitsChecker.CheckAllClasses() is True
+    assert asked == ["TObject", "NoSuchClassInAnyTable", "TStreamerElement"]
+    assert capsys.readouterr().out == ""
+
+
+def test_checking_all_classes_reports_the_one_hierarchy_that_duplicates_a_bit(
+    monkeypatch,
+) -> None:
+    ROOT.gInterpreter.Declare(
+        "struct StatusOverlapEverywhere : public TObject {\n"
+        "  enum EStatusBits { kOverlap4 = BIT(4) };\n"
+        "};\n"
+    )
+
+    monkeypatch.setattr(
+        TClassTable,
+        "GetTable",
+        staticmethod(lambda: ["TObject", "StatusOverlapEverywhere"]),
+    )
+    assert ROOT.ROOT.Detail.TStatusBitsChecker.CheckAllClasses() is False
 
 
 def test_tclass_cansplit_stl_size_and_list_of_functions() -> None:

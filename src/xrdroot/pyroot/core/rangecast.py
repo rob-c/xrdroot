@@ -232,6 +232,32 @@ _TOBJECT_STATUS_BITS: dict[int, str] = {
 }
 
 
+#: ``EStatusBits`` of the ROOT classes whose enumerations the interpreter's table does not
+#: carry, in ROOT 6.40's own words: ``TStreamerElement.h`` declares these eight, and the verbose
+#: dump of ``roottest/root/core``'s ``execStatusBitsCheck.ref`` prints them with the bits its
+#: base class already claims.
+_STATUS_BITS_BY_CLASS: dict[str, dict[int, str]] = {
+    "TStreamerElement": {
+        6: "kHasRange",
+        9: "kCache",
+        10: "kRepeat",
+        11: "kRead",
+        12: "kWrite",
+        13: "kDoNotDelete",
+        14: "kWholeObject",
+        21: "kWarned",
+    },
+}
+
+#: ``EStatusBitsDupExceptions``: the constants a class declares to say its bit deliberately
+#: repeats a base class's, because the older meaning cannot be changed without breaking a file
+#: written by an older release. ROOT's checker prints them - ``TStreamerElement``'s ``kHasRange``
+#: and ``kDoNotDelete`` both appear in ``execStatusBitsCheck.ref`` - but never counts them.
+_INTENTIONAL_DUP_BITS: dict[str, frozenset[str]] = {
+    "TStreamerElement": frozenset({"kHasRange", "kDoNotDelete"}),
+}
+
+
 def _bit_index(value: int) -> int | None:
     """Return bit position ``0..23`` when ``value`` is a single-bit mask, else ``None``."""
     if value <= 0 or (value & (value - 1)) != 0:
@@ -242,6 +268,8 @@ def _bit_index(value: int) -> int | None:
 
 def _class_status_bits(cls_name: str) -> dict[int, str]:
     """Return ``bit_position -> enumerator_name`` for ``cls_name::EStatusBits``."""
+    if cls_name in _STATUS_BITS_BY_CLASS:
+        return dict(_STATUS_BITS_BY_CLASS[cls_name])
     if cls_name == "TObject":
         return dict(_TOBJECT_STATUS_BITS)
     from .troot import find_enum
@@ -253,8 +281,21 @@ def _class_status_bits(cls_name: str) -> dict[int, str]:
     for const in found.GetConstants():
         pos = _bit_index(const.GetValue())
         if pos is not None:
-            bits[pos] = const.GetName()
+            bits.setdefault(pos, const.GetName())
     return bits
+
+
+def _class_status_bit_exceptions(cls_name: str) -> frozenset[str]:
+    """The enumerators ``cls_name`` declares in ``EStatusBitsDupExceptions``, as names."""
+    held = _INTENTIONAL_DUP_BITS.get(cls_name)
+    if held is not None:
+        return held
+    from .troot import find_enum
+
+    found = find_enum(f"{cls_name}::EStatusBitsDupExceptions")
+    if found is None:
+        return frozenset()
+    return frozenset(str(const.GetName()) for const in found.GetConstants())
 
 
 def _hierarchy_names(tclass: Any) -> list[str]:
@@ -275,49 +316,94 @@ def _hierarchy_names(tclass: Any) -> list[str]:
     return visited
 
 
-def _report_bit_overlaps(
-    target_name: str, overlaps: list[tuple[int, str, str, str, str]]
-) -> None:
-    """Emit ROOT's ``TStatusBitsChecker`` header and per-bit overlap diagnostics."""
+def _report_bit_overlaps(target_name: str, duplicates: list[tuple[int, str, str]]) -> None:
+    """Emit ROOT's ``TStatusBitsChecker`` header and its one line per duplicated bit.
+
+    ``ROOT::Detail::TStatusBitsChecker::Registry::Check`` words them `In %s class hierarchy,
+    there are duplicates bits:` and `   Bit %3d used in %s as %s` - the three leading spaces and
+    the width-3 bit number are its own, and ``core/meta/test/testStatusBitsChecker.cxx`` looks
+    for the second one's `13 used in`.
+    """
     from .messages import message
 
-    message("Error", "TStatusBitsChecker", "Class %s has overlapping status bits:", target_name)
-    for bit, prev_cls, prev_const, _cls_name, const_name in overlaps:
-        message(
-            "Error",
-            "TStatusBitsChecker",
-            "Bit %d used in %s::%s (conflicts with %s)",
-            bit,
-            prev_cls,
-            prev_const,
-            const_name,
-        )
+    message("Error", "TStatusBitsChecker", "In %s class hierarchy, there are duplicates bits:",
+            target_name)
+    for bit, cls_name, const_name in duplicates:
+        message("Error", "TStatusBitsChecker", "   Bit %3d used in %s as %s", bit, cls_name,
+                const_name)
+
+
+def _status_bit_register(tclass: Any) -> dict[int, list[tuple[str, str, bool]]]:
+    """Every bit ``tclass``'s hierarchy declares, in ROOT's ``Registry::RegisterBits`` order.
+
+    A class's own enumeration is registered before its bases', so a bit two classes both claim
+    is listed derived class first, which is the order ``execStatusBitsCheck.ref`` prints.
+    """
+    register: dict[int, list[tuple[str, str, bool]]] = {}
+    for cls_name in reversed(_hierarchy_names(tclass)):
+        exceptional = _class_status_bit_exceptions(cls_name)
+        for bit, const_name in _class_status_bits(cls_name).items():
+            register.setdefault(bit, []).append((cls_name, const_name, const_name in exceptional))
+    return register
+
+
+def _duplicated_bits(
+    register: dict[int, list[tuple[str, str, bool]]],
+) -> list[tuple[int, str, str]]:
+    """The bits more than one class of the hierarchy claims, deliberate repeats aside."""
+    found: list[tuple[int, str, str]] = []
+    for bit in sorted(register):
+        claimed = [held for held in register[bit] if not held[2]]
+        if len(claimed) > 1:
+            found.extend((bit, cls_name, const_name) for cls_name, const_name, _ in claimed)
+    return found
 
 
 class TStatusBitsChecker:
     """``ROOT::Detail::TStatusBitsChecker``: detect overlapping ``EStatusBits`` across bases."""
 
     @staticmethod
-    def Check(target: Any) -> bool:
-        """Check ``target`` (class name or ``TClass``) for duplicate ``TObject`` status bits."""
+    def Check(target: Any, verbosity: bool = False) -> bool:
+        """Check ``target`` (a class name or a ``TClass``) for duplicated ``EStatusBits``.
+
+        ``verbosity`` is ROOT's second argument: it also prints every bit the hierarchy declares,
+        `Bit %3d declared in %s as %s`, sorted by bit - the fifteen lines
+        ``execStatusBitsCheck.ref`` shows for ``TStreamerElement``, a deliberate duplicate among
+        them, since ROOT prints what is registered and only complains about what it may not
+        repeat.
+        """
         from .reflection import TClass
 
         tclass = target if isinstance(target, TClass) else TClass.GetClass(str(target))
         if tclass is None:
             return True
-        claimed: dict[int, tuple[str, str]] = {}
-        overlaps: list[tuple[int, str, str, str, str]] = []
-        for cls_name in _hierarchy_names(tclass):
-            for bit, const_name in _class_status_bits(cls_name).items():
-                if bit in claimed:
-                    prev_cls, prev_const = claimed[bit]
-                    overlaps.append((bit, prev_cls, prev_const, cls_name, const_name))
-                else:
-                    claimed[bit] = (cls_name, const_name)
-        if overlaps:
-            _report_bit_overlaps(tclass.GetName(), overlaps)
-            return False
-        return True
+        register = _status_bit_register(tclass)
+        if verbosity:
+            for bit in sorted(register):
+                for cls_name, const_name, _intentional in register[bit]:
+                    print(f"Bit {bit:3d} declared in {cls_name} as {const_name}")
+        duplicates = _duplicated_bits(register)
+        if not duplicates:
+            return True
+        _report_bit_overlaps(tclass.GetName(), duplicates)
+        return False
+
+    @staticmethod
+    def CheckAllClasses(verbosity: bool = False) -> bool:
+        """``CheckAllClasses``: every class the dictionary table holds, each with its own register.
+
+        ROOT builds a fresh ``Registry`` per call, so two unrelated classes that both claim a bit
+        is not a report - only a hierarchy's own duplicate is - and the answer is whether every
+        hierarchy was clean.
+        """
+        from .reflection import TClass, TClassTable
+
+        result = True
+        for name in TClassTable.GetTable():
+            found = TClass.GetClass(name, False, True)
+            if found is not None and not TStatusBitsChecker.Check(found, verbosity):
+                result = False
+        return result
 
 
 class _KeyNodeType:
