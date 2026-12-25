@@ -23,8 +23,10 @@ from ...efficiency import (
     clopper_pearson,
     feldman_cousins,
     normal_interval,
+    shortest_interval,
     wilson_interval,
 )
+from .divide import mid_p
 from .histcore import axis_specs
 from .messages import message
 from .objects import TAttFill, TAttLine, TAttMarker, TNamed, renamed
@@ -35,6 +37,17 @@ __all__ = ["TEfficiency"]
 #: ``EStatOption``, and the method each is in xrdroot's words.
 OPTIONS = {"kFCP": 0, "kFNormal": 1, "kFWilson": 2, "kFAC": 3, "kFFC": 4, "kBJeffrey": 5,
            "kBUniform": 6, "kBBayesian": 7, "kMidP": 8}  # fmt: skip
+
+
+def _pair_ends(level: float, a: float, b: float) -> tuple[float, float]:
+    """One bin's shortest interval, or the whole unit interval where a shape is not positive.
+
+    A prior with a shape of zero or less describes no Beta law to minimise over, so the bin's
+    interval is not narrowed at all rather than being answered with a minimiser's wanderings.
+    """
+    if a <= 0 or b <= 0:
+        return 0.0, 1.0
+    return shortest_interval(level, a, b)
 
 
 class TEfficiency(TNamed, TAttLine, TAttFill, TAttMarker):
@@ -137,13 +150,70 @@ class TEfficiency(TNamed, TAttLine, TAttFill, TAttMarker):
         return np.asarray(values).ravel(order="F")
 
     def GetEfficiency(self, bin: int) -> float:
+        if self._left_out() is not None:
+            return float(self._flat(self._counted_values())[int(bin)])
         return float(self._flat(self._xrd.values(flow=True))[int(bin)])
 
+    def _left_out(self) -> Any:
+        """The formula of an interval the engine leaves to its caller, or ``None`` for one it
+        works out itself: Feldman-Cousins' Neyman construction and the mid-P interval are
+        ROOT's own, which belong above the engine rather than inside it."""
+        method = METHODS[self.GetStatisticOption()]
+        if method == "feldman-cousins":
+            return feldman_cousins
+        if method == "mid-p":
+            return mid_p
+        return None
+
+    def _counted_values(self) -> np.ndarray[Any, Any]:
+        """Every bin's efficiency from its counts, which for the methods ``_left_out`` names - no
+        Bayesian one among them - is ROOT's ``passed / total``, zero where nothing was tried."""
+        passed, total = self._xrd._counts(True)
+        return np.divide(passed, total, out=np.zeros_like(passed), where=total != 0)
+
+    def _counted_ends(self, bound: Any) -> tuple[np.ndarray[Any, Any], np.ndarray[Any, Any]]:
+        """Both ends of every bin's interval by ``bound``, from that bin's counted trials."""
+        passed, total = self._xrd._counts(True)
+        level = self.GetConfidenceLevel()
+        pairs = [
+            (bound(float(t), float(p), level, False), bound(float(t), float(p), level, True))
+            for p, t in zip(passed.ravel(), total.ravel(), strict=False)
+        ]
+        low = np.array([pair[0] for pair in pairs], dtype=np.float64).reshape(passed.shape)
+        high = np.array([pair[1] for pair in pairs], dtype=np.float64).reshape(passed.shape)
+        return low, high
+
+    def _shortest_ends(self) -> tuple[np.ndarray[Any, Any], np.ndarray[Any, Any]]:
+        """Both ends of every bin's shortest interval, built on the Beta shapes a Bayesian
+        interval of that bin is made from - the prior's two shapes added to its counts."""
+        passed, total = self._xrd._counts(True)
+        alpha, beta = self._xrd._priors(self._xrd._chosen(None), passed.shape, True)
+        shapes = zip((passed + alpha).ravel(), (total - passed + beta).ravel(), strict=False)
+        pairs = [_pair_ends(self.GetConfidenceLevel(), float(a), float(b)) for a, b in shapes]
+        low = np.array([pair[0] for pair in pairs], dtype=np.float64).reshape(passed.shape)
+        high = np.array([pair[1] for pair in pairs], dtype=np.float64).reshape(passed.shape)
+        return low, high
+
+    def _errors(self) -> tuple[np.ndarray[Any, Any], np.ndarray[Any, Any]]:
+        """Both error bars of every bin: the engine's, or where the interval is one the engine
+        leaves to its caller - the shortest Bayesian one, Feldman-Cousins or mid-P - that
+        formula's ends measured from the efficiency."""
+        bound = self._left_out()
+        if bound is not None:
+            values = self._counted_values()
+            low, high = self._counted_ends(bound)
+            return values - low, high - values
+        if self.UsesShortestInterval():
+            values = self._xrd.values(flow=True)
+            low, high = self._shortest_ends()
+            return values - low, high - values
+        return self._xrd.errors(flow=True)
+
     def GetEfficiencyErrorLow(self, bin: int) -> float:
-        return float(self._flat(self._xrd.errors(flow=True)[0])[int(bin)])
+        return float(self._flat(self._errors()[0])[int(bin)])
 
     def GetEfficiencyErrorUp(self, bin: int) -> float:
-        return float(self._flat(self._xrd.errors(flow=True)[1])[int(bin)])
+        return float(self._flat(self._errors()[1])[int(bin)])
 
     def SetStatisticOption(self, option: int) -> None:
         self._xrd.members["fStatisticOption"] = int(option)
@@ -204,8 +274,8 @@ class TEfficiency(TNamed, TAttLine, TAttFill, TAttMarker):
         self._set_bits(POSTERIOR_MODE, not on)
 
     def SetShortestInterval(self, on: bool = True) -> None:
-        """``SetShortestInterval``: the shortest interval holding the level rather than the
-        central one. A shortest interval is not worked out here, so asking for one refuses."""
+        """``SetShortestInterval``: the narrowest interval holding the level rather than the one
+        with equal tails, which is how a posterior quoted by its mode is given one."""
         self._set_bits(SHORTEST_INTERVAL, on)
 
     def SetCentralInterval(self, on: bool = True) -> None:

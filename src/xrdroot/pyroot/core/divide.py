@@ -25,10 +25,9 @@ from typing import Any
 
 import numpy as np
 
-from ...errors import UnsupportedFeatureError
+from ...efficiency import beta_mode, feldman_cousins, shortest_interval
 from ...function.distributions import normal_quantile
-from ...numerics.minimize1d import BrentMinimizer1D
-from .maths import beta_cdf, beta_cdf_c, beta_pdf, beta_quantile, beta_quantile_c
+from .maths import beta_cdf_c, beta_pdf, beta_quantile
 from .messages import message
 
 __all__ = ["divide"]
@@ -37,10 +36,6 @@ __all__ = ["divide"]
 DEFAULT_LEVEL = 0.682689492137
 #: How close ``MidPInterval``'s bisection comes before it stops.
 MIDP_TOLERANCE = 1e-9
-#: What ``BetaShortestInterval`` asks of ``BrentMinimizer1D``: iterations, then how still it
-#: must be before it stops - ROOT's own three numbers, so the two land on the same end.
-SHORTEST_ITERATIONS = 100
-SHORTEST_TOLERANCE = 1e-10
 
 Bound = Callable[[float, float, float, bool], float]
 
@@ -126,9 +121,9 @@ class Choice:
 
 
 #: The frequentist methods, each by the letters that ask for it, in the order ROOT tries them.
-METHODS: tuple[tuple[str, Bound | None], ...] = (
+METHODS: tuple[tuple[str, Bound], ...] = (
     ("n", normal), ("cp", clopper_pearson), ("w", wilson), ("ac", agresti_coull),
-    ("fc", None), ("midp", mid_p),
+    ("fc", feldman_cousins), ("midp", mid_p),
 )  # fmt: skip
 
 
@@ -184,11 +179,6 @@ def choose(option: str) -> Choice:
     else:
         found = next(((word, bound) for word, bound in METHODS if word in option), None)
         if found is not None:
-            if found[1] is None:
-                raise UnsupportedFeatureError(
-                    "TGraphAsymmErrors::Divide's Feldman-Cousins interval is not worked out "
-                    "here; Clopper-Pearson ('cp') and mid-P ('midp') are exact intervals that are."
-                )
             option, choice.bound = option.replace(found[0], ""), found[1]
     choice.pois = "pois" in option
     choice.zeros = "e0" in option.replace("pois", "")
@@ -317,46 +307,6 @@ def _bayesian(c: Counts, setup: Setup) -> tuple[float, float, float]:
         low, upper = shortest_interval(level, aa, bb)
         return eff, low, upper
     return eff, beta_quantile((1 - level) / 2, aa, bb), beta_quantile((1 + level) / 2, aa, bb)
-
-
-def shortest_interval(level: float, a: float, b: float) -> tuple[float, float]:
-    """``TEfficiency::BetaShortestInterval``: the narrowest interval of a Beta distribution
-    that holds ``level`` of it, which is the one a posterior quoted by its mode is given.
-
-    ROOT finds it by minimising the interval's length over its lower bound with
-    ``BrentMinimizer1D``, from zero to where the upper bound would sit were the interval
-    central - so an end is a quantile and exact, while the middle is a minimisation stopped
-    at ``SHORTEST_TOLERANCE``. Where the distribution's peak is an end of the unit interval,
-    or where it has none (``a == b <= 1``, flat or U-shaped), ROOT does not minimise at all
-    and those three cases are written out as it writes them.
-    """
-    mode = beta_mode(a, b)
-    if mode == 0.0:
-        return 0.0, beta_quantile(level, a, b)
-    if mode == 1.0:
-        return beta_quantile_c(level, a, b), 1.0
-    if a == b and a <= 1.0:
-        return beta_quantile((1 - level) / 2, a, b), beta_quantile((1 + level) / 2, a, b)
-
-    def length(lower: float) -> float:
-        """How wide the interval holding ``level`` of the distribution is, from ``lower``."""
-        return beta_quantile(beta_cdf(lower, a, b) + level, a, b) - lower
-
-    minimiser = BrentMinimizer1D()
-    minimiser.SetFunction(length, 0.0, beta_quantile_c(level, a, b))
-    minimiser.SetNpx(2)
-    # ``Divide`` carries on with whatever ends the minimiser reached and says nothing of a
-    # failure, so the answer is asked for once and not judged here either.
-    minimiser.Minimize(SHORTEST_ITERATIONS, SHORTEST_TOLERANCE, SHORTEST_TOLERANCE)
-    lower = minimiser.XMinimum()
-    return lower, lower + minimiser.FValMinimum()
-
-
-def beta_mode(a: float, b: float) -> float:
-    """``TEfficiency::BetaMode``: the Beta distribution's peak, an end or the middle if flat."""
-    if a <= 1 or b <= 1:
-        return 0.0 if a < b else (1.0 if a > b else 0.5)
-    return (a - 1.0) / (a + b - 2.0)
 
 
 def _weighted_normal(c: Counts, level: float) -> tuple[float, float, float]:

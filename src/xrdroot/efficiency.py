@@ -20,6 +20,7 @@ from pymaths.distributions import binomial_pdf, normal_quantile
 
 from . import display as _display  # noqa: F401 - installs display hooks
 from .errors import FormatError, UnsupportedFeatureError
+from .numerics.minimize1d import BrentMinimizer1D
 
 _use_error_types(FormatError, UnsupportedFeatureError)
 
@@ -34,6 +35,7 @@ __all__ = [
     "agresti_coull",
     "beta_cdf",
     "beta_central_interval",
+    "beta_mode",
     "beta_quantile",
     "beta_quantile_c",
     "clopper_pearson",
@@ -41,12 +43,20 @@ __all__ = [
     "feldman_cousins_interval",
     "normal_interval",
     "regularized_beta",
+    "shortest_interval",
     "wilson_interval",
 ]
 
 #: How close the two searches in :func:`feldman_cousins_interval` must come to the boundary.
 #: ROOT's ``BinomialNeymanInterval::Calculate`` stops at the same 1e-9.
 FC_TOLERANCE = 1e-9
+#: What ``BetaShortestInterval`` asks of ``BrentMinimizer1D``: how many iterations it may
+#: spend, then how still the interval's length must be before either end is believed.
+SHORTEST_ITERATIONS = 100
+SHORTEST_TOLERANCE = 1e-10
+#: The smallest double's logarithm, less the last denormal step: a likelihood ratio below it is
+#: zero, which is what ``exp`` itself would answer and what the sort needs to be told.
+_LOG_SMALLEST = -745.2
 
 
 def beta_quantile_c(probability: float, a: float, b: float) -> float:
@@ -139,20 +149,67 @@ def beta_central_interval(level: float, a: float, b: float, upper: bool) -> floa
     return beta_quantile((1 + level) / 2 if upper else (1 - level) / 2, a, b)
 
 
+def beta_mode(a: float, b: float) -> float:
+    """``TEfficiency::BetaMode``: the Beta law's peak, an end of the unit interval or its
+    middle where the law is flat."""
+    if a <= 1 or b <= 1:
+        return 0.0 if a < b else (1.0 if a > b else 0.5)
+    return (a - 1.0) / (a + b - 2.0)
+
+
+def shortest_interval(level: float, a: float, b: float) -> tuple[float, float]:
+    """Both ends of the narrowest interval of a Beta law that holds ``level`` of it, which is
+    the one a posterior quoted by its mode is given: ``TEfficiency::BetaShortestInterval``.
+
+    ROOT minimises the interval's length over its lower bound with ``BrentMinimizer1D``, from
+    zero to where the upper bound would sit were the interval central - so an end is a quantile
+    and exact, while the middle is a minimisation stopped at :data:`SHORTEST_TOLERANCE`. Where
+    the law's peak is an end of the unit interval, or where it has none (``a == b <= 1``, flat
+    or U-shaped), ROOT does not minimise at all and those three cases are written out as it
+    writes them.
+    """
+    mode = beta_mode(a, b)
+    if mode == 0.0:
+        return 0.0, beta_quantile(level, a, b)
+    if mode == 1.0:
+        return beta_quantile_c(level, a, b), 1.0
+    if a == b and a <= 1.0:
+        return beta_quantile((1 - level) / 2, a, b), beta_quantile((1 + level) / 2, a, b)
+
+    def length(lower: float) -> float:
+        """How wide the interval holding ``level`` of the law is, from ``lower``."""
+        return beta_quantile(beta_cdf(lower, a, b) + level, a, b) - lower
+
+    minimiser = BrentMinimizer1D()
+    minimiser.SetFunction(length, 0.0, beta_quantile_c(level, a, b))
+    minimiser.SetNpx(2)
+    # ``Divide`` carries on with whatever ends the minimiser reached and says nothing of a
+    # failure, so the answer is asked for once and not judged here either.
+    minimiser.Minimize(SHORTEST_ITERATIONS, SHORTEST_TOLERANCE, SHORTEST_TOLERANCE)
+    lower = minimiser.XMinimum()
+    return lower, lower + minimiser.FValMinimum()
+
+
+def _log(value: float) -> float:
+    """A logarithm that answers ``-inf`` at zero rather than raising a domain error."""
+    return -math.inf if value == 0.0 else math.log(value)
+
+
 def _likelihood_ratio(rho: float, x: int, n: int) -> float:
     """``L(rho) / L(rho_hat)`` at one outcome, the ordering the Neyman construction sorts by.
 
-    A term that underflows to zero takes the whole product with it, since NaN would sort
-    nowhere at all.
+    The ratio is two powers multiplied, and at a large ``n`` one of them passes the largest
+    double in each direction - ROOT's C++ multiplies to an infinity or a zero and keeps
+    sorting. It is summed in logs here and raised once, so neither end raises; a term that
+    underflows to zero takes the whole product with it, since NaN would sort nowhere at all.
     """
     if x == 0:
         return float((1 - rho) ** n)
     if x == n:
         return float(rho**n)
     best = x / n
-    first = (rho / best) ** x
-    second = ((1 - rho) / (1 - best)) ** (n - x)
-    return 0.0 if (first == 0.0 or second == 0.0) else float(first * second)
+    logged = x * _log(rho / best) + (n - x) * _log((1.0 - rho) / (1.0 - best))
+    return 0.0 if logged < _LOG_SMALLEST else float(math.exp(logged))
 
 
 def _acceptance(rho: float, n: int, alpha: float) -> tuple[int, int]:

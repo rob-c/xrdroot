@@ -14,7 +14,6 @@ import math
 import pytest
 
 import xrdroot.pyroot as ROOT
-from xrdroot.errors import UnsupportedFeatureError
 
 #: How near an interval from xrdroot's Beta quantile is to ROOT's.
 BETA = {"rel": 1e-11, "abs": 1e-12}
@@ -165,10 +164,16 @@ def test_the_intervals_of_nothing_tried_are_the_whole_of_zero_to_one():
     assert (beta_mode(0.5, 2), beta_mode(2, 0.5), beta_mode(1, 1)) == (0.0, 1.0, 0.5)
 
 
-def test_what_divide_will_not_do_it_refuses_by_name(counts):
-    passed, total = counts
-    with pytest.raises(UnsupportedFeatureError, match="Feldman-Cousins"):
-        divided(passed, total, "fc")
+def test_the_feldman_cousins_option_answers_the_engines_own_two_ends(counts):
+    """ROOT's ``"fc"``. Its ends sit 1e-9 inside the unit interval, as its bisection's do."""
+    assert bars(divided(*counts, "fc")) == [
+        pytest.approx(row, abs=1e-6)
+        for row in [
+            (0.25, 0.15898309182375669, 0.32749577704817057),
+            (1, 0.35021069552749395, 0.0),
+            (0, 0.0, 0.5),
+        ]
+    ]
 
 
 def test_a_bad_level_or_prior_is_warned_of_and_rootss_default_used(counts, capsys):

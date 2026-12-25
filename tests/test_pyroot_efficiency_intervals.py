@@ -16,6 +16,7 @@ import pytest
 from pymaths.distributions import binomial_pdf
 
 from xrdroot import efficiency as engine
+from xrdroot.pyroot import TH1F, TGraphAsymmErrors
 from xrdroot.pyroot.core import messages
 from xrdroot.pyroot.core.efficiencies import TEfficiency
 
@@ -175,6 +176,32 @@ def test_a_likelihood_ratio_that_underflows_takes_the_whole_product_to_zero() ->
     assert engine._likelihood_ratio(0.5, 15, 30) == pytest.approx(1.0, abs=1e-12)
 
 
+def test_a_ratio_whose_powers_pass_the_range_of_a_double_is_still_ordered() -> None:
+    """ROOT's C++ multiplies to an infinity and a zero here and sorts on; Python would raise."""
+    assert engine._likelihood_ratio(0.99, 4000, 5000) == 0.0
+    assert engine._likelihood_ratio(0.8, 4000, 5000) == 1.0
+    assert engine._likelihood_ratio(0.0, 2000, 5000) == 0.0
+    assert engine._likelihood_ratio(1.0, 2000, 5000) == 0.0
+
+
+#: Three intervals of many trials, printed to nine digits by the ROOT oracle - the counts at
+#: which a ratio's two powers leave the range of a double and ROOT's own answer still stands.
+LARGE = [
+    (5000, 0, 0.683, 0.000000001, 0.000258348),
+    (4000, 2000, 0.95, 0.484495028, 0.515504972),
+    (2100, 1050, 0.95, 0.478558271, 0.521441729),
+]
+
+
+@pytest.mark.parametrize(("total", "passed", "level", "low", "high"), LARGE)
+def test_a_feldman_cousins_interval_of_many_trials_is_the_same_two_ends(
+    total: int, passed: int, level: float, low: float, high: float
+) -> None:
+    assert engine.feldman_cousins_interval(total, passed, level) == pytest.approx(
+        (low, high), abs=1e-8
+    )
+
+
 def test_the_acceptance_set_holds_the_confidence_level_asked_for() -> None:
     low, high = engine._acceptance(0.5, 30, 0.05)
     held = sum((binomial_pdf(x, 0.5, 30) for x in range(low, high + 1)), 0.0)
@@ -201,3 +228,104 @@ def test_a_translated_program_reaches_the_same_interval(tmp_path: Path) -> None:
         "}\n"
     )
     run_source(written.read_text(), file="intervals.C", use_cache=False)
+
+
+#: Both ends of a shortest interval at 68.3%, printed to nine digits by the ROOT oracle. The
+#: rows are a law with a peak in its middle, one whose peak is an end of the unit interval, one
+#: whose peak is the other end, a flat one (``a == b == 0.5``, U-shaped) and a second middling
+#: one; ROOT reaches them through ``TEfficiency::Bayesian(total, passed, level, a, b, upper,
+#: true)``, whose last argument is the shortest interval rather than the central one.
+SHORTEST = [
+    (4.0, 8.0, 0.178103597, 0.444761865),
+    (11.0, 1.0, 0.900827740, 1.000000000),
+    (1.0, 6.0, 0.000000000, 0.174260214),
+    (0.5, 0.5, 0.060716424, 0.939283576),
+    (3.0, 7.0, 0.128181701, 0.406694009),
+]
+
+
+@pytest.mark.parametrize(("a", "b", "low", "high"), SHORTEST)
+def test_the_shortest_interval_holds_the_level_in_the_narrowest_span(
+    a: float, b: float, low: float, high: float
+) -> None:
+    """The minimisation stops at 1e-10, so ROOT's own printed ends are only that good."""
+    assert engine.shortest_interval(0.683, a, b) == pytest.approx((low, high), abs=1e-9)
+
+
+def test_a_shortest_interval_is_narrower_than_the_level_would_take_centrally() -> None:
+    short = engine.shortest_interval(0.683, 4.0, 8.0)
+    central = engine.beta_central_interval(0.683, 4.0, 8.0, False)
+    assert 0.0 <= short[0] < short[1] <= 1.0
+    assert short[1] - short[0] < engine.beta_central_interval(0.683, 4.0, 8.0, True) - central
+
+
+def test_a_posterior_quoted_by_its_mode_is_given_the_shortest_interval() -> None:
+    """ROOT's ``errs 0.135969329 0.147295719`` for four passes of ten at 68.3% with a flat prior."""
+    passed, total = TH1F("shortest_passed", "", 1, 0.0, 1.0), TH1F("shortest_total", "", 1, 0, 1)
+    passed.SetBinContent(1, 4)
+    total.SetBinContent(1, 10)
+    efficiency = TEfficiency(passed, total)
+    efficiency.SetStatisticOption(TEfficiency.kBBayesian)
+    efficiency.SetPosteriorMode()
+    efficiency.SetConfidenceLevel(0.683)
+    assert efficiency.UsesShortestInterval()
+    value = efficiency.GetEfficiency(1)
+    low, high = engine.shortest_interval(0.683, 5.0, 7.0)
+    assert (efficiency.GetEfficiencyErrorLow(1), efficiency.GetEfficiencyErrorUp(1)) == (
+        value - low,
+        high - value,
+    )
+    efficiency.SetCentralInterval()
+    assert efficiency.UsesCentralInterval()
+    assert efficiency.GetEfficiencyErrorLow(1) == pytest.approx(0.125117640, abs=1e-9)
+    assert efficiency.GetEfficiencyErrorUp(1) == pytest.approx(0.158960914, abs=1e-9)
+
+
+def test_a_bayesian_division_and_an_efficiency_land_on_the_same_two_ends() -> None:
+    """``TFEfficiency.ConsistencyWithTGraph``'s first case, which compares the two exactly."""
+    passed, total = TH1F("agree_passed", "", 4, 0.0, 4.0), TH1F("agree_total", "", 4, 0.0, 4.0)
+    for bin, (got, tried) in enumerate([(0, 0), (3, 7), (5, 18), (10, 10)], start=1):
+        passed.SetBinContent(bin, got)
+        total.SetBinContent(bin, tried)
+    graph = TGraphAsymmErrors()
+    graph.Divide(passed, total, "cl=0.683 b(1,1) mode")
+    efficiency = TEfficiency(passed, total)
+    efficiency.SetStatisticOption(TEfficiency.kBBayesian)
+    efficiency.SetPosteriorMode()
+    efficiency.SetConfidenceLevel(0.683)
+    filled = [bin for bin in range(1, 5) if total.GetBinContent(bin) > 0]
+    assert graph.GetN() == len(filled)
+    for point, bin in enumerate(filled):
+        assert efficiency.GetEfficiencyErrorLow(bin) == graph.GetErrorYlow(point)
+        assert efficiency.GetEfficiencyErrorUp(bin) == graph.GetErrorYhigh(point)
+
+
+def test_a_prior_describing_no_beta_law_is_left_the_whole_interval() -> None:
+    from xrdroot.pyroot.core.efficiencies import _pair_ends
+
+    assert _pair_ends(0.683, 0.0, 4.0) == (0.0, 1.0)
+    assert _pair_ends(0.683, 4.0, -1.0) == (0.0, 1.0)
+
+
+def test_a_translated_program_reaches_the_shortest_interval(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    from xrdroot.pycint.execute import run_source
+
+    written = tmp_path / "shortest.C"
+    written.write_text(
+        "void shortest()\n"
+        "{\n"
+        '   TH1F passed("p", "", 1, 0., 1.);\n'
+        '   TH1F total("t", "", 1, 0., 1.);\n'
+        "   passed.SetBinContent(1, 4);\n"
+        "   total.SetBinContent(1, 10);\n"
+        "   TEfficiency e(passed, total);\n"
+        "   e.SetStatisticOption(TEfficiency::kBBayesian);\n"
+        "   e.SetPosteriorMode();\n"
+        "   e.SetConfidenceLevel(0.683);\n"
+        '   printf("%.6f %.6f\\n", e.GetEfficiencyErrorLow(1), e.GetEfficiencyErrorUp(1));\n'
+        "}\n"
+    )
+    run_source(written.read_text(), file="shortest.C", use_cache=False)
+    assert capfd.readouterr().out.strip() == "0.135969 0.147296"
