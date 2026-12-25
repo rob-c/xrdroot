@@ -5,7 +5,9 @@ separated by colons, each a name, the sizes of its dimensions in brackets and
 a slash and a letter for its type. A size is a number, or the name of a leaf
 that says how many there are in each entry - which must come before it. A
 leaf with no type takes the one before it, and the first leaf with no type
-is a ``Float_t``, exactly as ``TTree::Branch``'s documentation has it.
+is a ``Float_t``, exactly as ``TTree::Branch``'s documentation has it. A leaf
+may also be given no name at all, which ROOT reads and warns about: the leaf
+is there, and nothing addresses it.
 """
 
 from __future__ import annotations
@@ -86,9 +88,24 @@ CODE_LETTERS: dict[str, str] = {
 #: One leaf: a name (ROOT allows leading digits like ``3A``), bracketed sizes, an optional
 #: type letter, and - after a packed float's letter - the recipe that says how it is stored.
 LEAF = re.compile(
-    r"^([A-Za-z0-9_]+(?:[.][A-Za-z0-9_]+)*)((?:\[[^\[\]]+\])*)(?:/(.))?(\[[^\[\]]*\])?$"
+    r"^([A-Za-z0-9_]+(?:[.][A-Za-z0-9_]+)*)?((?:\[[^\[\]]+\])*)(?:/(.))?(\[[^\[\]]*\])?$"
 )
 SIZES = re.compile(r"\[([^\[\]]+)\]")
+
+
+def _parts(text: str) -> list[str]:
+    """The leaf list's parts, a run of colons being the one empty leaf ROOT reads there.
+
+    ``"n/I::/F"`` is three leaves - ``n``, one that names nothing, and one that names
+    nothing but says ``F`` - because ROOT's scanner takes the empty token between the
+    two colons once. It warns about each unnamed leaf by its number, which is why the
+    run must not be split twice.
+    """
+    parts: list[str] = []
+    for part in text.split(":"):
+        if part or not parts or parts[-1]:
+            parts.append(part)
+    return parts
 
 
 class Leaf(NamedTuple):
@@ -140,6 +157,7 @@ def _leaf(part: str, before: str, text: str) -> Leaf:
             f"sizes in brackets, and a slash and a type letter, as in x[n]/F"
         )
     name, sizes, letter, recipe = found.groups()
+    name = name or ""  # ROOT takes a leaf list's empty token as a leaf with no name
     if letter is not None and letter not in LETTERS:
         raise ValueError(
             f"{letter!r} is not a type ROOT has a letter for, in {text!r}; the letters are "
@@ -154,11 +172,11 @@ def parse(text: str) -> list[Leaf]:
     """Every leaf a leaf list declares, in order, with the types it inherits filled in."""
     leaves: list[Leaf] = []
     before = "f"
-    for part in text.split(":"):
+    for part in _parts(text):
         leaf = _leaf(part, before, text)
         leaves.append(leaf)
         before = leaf.code
-    names = [leaf.name for leaf in leaves]
+    names = [leaf.name for leaf in leaves if leaf.name]
     if len(set(names)) != len(names):
         raise ValueError(f"the leaf list {text!r} names one leaf twice")
     return leaves

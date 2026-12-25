@@ -581,6 +581,12 @@ def members_of(given: Any, names: list[str], sizes: list[int], what: str) -> lis
         whole = address_of(given, what)
         assert isinstance(whole, View)
         starts = np.cumsum([0, *sizes[:-1]])
+        if int(starts[-1]) + sizes[-1] > (whole.room or 0):
+            # A leaf list longer than the memory the macro gave it reads past the end in ROOT,
+            # which is memory the macro never owned - ``"nhitshcal/I::/F"`` over one ``int``
+            # does exactly that. Every leaf reads the first value here instead, so that a
+            # branch of a leaf list with no names can still be filled.
+            return [View(whole.view, 0)] * len(sizes)
         return [View(whole.view, int(start)) for start in starts]
     names = _laid_out(given, names)
     _require_members(given, names, what)

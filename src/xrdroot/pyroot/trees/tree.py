@@ -25,6 +25,7 @@ from ...wtree import Friendship
 from ..core.messages import message
 from ..core.records import recorded
 from .addresses import (
+    Address,
     Collection,
     Map,
     Vector,
@@ -476,12 +477,17 @@ class TTree(_Player):
         # named after it - ROOT-10397's ``n/I:z[n]/F`` beside a branch ``n`` - and then every
         # leaf of the list is, ``z.n`` and ``z.z``, which is what a reader asks for.
         listed = len(leaves) > 1 and any(leaf.name in store.slots for leaf in leaves)
-        for leaf, one in zip(leaves, addresses, strict=False):
+        for number, (leaf, one) in enumerate(zip(leaves, addresses, strict=False)):
             self._check_counter(leaf, name, listed)
             slot = _slot(name, leaf, one, title if len(leaves) == 1 else None)
             if listed:
                 slot.name = f"{name}.{leaf.name}"
                 slot.counter = None if leaf.counter is None else f"{name}.{leaf.counter}"
+            elif not leaf.name:
+                message("Warning", "TBranch::TBranch",
+                        f"No name was given to the leaf number '{number}' in the leaflist of "
+                        f"the branch '{name}'.")  # fmt: skip
+                slot.name = f"{name}._{number}"
             slot.typed_member = is_member(address, leaf.name)
             slot.split, slot.basket_size = splitlevel, bufsize
             store.add(slot)
@@ -555,6 +561,11 @@ class TTree(_Player):
     def _addressed(self, address: Any, leaves: list[Leaf], what: str) -> list[Any]:
         if len(leaves) == 1:
             return [_single_leaf(address, what, leaves[0])]
+        if hasattr(address, "value") and not isinstance(address, Address):
+            # ROOT is handed one number's address and reads the leaves of the list on past
+            # it, which is memory the macro never gave it. Every leaf here reads that one
+            # number instead, so that no value is read out of bounds.
+            return [address_of(address, what)] * len(leaves)
         return members_of(address, [leaf.name for leaf in leaves], [l.size for l in leaves], what)
 
     def _check_counter(self, leaf: Leaf, name: str, listed: bool = False) -> None:

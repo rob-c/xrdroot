@@ -242,6 +242,29 @@ def test_a_leaf_list_keeps_its_own_spelling_as_its_title(tmp_path):
     assert read.Get("T").GetBranch("staff").GetTitle() == "Category/I:Flag:Age"
 
 
+def test_a_leaf_list_leaf_with_no_name_is_warned_about_by_its_number(capsys):
+    """ROOT's ``TBranch::TBranch`` warns for every leaf of a leaf list that has no name, and keeps
+    the branch - titled by the leaf list the macro wrote - with one leaf per part of that list."""
+    t = TTree("T", "test tree")
+    hits = np.zeros(1, np.int32)
+    branch = t.Branch("nhitshcal", hits, "nhitshcal/I::/F")
+    assert capsys.readouterr().err.splitlines() == [
+        "Warning in <TBranch::TBranch>: No name was given to the leaf number '1' in the "
+        "leaflist of the branch 'nhitshcal'.",
+        "Warning in <TBranch::TBranch>: No name was given to the leaf number '2' in the "
+        "leaflist of the branch 'nhitshcal'.",
+    ]
+    assert branch.GetTitle() == "nhitshcal/I::/F"
+    # ROOT's unnamed leaves answer an empty name; a slot here has to be reached by one, so the
+    # leaves of such a list are named after the part of it they came from.
+    leaves = list(branch.GetListOfLeaves())
+    assert [leaf.GetName() for leaf in leaves] == ["nhitshcal", "_1", "_2"]
+    # ROOT reads the three leaves on past the one number the macro gave it; each leaf here
+    # reads that number, so that a fill of such a branch stays inside the memory it was given.
+    t.Fill()
+    assert t.GetEntries() == 1
+
+
 def test_only_a_branch_of_several_leaves_is_titled_by_a_leaf_list():
     import io
 
