@@ -112,6 +112,7 @@ class Drawable:
         file: IO[str] | None = None,
         aliases: Mapping[str, str] | None = None,
         on_error: Callable[[FormulaError, str], None] | None = None,
+        titles: Sequence[str] | None = None,
     ) -> str:
         """``TTree::Scan``: the values of expressions as ROOT's table of text.
 
@@ -153,4 +154,5 @@ class Drawable:
             file=file,
             aliases=aliases,
             on_error=on_error,
+            titles=titles,
         )

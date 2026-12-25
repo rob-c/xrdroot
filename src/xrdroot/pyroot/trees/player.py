@@ -453,6 +453,7 @@ class _Player(_Friends):
             text = self._view(f"{varexp} {selection}", scan=True).scan(
                 self._scan_names(varexp),
                 str(selection or ""),
+                titles=self._scan_titles(varexp),
                 entries=_count(nentries),
                 first_entry=int(firstentry),
                 width=settings.get("colsize"),
@@ -479,13 +480,29 @@ class _Player(_Friends):
         """
         if str(varexp or "*") != "*":
             return str(varexp or "")
+        return ":".join(expression for expression, _ in self._scan_pairs())
+
+    def _scan_titles(self, varexp: Any) -> list[str] | None:
+        """What ``Scan``'s header prints for each column, when that is not the expression.
+
+        ROOT titles each column with its formula's leaf name, which qualifies a plain branch
+        with the leaf it carries: ``value.value``, printed ``value.val`` at nine characters,
+        where the expression evaluated is ``value``. A table named by the caller prints what
+        the caller wrote.
+        """
+        if str(varexp or "*") != "*":
+            return None
+        return [title for _, title in self._scan_pairs()]
+
+    def _scan_pairs(self) -> list[tuple[str, str]]:
+        """``*`` as ROOT expands it: each column's expression, and the title it prints under."""
         source = self._backing()
         groups = set(source.groups())
         members = _split_members(source, groups)
-        found: list[str] = []
+        found: list[tuple[str, str]] = []
         for name, branch in source.branches.items():
             found.extend(_scanned_columns(name, branch, groups, members, source.unreadable))
-        return ":".join(found)
+        return found
 
     def Print(self, option: str = "") -> None:
         """``TTree::Print``: the tree, then every branch, in ROOT's table."""
@@ -650,12 +667,12 @@ def _scanned_columns(
     groups: set[str],
     members: set[str],
     unreadable: Any,
-) -> list[str]:
+) -> list[tuple[str, str]]:
     """What ``*`` scans one branch as: nothing, one name per member, or the branch itself.
 
     A split object's members are branches of their own here as well as members of the object,
     and ROOT scans each once, under the object's name; a branch the file cannot be read for has
-    no value to print at all.
+    no value to print at all. Each column is its expression and the title it prints under.
     """
     if name in members:
         return []
@@ -663,23 +680,48 @@ def _scanned_columns(
         return _object_columns(name, branch)
     if name in unreadable:
         return []
-    return [_undimensioned(name)]
+    return [(_undimensioned(name), _leaf_title(name, branch))]
 
 
-def _object_columns(name: str, branch: Any) -> list[str]:
-    """A whole object's members as ``Scan`` names them: ``obj`` and ``obj.fValue``.
+def _leaf_title(name: str, branch: Any) -> str:
+    """A plain branch's column title: the leaf's name, branch-qualified, as ROOT prints it.
+
+    ROOT titles a column with its formula's leaf name, which for a plain leaf - a ``TLeafI``
+    and its kin, written by ``Branch("value", &value)`` - is ``branch.leaf`` even when the two
+    spellings agree: ``roottest/root/tree/branches``' reference prints ``value.val``, clipped
+    from ``value.value``, where this printed ``value``, and ``runbadmix``'s prints
+    ``values.va``. An element leaf, the kind a split object's member carries, is named after
+    its branch already, and ROOT prints that once.
+    """
+    leaf = getattr(branch, "leaf", None)
+    held = str(getattr(leaf, "name", "") or "")
+    if getattr(leaf, "classname", "") == "TLeafElement":
+        return _undimensioned(name)
+    return f"{_undimensioned(name)}.{_undimensioned(held or name)}"
+
+
+def _object_columns(name: str, branch: Any) -> list[tuple[str, str]]:
+    """A whole object's members as ``Scan`` names them: the object's name, then the member.
+
+    A member is titled ``event.run``: ROOT prints the branch the file records, and a file that
+    wrote the object split records its members under the object's own name already. A file
+    that wrote an unnamed member of an interpreted class records them bare - ``Beg`` inside
+    ``evt`` - and then the object's name has to be put back, or ``evt.Beg`` would scan as
+    ``Beg`` and no formula would compile. Qualifying a member that is already qualified
+    made ``event..event.run``, which no formula compiles either, so only a bare one is.
 
     A member whose class nothing has a dictionary of is left out, because ROOT cannot ask
     a value of one - it warns about it once, as the file is read.
     """
     types = _member_types(branch)
-    found: list[str] = []
+    found: list[tuple[str, str]] = []
     for member in getattr(branch, "members", {}):
         spelled = _undimensioned(member)
         held = types.get(spelled, "")
         if held and _undictionaried(held.rstrip("*").strip()):
             continue
-        found.append(f"{name}.{spelled}")
+        qualified = spelled if spelled.startswith(f"{name}.") else f"{name}.{spelled}"
+        found.append((qualified, qualified))
     return found
 
 

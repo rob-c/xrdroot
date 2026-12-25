@@ -606,5 +606,7 @@ def test_a_tree_only_filled_so_far_is_still_scanned_by_the_branches_it_has(capsy
         made.Fill()
     assert made.Scan() == 2
     printed = capsys.readouterr().out
-    assert "*    Row   *        ik *" in printed
+    # ROOT titles a column with its formula's leaf name, which qualifies a plain branch with the
+    # leaf it carries: "ik.ik", as runsimple's own reference prints "value.val" for "value".
+    assert "*    Row   *     ik.ik *" in printed
     assert "*        1 *         4 *" in printed

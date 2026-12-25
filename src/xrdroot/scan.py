@@ -445,14 +445,21 @@ def scan(
     step: int = STEP,
     aliases: Mapping[str, str] | None = None,
     on_error: Callable[[FormulaError, str], None] | None = None,
+    titles: Sequence[str] | None = None,
 ) -> str:
-    """``TTree::Scan`` on a tree, a chain or anything that reads like one; see ``TTree.scan``."""
+    """``TTree::Scan`` on a tree, a chain or anything that reads like one; see ``TTree.scan``.
+
+    ``titles`` is what the header prints for each column when that is not the expression
+    itself: ROOT titles ``*``'s columns with its formulas' leaf names, so a branch written
+    with a leaf of its own is printed ``value.value`` while ``value`` is what is evaluated.
+    """
     _checked(first_entry, entries, step)
     names = _columns(source, varexp)
     formulas, cut = _compiled(source, names, selection, aliases, on_error)
     everything = [f for f in [*formulas, cut] if f is not None]
     looping = any(bool(f.per_element) for f in everything)
-    layout = _layout(names, width, precision, conversions, looping)
+    printed = names if titles is None else list(titles)
+    layout = _layout(printed, width, precision, conversions, looping)
     table = Table(layout, formulas, cut)
     out = Output(file)
     out.emit([layout.border(), layout.header(), layout.border()])
