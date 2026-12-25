@@ -37,6 +37,7 @@ from .fields import (
     is_vector,
     normalised_name,
     part,
+    refused_class,
     type_alias,
     unstorable_fields,
 )
@@ -1652,8 +1653,19 @@ class RStreamerField(RField):
 
 
 def field_of(
-    name: Any, kind: Any, description: Any = "", parent: str = "", alias: str = ""
+    name: Any, kind: Any, description: Any = "", parent: str = "", alias: str = "",
+    refuse: bool = False,
 ) -> RField:
+    """A field of ``kind``, and of the streamer shape where its class is written whole.
+
+    ``refuse`` asks the writer's own question first - would ROOT make this field at all - and
+    raises the class's reason rather than making one no RNTuple can store; a field a reader
+    makes comes from a file that already holds the layout, so it is never refused.
+    """
+    if refuse and kind is not None:
+        why = refused_class(kind)
+        if why:
+            raise RException(why)
     made = RField(name, kind, description, parent, alias=alias)
     return RStreamerField(made, made.kind()) if made.kind().streamed else made
 
@@ -2480,7 +2492,7 @@ class RNTupleModel:
     def _made_field(self, kind: Any, name: Any, description: Any = "") -> Any:
         """``MakeField``'s work, for a caller that already knows the type it wants - the
         model updater, whose ``MakeField<T>`` is the model's own."""
-        field = field_of(name, kind, description)
+        field = field_of(name, kind, description, refuse=True)
         self.AddField(field)
         return None if self._entry is None else self._entry.GetPtr(field.GetFieldName())
 

@@ -34,7 +34,7 @@ from ...rntuple.writer import (
 from ..core.reflection import components, template_defaults
 from ..stl import _spelled, _split_arguments, element_type, std, string
 
-__all__ = ["CXX", "FieldType", "RFieldPtr", "field_type", "unstorable_fields"]
+__all__ = ["CXX", "FieldType", "RFieldPtr", "field_type", "refused_class", "unstorable_fields"]
 
 
 class FieldType:
@@ -947,6 +947,10 @@ MAX_VARIANT_ALTERNATIVES = 125
 #: says so as an unknown type, not as one it knows and cannot store.
 _NO_FIELD_TYPE = frozenset({"long double"})
 
+#: ROOT's ``TClass::kHasTClassInit``: the state a class with a **compiled dictionary** reports,
+#: where ``kInterpreted`` (3) is a declaration the session made and no dictionary describes.
+DICTIONARIED_STATE = 4
+
 
 def _class_missing(text: str) -> bool:
     """Whether a class-like name is one no dictionary in the session describes.
@@ -961,6 +965,69 @@ def _class_missing(text: str) -> bool:
 
     found = TClass.GetClass(text)
     return found is None or not found.HasDictionary() or TClass.GetDict(text) is None
+
+
+def refused_class(cxx: Any) -> str:
+    """ROOT's own reason for refusing an RNTuple field of a class type, and ``""`` when it has none.
+
+    ``RFieldMeta::EnsureValidClass`` asks the class table for the type, and a name nothing in
+    the session describes has no class to lay a record out from - ROOT says so as "no I/O
+    support for type X". ``EnsureValidUserClass`` then refuses ``TObject`` itself, which is
+    only reachable through ``RField<TObject>``, and a class no member-wise write can split -
+    one a custom streamer hides (``TString``, ``TGraph``) - while an **empty** class, whose
+    size is one byte at most, is stored all the same.
+
+    Only a field the writer makes is refused: a reader's fields come from a file, which holds
+    the class's own layout and needs no dictionary of the session's. A name that is spelled as a
+    template or a qualified name is left to the kit's own vocabulary - ``ROOT::RVec<int>`` is a
+    field of ROOT's own, not a class its table has to describe.
+    """
+    text = _spelled(str(cxx))
+    if "<" in text or "::" in text or not _is_class(text):
+        return ""
+    if text == "TObject":
+        return "TObject is only supported through RField<TObject>"
+    if _undescribed(text):
+        return f"RField: no I/O support for type {text}"
+    answers = _split_and_size(text)
+    if answers is None:
+        return ""
+    unsplit, size = answers
+    if unsplit and size > 1:
+        return f"{text} cannot be stored natively in RNTuple"
+    return ""
+
+
+def _split_and_size(text: str) -> tuple[bool, int] | None:
+    """Whether a class cannot be split and how many bytes it holds, or ``None`` when its
+    dictionary is one xrdroot cannot read - and then nothing says it cannot be stored."""
+    from ..core.reflection import TClass
+
+    try:
+        found = cast("TClass", TClass.GetClass(text))
+        return not found.CanSplit(), found.Size()
+    except Exception:  # a dictionary xrdroot cannot read: neither answer is known
+        return None
+
+
+def _undescribed(text: str) -> bool:
+    """Whether nothing in the session describes this class: no layout a file gave it, no
+    declaration the interpreter holds, and no dictionary the class table can answer.
+
+    ``TClass::GetClass`` is asked last because it is the one that **loads** a dictionary within
+    reach - ``build dictionary``'s ``libNAME.xrdlib`` sitting in the working directory, as
+    ROOT's own dictionary would - and answers a class with no dictionary at all just the same,
+    which is why the state it reports is what decides.
+    """
+    from ..core.declared import find_class
+    from ..core.reflection import FILE_INFOS, TClass
+
+    if text in FILE_INFOS or find_class(text) is not None:
+        return False
+    try:
+        return int(cast("TClass", TClass.GetClass(text)).GetState()) < DICTIONARIED_STATE
+    except Exception:  # a class the table cannot describe at all: nothing describes it
+        return True
 
 
 def _class_members(cxx: str) -> tuple[list[Any], list[str]]:
