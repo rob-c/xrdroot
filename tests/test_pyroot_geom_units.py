@@ -148,6 +148,22 @@ def test_a_switch_to_geant4s_system_is_announced_by_the_manager(
     assert "Changing system of units to Geant4 units" in capsys.readouterr().err
 
 
+def test_a_switch_back_to_roots_system_is_announced_too(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Both systems of ROOT's ``SetDefaultUnits`` say which they are changing to, since a
+    script that switches twice - out and back - reads both lines."""
+    ROOT.TGeoManager("g", "units")
+    ROOT.TGeoManager.LockDefaultUnits(False)
+    ROOT.TGeoManager.SetDefaultUnits(ROOT.TGeoManager.kG4Units)
+    capsys.readouterr()
+    ROOT.TGeoManager.SetDefaultUnits(ROOT.TGeoManager.kRootUnits)
+    said = capsys.readouterr().err
+    assert "Info in <TGeoManager>: Changing system of units to ROOT units (cm, s, GeV)." in said
+    assert ROOT.TGeoManager.GetDefaultUnits() == ROOT.TGeoManager.kRootUnits
+    assert units.current() is units.TGeoUnit
+
+
 # -- the lengths a system spells ---------------------------------------------------------------
 
 

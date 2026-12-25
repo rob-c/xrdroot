@@ -444,10 +444,10 @@ class TGeoManager(Makers, OpticalTables, Aligning):
             _SETTINGS["units_locked"] = True
             return
         if _SETTINGS["units_locked"]:
+            # ROOT ends the program here, so nothing follows the Fatal.
             Fatal("TGeoManager", "The system of units may only be changed once, \n"
                   "BEFORE any elements and materials are created! \n"
                   "Alternatively unlock the default units at own risk.")  # fmt: skip
-            return
         if new_value == TGeoManager.kG4Units:
             Info("TGeoManager", "Changing system of units to Geant4 units (mm, ns, MeV).")
         elif new_value == TGeoManager.kRootUnits:
