@@ -85,7 +85,7 @@ class TGeoManager(Makers, OpticalTables, Aligning):
         super().__init__(str(name), str(title))
         self._lists: dict[str, Any] = {
             "materials": THashList(), "media": THashList(), "shapes": TObjArray(ROOM),
-            "volumes": TObjArray(ROOM), "matrices": TObjArray(ROOM),
+            "volumes": TObjArray(ROOM), "matrices": TObjArray(ROOM), "overlaps": TObjArray(),
         }  # fmt: skip
         gGeoIdentity.SetBit(LISTED)
         self._lists["matrices"].Add(gGeoIdentity)
@@ -94,6 +94,10 @@ class TGeoManager(Makers, OpticalTables, Aligning):
         self._master: Any = None
         #: Each volume's identifier, by its name.
         self._numbers: dict[str, int] = {}
+        #: The checker that samples this geometry, made when a check first asks for one.
+        self._checker: Any = None
+        #: Whether an overlap check is running - ROOT's ``fIsChecking``.
+        self._checking = False
         self._loaded: tuple[int, int, int, int] | None = None
         #: The name, title and members of the file this geometry was read from, and the
         #: layouts that file described its classes with - what ``Export`` writes back.
@@ -412,14 +416,60 @@ class TGeoManager(Makers, OpticalTables, Aligning):
                 volume.SetTransparency(transparency)
         self.ModifiedPad()  # as ROOT's ends: whatever shows the geometry, drawn again
 
-    # -- what it does not do ------------------------------------------------------
+    # -- overlaps: what shares space with what ------------------------------------
 
-    def CheckOverlaps(self, *args: Any) -> Any:
-        raise UnsupportedFeatureError(
-            "TGeoManager::CheckOverlaps needs ROOT's TGeoChecker, which samples the surface "
-            "of every shape and which xrdroot.pyroot does not have; FindNode says which volume a "
-            "point is in, and drawing the volumes shows where they meet."
-        )
+    def GetGeomChecker(self) -> Any:
+        """``GetGeomChecker``: the checker sampling this geometry, made when first asked for."""
+        if self._checker is None:
+            from .checks import TGeoChecker
+
+            self._checker = TGeoChecker(self)
+        return self._checker
+
+    def CheckOverlaps(self, ovlp: float = 0.1, option: str = "") -> None:
+        """``CheckOverlaps``: every volume below the top one checked against its daughters and
+        its daughters against each other, sampling each shape's surface as ROOT does.
+
+        What was found is left in :meth:`GetListOfOverlaps`, worst first, and
+        ``ovlp`` is how far two shapes must reach into one another to count."""
+        node = self.GetTopNode()
+        if node is None:
+            self.Error("CheckOverlaps", "Top node not set")
+            return
+        node.CheckOverlaps(ovlp, option)
+
+    def GetListOfOverlaps(self) -> Any:
+        """``GetListOfOverlaps``: what the last check found; a check throws the old list away."""
+        return self._lists["overlaps"]
+
+    def AddOverlap(self, overlap: Any) -> int:
+        """``AddOverlap``: one more found overlap, answering the place it was put at."""
+        overlaps = self._lists["overlaps"]
+        at = overlaps.GetEntriesFast()
+        overlaps.Add(overlap)
+        return int(at)
+
+    def ClearOverlaps(self) -> None:
+        """``ClearOverlaps``: ROOT throws the list away and starts another, so a reference taken
+        before a fresh check is left behind, as it is in ROOT."""
+        self._lists["overlaps"].Delete()
+        self._lists["overlaps"] = TObjArray()
+
+    def SortOverlaps(self) -> None:
+        """``SortOverlaps``: the overlaps in ROOT's order, which ``TGeoOverlap::Compare`` gives."""
+        self._lists["overlaps"].Sort()
+
+    def PrintOverlaps(self) -> None:
+        """``PrintOverlaps``: each overlap found, one to a line; nothing when there is none."""
+        if self._lists["overlaps"].GetEntries():
+            self.GetGeomChecker().PrintOverlaps()
+
+    def IsCheckingOverlaps(self) -> bool:
+        """``IsCheckingOverlaps``: whether a check is running, which a navigation may not do."""
+        return self._checking
+
+    def SetCheckingOverlaps(self, flag: bool) -> None:
+        self._checking = bool(flag)
 
     @staticmethod
     def LockDefaultUnits(new_value: bool) -> bool:

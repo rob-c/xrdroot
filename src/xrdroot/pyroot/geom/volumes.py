@@ -74,6 +74,11 @@ class TGeoNode(TNamed):
     def GetNumber(self) -> int:
         return self._number
 
+    def CheckOverlaps(self, ovlp: float = 0.1, option: str = "") -> None:
+        """``CheckOverlaps``: every volume below this node checked against the volume it sits in
+        and its daughters against each other, leaving what was found in the geometry's list."""
+        _manager().GetGeomChecker().CheckOverlaps(self, ovlp, option)
+
     def IsOverlapping(self) -> bool:
         return self._overlapping
 

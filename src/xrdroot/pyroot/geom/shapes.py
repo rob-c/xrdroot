@@ -17,6 +17,9 @@ import numpy as np
 
 from ...geom import shapes as build
 from ...geom.boxes import boxed, hollow_sphere, sector
+from ...geom.inside import depth as _depth
+from ...geom.inside import inside as _inside
+from ...geom.inside import sampled as _sampled
 from ...geom.mesh import Mesh
 from ...geom.navigate import BIG, TOLERANCE
 from ..core.objects import TNamed
@@ -38,6 +41,28 @@ def segments() -> int:
 
 #: The solids whose constructor prints the sizes it was given when one is below zero.
 _TOLD = ("TGeoTrd1", "TGeoTrd2")
+
+
+def _place(args: tuple[Any, ...]) -> list[float]:
+    """One point, as ROOT's C++ hands it over: a ``[x, y, z]``, or three numbers - with the
+    ``inside`` flag ``Safety`` may take after them dropped."""
+    first = args[0]
+    if isinstance(first, (int, float, np.number)) and not isinstance(first, bool):
+        return [float(value) for value in args[:3]]
+    return [float(value) for value in first[:3]]
+
+
+def _belief(args: tuple[Any, ...]) -> tuple[list[float], bool]:
+    """One point, and which side of the surface the caller says it is on."""
+    flag = args[-1] if args and isinstance(args[-1], (bool, np.bool_)) else True
+    return _place(args), bool(flag)
+
+
+def _signed(held: bool, inside: bool, far: float) -> float:
+    """ROOT's answer to ``Safety``: a distance, whose sign says whether the point is where the
+    caller said it was."""
+    return far if held == inside else -far
+
 
 #: Half the sides of a box, and the middle of it.
 Box = tuple[np.ndarray[Any, Any], np.ndarray[Any, Any]]
@@ -70,7 +95,7 @@ class TGeoShape(TNamed):
         super().__init__(args[0] if named else "", "")
         values = list(args[1:] if named else args)
         count = len(self.PARAMETERS)
-        values += list(self.DEFAULTS[len(values) - count:]) if len(values) < count else []
+        values += list(self.DEFAULTS[len(values) - count :]) if len(values) < count else []
         self._values = [float(v) for v in values[:count]]
         self._extra = values[count:]
         from .manager import current_manager
@@ -105,6 +130,47 @@ class TGeoShape(TNamed):
     def mesh(self) -> Mesh:
         """The surface, tessellated as the current geometry says."""
         return self._mesh(segments())
+
+    def _surface(self) -> Mesh:
+        """The surface at the detail the geometry draws in, kept: an overlap check asks a shape
+        about thousands of points at once and the surface it asks of does not change between
+        them, while tessellating it again for each would cost more than the answers."""
+        return self._surface_cache()[1]
+
+    def _sampled(self, npoints: int) -> np.ndarray[Any, Any]:
+        """The points a check samples this shape at: its own, and the points ROOT spreads along
+        its edges - kept per count, for the reason the surface is."""
+        _stamp, mesh, sampled = self._surface_cache()
+        if sampled.get(npoints) is None:
+            sampled[npoints] = _sampled(mesh, npoints)
+        return sampled[npoints]
+
+    def _surface_cache(self) -> tuple[int, Mesh, dict[int, np.ndarray[Any, Any]]]:
+        """The surface, and the sampled points of every count asked for so far."""
+        drawn = self.__dict__.get("_drawn")
+        steps = segments()
+        if drawn is None or drawn[0] != steps:
+            drawn = (steps, self._mesh(steps), {})
+            self.__dict__["_drawn"] = drawn
+        return drawn
+
+    def Contains(self, *args: Any) -> bool:
+        """``Contains``: whether a point - a ``[x, y, z]`` or the three coordinates - is within
+        the solid. The surface it asks is the drawn one, so a point within a facet's sagitta of
+        a curve may answer either way; ``Safety`` is how a caller near the edge is told so."""
+        return bool(_inside(self._surface(), [_place(args)])[0])
+
+    def Safety(self, *args: Any) -> float:
+        """``Safety``: how far a point is from the nearest surface, signed the way ROOT signs it.
+
+        The sign says whether the point is on the side the caller named - ``kTRUE`` for inside,
+        ``kFALSE`` for outside - so it is negative when the caller was wrong about the point,
+        which is how an overlap check tells a point really within a shape from one just past its
+        wall. A caller that gives no flag is asking about a point it believes is inside."""
+        point, inside = _belief(args)
+        surface = self._surface()
+        return _signed(bool(_inside(surface, [point])[0]), inside,
+                       float(_depth(surface, [point])[0]))  # fmt: skip
 
     def _box(self) -> tuple[np.ndarray[Any, Any], np.ndarray[Any, Any]]:
         low, high = self._mesh(max(segments(), 360)).extent()

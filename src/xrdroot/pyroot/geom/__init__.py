@@ -12,7 +12,9 @@ wireframe in the pad's perspective - or handed to plotly or pyvista as a
 scene (:mod:`xrdroot.geom.backends`). Where a point is and where a ray goes, in
 boxes and assemblies, are ``TGeoNavigator``'s to say, with nodes moved one at a
 time (``TGeoPhysicalNode``) and put before what they reach into
-(``TGeoParallelWorld``); any other shape, and ``CheckOverlaps``, it refuses.
+(``TGeoParallelWorld``). ``CheckOverlaps`` samples the surface each shape is drawn
+with, as ROOT's own checker does, so it is as exact as the tessellation is and no
+more.
 The older geometry classes, ``TGeometry``, ``TNode`` and ``TBRIK`` and
 theirs, are in :mod:`.legacy`.
 """
@@ -20,6 +22,7 @@ theirs, are in :mod:`.legacy`.
 from __future__ import annotations
 
 from . import legacyread, legacywrite  # noqa: F401 - a TGeometry is written and read again
+from .checks import TGeoChecker, TGeoOverlap
 from .colorscheme import EGeoColorSet, TGeoColorScheme
 from .elements import TGeoElement, TGeoIsotope
 from .elementtable import TGeoElementTable
@@ -100,6 +103,7 @@ __all__ = [
     "TGDMLMatrix", "TGeoOpticalSurface", "TGeoSkinSurface", "TGeoBorderSurface",
     "TGeoShapeAssembly", "TGeoVolume", "TGeoVolumeAssembly", "TGeoNode", "TGeoNodeMatrix",
     "TGeoPatternFinder", "TGeoNavigator", "TGeoParallelWorld", "TGeoPhysicalNode",
+    "TGeoChecker", "TGeoOverlap",
     "Geom", "TGeoColorScheme", "EGeoColorSet", "TGeoNodeOffset", "TGeoVolumeMulti", *PATTERNS,
 ]  # fmt: skip
 

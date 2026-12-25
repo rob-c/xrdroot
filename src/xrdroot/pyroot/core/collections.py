@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Iterator
+from functools import cmp_to_key
 from typing import Any
 
 from pycxx.std.cells import Dangling
@@ -108,6 +109,16 @@ def _name_of(item: Any) -> str | None:
 def _named(item: Any, name: str) -> bool:
     """Is ``item`` called ``name``, as ``FindObject`` compares them?"""
     return hasattr(item, "GetName") and item.GetName() == name
+
+
+def _in_order(first: Any, second: Any) -> int:
+    """Two objects as a sorted collection puts them: ``Compare``'s answer.
+
+    ROOT's ``TObjArray::Sort`` asks each object how it compares with another, so a class that
+    overrides ``Compare`` - ``TGeoOverlap``, whose worst find comes first - orders a list its own
+    way, while a named object agrees with the name it is called.
+    """
+    return int(first.Compare(second))
 
 
 def _looked_up(name: Any) -> str | None:
@@ -576,8 +587,10 @@ class TSeqCollection(TCollection):
         return len(self._items) - 1
 
     def Sort(self, order: bool = True) -> None:
-        """``Sort``: by name - ``Compare`` - up, or down with ``order`` false."""
-        self._items.sort(key=lambda item: item.GetName(), reverse=not order)
+        """``Sort``: by ``Compare`` - which an object with a name answers by its name, and a
+        ``TGeoOverlap`` by how far the two volumes reach into one another - up, or down with
+        ``order`` false."""
+        self._items.sort(key=cmp_to_key(_in_order), reverse=not order)
         self._changed()
 
     def IsSorted(self) -> bool:

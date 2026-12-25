@@ -23,7 +23,7 @@ from ...geom.wavefront import ObjError, read_obj
 from ..core.messages import Error
 from ..core.objects import TObject
 from .matrices import REGISTERED, gGeoIdentity
-from .shapes import Box, TGeoShape
+from .shapes import Box, TGeoShape, _belief, _place
 
 __all__ = [
     "TGeoBoolNode", "TGeoUnion", "TGeoIntersection", "TGeoSubtraction",
@@ -245,6 +245,19 @@ class TGeoBoolNode(TObject):
     def GetRightMatrix(self) -> Any:
         return self._rmat
 
+    #: Whether the join of two answers holds - what the operator means as a set.
+    def holds(self, left: bool, right: bool) -> bool:
+        """Whether a point in the parts' own terms is in what the two make together."""
+        raise NotImplementedError
+
+    def safety(self, sides: list[tuple[bool, float]], inside: bool) -> float:
+        """How near the surface of what the two make together a point is, given each part's own
+        say: whether that part holds the point, and how far its own surface is from it.
+
+        ROOT asks each part this way and combines the answers, because no one part knows what the
+        join looks like: it is asked for the distance to a surface that may be no edge at all."""
+        raise NotImplementedError
+
     def boxes(self) -> tuple[Corners, Corners]:
         """The least and greatest corner of each shape's own box, once it is turned: ROOT's way
         of it, which is no tighter than the box was to begin with."""
@@ -261,6 +274,21 @@ class TGeoUnion(TGeoBoolNode):
 
     OPERATOR, SIGN = TGeoBoolNode.kGeoUnion, "+"
 
+    def holds(self, left: bool, right: bool) -> bool:
+        return left or right
+
+    def safety(self, sides: list[tuple[bool, float]], inside: bool) -> float:
+        (in_first, first), (in_second, second) = sides
+        if (in_first or in_second) != inside:
+            return 0.0
+        if in_first and in_second:
+            return min(first, second)
+        if in_first:
+            return first
+        if in_second:
+            return second
+        return min(first, second)
+
     def joined(self) -> Corners:
         (low, high), (below, above) = self.boxes()
         return np.minimum(low, below), np.maximum(high, above)
@@ -270,6 +298,21 @@ class TGeoIntersection(TGeoBoolNode):
     """All that is in both."""
 
     OPERATOR, SIGN = TGeoBoolNode.kGeoIntersection, "*"
+
+    def holds(self, left: bool, right: bool) -> bool:
+        return left and right
+
+    def safety(self, sides: list[tuple[bool, float]], inside: bool) -> float:
+        (in_first, first), (in_second, second) = sides
+        if (in_first and in_second) != inside:
+            return 0.0
+        if in_first and in_second:
+            return min(first, second)
+        if in_first:
+            return second
+        if in_second:
+            return first
+        return max(first, second)
 
     def joined(self) -> Corners:
         """Where the two overlap, and nothing at all where they do not."""
@@ -283,12 +326,38 @@ class TGeoSubtraction(TGeoBoolNode):
 
     OPERATOR, SIGN = TGeoBoolNode.kGeoSubtraction, "-"
 
+    def holds(self, left: bool, right: bool) -> bool:
+        return left and not right
+
+    def safety(self, sides: list[tuple[bool, float]], inside: bool) -> float:
+        (in_first, first), (in_second, second) = sides
+        if (in_first and not in_second) != inside:
+            return 0.0
+        if in_first and in_second:
+            return second
+        if in_first:
+            return min(first, second)
+        if in_second:
+            return max(first, second)
+        return first
+
     def joined(self) -> Corners:
         return self.boxes()[0]
 
 
 #: The node each sign of an expression makes.
 SIGNS = {kind.SIGN: kind for kind in (TGeoUnion, TGeoIntersection, TGeoSubtraction)}
+
+
+def _local(matrix: Any, point: list[float]) -> list[float]:
+    """A point of the composite's own frame, in the frame a part is placed in."""
+    return list((matrix or gGeoIdentity)._xrd.inverse().to_master([point])[0])
+
+
+def _into(shape: Any, matrix: Any, point: list[float]) -> bool:
+    """Whether a point of the composite's own frame is within one of its parts, which stands
+    where the part's matrix puts it."""
+    return bool(shape.Contains(_local(matrix, point)))
 
 
 class TGeoCompositeShape(TGeoShape):
@@ -351,11 +420,41 @@ class TGeoCompositeShape(TGeoShape):
         return str(self.GetTitle())
 
     def _mesh(self, steps: int) -> Mesh:
+        return merged([shape._mesh(steps).transformed((matrix or gGeoIdentity)._xrd)
+                       for shape, matrix in self._parts()])  # fmt: skip
+
+    def _parts(self) -> list[tuple[Any, Any]]:
+        """Its shapes, each with the matrix that places it."""
         node = self.GetBoolNode()
         if node is not None:
-            parts = [(node.GetLeftShape(), node.GetLeftMatrix()),
-                     (node.GetRightShape(), node.GetRightMatrix())]  # fmt: skip
-        else:
-            parts = [self._said(self._tree)] if self._tree else []  # a shape alone
-        return merged([shape._mesh(steps).transformed((matrix or gGeoIdentity)._xrd)
-                       for shape, matrix in parts])  # fmt: skip
+            return [(node.GetLeftShape(), node.GetLeftMatrix()),
+                    (node.GetRightShape(), node.GetRightMatrix())]  # fmt: skip
+        return [self._said(self._tree)] if self._tree else []  # a shape alone
+
+    def Contains(self, *args: Any) -> bool:
+        """``Contains``: what the expression says of a point - in either part for a union, in
+        both for an intersection, in the first and not the second for a subtraction. Asking the
+        parts one at a time is the only right way to it: a union draws the walls of both parts
+        through its own middle, so a point in both lies inside a doubled surface."""
+        point = _place(args)
+        node = self.GetBoolNode()
+        if node is None:
+            return super().Contains(*args)
+        sides = [_into(shape, matrix, point) for shape, matrix in self._parts()]
+        return bool(node.holds(*sides)) if len(sides) == 2 else bool(sides[0])
+
+    def Safety(self, *args: Any) -> float:
+        """``Safety``: how near the surface of what the parts make together a point is.
+
+        Each part is asked whether it holds the point and how far its own surface is, and the
+        expression combines the two answers - a part's surface may lie inside a union or outside
+        a subtraction, where it is no edge of the solid at all. ROOT answers 0 rather than guess
+        when the point is on the side the caller did not name."""
+        point, inside = _belief(args)
+        node = self.GetBoolNode()
+        if node is None:
+            return super().Safety(*args)
+        sides = [(bool(shape.Contains(local)), float(shape.Safety(local, shape.Contains(local))))
+                 for shape, matrix in self._parts()
+                 for local in [_local(matrix, point)]]  # fmt: skip
+        return node.safety(sides, inside) if len(sides) == 2 else sides[0][1]

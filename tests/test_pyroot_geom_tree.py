@@ -185,8 +185,7 @@ def test_the_current_geometry_is_there_only_once_one_is_made() -> None:
 
 @pytest.mark.parametrize(
     ("call", "said"),
-    [(lambda g: g.CheckOverlaps(0.1), "TGeoManager::CheckOverlaps needs ROOT's TGeoChecker"),
-     (lambda g: g.FindNode(0, 0, 0), "The volume LEAF is a TGeoTube.*in boxes"),
+    [(lambda g: g.FindNode(0, 0, 0), "The volume LEAF is a TGeoTube.*in boxes"),
      (lambda g: ROOT.TGeoManager.Import(str(DATA / "tgeometry-small-6.40.root")),
       "holds no TGeoManager"),
      (lambda g: g.GetTopVolume().RandomRays(10), "The volume LEAF is a TGeoTube.*follows rays"),

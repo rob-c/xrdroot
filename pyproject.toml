@@ -42,7 +42,7 @@ dependencies = [
   # Standalone pure-Python engines broken out into their own repositories,
   # pinned at tagged releases until their wheels reach PyPI.
   "pyrandom @ git+https://github.com/rob-c/pyrandom@v1.1.0",
-  "pygeom @ git+https://github.com/rob-c/pygeom@v1.2.2",
+  "pygeom @ git+https://github.com/rob-c/pygeom@v1.3.0",
   "pyfoam @ git+https://github.com/rob-c/pyfoam@v1.2.0",
   "pyformula @ git+https://github.com/rob-c/pyformula@v1.1.2",
   "pymaths @ git+https://github.com/rob-c/pymaths@v2.2.1",

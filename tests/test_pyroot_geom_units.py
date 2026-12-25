@@ -164,6 +164,23 @@ def test_a_switch_back_to_roots_system_is_announced_too(
     assert units.current() is units.TGeoUnit
 
 
+def test_a_system_that_is_neither_of_roots_two_is_set_without_a_word(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """ROOT's ``SetDefaultUnits`` announces only the two systems it knows: any other value falls
+    past both of its ``else if``s and is stored silently, which is what ours does too."""
+    ROOT.TGeoManager("g", "units")
+    ROOT.TGeoManager.LockDefaultUnits(False)
+    ROOT.TGeoManager.SetDefaultUnits(ROOT.TGeoManager.kG4Units)
+    capsys.readouterr()
+    ROOT.TGeoManager.SetDefaultUnits(7)
+    said = capsys.readouterr().err
+    assert said == ""
+    assert ROOT.TGeoManager.GetDefaultUnits() == 7
+    ROOT.TGeoManager.SetDefaultUnits(ROOT.TGeoManager.kRootUnits)
+    assert ROOT.TGeoManager.GetDefaultUnits() == ROOT.TGeoManager.kRootUnits
+
+
 # -- the lengths a system spells ---------------------------------------------------------------
 
 
