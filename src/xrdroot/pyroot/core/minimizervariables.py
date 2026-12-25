@@ -1,7 +1,8 @@
 """What ``ROOT::Math::Minimizer`` lets a program change of a variable it has already set.
 
 A variable is set with its name, value and step; its limits, its value and whether it varies at
-all are then asked for by its number. ROOT answers ``false`` for a number no variable has.
+all are then asked for by its number. ROOT answers ``false`` for a number no variable has, and
+for an initial range, which none of its minimisers keeps.
 """
 
 from __future__ import annotations
@@ -52,6 +53,16 @@ class VariableSettings:
     def SetVariableLimits(self, index: int, low: float, high: float) -> bool:
         """``SetVariableLimits``: the two values the variable stays between."""
         return self._with(index, 3, (float(low), float(high)))
+
+    def SetVariableInitialRange(self, index: int, minimum: float, maximum: float) -> bool:
+        """``SetVariableInitialRange``: a range the search is to start inside - which no
+        minimiser here has, because ROOT's own ``Minimizer`` answers ``false`` for it and
+        leaves the variable where it was, and its Minuit2 is not an override of that.
+
+        A caller that reads the answer learns nothing was set, which is how a ``stressFit``
+        loop over the variables keeps the unchecked ones it set up itself.
+        """
+        return False
 
     def FixVariable(self, index: int) -> bool:
         """``FixVariable``: the variable kept where it is."""

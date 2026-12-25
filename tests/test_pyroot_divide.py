@@ -169,10 +169,6 @@ def test_what_divide_will_not_do_it_refuses_by_name(counts):
     passed, total = counts
     with pytest.raises(UnsupportedFeatureError, match="Feldman-Cousins"):
         divided(passed, total, "fc")
-    with pytest.raises(UnsupportedFeatureError, match="shortest Bayesian"):
-        divided(passed, total, "b(1,1) sh")
-    with pytest.raises(UnsupportedFeatureError, match="shortest Bayesian"):
-        divided(passed, total, "b(1,1) mode")
 
 
 def test_a_bad_level_or_prior_is_warned_of_and_rootss_default_used(counts, capsys):

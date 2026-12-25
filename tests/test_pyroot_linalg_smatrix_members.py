@@ -128,6 +128,30 @@ def test_a_positive_definite_matrix_inverts_by_cholesky():
     assert rectangular.InvertChol() is False
 
 
+def test_the_cholesky_inverse_is_the_one_root_gives_and_says_whether_it_worked():
+    """ROOT 6.40.04's own numbers for ``SMatrix<double,3,3,MatRepSym<double,3>>`` of
+    ``100, .15, .01`` / ``.15, 2.3, .01`` / ``.01, .01, 1``: an inverse whose off-diagonal
+    elements are what tell the two orders of the Cholesky factors apart."""
+    definite = Math.SMatrix["double", 3, 3, "ROOT::Math::MatRepSym<double,3>"]()
+    for row, column, value in ((0, 0, 100.0), (0, 1, 0.15), (0, 2, 0.01),
+                               (1, 1, 2.3), (1, 2, 0.01), (2, 2, 1.0)):  # fmt: skip
+        definite[row, column] = value
+    ifail = [None]
+    inverse = definite.InverseChol(ifail)
+    assert ifail[0] == 0
+    # LAPACK's Cholesky against ROOT's own differs in the last bit of one element
+    upper = [inverse[0, 0], inverse[0, 1], inverse[0, 2], inverse[1, 1], inverse[1, 2]]
+    assert upper == pytest.approx(
+        [0.010000987096861164, -0.00065183180391299104, -9.3491552929481732e-05,
+         0.43484399738571528, -0.0043419216558180235], rel=1e-12)  # fmt: skip
+    assert inverse[2, 2] == pytest.approx(1.0000443541320874, rel=1e-12)
+    indefinite = Math.SMatrix["double", 2, 2, "ROOT::Math::MatRepSym<double,2>"]()
+    indefinite[0, 0], indefinite[1, 1] = -1.0, 1.0
+    failed = [None]
+    assert indefinite.InverseChol(failed).Array() == [-1.0, 0.0, 0.0, 1.0]
+    assert failed[0] == 1
+
+
 def test_a_row_of_a_matrix_is_a_view_that_writes_through():
     matrix = _matrix(i00=1.0, i01=2.0, i02=3.0)
     row = Math.SMatrix["double", 3, 3]().SMatrixRow(matrix, 0)

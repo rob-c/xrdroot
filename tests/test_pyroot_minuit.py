@@ -378,6 +378,25 @@ def test_a_variable_is_limited_on_one_side_or_fixed():
     assert made.NFree() == 2
 
 
+def test_an_initial_range_is_no_limit_while_the_limits_that_are_set_are_kept():
+    """ROOT's ``Minimizer::SetVariableInitialRange`` answers ``false`` for every variable and
+    changes nothing, and Minuit2 is no override of it - so a range asked for leaves the fit
+    where it was, while ``SetVariableLimits``, another method of the same object, is kept."""
+    asked = ROOT.Math.Factory.CreateMinimizer("Minuit2")
+    asked.SetFunction(cost)
+    asked.SetVariable(0, "a", 0, 0.1)
+    asked.SetLimitedVariable(1, "b", 0, 0.1, -5, 5)
+    before = [list(variable) for variable in asked._variables.values()]
+    assert asked.SetVariableInitialRange(0, 5.0, 10.0) is False
+    assert [list(variable) for variable in asked._variables.values()] == before
+    assert asked.Minimize()
+    assert asked.X()[0] == pytest.approx(3, abs=1e-3)
+    assert asked.SetVariableLimits(0, 5.0, 10.0) is True
+    assert asked._variables[0][3] == (5.0, 10.0)
+    assert asked.Minimize()
+    assert asked.X()[0] == pytest.approx(5, abs=1e-2)
+
+
 def test_the_settings_of_the_older_minuit_are_kept_and_followed():
     made = minimiser()
     made.SetErrorDef(4)

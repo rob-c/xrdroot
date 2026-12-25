@@ -706,23 +706,28 @@ class SMatrix:
         self._values = list(inverse)
         return True
 
-    def InverseChol(self) -> Any:
-        """``InverseChol()``: the Cholesky inverse, or the matrix unchanged when there is none."""
-        inverse = self._cholesky_inverse()
-        made = type(self)(list(self._values))
-        if inverse is not None:
-            made._values = list(inverse)
-        return made
+    def InverseChol(self, ifail: Any = None) -> SMatrix:
+        """``InverseChol(ifail)``: :meth:`Inverse`'s contract by Cholesky, which needs a
+        symmetric positive-definite matrix - ``ifail`` 1 and this matrix back for any other.
+
+        ROOT's own ``InverseChol`` writes its answer into ``ifail`` through a reference, so a
+        caller that never reads it still holds a matrix rather than nothing.
+        """
+        return self._inverse(ifail, "InvertChol")
 
     def _cholesky_inverse(self) -> list[Any] | None:
-        """The inverse of a symmetric matrix by Cholesky, or ``None`` when it is not definite."""
+        """The inverse of a symmetric matrix by Cholesky, or ``None`` when it is not definite.
+
+        ``L L^T``'s inverse is ``L^-T L^-1``: the two factors are the rows of the inverse
+        multiplied the other way round, which the off-diagonal elements tell apart.
+        """
         if self.kRows != self.kCols or not self._symmetric:
             return None
         try:
             lower = np.linalg.cholesky(self._array())
         except np.linalg.LinAlgError:
             return None
-        inverse = np.linalg.inv(lower) @ np.linalg.inv(lower).T
+        inverse = np.linalg.inv(lower).T @ np.linalg.inv(lower)
         return [self._element(value) for value in inverse.ravel().tolist()]
 
     def _assign(self, other: Any) -> Any:
@@ -878,15 +883,17 @@ class SMatrix:
         matrix comes back unchanged with ``ifail`` 1, and a caller that never reads ``ifail``
         still holds a matrix rather than nothing.
         """
-        return self._inverse(ifail, fast=False)
+        return self._inverse(ifail, "Invert")
 
     def InverseFast(self, ifail: Any = None) -> SMatrix:
         """``InverseFast(ifail)``: the same contract as :meth:`Inverse`, by the fast rule."""
-        return self._inverse(ifail, fast=True)
+        return self._inverse(ifail, "InvertFast")
 
-    def _inverse(self, ifail: Any, *, fast: bool) -> SMatrix:
+    def _inverse(self, ifail: Any, invert: str) -> SMatrix:
+        """The inverse by the rule ROOT names, ``ifail`` set to 0 when it worked and 1 when
+        it did not - and then this matrix as it was, as ``Math/SMatrix.h`` promises."""
         made = self._copy()
-        worked = made.InvertFast() if fast else made.Invert()
+        worked = bool(getattr(made, invert)())
         store(ifail, 0 if worked else 1)
         return made if worked else self._copy()
 

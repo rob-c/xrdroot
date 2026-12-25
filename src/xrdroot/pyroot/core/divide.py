@@ -27,7 +27,8 @@ import numpy as np
 
 from ...errors import UnsupportedFeatureError
 from ...function.distributions import normal_quantile
-from .maths import beta_cdf_c, beta_pdf, beta_quantile
+from ...numerics.minimize1d import BrentMinimizer1D
+from .maths import beta_cdf, beta_cdf_c, beta_pdf, beta_quantile, beta_quantile_c
 from .messages import message
 
 __all__ = ["divide"]
@@ -36,6 +37,10 @@ __all__ = ["divide"]
 DEFAULT_LEVEL = 0.682689492137
 #: How close ``MidPInterval``'s bisection comes before it stops.
 MIDP_TOLERANCE = 1e-9
+#: What ``BetaShortestInterval`` asks of ``BrentMinimizer1D``: iterations, then how still it
+#: must be before it stops - ROOT's own three numbers, so the two land on the same end.
+SHORTEST_ITERATIONS = 100
+SHORTEST_TOLERANCE = 1e-10
 
 Bound = Callable[[float, float, float, bool], float]
 
@@ -113,6 +118,8 @@ class Choice:
     #: A Bayesian interval's Beta prior, and whether its mode is quoted rather than its mean.
     prior: tuple[float, float] | None = None
     mode: bool = False
+    #: Whether the interval is the narrowest one holding the level rather than a central one.
+    shortest: bool = False
     pois: bool = False
     zeros: bool = False
     verbose: bool = False
@@ -161,11 +168,7 @@ def _prior(option: str, choice: Choice) -> str:
     option = option.replace("b(", "")
     choice.mode = "mode" in option
     option = option.replace("mode", "")
-    if "sh" in option or (choice.mode and "cen" not in option):
-        raise UnsupportedFeatureError(
-            "TGraphAsymmErrors::Divide's shortest Bayesian interval is not worked out here; "
-            "ask for the central one, with 'cen'."
-        )
+    choice.shortest = "sh" in option or (choice.mode and "cen" not in option)
     return option
 
 
@@ -297,7 +300,7 @@ def counted(passed: Any, total: Any, b: int, c: Counts, setup: Setup) -> bool:
 
 
 def _bayesian(c: Counts, setup: Setup) -> tuple[float, float, float]:
-    """The posterior's mean or mode, and its central interval."""
+    """The posterior's mean or mode, and its interval - central, or the shortest one."""
     alpha, beta = setup.choice.prior or (1.0, 1.0)
     binomial = setup.weighted and not setup.choice.pois
     if binomial and c.tw2 <= 0:
@@ -310,7 +313,43 @@ def _bayesian(c: Counts, setup: Setup) -> tuple[float, float, float]:
         aa, bb = c.p + alpha, c.t - c.p + beta
     eff = beta_mode(aa, bb) if setup.choice.mode else aa / (aa + bb)
     level = setup.choice.level
+    if setup.choice.shortest:
+        low, upper = shortest_interval(level, aa, bb)
+        return eff, low, upper
     return eff, beta_quantile((1 - level) / 2, aa, bb), beta_quantile((1 + level) / 2, aa, bb)
+
+
+def shortest_interval(level: float, a: float, b: float) -> tuple[float, float]:
+    """``TEfficiency::BetaShortestInterval``: the narrowest interval of a Beta distribution
+    that holds ``level`` of it, which is the one a posterior quoted by its mode is given.
+
+    ROOT finds it by minimising the interval's length over its lower bound with
+    ``BrentMinimizer1D``, from zero to where the upper bound would sit were the interval
+    central - so an end is a quantile and exact, while the middle is a minimisation stopped
+    at ``SHORTEST_TOLERANCE``. Where the distribution's peak is an end of the unit interval,
+    or where it has none (``a == b <= 1``, flat or U-shaped), ROOT does not minimise at all
+    and those three cases are written out as it writes them.
+    """
+    mode = beta_mode(a, b)
+    if mode == 0.0:
+        return 0.0, beta_quantile(level, a, b)
+    if mode == 1.0:
+        return beta_quantile_c(level, a, b), 1.0
+    if a == b and a <= 1.0:
+        return beta_quantile((1 - level) / 2, a, b), beta_quantile((1 + level) / 2, a, b)
+
+    def length(lower: float) -> float:
+        """How wide the interval holding ``level`` of the distribution is, from ``lower``."""
+        return beta_quantile(beta_cdf(lower, a, b) + level, a, b) - lower
+
+    minimiser = BrentMinimizer1D()
+    minimiser.SetFunction(length, 0.0, beta_quantile_c(level, a, b))
+    minimiser.SetNpx(2)
+    # ``Divide`` carries on with whatever ends the minimiser reached and says nothing of a
+    # failure, so the answer is asked for once and not judged here either.
+    minimiser.Minimize(SHORTEST_ITERATIONS, SHORTEST_TOLERANCE, SHORTEST_TOLERANCE)
+    lower = minimiser.XMinimum()
+    return lower, lower + minimiser.FValMinimum()
 
 
 def beta_mode(a: float, b: float) -> float:
