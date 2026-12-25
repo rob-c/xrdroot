@@ -190,16 +190,24 @@ def test_a_branch_a_later_file_does_not_have_says_which_file(tmp_path):
             made["y"].array()
 
 
-def test_files_that_disagree_about_a_column_are_refused_by_name(tmp_path):
+def test_files_that_disagree_about_a_column_are_read_as_the_wider_of_the_two(tmp_path):
+    """ROOT's ``TChain`` answers a column's leaf from the first file and reads every file's own
+    branch, so a chain of an ``Int_t`` file and a ``Double_t`` file scans all six values.
+
+    Our chain refused the pair by name - ``'x' holds int32 in a.root and float64 in b.root`` -
+    which left ``roottest/root/tree/fastcloning/runbadmix`` (a ``Char_t`` file and an ``Int_t``
+    one, whose ref prints 97 to 100) and ``roottest/root/tree/evolution/SimpleRead`` refusing a
+    pair ROOT reads. NumPy joins the two pieces as the wider dtype, as it does for one column
+    read in two dtypes.
+    """
     with create(str(tmp_path / "a.root")) as out:
         out["t"] = {"x": np.arange(3, dtype=np.int32)}
     with create(str(tmp_path / "b.root")) as out:
         out["t"] = {"x": np.arange(3.0)}
     with chain("t", [tmp_path / "a.root", tmp_path / "b.root"]) as made:
-        with pytest.raises(UnsupportedFeatureError, match=r"'x' holds int32 in .* and float64"):
-            made["x"].array()
-        with pytest.raises(UnsupportedFeatureError, match="reads a column as one type"):
-            made["x"].pick(np.array([0]))
+        assert made["x"].typename == "int32"  # the first file's leaf, as GetLeaf answers it
+        assert made["x"].array().tolist() == [0.0, 1.0, 2.0, 0.0, 1.0, 2.0]
+        assert made["x"].pick(np.array([0, 4])).tolist() == [0.0, 1.0]
 
 
 def test_a_chained_branch_says_what_it_is_and_how_long(flat):

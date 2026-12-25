@@ -201,3 +201,24 @@ def test_reading_a_column_by_entry_numbers_picks_them_out_of_the_files_that_hold
         column = joined["evt"]
         asked = np.array([0, 12])
         assert repr(column.array(entries=asked)) == repr(column.pick(asked))
+
+
+def test_a_chain_s_schema_is_the_first_file_s_tree_s_split_objects_and_all() -> None:
+    """``Scan``'s ``*`` expansion asks a source for ``groups()``, ``branches`` and
+    ``unreadable``, and a viewer asks ``branches`` for a column's shape - questions a tree
+    answers from the file it came from. A chain answers them as it answers ``readable`` and
+    ``typenames``: with the first file's tree's, every file being taken to record the same
+    one. A chain answered none of them, and ``TChain::Scan()`` with no expression therefore
+    raised ``AttributeError: '_Source' object has no attribute 'groups'``
+    (``roottest/root/tree/fastcloning/runbadmix``).
+    """
+    split = str(pathlib.Path(__file__).parent / "data" / "small-evnt-tree-fullsplit.root")
+    with xrdroot.chain("tree", [split, split]) as joined:
+        first = joined.tree(0)
+        assert joined.groups() == first.groups() == ["evt", "P3"]
+        assert joined.unreadable == first.unreadable == {}
+        assert set(joined.branches) == set(joined.keys())
+        evt = joined.branches["evt"]
+        assert evt.typename == "dict" and evt.is_jagged is False and evt.whole is True
+        assert evt.members == first.branches["evt"].members
+        assert list(evt.members)[:3] == ["Beg", "I16", "I32"]

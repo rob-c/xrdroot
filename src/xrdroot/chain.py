@@ -19,7 +19,7 @@ from __future__ import annotations
 import glob
 import os
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 
@@ -331,6 +331,31 @@ class Chain(Drawable):
         """What each column of the first file's tree holds, in Python's words."""
         return self.tree(self._first()).typenames()
 
+    def groups(self) -> list[str]:
+        """The split objects of the first file's tree: branches whose members are below them.
+
+        A chain's branches are the first file's - every file is taken to record the same tree -
+        so what is split and what is not is that file's answer, which is what ``Scan``'s ``*``
+        expansion and a viewer's column list ask for.
+        """
+        return self.tree(self._first()).groups()
+
+    @property
+    def branches(self) -> dict[str, ChainedBranch]:
+        """Every column of the first file's tree, under its own name.
+
+        The mapping is the schema a tree's own ``branches`` is asked for - a member's type, a
+        split object's members, an entry's shape - and every answer is the first file's, as
+        :meth:`readable` and :meth:`typenames` are. Reading one is
+        :meth:`__getitem__`'s job, which reads every file of the chain.
+        """
+        return {name: ChainedBranch(self, name) for name in self.keys()}
+
+    @property
+    def unreadable(self) -> dict[str, str]:
+        """The first file's columns this reader cannot decode, and why, as a tree reports them."""
+        return dict(getattr(self.tree(self._first()), "unreadable", {}))
+
     def show(self) -> str:
         """The first file's one-line-per-column summary."""
         return self.tree(self._first()).show()
@@ -472,23 +497,16 @@ class ChainedBranch:
 
     @property
     def typename(self) -> str | None:
-        """What the column holds, which every file of the chain has to agree on.
+        """What the column holds, as the first file's branch spells it.
 
-        Finding out opens every file, since a file that disagrees is a column
-        that cannot be read as one thing, and that is refused by name.
+        Files of one chain are taken to record the same tree, and ROOT's ``TChain::GetLeaf``
+        answers the first file's leaf for a name they all have. A file that spells the column
+        wider or narrower is still read - each file's own branch is asked for its values and
+        NumPy joins them as the wider of the two (``Char_t`` and ``Int_t`` come back as
+        ``int32``, which prints ROOT's 97 to 100 for ``runbadmix``) - so this is a name for
+        the column's usual type and not a promise every basket was written in it.
         """
-        indices = self.chain._schema_indices()
-        initial = next(indices, 0)
-        first: str | None = self._branch(initial).typename
-        for index in indices:
-            other = self._branch(index).typename
-            if other != first:
-                raise UnsupportedFeatureError(
-                    f"{self.name!r} holds {first} in {self.chain.files[initial]} and {other} in "
-                    f"{self.chain.files[index]}, and a chain reads a column as one type; "
-                    f"read the files apart, or convert one of them"
-                )
-        return first
+        return cast("str | None", self._branch(self.chain._first()).typename)
 
     @property
     def leaf(self) -> Any:
@@ -515,13 +533,18 @@ class ChainedBranch:
         """Whether it holds one whole object per entry, as the first file's branch does."""
         return bool(self._branch(self.chain._first()).whole)
 
+    @property
+    def members(self) -> dict[str, str]:
+        """The members of a split object, each with the branch it is read as, as the first file
+        names them - which is what ``Scan`` puts under the object's own name."""
+        return dict(getattr(self._branch(self.chain._first()), "members", {}))
+
     def array(
         self, entry_start: int = 0, entry_stop: int | None = None, *, entries: Any = None
     ) -> Any:
         """The values of a range of the chain's entries, from whichever files hold them."""
         if entries is not None:
             return self.pick(self.chain._selected(entries))
-        self.typename  # noqa: B018 - asked for the refusal a disagreement makes
         start, stop = _bounds(len(self.chain), entry_start, entry_stop)
         beside = self.chain._branch_beside(self.name)
         if beside is not None:  # one tree for the whole chain, read at the chain's own entries
@@ -534,7 +557,6 @@ class ChainedBranch:
 
     def objects(self, entry_start: int = 0, entry_stop: int | None = None) -> list[Any]:
         """The whole objects of a range of the chain's entries, as each file's branch keeps them."""
-        self.typename  # noqa: B018 - asked for the refusal a disagreement makes
         start, stop = _bounds(len(self.chain), entry_start, entry_stop)
         beside = self.chain._branch_beside(self.name)
         if beside is not None:  # one tree for the whole chain, at the chain's own entries
@@ -549,7 +571,6 @@ class ChainedBranch:
 
     def pick(self, rows: np.ndarray[Any, Any]) -> Any:
         """The values of the chain's entries numbered in ``rows``, in that order."""
-        self.typename  # noqa: B018 - asked for the refusal a disagreement makes
         beside = self.chain._branch_beside(self.name)
         if beside is not None:  # one tree for the whole chain, numbered as the chain is
             return beside.pick(rows)

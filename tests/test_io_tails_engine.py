@@ -26,7 +26,6 @@ import pytest
 
 from xrdroot import create, open_root
 from xrdroot.chain import Chain
-from xrdroot.errors import UnsupportedFeatureError
 from xrdroot.remote import _context
 
 DATA = pathlib.Path(__file__).parent / "data"
@@ -119,24 +118,39 @@ def _tree_file(path: pathlib.Path, columns: dict[str, Any], rows: list[dict[str,
 
 
 def test_a_chain_refuses_a_branch_its_second_file_does_not_have(tmp_path: pathlib.Path) -> None:
-    """Both files' names are in the refusal, because that is what the reader has to look at."""
+    """The refusal names both files, and comes when an entry of the other file is read.
+
+    ROOT takes every file of a chain to record the same tree and only finds out otherwise as
+    ``LoadTree`` walks into the file, so asking the column's type answers the first file's and
+    the refusal belongs to the read of an entry the second file holds.
+    """
     first, second = tmp_path / "a.root", tmp_path / "b.root"
     _tree_file(first, {"x": int}, [{"x": 1}, {"x": 2}])
     _tree_file(second, {"z": int}, [{"z": 3}])
     with Chain("events", [str(first), str(second)]) as joined:
-        #: a column asks every file its type first, so the refusal comes before any entry is read
+        assert joined["x"].typename == "int64"
+        assert joined["x"].array(0, 2).tolist() == [1, 2]
         with pytest.raises(KeyError, match="is a branch of 'events'"):
-            joined["x"].array(0, 2)
+            joined["x"].array(0, 3)
 
 
-def test_a_chain_refuses_a_column_its_files_spell_as_two_types(tmp_path: pathlib.Path) -> None:
-    """A column read as one thing cannot be two: ROOT raises the same kind of refusal."""
+def test_a_column_its_files_spell_as_two_types_is_read_as_the_wider_one(
+    tmp_path: pathlib.Path,
+) -> None:
+    """ROOT's ``TChain`` reads each file's branch itself, so two spellings join.
+
+    ``TChain::GetLeaf`` answers the first file's leaf, which is what the column's type name is,
+    and every file's own branch supplies its own values; NumPy joins an ``int`` and a ``float``
+    as the wider of the two. Refusing the pair was our own invention and blocked
+    ``roottest/root/tree/branches``' ``runbadmix``, whose ``Char_t`` and ``Int_t`` files ROOT
+    reads as 32-bit ints.
+    """
     first, second = tmp_path / "c.root", tmp_path / "d.root"
     _tree_file(first, {"x": int}, [{"x": 1}])
     _tree_file(second, {"x": float}, [{"x": 2.5}])
     with Chain("events", [str(first), str(second)]) as joined:
-        with pytest.raises(UnsupportedFeatureError, match="holds"):
-            _ = joined["x"].typename
+        assert joined["x"].typename == "int64"
+        assert joined["x"].array(0, 2).tolist() == [1.0, 2.5]
 
 
 def test_a_chain_built_from_an_open_file_names_where_that_file_came_from() -> None:

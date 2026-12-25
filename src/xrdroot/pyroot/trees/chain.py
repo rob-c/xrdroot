@@ -113,11 +113,37 @@ class _Source(Chain):
     failures: dict[int, int]
 
     def _schema_indices(self) -> Iterator[int]:
-        for index in super()._schema_indices():
-            if self._counts is None:
-                self._count(index)
-            if index not in self.failures:
-                yield index
+        """Indices of the files that can supply a branch layout.
+
+        Every file is taken to record the same tree, but one the chain could not open or find
+        the tree in has no layout to give: ``TChain::LoadTree`` reports it once and reads on,
+        so the schema comes from the first file that did open.
+        """
+        return iter([index for index in range(len(self._links)) if self._usable(index)])
+
+    def _usable(self, index: int) -> bool:
+        """Whether one file's tree can be laid out, counting it first if that is not known yet."""
+        if self._counts is None:
+            self._count(index)
+        return index not in self.failures
+
+    def tree(self, index: int) -> Any:
+        """The tree of one file, its classes noted as opening the file notes them.
+
+        ROOT's ``TChain::Add`` opens every file it is handed, and an open notes the layouts it
+        describes against the classes they belong to: a class no dictionary in this session
+        covers is warned about there, which is where ``roottest/root/tree/evolution``'s
+        ``SimpleRead.ref`` gets the two "no dictionary for class Simple/Content" lines that
+        precede its table. A file opened once is noted once - a chain keeps its files open.
+        """
+        link = self._links[index]
+        opening = link.file is None
+        held = super().tree(index)
+        if opening:
+            from ..core.files import _note_layouts
+
+            _note_layouts(link.file)
+        return held
 
     def _count(self, index: int) -> int:
         try:
@@ -762,6 +788,20 @@ class TChain(TTree):
         key._key = record
         return 1
 
+    def _copy_to_fill(self) -> TTree:
+        """A chain's copy is of its first file's tree, title and all, as ROOT's ``CloneTree`` is.
+
+        The chain is titled by whoever made it - ``TChain("tree")`` has none - while the tree it
+        copies has one, and that is the title the copy is written with:
+        ``roottest/root/tree/cloning``'s ``index.ref`` heads its printed index with
+        ``tree/with index`` even for the merged file, whose tree was copied from the chain.
+        """
+        made = super()._copy_to_fill()
+        held = str(getattr(self._backing().tree(0), "title", "") or "")
+        if held:
+            made.SetTitle(held)
+        return made
+
     def _cloned_class(self) -> str:
         """A copy of a chain is of the class of its first file's tree, as ROOT clones that."""
         return str(self._backing().classname(0))
@@ -786,12 +826,18 @@ class TChain(TTree):
         if isinstance(basketsize, str):
             option = basketsize
         previous = current_directory()
-        file = TFile(str(target), "RECREATE") if isinstance(target, str) else target
+        # ROOT's two signatures are ``Merge(TFile *)`` and ``Merge(const char *name, ...)``; a
+        # ``TString`` - which is what ``Form`` hands back, as runindex.C's does - is the name,
+        # not a file, so the test for a directory is the file's own ability to be written into.
+        file = target if hasattr(target, "_writable") else TFile(str(target), "RECREATE")
         merged = self.CloneTree()
         self._merge_index(merged, str(option).lower())
-        merged.SetDirectory(file)
         merged.SetName(self._name.rpartition("/")[2])
-        merged.Write()
+        # Written through the target file rather than into whatever directory the clone thinks
+        # it has: a clone made in memory is in no file, so ``SetDirectory`` followed by ``Write``
+        # refused with "in memory, in no file" - ``roottest/root/tree/cloning``'s runindex.C
+        # merges a chain of an object branch and gave up at its ``c.Merge(filename, opt)``.
+        merged._write_into(file, merged.GetName())
         set_current(previous)
         if "keep" not in str(option).lower():
             file.Close()

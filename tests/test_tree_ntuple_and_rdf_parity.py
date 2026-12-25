@@ -913,12 +913,22 @@ def test_rdf_friends_snapshot_chain_and_persisted_ffriends(tmp_path: Path) -> No
         _ = ch_raw["missing"]
     ch_raw.close()
 
-    # ChainedBranch._branch missing column across second file
-    p_nob = tmp_path / "no_branch.root"
+
+def test_a_chain_keeps_the_first_files_type_and_refuses_the_entry_it_cannot_give(
+    tmp_path: Path,
+) -> None:
+    """A column the second file does not have keeps the first file's type, as
+    ``TChain::GetLeaf`` answers it, and the read of an entry the second file holds is what
+    refuses."""
+    p1, p_nob = tmp_path / "f1.root", tmp_path / "no_branch.root"
+    ROOT.RDataFrame(2).Define("x", "1").Snapshot("t", str(p1))
     ROOT.RDataFrame(1).Define("other", "1").Snapshot("t", str(p_nob))
+    from xrdroot.chain import Chain
+
     ch_miss = Chain("t", [str(p1), str(p_nob)])
+    assert ch_miss["x"].typename == "int32"
     with pytest.raises(KeyError):
-        _ = ch_miss["x"].typename
+        _ = ch_miss["x"].array(0, 3)
     ch_miss.close()
 
 

@@ -317,7 +317,84 @@ def test_a_chain_of_ntuples_copies_as_an_ntuple_even_from_a_directory(tmp_path):
         assert merged.classnames() == {"nt": "TNtuple"}
 
 
-def test_an_entry_list_of_one_file_names_its_entries_by_their_place_in_the_chain(files, capsys):
+def test_a_merged_chain_keeps_the_title_of_the_tree_it_copies(tmp_path):
+    """A chain is titled by whoever made it and its copy by the tree it copies: ROOT's
+    ``CloneTree`` of a chain clones the first file's tree, so merging a chain of trees titled
+    ``with index`` writes that title - ``cloning/references/index.ref`` prints the merged
+    file's index under ``tree/with index``, not under the bare name a chain has no title for."""
+    value = np.zeros(1, "i")
+    paths = []
+    for number in range(2):
+        tree = TTree("tree", "with index")
+        tree.Branch("run", value, "run/I")
+        for i in range(3):
+            value[0] = number * 3 + i
+            tree.Fill()
+        paths.append(str(tmp_path / f"index-{number}.root"))
+        with xrdroot.create(paths[-1]) as f:
+            tree.SetDirectory(f)
+            tree.Write()
+    chain = TChain("tree")
+    for path in paths:
+        chain.Add(path)
+    assert chain.CloneTree().GetTitle() == "with index"
+    assert chain.Merge(str(tmp_path / "merged.root")) == 1
+    untitled = TChain("tree")
+    untitled.Add(paths[0])
+    assert untitled.Merge(ROOT.TString(str(tmp_path / "named.root")), "") == 1
+    for each in (chain, untitled):
+        each._xrd.close()
+    for name in ("merged.root", "named.root"):
+        with xrdroot.open_root(str(tmp_path / name)) as merged:
+            assert merged["tree"].title == "with index"
+
+
+def test_a_chain_notes_the_classes_of_each_file_it_opens_once(files, monkeypatch):
+    """A chain opens each of its files once, and opening one notes the layouts it describes
+    against their classes - which is where a class with no dictionary is warned about, as
+    ``roottest/root/tree/evolution``'s ``SimpleRead.ref`` warns before its table."""
+    from xrdroot.pyroot.core import files as opened_files
+
+    noted: list[str] = []
+    monkeypatch.setattr(
+        opened_files, "_note_layouts", lambda reading: noted.append(reading._source.name)
+    )
+    chain = TChain("events")
+    for path in files:
+        chain.Add(path)
+    backing = chain._backing()
+    backing.tree(0)
+    backing.tree(0)  # opened already, and ROOT opens a file it holds no more than once
+    assert chain.GetEntries() == 3 * PER_FILE
+    assert noted == files
+    chain._xrd.close()
+
+
+def test_a_chain_asks_its_schema_of_the_files_that_hold_the_tree(files, tmp_path):
+    """A file the chain cannot find the tree in supplies no layout, so a schema question skips it.
+
+    ``TChain::LoadTree`` reports such a file and reads on, which is why ``_schema_indices``
+    counts a file before offering it: the first file here holds a tree of another name, so the
+    columns come from the second. A second question reads the counts rather than counting again.
+    """
+    elsewhere = tmp_path / "elsewhere.root"
+    other = TTree("different", "")
+    y = np.zeros(1)
+    other.Branch("y", y, "y/D")
+    other.Fill()
+    with xrdroot.create(str(elsewhere)) as f:
+        other.SetDirectory(f)
+        other.Write()
+    chain = TChain("events")
+    chain.Add(str(elsewhere))
+    chain.Add(files[0])
+    backing = chain._backing()
+    assert list(backing._schema_indices()) == [1]
+    assert list(backing._schema_indices()) == [1]
+    assert sorted(backing.keys()) == ["v", "x"]
+    chain._xrd.close()
+
+
     chain = TChain("events")
     for path in files:
         chain.Add(str(path))
