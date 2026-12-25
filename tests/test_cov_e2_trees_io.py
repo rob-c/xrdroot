@@ -173,7 +173,9 @@ def test_branch_expected_type_and_find_leaf() -> None:
 
     empty_info = br._info._replace(leaves=())
     stub = ROOT.TBranch(tree, empty_info)
-    stub._tree = SimpleNamespace(_branch_info=lambda name: empty_info)
+    stub._tree = SimpleNamespace(
+        _branch_info=lambda name: empty_info, _branch_at=lambda path: empty_info
+    )
     assert stub.GetExpectedType() == 1
 
 
@@ -557,6 +559,9 @@ def test_reader_empty_notify_buffer_setup_status_and_matched_leaf_keyerror() -> 
 
     # _matched_leaf catching KeyError (1061-1062)
     class _BrokenTree:
+        def _branch_at(self, path: str) -> Any:
+            return None
+
         def _leaves(self) -> list[Any]:
             raise KeyError("boom")
 
@@ -684,6 +689,9 @@ def test_reader_caster_readerbuffer_fixed_array_and_direct_matches(tmp_path: Pat
         assert list(caster(np.array([1, 2], dtype=np.int32))) == [1, 2]
 
         class _DirectOnly:
+            def _branch_at(self, path: str) -> Any:
+                return None
+
             def _leaves(self) -> list[Any]:
                 return list(tf._leaves())
 
