@@ -34,6 +34,7 @@ from ..pycxx.runtime.namespace import DECLARED
 from ..pycxx.runtime.objects import static_storage
 from ..pycxx.translation import translation
 from ..pycxx.variables import SESSION
+from .declaring import declared_aliases
 from .dialect import ROOT as DIALECT
 from .library import aclic
 from .library import loading as libraries
@@ -280,6 +281,29 @@ def _read(where: Path) -> str:
     return source
 
 
+#: A typedef, or a ``using`` alias, among a session's own declarations: the names ROOT's own
+#: resolver has to know as well as the translated Python does.
+_ALIAS = re.compile(r"\btypedef\b|\busing\s+[\w:<>]+\s*=")
+
+
+def declare_typedefs(source: str, file: str) -> None:
+    """Tell ROOT's name resolvers the typedefs this text declared.
+
+    A session's declarations last, as an interpreter's do: ROOT answers ``const int`` for a
+    ``typedef const int mytype_t`` a macro declared, and both of the tables a loaded
+    dictionary fills - ``TClassEdit::ResolveTypedef``'s and ``gROOT->GetClass``'s - are
+    filled here from what the translation kept for Python.
+    """
+    from ..pyroot.core import reflection
+    from ..pyroot.core.interpmeta import note_typedefs
+
+    if not _ALIAS.search(source):
+        return  # nothing here renames a type, so neither table is touched
+    aliases = declared_aliases(source, file)
+    note_typedefs(aliases)
+    reflection.note_typedefs(aliases)
+
+
 def declares_namespaces(source: str) -> bool:
     """Could this text declare a namespace - itself, or through a header it includes?
 
@@ -342,6 +366,7 @@ def run_source(
             # A macro's ``using namespace`` directives are its own, as a translation unit's
             # are: what it brought in by them is not in force for what runs after it.
             dialect_taken.host_object.restore_lookins(looked_in)
+    declare_typedefs(prepared, file)
     if before is None:
         return done
     source_module = done if isinstance(done, dict) else None

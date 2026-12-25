@@ -82,8 +82,8 @@ def test_tclassedit_answers_with_the_flags_a_macro_passes_it() -> None:
     assert ROOT.TClassEdit.ShortType("vector<int>") == "vector<int>"
     assert ROOT.TClassEdit.GetNameForIO("vector<unique_ptr<T>>") == "vector<T*>"
     assert ROOT.TClassEdit.CleanType("  int ") == "int"
-    assert ROOT.TClassEdit.kDropAllDefault == 0x100 and ROOT.TClassEdit.kDropStd == 0x10
-    assert (ROOT.TClassEdit.kNotSTL, ROOT.TClassEdit.kVector) == (1, 2)
+    assert ROOT.TClassEdit.kDropAllDefault == 1 << 7 and ROOT.TClassEdit.kDropStd == 1 << 9
+    assert (ROOT.TClassEdit.kNotSTL, ROOT.TClassEdit.kVector) == (0, 1)
 
 
 def test_a_ta_class_is_named_by_the_short_spelling_of_its_type() -> None:

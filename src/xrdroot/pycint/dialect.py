@@ -294,6 +294,12 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     # string and the number need the cell.
     ("GetStdArrayProperties", 4): (1, 3),
     ("GetNormalizedName", 2): (0,),
+    # ``TClassEdit::TSplitType::ShortType(std::string &answer, int mode)`` writes the shortened
+    # spelling through its first argument, which is a ``std::string`` a macro declared - so that
+    # local is a cell. ROOT also has a value form, ``TClassEdit::ShortType(name, mode)``, whose
+    # first argument is the name to shorten; that form's argument is read, not written, so the
+    # cell it may arrive in is unwrapped by ``TClassEdit.ShortType`` itself.
+    ("ShortType", 2): (0,),
     ("DecodeNameCycle", 4): (2,),
     ("HLS2RGB", 6): (3, 4, 5),
     ("RGB2HLS", 6): (3, 4, 5),

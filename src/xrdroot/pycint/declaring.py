@@ -24,7 +24,7 @@ from ..pycxx.translation import Translation
 from .dialect import ROOT as DIALECT
 from .library.translate import normalise_doxygen_blocks
 
-__all__ = ["translate_declaring", "forget"]
+__all__ = ["translate_declaring", "declared_aliases", "forget"]
 
 
 def translate_declaring(
@@ -58,6 +58,24 @@ def translate_declaring(
                        [str(path) for path in included], unit.unnamed is not None,
                        translator.entry_returns, functions=translator.functions)  # fmt: skip
     return made, declared
+
+
+def declared_aliases(
+    source: str, file: str = "<Declare>", dialect: Any = None
+) -> dict[str, str]:
+    """The typedefs and ``using`` aliases *source* writes, each as the type it stands for.
+
+    ROOT's interpreter keeps every name its own declarations introduce, so a
+    ``typedef const int mytype_t`` a session declared is resolved by
+    ``TClassEdit::ResolveTypedef`` afterwards and a ``using MyMap = std::map<…>`` is the
+    name ``gROOT->GetClass`` finds - which is what ROOT's own foundation test asks of them.
+    The translation keeps those names as Python; this is the same table ROOT's normalisers
+    need, and an alias whose target the translator cannot spell is left naming itself.
+    """
+    with using(dialect or DIALECT):
+        tokens, _ = preprocess(normalise_doxygen_blocks(source), file)
+        program = Program(parse(tokens))
+    return {name: _spelled(ctype) or name for name, ctype in program.aliases.items()}
 
 
 def _spelled(ctype: Any) -> str | None:
