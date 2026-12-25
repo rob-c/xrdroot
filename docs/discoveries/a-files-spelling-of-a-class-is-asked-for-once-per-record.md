@@ -22,7 +22,7 @@ flowchart LR
   fill -->|"once per object, now"| spelled[_file_spellings]
   fill -->|"once per member, before"| conv[_convertible]
   spelled --> conv
-  conv --> text[_CONTAINER.fullmatch]
+  conv -->|"once per class, now"| text[_CONTAINER.fullmatch]
 ```
 
 `_file_spellings` itself was already cached by `(class, number of file records)`, so the cost was
@@ -35,6 +35,14 @@ never computing the spellings: it was the two function calls, the module-level i
 _file_spellings(cls)` above the loop, then `if name in spelled and not _convertible(...)`. Every
 member the file spells plainly — which is almost every member of almost every class — never reaches
 `_convertible` at all, and its refusal is unchanged where it does.
+
+`_file_spellings` then stopped handing back just the spelling and started handing back the pair the
+match made: `dict[str, tuple[str, str]]`, the whole text and the class held inside it, parsed once
+when the cache is filled. `_convertible` therefore no longer matches the container pattern again per
+object, and its `if held is None: return True` arm — the answer for a member the cache could not
+have stored — went with it, because a member that `_fill` asks about is by construction one the
+file already spells as a collection.
+
 `tests/test_pyroot_reflection.py::test_a_files_spelling_of_a_class_is_asked_for_once_for_each_record_filled`
 pins the count at one question per record and fails at six when the hoist is removed.
 

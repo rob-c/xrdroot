@@ -1008,10 +1008,10 @@ _REFUSED_CONVERSIONS: set[tuple[str, str]] = set()
 #: many records the file holds of it: the spelling is asked for every member of every object
 #: read, and working it out walks every layout the class has - which for one entry of
 #: ``roottest``'s ``Event``, a thousand objects deep, was most of a twenty-second read.
-_FILE_SPELLINGS: dict[tuple[type, int], dict[str, str]] = {}
+_FILE_SPELLINGS: dict[tuple[type, int], dict[str, tuple[str, str]]] = {}
 
 
-def _convertible(cls: type, name: str, value: Any) -> bool:
+def _convertible(cls: type, name: str) -> bool:
     """Can ROOT convert this member of the file's record into the member ``cls`` declares?
 
     A file written from another model of a class can hold a member in a collection where the
@@ -1020,12 +1020,9 @@ def _convertible(cls: type, name: str, value: Any) -> bool:
     cannot convert one to the other, so it warns and leaves the member at what the class's
     constructor made it, which is what this says and does; every other member is converted.
     """
-    theirs = _file_spelling(cls, name)
-    held = _CONTAINER.fullmatch(theirs)
-    if held is None:
-        return True
+    theirs, held = _file_spellings(cls)[name]
     ours = next((field[1] for field in cls.__dict__["_cxx_layout_"][2] if field[0] == name), "")
-    if _squashed_name(held.group("held")) != _squashed_name(ours):
+    if _squashed_name(held) != _squashed_name(ours):
         return True
     if (cls.__name__, name) in _REFUSED_CONVERSIONS:
         return False
@@ -1044,14 +1041,8 @@ def _convertible(cls: type, name: str, value: Any) -> bool:
     return False
 
 
-def _file_spelling(cls: type, name: str) -> str:
-    """How a file describes the member ``name`` of ``cls``, when a file's layout spells it as a
-    class the declaration's own type is not: ``vector<int>`` for a class that declares ``int``."""
-    return _file_spellings(cls).get(name, "")
-
-
-def _file_spellings(cls: type) -> dict[str, str]:
-    """Every member of ``cls`` a file spells as a collection, and the collection it spells it as.
+def _file_spellings(cls: type) -> dict[str, tuple[str, str]]:
+    """Every member of ``cls`` a file spells as a collection: the spelling, and the class it holds.
 
     Kept by the number of records the file holds of the class, because a second file that
     describes the class another way is a second spelling of the same member.
@@ -1063,12 +1054,13 @@ def _file_spellings(cls: type) -> dict[str, str]:
     kept = _FILE_SPELLINGS.get(key)
     if kept is not None:
         return kept
-    spelled: dict[str, str] = {}
+    spelled: dict[str, tuple[str, str]] = {}
     for info in TClass(cls.__name__).GetStreamerInfos():
         for element in info.GetElements():
             text = str(element.GetTypeName()).strip()
-            if _CONTAINER.fullmatch(text):
-                spelled.setdefault(element.GetName(), text)
+            held = _CONTAINER.fullmatch(text)
+            if held is not None:
+                spelled.setdefault(element.GetName(), (text, held.group("held")))
     _FILE_SPELLINGS[key] = spelled
     return spelled
 
@@ -1094,7 +1086,7 @@ def _fill(obj: Any, cls: type, row: Mapping[str, Any]) -> None:
         if name not in row:
             name = _moved_from(cls, name, row) or name
         if name in row:
-            if name in spelled and not _convertible(cls, name, row[name]):
+            if name in spelled and not _convertible(cls, name):
                 continue
             setattr(obj, attribute, made(row[name], getattr(obj, attribute, None)))
             filled[name] = getattr(obj, attribute)
