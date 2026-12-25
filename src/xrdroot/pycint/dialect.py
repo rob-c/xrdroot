@@ -581,6 +581,19 @@ SWAPPED_WORDS = {1: "unsigned char", 2: "unsigned short", 4: "unsigned int",
                  8: "unsigned long long"}  # fmt: skip
 
 
+def _container_members(name: str, args: list[CType]) -> dict[str, CType] | None:
+    """The aliases ``ROOT::RVec<T>`` declares: its ``value_type`` is ``T``, and its
+    ``size_type`` is a ``size_t`` as every container's is.
+
+    A template written over a container names its elements through the parameter -
+    ``typename T::value_type val`` of ROOT's ``newstl`` fill - and the argument of the
+    instantiation is the only thing that says what the element is.
+    """
+    if name.rsplit("::", 1)[-1] != "RVec" or not args or not isinstance(args[0], CType):
+        return None
+    return {"value_type": args[0], "size_type": CType("unsigned long")}
+
+
 def _rntuple_members(name: str, args: list[CType]) -> dict[str, CType] | None:
     """The aliases of RNTuple's page-level classes, each the C++ type it stands for as a
     function of the arguments of the template instance the class is."""
@@ -869,7 +882,9 @@ ROOT = Dialect(
     # ``TObject``'s, which say whose message it is - ``Info in <MySelector::Begin>`` - where
     # the functions of the same names in ``TError.h`` say what they are given.
     member_functions=frozenset({"Info", "Warning", "Error"}),
-    member_types=lambda name, args: _rntuple_members(name, args) or _dnn_members(name, args),
+    member_types=lambda name, args: _container_members(name, args)
+    or _rntuple_members(name, args)
+    or _dnn_members(name, args),
     # ``std::string_view(p, n)`` and ``std::string(p, n)`` are the ``n`` characters at a
     # pointer - a page of bytes read back as text - which the runtime's ``text_of`` takes.
     calls={
