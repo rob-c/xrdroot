@@ -312,3 +312,44 @@ def test_what_a_scan_cannot_mean_is_refused(flat):
         flat.scan("Int32", first_entry=-1)
     with pytest.raises(ValueError, match="at least one character"):
         flat.scan("Int32", width=0)
+
+
+def test_a_star_scans_two_objects_of_one_class_and_one_whose_name_ends_in_a_dot(capsys):
+    """ROOT gives each split object's member one column, and a branch named ``sdot1.`` holds
+    its member under the dot the name already ends in: ``sdot1.value``, printed ``sdot1.val``.
+
+    Both went wrong at once. A class's first object wrote its member branch bare, ``value``,
+    and its second prefixed its own name, ``s2.value``, so ``*`` found ``s2.value`` twice -
+    once as the branch and once as the member. And ``_object_columns`` added a second dot to
+    a name that held one already, giving ``sdot1..sdot1.value``, which no formula compiles.
+
+    ROOT prints these three columns and these three values for the same tree, taken from
+    ``roottest/root/treeformula/parse/nodot.ref``, whose own tree adds three more objects.
+    """
+    import xrdroot.pyroot as ROOT
+
+    ROOT.gInterpreter.Declare(
+        """
+class ScanDottedMember {
+public:
+   ScanDottedMember(int i = -1) : value(i) {}
+   int value;
+};
+"""
+    )
+    tree = ROOT.TTree("tree", "title")
+    held = {}
+    for name, number in (("s1", 22), ("s2", 33), ("sdot1.", 44)):
+        held[name] = ROOT.ScanDottedMember(number)
+        tree.Branch(name, held[name])
+    tree.Fill()
+
+    assert tree._scan_names("*") == "s1.value:s2.value:sdot1.value"
+    tree.Scan("*", "", "")
+    assert capsys.readouterr().out == (
+        "************************************************\n"
+        "*    Row   *  s1.value *  s2.value * sdot1.val *\n"
+        "************************************************\n"
+        "*        0 *        22 *        33 *        44 *\n"
+        "************************************************\n"
+    )

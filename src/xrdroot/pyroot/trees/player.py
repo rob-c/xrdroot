@@ -657,8 +657,23 @@ NODES = (1, 2)
 
 
 def _split_members(source: Any, groups: set[str]) -> set[str]:
-    """Every branch that is a member of a split object rather than a column of its own."""
-    return {member for name in groups for member in getattr(source.branches[name], "members", {})}
+    """Every branch that is a member of a split object rather than a column of its own.
+
+    A group names each member by the member's own name and records the branch that member is
+    read as, and the two spellings differ when two objects of one class are written to one
+    file: the second one's member branch is ``s2.value`` where its member is ``value``. A
+    group that is itself no one's member writes its columns, so both of its spellings are that
+    branch's and neither is a column of its own - but a group another object holds as a
+    member, such as the ``P3`` inside ``evt``, is skipped as a plain branch here and keeps
+    its members' own branches, which is where ``P3.Px`` is scanned from.
+    """
+    named = {name: getattr(source.branches[name], "members", {}) for name in groups}
+    claimed = {member for members in named.values() for member in members}
+    found = set(claimed)
+    for name, members in named.items():
+        if name not in claimed:
+            found.update(members.values())
+    return found
 
 
 def _scanned_columns(
@@ -714,13 +729,17 @@ def _object_columns(name: str, branch: Any) -> list[tuple[str, str]]:
     a value of one - it warns about it once, as the file is read.
     """
     types = _member_types(branch)
+    #: The name with its separator, which a branch named ``sdot1.`` already holds: ROOT records
+    #: that branch as the members it holds rather than as their mother, so its member
+    #: ``value`` is ``sdot1.value`` and not ``sdot1..value``.
+    padded = name if name.endswith(".") else f"{name}."
     found: list[tuple[str, str]] = []
     for member in getattr(branch, "members", {}):
         spelled = _undimensioned(member)
         held = types.get(spelled, "")
         if held and _undictionaried(held.rstrip("*").strip()):
             continue
-        qualified = spelled if spelled.startswith(f"{name}.") else f"{name}.{spelled}"
+        qualified = spelled if spelled.startswith(padded) else f"{padded}{spelled}"
         found.append((qualified, qualified))
     return found
 
