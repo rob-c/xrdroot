@@ -140,6 +140,21 @@ def test_folder_classes_are_known_by_their_bases_not_their_names() -> None:
     assert not _folder_class("TH1F") and not _folder_class("NoSuchClass")
 
 
+def test_a_file_finds_a_key_it_has_not_read_yet_because_root_looks_on_file_too(
+    opened: Any,
+) -> None:
+    """``TDirectory::FindObjectAny`` answers "in memory or on file": a key the file holds but
+    nobody has asked for yet is still found - ``missingArray2`` finds its tree that way - and
+    a standalone directory, with no file behind it, finds nothing it does not already hold.
+    """
+    assert opened.FindObject("hprof") is None
+    found = opened.FindObjectAny("hprof")
+    assert found.GetName() == "hprof"
+    assert opened.FindObject("hprof") is found
+    assert opened.FindObjectAny("absent") is None
+    assert ROOT.TDirectory("alone", "").FindObjectAny("hprof") is None
+
+
 def test_a_directory_in_memory_browses_what_it_holds(opened: Any) -> None:
     del opened
     ROOT.gROOT.cd()

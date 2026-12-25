@@ -191,8 +191,16 @@ class TDirectory(TNamed):
         return self._list.FindObject(name)
 
     def FindObjectAny(self, name: Any) -> Any:
-        """``FindObjectAny``: here, then in every directory below."""
+        """``FindObjectAny``: here, on the file, then in every directory below.
+
+        ROOT answers this one "in memory or on file", unlike ``FindObject``, which sees only
+        what this directory already holds: a key a file has not been asked for yet is still
+        found, and reading it is what ``Get`` does. A directory that stands alone - no file
+        behind it - has nothing to read, and ``Get`` answers nothing there.
+        """
         found = self.FindObject(name)
+        if found is None and isinstance(name, str):
+            found = self.Get(name)
         for sub in self._subdirectories():
             found = found if found is not None else sub.FindObjectAny(name)
         return found
