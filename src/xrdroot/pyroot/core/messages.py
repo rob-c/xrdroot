@@ -16,6 +16,7 @@ called it there, to answer as PyROOT's pythonizations do (``TFile`` raising
 
 from __future__ import annotations
 
+import os
 import sys
 import warnings
 from typing import Any
@@ -27,6 +28,8 @@ __all__ = [
     "Warning",
     "Error",
     "SysError",
+    "errno_number",
+    "MINIMAL_ERROR_HANDLER",
     "Break",
     "Fatal",
     "kUnset",
@@ -57,6 +60,11 @@ kFatal = 6000
 #: sets it on ``ROOT`` - or on the namespace, as the tests do - and
 #: :func:`ignore_level` reads it from whichever of the two it is on.
 gErrorIgnoreLevel = kUnset
+
+#: Whether ``TROOT`` is being destroyed. ROOT's minimal error handler answers messages while it
+#: is, and ``SysError`` then names ``errno`` by its number rather than asking the C library what
+#: it means - the library's own state is not trusted once the session is coming down.
+MINIMAL_ERROR_HANDLER = False
 
 #: Whether code runs as PyROOT runs a script - ``xrdroot run script.py``, the suite's
 #: shim - where a ``Warning`` is Python's ``RuntimeWarning``.
@@ -201,8 +209,35 @@ def Error(location: Any, fmt: Any, *args: Any) -> None:
 
 
 def SysError(location: Any, fmt: Any, *args: Any) -> None:
-    """``SysError(location, fmt, ...)``."""
-    message("SysError", location, fmt, *args)
+    """``SysError(location, fmt, ...)``: a message about a failed call, and why it failed.
+
+    ROOT appends ``errno``'s meaning to the caller's words - ``file not found (No such file or
+    directory)`` - because a system call's failure is only readable with it, and reads the
+    variable when the message is made, so a caller that set it is obeyed. While ``TROOT`` is
+    being destroyed the C library is not asked for the text and the number is given instead:
+    ``file not found (errno: 42)``.
+    """
+    message("SysError", location, "%s%s", _words(fmt, args), _errno_note())
+
+
+def _words(fmt: Any, args: tuple[Any, ...]) -> str:
+    """The caller's own words, ``printf``-formatted: the message ``SysError`` appends to."""
+    return c_format(str(fmt), *args) if args else str(fmt)
+
+
+def _errno_note() -> str:
+    """What ``SysError`` adds: errno's meaning, or its number while ``TROOT`` is going."""
+    number = errno_number()
+    if MINIMAL_ERROR_HANDLER:
+        return f" (errno: {number})"
+    return f" ({os.strerror(number)})"
+
+
+def errno_number() -> int:
+    """``errno`` as a translated program left it - the variable its ``errno = 42`` writes."""
+    from pycxx.std.cerrno import c_errno
+
+    return int(c_errno.value)
 
 
 def Break(location: Any, fmt: Any, *args: Any) -> None:

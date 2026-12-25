@@ -268,6 +268,17 @@ class _Internal:
 
         return InternalExecutor(*args)
 
+    @property
+    def gROOTLocal(self) -> Any:
+        """``gROOTLocal``: the ``TROOT`` this session has, which is ``gROOT``.
+
+        It is a ``ROOT::Internal`` pointer in ROOT only so that the header defining ``TROOT``
+        need not; a program that reaches it - to destroy it, usually - reaches the same object.
+        """
+        from .troot import gROOT
+
+        return gROOT
+
     def __getattr__(self, name: str) -> Any:
         # The RNTuple's page-level names arrive with the RNTuple: a translated test asks
         # for ``ROOT::Internal::RPageSource`` in a class's base list, before any other of
@@ -536,7 +547,7 @@ class TSystem(TNamed):
         """
         from ...cppstd.cstdio import FILE
         from ...cppstd.unistd import _mkstemp
-        from .messages import SysError
+        from .messages import message
 
         prefix = str(base)
         where = str(directory) if directory else (os.path.dirname(prefix) or
@@ -546,7 +557,7 @@ class TSystem(TNamed):
             handle, name = _mkstemp(f"{wanted}XXXXXX{suffix or ''}")
         except OSError as error:
             mine = "TMacOSXSystem" if sys.platform == "darwin" else "TUnixSystem"
-            SysError(f"{mine}::TempFileName", "%s %s", error.filename, error.strerror)
+            message("SysError", f"{mine}::TempFileName", "%s %s", error.filename, error.strerror)
             return None
         if isinstance(base, TString):
             base._s = name

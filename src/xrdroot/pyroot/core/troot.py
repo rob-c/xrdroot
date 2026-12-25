@@ -583,6 +583,18 @@ class TROOT(TDirectory):
         self._lists["Cleanups"] = _Cleanups()
         self._def_canvas = "c1"
 
+    def _destruct(self) -> None:
+        """What ``~TROOT()`` does: the session comes down, and its own handler answers again.
+
+        ROOT installs the minimal error handler in its destructor, because everything the other
+        one would reach - the plugin manager, the lists - is gone by then, and a program that
+        tears the session down and still says something must not fall over saying it. The object
+        is left readable here, as PyROOT's own ``gROOT`` cannot be freed from under a script.
+        """
+        from . import messages
+
+        messages.MINIMAL_ERROR_HANDLER = True
+
     # -- the lists -------------------------------------------------------------------
 
     def _listed(self, key: str) -> TList:

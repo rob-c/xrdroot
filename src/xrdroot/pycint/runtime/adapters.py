@@ -50,6 +50,7 @@ __all__ = [
     "Warning",
     "Error",
     "Fatal",
+    "SysError",
     "Printf_",
     "text_of",
 ]
@@ -228,8 +229,15 @@ def Form(fmt: Any, *args: Any) -> str:
 
 
 def _message(level: str, location: Any, fmt: Any, args: tuple[Any, ...]) -> None:
-    where = f" in <{location}>" if location else ""
-    sys.stderr.write(f"{level}{where}: {cformat(fmt, *args)}\n")
+    """One of ROOT's messages, given to the handler ROOT has in place, as C++ gives it.
+
+    ``SetErrorHandler`` puts a program's own handler there and ``gErrorIgnoreLevel`` is read by
+    the default one, so a translated program's messages reach both - and a test that checks the
+    diagnostics of a statement sees them at the levels ROOT would have made them at.
+    """
+    from ...pyroot.core.messages import message
+
+    message(level, location, fmt, *args)
 
 
 def Info(location: Any, fmt: Any, *args: Any) -> None:
@@ -247,7 +255,13 @@ def Error(location: Any, fmt: Any, *args: Any) -> None:
 
 def Fatal(location: Any, fmt: Any, *args: Any) -> None:
     _message("Fatal", location, fmt, args)
-    raise SystemExit(1)
+
+
+def SysError(location: Any, fmt: Any, *args: Any) -> None:
+    """ROOT's ``SysError(where, fmt, ...)``: what failed, and the ``errno`` that says why."""
+    from ...pyroot.core.messages import SysError as say
+
+    say(location, fmt, *args)
 
 
 #: ``Printf`` under a name no macro's own ``Printf`` method can hide.
