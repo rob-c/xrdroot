@@ -395,6 +395,7 @@ def test_a_chain_asks_its_schema_of_the_files_that_hold_the_tree(files, tmp_path
     chain._xrd.close()
 
 
+def test_an_entry_list_of_one_file_names_its_entries_by_their_place_in_the_chain(files, capsys):
     chain = TChain("events")
     for path in files:
         chain.Add(str(path))
