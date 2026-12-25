@@ -178,3 +178,52 @@ def test_a_text_is_set_before_the_children_there_are_and_a_comment_after_them() 
   <!--c-->
 </main>
 """
+
+
+#: A document whose entity points at the file in the directory above it, as
+#: ``roottest/root/io/xml/runenginebad.C`` writes one - the reference is on its fifth line.
+ENTITY_ABOVE = """<?xml version="1.0"?>
+   <!DOCTYPE main [
+     <!ENTITY file SYSTEM "{}">
+   ]>
+<main>&file;</main>
+"""
+
+
+def test_an_entity_a_document_may_not_read_is_refused_at_the_line_it_is_named_on(
+    capsys: Any,
+) -> None:
+    """``runenginebad.C``: ``..`` in the path, a ``..`` reached through a directory and an
+    absolute path are all refused before a file is opened, and ``DisplayError`` says which
+    line of the document the reference stood on - so no document comes back."""
+    xml = ROOT.TXMLEngine()
+    for path in (
+        "../include.xml",
+        "path/inside/../../../../core/include.xml",
+        "/usr/lib/firewalld/services/irc.xml",
+    ):
+        assert xml.ParseString(ENTITY_ABOVE.format(path)) is None
+    said = capsys.readouterr().err
+    assert said.count(
+        "Error in <TXMLEngine::ParseString>: Block access to external XML file at line 5"
+    ) == 3
+
+
+def test_a_document_read_from_a_file_names_that_method_when_it_refuses_an_entity(
+    tmp_path: Any, capsys: Any
+) -> None:
+    """The same refusal reached through ``ParseFile`` is reported under ``ParseFile``: the
+    engine names the method that was reading, not the one the text arrived by."""
+    path = tmp_path / "above.xml"
+    path.write_text(ENTITY_ABOVE.format("../include.xml"))
+    assert ROOT.TXMLEngine().ParseFile(str(path)) is None
+    assert "Error in <TXMLEngine::ParseFile>: Block access" in capsys.readouterr().err
+
+
+def test_an_entity_never_declared_or_with_no_file_behind_it_is_left_as_it_was_written() -> None:
+    """Only a ``SYSTEM`` entity the document declared and whose file is there is expanded: a
+    reference to one it never declared, and one whose file is not there, stay in the text as
+    they were written, and the parser then refuses the name that means nothing to it."""
+    xml = ROOT.TXMLEngine()
+    assert xml.ParseString("<main>&never_declared;</main>") is None
+    assert xml.ParseString(ENTITY_ABOVE.format("no_such_file.xml")) is None

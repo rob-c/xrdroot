@@ -12,7 +12,9 @@ one of its attributes, and every prefixed node below it takes it.
 
 from __future__ import annotations
 
+import os
 import re
+import sys
 from pathlib import Path
 from typing import Any
 from xml.dom import minidom
@@ -148,20 +150,81 @@ def _namespace(tag: str, declared: list[Namespace], scope: dict[str, Namespace])
 #: External SYSTEM entity declarations inside a ``<!DOCTYPE ... [ ... ]>`` subset.
 _ENTITY_DECL = re.compile(r'<!ENTITY\s+(\w+)\s+SYSTEM\s+"([^"]+)"\s*>')
 _DOCTYPE_BLOCK = re.compile(r"<!DOCTYPE\b[^>]*\[(.*?)\]\s*>", re.S)
+#: Marks where an entity's expansion ends. ``TXMLEngine`` adds the text that follows a
+#: substitution as a content node whatever it holds - ``main.xml``'s last node is the newline
+#: after ``&child4;`` - while the indentation before an element is skipped; the mark says which
+#: text node is which once the expansion has been parsed.
+_ENTITY_REST = "\ue000"
+
+
+#: A reference to a declared entity, ``&name;``.
+_ENTITY_REF = re.compile(r"&(\w+);")
+
+
+class _Blocked(Exception):
+    """An entity's file the parser will not read, ``TXMLEngine``'s ``-15``: a path that is
+    absolute or leads up out of the document's directory."""
+
+    def __init__(self, line: int) -> None:
+        super().__init__(line)
+        self.line = line
+
+
+def _below(rel: str) -> str | None:
+    """The path an entity's file is read from, or ``None`` for one ``VerifyFilePath`` blocks.
+
+    ROOT lets a document include only what lies at or below the directory it is read in, so a
+    written path is normalised as ``std::filesystem::proximate`` normalises it and then refused
+    if it is absolute or begins with ``..``: ``../include.xml`` is out, ``dir/../include.xml``
+    is not.
+    """
+    normal = os.path.normpath(rel)
+    parts = Path(normal).parts
+    return None if Path(normal).is_absolute() or (parts and parts[0] == "..") else normal
 
 
 def _expand_entities(text: str, base_dir: Path) -> str:
-    """Resolve local ``<!ENTITY name SYSTEM "path">`` declarations against ``base_dir``."""
-    entities: dict[str, str] = {}
+    """Resolve local ``<!ENTITY name SYSTEM "path">`` declarations against ``base_dir``.
+
+    A refused path raises :class:`_Blocked` with the line the reference is on, which is where
+    ``DisplayError`` says so; the ``<!DOCTYPE`` subset is dropped afterwards, so the lines
+    counted are the ones of the document as it was written.
+    """
+    files: dict[str, str | None] = {}
     for block in _DOCTYPE_BLOCK.finditer(text):
         for name, rel in _ENTITY_DECL.findall(block.group(1)):
-            target = base_dir / rel
-            if target.exists():
-                entities[name] = target.read_text(encoding="utf-8")
-    cleaned = _DOCTYPE_BLOCK.sub("", text)
-    for name, body in entities.items():
-        cleaned = cleaned.replace(f"&{name};", body)
-    return cleaned
+            files[name] = _below(rel)
+
+    def expanded(found: re.Match[str]) -> str:
+        if found.group(1) not in files:
+            return found.group(0)
+        rel = files[found.group(1)]
+        if rel is None:
+            raise _Blocked(text.count("\n", 0, found.start()) + 1)
+        target = base_dir / rel
+        if not target.exists():
+            return found.group(0)
+        # Only the file's root element joins the document: ROOT inserts the children of the
+        # document it parses, so whatever the file keeps outside that element - its last
+        # newline - is no content node of the node the reference stands in.
+        return target.read_text(encoding="utf-8").strip() + _ENTITY_REST
+
+    return _DOCTYPE_BLOCK.sub("", _ENTITY_REF.sub(expanded, text))
+
+
+def _says_blocked(line: int, method: str = "ParseString") -> None:
+    """What ``DisplayError`` says for a blocked entity: the line its reference is on."""
+    print(f"Error in <TXMLEngine::{method}>: Block access to external XML file at line {line}",
+          file=sys.stderr)  # fmt: skip
+
+
+def _kept_text(data: str) -> str | None:
+    """The text one of an element's text nodes keeps: what was written, or ``None`` for the
+    indentation between elements, which ``TXMLEngine``'s parser skips. Text that followed an
+    entity is kept as it is, whitespace and all, since ROOT adds it as a content node."""
+    if _ENTITY_REST in data:
+        return data.replace(_ENTITY_REST, "") or None
+    return data.lstrip() if data.strip() else None
 
 
 def _node(element: Any, scope: dict[str, Namespace]) -> Node:
@@ -174,16 +237,26 @@ def _node(element: Any, scope: dict[str, Namespace]) -> Node:
     for child in element.childNodes:
         if child.nodeType == child.ELEMENT_NODE:
             node.add(_node(child, scope))
-        elif child.nodeType == child.TEXT_NODE and child.data.strip():
-            node.add(Node(child.data.lstrip(), kind="content"))
+        elif child.nodeType == child.TEXT_NODE and (text := _kept_text(child.data)) is not None:
+            node.add(Node(text, kind="content"))
         elif child.nodeType == child.COMMENT_NODE:
             node.add(Node(child.data, kind="comment"))
     return node
 
 
-def parse_string(text: str, base_dir: Path | None = None) -> Document | None:
-    """Parse XML text (with optional local ``SYSTEM`` entities) into a :class:`Document`."""
-    expanded = _expand_entities(str(text), base_dir or Path.cwd())
+def parse_string(
+    text: str, base_dir: Path | None = None, method: str = "ParseString"
+) -> Document | None:
+    """Parse XML text (with optional local ``SYSTEM`` entities) into a :class:`Document`.
+
+    ``method`` is which of the engine's methods is reading, which is the name a refused entity is
+    reported under: ``ParseString`` for text, ``ParseFile`` for a document read from a file.
+    """
+    try:
+        expanded = _expand_entities(str(text), base_dir or Path.cwd())
+    except _Blocked as blocked:
+        _says_blocked(blocked.line, method)
+        return None
     try:
         read = minidom.parseString(expanded)
     except ExpatError:
@@ -198,4 +271,5 @@ def parse(path: Any) -> Document | None:
     target = Path(path)
     if not target.exists():
         return None
-    return parse_string(target.read_text(encoding="utf-8", errors="replace"), target.parent)
+    text = target.read_text(encoding="utf-8", errors="replace")
+    return parse_string(text, target.parent, "ParseFile")

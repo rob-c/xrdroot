@@ -82,6 +82,34 @@ def test_an_xml_file_keeps_its_directories_and_what_is_in_them(tmp_path: Path, c
     assert read.Get("dir1/dir2/obj2/none") is None and read.GetDirectory("dir1/none") is None
 
 
+def test_an_xml_directory_files_and_drops_what_it_is_given(tmp_path: Path, capsys: Any) -> None:
+    """A directory of an XML file keeps its keys in memory until the file is written, so the
+    calls a histogram made in one makes - ``WriteTObject``, ``Append``, ``Remove``, ``GetList``
+    - are what a directory any other file has answers, down to ROOT's refusal of a second key
+    of a name and its replacement of the first when asked for it."""
+    path = tmp_path / "surface.xml"
+    out = ROOT.TFile.Open(str(path), "RECREATE")
+    directory = out.mkdir("kept", "what is kept")
+    first = ROOT.TNamed("first", "the first")
+    second = ROOT.TNamed("second", "the second")
+    assert (directory.WriteTObject(first), directory.WriteTObject(second, "by name")) == (1, 1)
+    assert (directory.FindObject("first"), directory.FindObject("by name")) == (first, second)
+    assert out.GetFile() is out
+    assert sorted(obj.GetName() for obj in directory.GetList()) == ["first", "second"]
+
+    appended = ROOT.TNamed("appended", "the third")
+    directory.Append(appended)
+    directory.Append(ROOT.TNamed("appended", "a clash"))
+    assert "An object with name appended exists already" in capsys.readouterr().err
+    replacement = ROOT.TNamed("appended", "the replacement")
+    directory.Append(replacement, True)
+    assert directory.FindObject("appended") is replacement
+
+    assert directory.Remove(replacement) is replacement
+    assert directory.FindObject("appended") is None
+    out._destruct()
+
+
 def test_tarchive_tzipfile_and_tfile_open_hash_member(tmp_path: Path) -> None:
     inner = tmp_path / "inner.root"
     f_inner = ROOT.TFile.Open(str(inner), "RECREATE")

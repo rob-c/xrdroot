@@ -60,6 +60,7 @@ from ...cppstd.containers import (
     std,
     string,
 )
+from ...cppstd.objects import CArray
 from ...errors import UnsupportedFeatureError
 from ..vectors import TArrayC, TArrayD, TArrayF, TArrayI, TArrayL, TArrayS
 from .collections import TList, TMap, TSeqCollection
@@ -1436,13 +1437,84 @@ def _referenced(data: dict[str, Any]) -> Any:
     return _READ[at]
 
 
+def _nested_members(classname: str, data: dict[str, Any]) -> Any:
+    """The members ROOT's own streamer layout puts in a class, nested the way a record read
+    from a file keeps them: a base's members under the base, and the cells a ``TArray`` base
+    holds as the numbers themselves, which is what ``xrdroot.kinds.dress`` is handed.
+
+    The JSON this kit writes is exactly this flattening - ``xrdroot/pyroot/core/told.py`` walks
+    the same layout - so reading it back is walking the layout again and putting every member
+    where the layout said it came from.
+    """
+    from ...writer import layout_of
+
+    layout = layout_of(classname)
+    if layout is None:
+        return data
+    made: dict[str, Any] = {}
+    for element in layout[2]:
+        _nested_element(element, data, made)
+    return made
+
+
+def _nested_element(element: Any, data: dict[str, Any], made: dict[str, Any]) -> None:
+    """Put one member of a layout where the layout says it came from."""
+    kind, name = str(element[0]), str(element[1])
+    if kind == "TStreamerBase":
+        made[name] = _nested_base(name, data)
+    elif name in data:
+        made[name] = _nested_value(str(element[8]).rstrip("*"), data[name])
+
+
+def _nested_base(name: str, data: dict[str, Any]) -> Any:
+    """A base class's members under the base's name - or, for a ``TArray`` base, its cells."""
+    held = _nested_members(name, data)
+    if name.startswith("TArray") and isinstance(held, dict) and "fArray" in held:
+        return np.asarray(held["fArray"])
+    return held
+
+
+def _nested_value(below: str, value: Any) -> Any:
+    """One member's value: an object JSON describes is nested as its own layout keeps it."""
+    if not isinstance(value, dict) or "_typename" not in value:
+        return value
+    rest = {key: item for key, item in value.items() if key != "_typename"}
+    return _nested_members(below, rest) if below else rest
+
+
+def _dressed_members(name: str, data: dict[str, Any]) -> Any:
+    """The object a class this kit knows how to dress - a histogram, a graph, a function -
+    comes back as from the JSON of its members, or ``None`` for a class it does not."""
+    from ...kinds import dress
+    from ...writer import layout_of
+    from .wrapping import wrap
+
+    if not name or layout_of(name) is None:
+        return None
+    nested = _nested_members(name, data)
+    made = dress(name, nested)
+    return None if made is nested else wrap(made)  # a class nothing dresses is left to the refusal
+
+def _made_object(name: str, data: dict[str, Any]) -> Any:
+    """The object a JSON object of ``name`` is made as: the class this kit knows the name of,
+    or, for a class it only knows how to dress from a record's members - a histogram, a graph,
+    a function - that class, which is what reading the same object from a file gives."""
+    try:
+        return _class_for(name)()
+    except UnsupportedFeatureError:
+        dressed = _dressed_members(name, data)
+        if dressed is None:
+            raise
+        return dressed
+
+
 def _rebuilt_object(data: dict[str, Any]) -> Any:
     """The object a JSON object describes: the class its ``_typename`` names, made, and given
     back the members that JSON holds - or, a ``$ref``, the object already read."""
     if "$ref" in data:
         return _referenced(data)
     name = _named(str(data.get("_typename", "")))
-    made = _class_for(name)()
+    made = _made_object(name, data)
     _READ.append(made)
     if isinstance(made, TSeqCollection):
         _rebuilt_collection(made, data)
@@ -1718,7 +1790,7 @@ def _converted_number(member: _Member, value: Any) -> Any:
     """What a member of a number type holds: one number, or the array its lengths shape."""
     if not member.array:
         return member.kind(0 if value is None else value).item()
-    numbers = np.asarray(_flat_numbers(value), dtype=member.kind)
+    numbers = np.asarray(_flat_numbers(value), dtype=member.kind).view(CArray)
     if _nested_dimensions(member.dims) and numbers.size == int(np.prod(member.dims)):
         return numbers.reshape(member.dims)
     return numbers

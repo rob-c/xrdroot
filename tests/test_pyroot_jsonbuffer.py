@@ -1581,3 +1581,46 @@ def test_an_object_of_a_class_with_no_members_is_its_type_s_name() -> None:
     text = str(ROOT.TBufferJSON.ConvertToJSON(DECLARED["JsonHolds"](), None, 3))
     assert text == f'{{"_typename":"JsonHolds","a":[{none},{none}],"b":{none},"i":1}}'
     assert str(ROOT.TBufferJSON.ConvertToJSON(DECLARED["JsonNone"](), None, 3)) == none
+
+
+#: ``TBufferJSON::ConvertToJSON`` of a ``TH1D`` of three bins, as ROOT writes it: every base's
+#: members flat beside the class's own, and each object member a JSON object of its own.
+HISTOGRAM_JSON = """{
+  "_typename" : "TH1D",
+  "fUniqueID" : 0,
+  "fBits" : 8,
+  "fName" : "hjson",
+  "fTitle" : "written as json",
+  "fNcells" : 5,
+  "fXaxis" : {"_typename" : "TAxis", "fName" : "xaxis", "fTitle" : "", "fNbins" : 3,
+              "fXmin" : 0, "fXmax" : 3, "fXbins" : []},
+  "fYaxis" : {"_typename" : "TAxis", "fName" : "yaxis", "fTitle" : "", "fNbins" : 1,
+              "fXmin" : 0, "fXmax" : 1, "fXbins" : []},
+  "fZaxis" : {"_typename" : "TAxis", "fName" : "zaxis", "fTitle" : "", "fNbins" : 1,
+              "fXmin" : 0, "fXmax" : 1, "fXbins" : []},
+  "fEntries" : 4,
+  "fFunctions" : {"_typename" : "TList", "arr" : []},
+  "fArray" : [0, 1, 2, 1, 0]
+}"""
+
+
+def test_a_histogram_written_as_json_is_read_back_through_the_layout_of_its_class():
+    """This kit has no ``TH1D`` class to make, so the object is dressed from the members: the
+    layout says which base each member came from, a ``TArray`` base is its cells and an object
+    member is nested by its own layout - which is what a record read from a file hands the
+    dressing, so the histogram is the one ``TH1D`` the kit reads files into."""
+    read = ROOT.TBufferJSON.ConvertFromJSON(HISTOGRAM_JSON)
+    assert isinstance(read, ROOT.TH1D)
+    assert (read.GetName(), read.GetTitle(), read.GetNbinsX()) == ("hjson", "written as json", 3)
+    assert [read.GetBinContent(bin) for bin in (1, 2, 3)] == [1.0, 2.0, 1.0]
+    assert (read.GetEntries(), read.GetXaxis().GetNbins()) == (4.0, 3)
+
+
+def test_a_base_the_layout_does_not_describe_keeps_the_members_beside_it_flat():
+    """A class's base that no streamer info describes - ``TQObject``, which a pad inherits and
+    which writes nothing - has no members of its own to nest, so what is beside it is what the
+    dressing reads: a pad written as JSON comes back as the pad it was."""
+    read = ROOT.TBufferJSON.ConvertFromJSON(
+        '{"_typename":"TPad","fName":"c1_1","fTitle":"","fWNDC":1}'
+    )
+    assert (read.name, read.get("fWNDC")) == ("c1_1", 1)

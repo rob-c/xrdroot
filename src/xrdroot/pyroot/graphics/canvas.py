@@ -36,6 +36,15 @@ def _size(args: tuple[Any, ...]) -> tuple[int, int, int, int, bool]:
     return x, y, abs(w), abs(h), w > 0
 
 
+def _given_name(name: str | bool | None) -> str:
+    """The name a canvas is made with: the one given, ``new TCanvas()``'s name from gROOT, and
+    for ROOT's build flag - ``new TCanvas(kFALSE)`` - no name at all, a canvas there to be
+    streamed into, or the default one when the flag is true."""
+    if isinstance(name, bool):
+        return default_name() if name else ""
+    return default_name() if name is None else str(name)
+
+
 class TCanvas(CanvasSignals, TPad):
     """A canvas: the top pad of a picture, which is saved at its size in pixels.
 
@@ -46,12 +55,11 @@ class TCanvas(CanvasSignals, TPad):
 
     classname = "TCanvas"
 
-    def __init__(self, name: str | None = None, title: str = "", *size: Any) -> None:
-        if name is None:  # ``new TCanvas()``: named as gROOT names its default canvas
-            name = default_name()
+    def __init__(self, name: str | bool | None = None, title: str = "", *size: Any) -> None:
+        name = _given_name(name)
         if not isinstance(title, str):
-            title, size = str(name), (title, *size)
-        super().__init__(str(name), str(title) or str(name), 0.0, 0.0, 1.0, 1.0)
+            title, size = name, (title, *size)
+        super().__init__(name, str(title) or name, 0.0, 0.0, 1.0, 1.0)
         x, y, w, h, decorated = _size(size)
         across, down = DECORATION if decorated else (0, 0)
         self.members.update(
@@ -78,6 +86,24 @@ class TCanvas(CanvasSignals, TPad):
         """``ToggleEventStatus``: the window's status bar, which a canvas with no window lacks."""
 
     ToggleToolBar = ToggleEditor = ToggleToolTips = ToggleEventStatus
+
+    def Streamer(self, buffer: Any) -> None:
+        """``TCanvas::Streamer``: this canvas into a ``TBuffer``, as ROOT's streamer writes one.
+
+        ROOT writes the pad, then the window's sizes and flags, and a canvas that reads them
+        back holds those primitives again. This kit's buffer writes a canvas the way a
+        ``.root`` file holds one - the pad with the things drawn in it, each with its option -
+        so ``c1->Streamer(m)`` puts the canvas in a message whole, and a canvas reading a
+        buffer that carries one takes the primitives it carries. A buffer carrying no canvas
+        leaves the canvas reading it as it was, rather than given primitives that are not its
+        own.
+        """
+        if not buffer.IsReading():
+            buffer.WriteObject(self)
+            return
+        held = buffer.ReadObjectAny()
+        if isinstance(held, TCanvas):
+            self.primitives = list(held.primitives)
 
     @staticmethod
     def SaveAll(pads: Any = None, filename: Any = "allcanvases.pdf", option: Any = "") -> bool:

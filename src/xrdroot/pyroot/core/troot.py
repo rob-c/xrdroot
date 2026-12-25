@@ -444,6 +444,54 @@ def global_constants(owner: str = "") -> list[TGlobal]:
             for constant in enum.GetConstants() if isinstance(constant, TEnumConstant)]  # fmt: skip
 
 
+class TypedefInfo:
+    """``TypedefInfo_t``: one typedef of the session's, and where a walk of them has reached.
+
+    Cling hands a program a handle over its own table of typedefs and steps it with
+    ``TypedefInfo_Next``; the table here is the one names are resolved through - ROOT's own
+    typedefs and the ones a dictionary or a declaration added - since it is that resolution a
+    program walking the table is after. A handle no name has been given walks nothing, which is
+    what ROOT's ``TypedefInfo_Factory()`` with no name gives back.
+    """
+
+    def __init__(self, name: str = "") -> None:
+        self._names: list[str] = []
+        self._at = -1
+        if name:
+            self.Init(name)
+
+    def Init(self, name: Any) -> bool:
+        """``TypedefInfo_Init``: point the handle at the typedef ``name``, ready to walk on from
+        there - and answer ``False`` for a name no typedef of the session's is, leaving it with
+        nothing to walk."""
+        from .reflection import TYPEDEFS
+
+        self._names = list(TYPEDEFS) if str(name) in TYPEDEFS else []
+        self._at = self._names.index(str(name)) if self._names else -1
+        return bool(self._names)
+
+    def Next(self) -> bool:
+        """``TypedefInfo_Next``: the next typedef of the table, ``False`` once there is none."""
+        if self._at + 1 >= len(self._names):
+            return False
+        self._at += 1
+        return True
+
+    def IsValid(self) -> bool:
+        """``TypedefInfo_IsValid``: is the handle at a typedef?"""
+        return self._at >= 0
+
+    def GetName(self) -> str:
+        """``TypedefInfo_Name``: the name the handle is at."""
+        return self._names[self._at] if self._at >= 0 else ""
+
+    def GetTrueName(self) -> str:
+        """``TypedefInfo_TrueName``: the type that name is of."""
+        from .reflection import TYPEDEFS
+
+        return TYPEDEFS.get(self.GetName(), "")
+
+
 class TListOfEnums(TList):
     """``TListOfEnums``: a list of ``TEnum`` - the session's, and a class's own part of it."""
 
@@ -688,6 +736,26 @@ class TROOT(TDirectory):
 
     def GetListOfMessageHandlers(self) -> TList:
         return self._listed("MessageHandlers")
+
+    def GetFunctionTemplate(self, name: Any) -> Any:
+        """``GetFunctionTemplate(name)``: the function template called ``name`` - one a
+        declaration made at global scope first, then one of a class the session has.
+
+        ROOT searches the interpreter's table of a macro's own functions before the classes,
+        so a free template of a name beats a member one; the free templates a declaration made
+        are the ones it left in the namespace it translated to.
+        """
+        from .reflection import global_function_template
+
+        wanted = str(name)
+        made = global_function_template(wanted)
+        if made is not None:
+            return made
+        for found in self.GetListOfClasses():
+            member = found.GetFunctionTemplate(wanted)
+            if member is not None:
+                return member
+        return None
 
     def GetListOfStreamerInfo(self) -> TList:
         return self._listed("StreamerInfo")
@@ -959,6 +1027,20 @@ class TROOT(TDirectory):
         if error is not None:
             error.value = status.value
         return -1 if status.value else 0
+
+    def LoadClass(self, classname: Any, libname: Any = "") -> int:
+        """``LoadClass``: make the dictionary of ``classname`` known, which ROOT does by
+        loading ``libname``, and answer 0 when it is known and 1 when it is not.
+
+        There is no library to load here: a dictionary describes a class the interpreter has
+        declared, so a class this session can describe is one a dictionary would have given it,
+        and a name it cannot describe is the failure ROOT reports - which is what a program
+        calling it before ``new TClonesArray(\"Foo\")`` is asking.
+        """
+        from .reflection import TClass
+
+        found = TClass.GetClass(str(classname))
+        return 0 if found is not None and found.IsLoaded() else 1
 
 
 #: ``ROOT.SetHeuristicMemoryPolicy``'s deprecation text, as ROOT 6.40 gives it.
@@ -1290,6 +1372,44 @@ class TInterpreter:
 
     def ClassInfo_Size(self, ci: Any) -> int:
         return 0 if ci is None else int(ci.Size())
+
+    def ClassInfo_New(self, ci: Any) -> Any:
+        """``ClassInfo_New(ci)``: an object of the class the handle describes, made by the
+        class's own default constructor - and ``nullptr``, which is what ROOT answers for a
+        class nothing describes and one with no constructor to make it with.
+        """
+        from .reflection import TClass
+
+        found = TClass.GetClass(self.ClassInfo_Name(ci))
+        if found is None:
+            return None
+        try:
+            return found.New()
+        except TypeError:
+            return None
+
+    def TypedefInfo_Factory(self, name: Any = "") -> TypedefInfo:
+        """``TypedefInfo_Factory(name)``: a handle at the typedef ``name`` - or, with no name,
+        as ROOT's own call is made, one that has not started to walk the table."""
+        return TypedefInfo(str(name))
+
+    def TypedefInfo_Init(self, info: Any, name: Any) -> bool:
+        return bool(info.Init(name))
+
+    def TypedefInfo_Next(self, info: Any) -> bool:
+        return bool(info.Next())
+
+    def TypedefInfo_IsValid(self, info: Any) -> bool:
+        return bool(info.IsValid())
+
+    def TypedefInfo_Name(self, info: Any) -> str:
+        return str(info.GetName())
+
+    def TypedefInfo_TrueName(self, info: Any) -> str:
+        return str(info.GetTrueName())
+
+    def TypedefInfo_Delete(self, info: Any) -> None:
+        """``TypedefInfo_Delete``: Python garbage-collects the handle."""
 
     def CallFunc_Factory(self) -> Any:
         """``CallFunc_Factory()``: a fresh ``CallFunc_t`` handle."""
