@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 import numpy as np
 
@@ -49,10 +49,11 @@ class TLeaf(_TObjectLike):
 
     _classname = "TLeaf"
 
-    def __init__(self, tree: TTree, info: LeafInfo) -> None:
+    def __init__(self, tree: TTree, info: LeafInfo, branch: TBranch | None = None) -> None:
         super().__init__(info.name, info.title)
         self._tree = tree
         self._info = info
+        self._branch = branch
         self._classname = info.classname
 
     def __repr__(self) -> str:
@@ -62,24 +63,38 @@ class TLeaf(_TObjectLike):
         return self._info.typename
 
     def GetFullName(self) -> str:
-        """``GetFullName``: the leaf's name with its branch's, as ROOT joins the two.
+        """``GetFullName``: the leaf's name with its branch's whole path, as ROOT joins the two.
 
         A leaf of a leaf list is ``branch.leaf``, and a branch whose own name already ends in
         a dot - one ``Branch("arrdot.", &arr)`` makes - takes the leaf's name straight after
         it, no dot doubled. A leaf of an object is named after the branch it stands for, so
-        ROOT answers the branch's name alone; a collection's one leaf is its count, named
-        after the branch with an underscore - ``vec_`` in the branch ``vec`` - which is
-        ``TLeafElement::GetFullName``'s answer for a branch of ``fType`` 3 or 4.
+        ROOT answers the branch's path alone - ``i.x`` for the ``x`` member of the object
+        branch ``i``, whose own short name is ``x`` too; a collection's one leaf is its
+        count, named after the branch with an underscore - ``vec_`` in the branch ``vec`` -
+        which is ``TLeafElement::GetFullName``'s answer for a branch of ``fType`` 3 or 4.
         """
-        name = self._info.branch
-        if self._info.vector or self._info.name == f"{name}_":  # the leaf of the count
-            return f"{name.rstrip('.')}_"
+        path = self._path()
+        own = path.rpartition(".")[2] or path
+        if self._info.vector or self._info.name in (f"{path}_", f"{own}_"):
+            return f"{path.rstrip('.')}_"  # the leaf of the count
         if self._classname == "TLeafElement":
-            return name
-        return name + self.GetName() if name.endswith(".") else f"{name}.{self.GetName()}"
+            return path
+        if path.endswith("."):
+            return path + self.GetName()
+        return f"{path}.{self.GetName()}"
+
+    def _path(self) -> str:
+        """The whole path of the branch this leaf belongs to, which is the branch's own name
+        for a leaf read on its own."""
+        branch = self.GetBranch()
+        return branch.GetFullName() if branch is not None else self._info.branch
 
     def GetBranch(self) -> TBranch | None:
-        return self._tree.GetBranch(self._info.branch)
+        """The branch the leaf belongs to: the one it was listed under, or the tree's own of
+        that name - a member's short name alone finds another branch where one exists."""
+        if self._branch is not None:
+            return self._branch
+        return cast("TBranch | None", self._tree._branch_of_leaf(self._info))
 
     def IsFolder(self) -> bool:
         return False
@@ -256,7 +271,7 @@ class TBranch(_TObjectLike):
         self._made = info
         if info.classname:
             self._classname = "TBranchElement"
-        self._leaves = ListOf(TLeaf(tree, leaf) for leaf in info.leaves)
+        self._leaves = ListOf(TLeaf(tree, leaf, self) for leaf in info.leaves)
         self._compress: int | None = None
         self._file_name = ""
 
@@ -281,8 +296,13 @@ class TBranch(_TObjectLike):
     @property
     def _info(self) -> BranchInfo:
         """What the branch is now - its baskets once the tree is written, say - which the
-        tree knows; as it was made, if the tree no longer has a branch of its name."""
-        found = self._tree._branch_info(self._name)
+        tree knows; as it was made, if the tree no longer has a branch of its path.
+
+        The whole path is what a member branch is looked up by: its short name alone is the
+        name of a branch the tree holds in its own right too.
+        """
+        path = self._made.full_name or self._name
+        found = self._tree._branch_at(path)
         return found if found is not None else self._made
 
     def __repr__(self) -> str:
@@ -303,16 +323,15 @@ class TBranch(_TObjectLike):
         return self._info.fid
 
     def GetFullName(self) -> str:
-        """``fFullName``: the branch's name, which already holds the whole path it is reached
-        by - ``o.fV`` for a member of a split object, and ``jets.`` for a branch a macro named
-        with its trailing dot.
+        """``fFullName``: the whole path the branch is reached by - ``o.fV`` for a member of a
+        split object, and ``jets.`` for a branch a macro named with its trailing dot.
 
         ROOT keeps a short name beside the full one, and for a sub-branch of a split object
-        the short name is the member alone (``fV``); every branch the tree gives out hands its
-        whole path, which is what a macro prints beside the leaf's own full name
-        (``execGetBranch`` prints ``branch full name: p.f``) and what it looks a branch up by.
+        the short name is the member alone (``fV``); every branch hands its whole path to
+        ``GetFullName``, which is what a macro prints beside the leaf's own full name
+        (``execGetBranch`` prints ``branch full name: p.f``) and what it looks one up by.
         """
-        return self._name
+        return self._info.full_name or self._name
 
     def GetClonesName(self) -> str:
         """``fClonesName``: the class of the objects a ``TClonesArray`` branch holds.

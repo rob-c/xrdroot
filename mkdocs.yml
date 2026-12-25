@@ -73,6 +73,7 @@ nav:
       - "A dialect reader's element is the storage itself": discoveries/a-dialect-readers-element-is-the-storage-itself.md
       - "A .rootrc line needs no punctuation, and the user's file is ROOTENV_USER_PATH": discoveries/a-rootrc-line-needs-no-punctuation-and-the-users-file-is-rootenv-user-path.md
       - "A split object names its members twice": discoveries/a-split-object-names-its-members-twice.md
+      - "A member branch's name is short and its path is how it is reached": discoveries/a-member-branchs-name-is-short-and-its-path-is-how-it-is-reached.md
       - "A container of a macro's class builds what is pushed into it": discoveries/a-container-of-a-macros-class-builds-what-is-pushed-into-it.md
       - "One engine's tag bump is every dependent engine's release": discoveries/one-engines-tag-bump-is-every-dependent-engines-release.md
       - "A page reference is a C++ local, and its scope's end gives the page back": discoveries/a-page-reference-is-a-cpp-local-whose-scope-end-gives-the-page-back.md

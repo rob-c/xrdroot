@@ -221,7 +221,38 @@ class _Reading(_TreeCore):
     kMatchConversion, kMatchConversionCollection, kMakeClass, kVoidPtr, kNoCheck = range(1, 6)
 
     def _branch_info(self, name: str) -> Any:
+        """``TTree::GetBranch``: the branch *named* ``name``, one at the top of the tree first and
+        then a member by the short name it shares with the branch the class holds. A member's
+        whole path (``i.x``) is not its name, and answers nothing here - ROOT's own
+        ``GetBranch`` finds no ``TestPair.first`` either; the path is what :meth:`_branch_at`
+        reads, as ``SearchBranchWithCompositeName`` does."""
+        found = next((branch for branch in self._layout() if branch.name == name), None)
+        if found is not None:
+            return found
         return next((branch for branch in self._every_branch() if branch.name == name), None)
+
+    def _branch_at(self, path: str) -> Any:
+        """The branch reached by ``path``: a top branch by its short name, else any branch by the
+        whole path it is reached by (``i.x``), else a member by the short name alone - which a
+        member shares with the branch the class holds."""
+        found = self._branch_info(path)
+        if found is not None:
+            return found
+        every = self._every_branch()
+        return next((branch for branch in every if branch.full_name == path), None)
+
+    def _branch_of_leaf(self, leaf: Any) -> Any:
+        """The branch a leaf belongs to, for one listed by the tree rather than by its branch:
+        a member's leaf belongs to the member, not to the top-level branch of that name."""
+        found = next(
+            (
+                branch
+                for branch in self._every_branch()
+                if any(one is leaf or one.column == leaf.column for one in branch.leaves)
+            ),
+            None,
+        )
+        return None if found is None else TBranch(self, found)
 
     def _leaf_info(self, name: str) -> Any:
         leaves = self._leaves()
@@ -603,13 +634,18 @@ class _Reading(_TreeCore):
         A leaf is named by its own name, by ``branch.leaf`` and by the path of the branches
         above it, and every name of one leaf answers the same ``TLeaf``: ROOT has one object
         per leaf, and ``EXPECT_EQ(t.GetLeaf("a"), t.GetLeaf("c.a"))`` says so.
+
+        ``branch.leaf`` is read as ROOT's ``SearchBranchWithCompositeName`` reads it - the
+        branch first, then its leaf - before any branch is asked for a column of that name:
+        ``x.x`` is the leaf of the branch ``x``, not whatever member a split object happens
+        to carry under that column.
         """
         if leafname is not None:
             branch = self.GetBranch(name)
             return None if branch is None else branch.GetLeaf(leafname)
-        leaf = self._leaf_info(name.replace("/", "."))
+        leaf = self._leaf_by_path(str(name).replace("/", "."))
         if leaf is None:
-            leaf = self._leaf_by_path(str(name).replace("/", "."))
+            leaf = self._leaf_info(name.replace("/", "."))
         if leaf is not None:
             return self._leaf_of(leaf)
         return self._friend_leaf(name)

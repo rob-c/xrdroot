@@ -84,7 +84,10 @@ class ReaderBuffer:
         self.data = np.empty(self.size, dtype=dtype)
         self.address = None if self.counted else tree._addresses.get(leaf.column)
         if self.address is None and not self.counted and tree._store is not None:
-            self.address = tree._store.slots[leaf.column].address
+            # A member of an object is no slot of its own: its column names the member inside
+            # the object the branch holds, and every value of it is read through that object.
+            slot = tree._store.slots.get(leaf.column)
+            self.address = None if slot is None else slot.address
         self._pointers: dict[int, ReaderPointer] = {}
 
     def read(self, entry: int) -> Any:

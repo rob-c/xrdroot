@@ -273,3 +273,87 @@ def test_a_leaf_set_at_no_address_leaves_the_tree_unbound(read_tree) -> None:
     read_tree.GetBranch("n").GetLeaf("n").SetAddress(None)
     read_tree.GetEntry(3)
     expect((read_tree.GetBranch("n").GetAddress(), None), (n.value, 0))
+
+
+#: The pair ``execGetBranch`` builds: an object of one member beside a plain branch of that
+#: member's own name, so ``x`` reaches two different leaves of the tree.
+SPLIT_CLASSES = r"""
+class Int {
+public:
+   Int() : x(0) {}
+   int x;
+};
+void split() {}
+"""
+
+
+@pytest.fixture
+def split_tree():
+    """``execGetBranch``'s tree: an object branch ``i`` split into ``i.x`` beside a plain ``x``."""
+    run_source(SPLIT_CLASSES, "split.C")
+    tree = TTree("t", "split")
+    held = DECLARED["Int"]()
+    held.x = -1
+    tree.Branch("i", held)
+    tree.Branch("x", np.full(1, 1, "i4"), "x/I")
+    tree.Fill()
+    return tree
+
+
+def test_a_member_branch_keeps_the_member_as_its_short_name_and_the_path_as_its_full_one(
+    split_tree,
+) -> None:
+    """``execGetBranch``'s table: the sub-branch of ``i`` is named ``x`` and reached as ``i.x``,
+    while the tree's own branch of that name is both ``x``. ROOT prints ``x`` and ``i.x``."""
+    named = {
+        sub.GetFullName(): (sub.GetName(), sub.GetFullName())
+        for sub in split_tree.GetBranch("i").GetListOfBranches()
+    }
+    expect((named.get("i.x"), ("x", "i.x")))
+
+
+def test_get_branch_answers_a_top_branch_by_its_name_and_no_member_by_its_path(
+    split_tree,
+) -> None:
+    """ROOT's ``TTree::GetBranch`` asks every branch for a *name*, so ``i.x`` - a member's path
+    and not the member's name, which is ``x`` - answers nothing, while ``x`` answers the branch
+    the tree itself made of that name. A macro reaches a member by the path through
+    ``SearchBranchWithCompositeName``, which the reader and ``SetBranchAddress`` both try."""
+    top = split_tree.GetBranch("x")
+    expect(
+        (split_tree.GetBranch("i.x"), None),
+        (top.GetName(), "x"),
+        (top.GetFullName(), "x"),
+        (top.GetListOfLeaves()[0].GetTitle(), "x/I"),
+    )
+
+
+def test_a_leaf_of_a_member_branch_answers_the_whole_path_to_it(split_tree) -> None:
+    """The leaf of the member is ``x`` too, so ROOT answers the branch's path for it - ``i.x``
+    - and the leaf of the top branch joins the two names it has, ``x.x``."""
+    beneath = split_tree.GetBranch("i").GetListOfBranches()
+    member = beneath.FindObject("x").GetListOfLeaves()[0]
+    top = split_tree.GetBranch("x").GetListOfLeaves()[0]
+    expect(
+        (member.GetName(), "x"),
+        (member.GetFullName(), "i.x"),
+        (top.GetName(), "x"),
+        (top.GetFullName(), "x.x"),
+    )
+
+
+def test_a_reader_of_a_dotted_name_binds_the_branch_the_path_names(split_tree) -> None:
+    """``TTreeReaderValue<int> rix(r, "i.x")`` reads the member and ``rxx(r, "x.x")`` the branch
+    at the top of the tree, which is the pair ``execGetBranch`` sets up: a member's short name
+    alone would answer the top branch of that name, and the path answers the member."""
+    from xrdroot.pyroot.trees.reader import TTreeReader, TTreeReaderValue
+
+    reader = TTreeReader(split_tree)
+    member, top = TTreeReaderValue(reader, "i.x"), TTreeReaderValue(reader, "x.x")
+    reader.Next()
+    expect(
+        (member.GetLeaf().GetFullName(), "i.x"),
+        (top.GetLeaf().GetFullName(), "x.x"),
+        (int(member.Get().value), -1),
+        (int(top.Get().value), 1),
+    )

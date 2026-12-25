@@ -68,6 +68,11 @@ class Fake:
     def _branch_info(self, name):
         return next((branch for branch in self._every_branch() if branch.name == name), None)
 
+    def _branch_at(self, path):
+        return self._branch_info(path) or next(
+            (branch for branch in self._every_branch() if branch.full_name == path), None
+        )
+
     def _current(self, column):
         if column not in self._values:
             raise KeyError(column)

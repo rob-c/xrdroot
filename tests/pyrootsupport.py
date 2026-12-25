@@ -71,6 +71,9 @@ def _reset() -> None:
     ROOT.TH1.AddDirectory(True)
     ROOT.TH1.SetDefaultSumw2(False)
     ROOT.TH1.SetDefaultBufferSize(1000)  # TH1::fgBufferSize, which a test may have changed
+    # TTree::fgMaxTreeSize is the session's too: a test that lowers it would leave the next
+    # one reading a limit it never set.
+    ROOT.TTree.SetMaxTreeSize(ROOT.TTree.kMaxTreeSize)
     ROOT.gRandom.SetSeed(4357)
     # The include path is the process's: a relative ``-Iinc`` a ``.I inc`` left behind would
     # find the next test's own ``inc/`` files through its working directory.

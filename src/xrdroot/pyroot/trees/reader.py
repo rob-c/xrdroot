@@ -152,8 +152,14 @@ def _of_a_branch(where: Any, name: str) -> Any:
     ``TTreeReaderValueBase::SearchBranchWithCompositeName`` splits the name at its last dot
     and asks the tree for the branch, then the branch for the leaf; while no branch has that
     name it takes one more part into the leaf's name and asks again - which is how ``v.a``
-    of a leaf list and ``w.v.a`` of a split class are both found.
+    of a leaf list and ``w.v.a`` of a split class are both found. A name that is a branch's
+    own whole path - ``i.x`` under a split object - is that branch, whose leaf it names.
     """
+    own = where._branch_at(name)
+    if own is not None and own.leaves:
+        piece = name.rpartition(".")[2]
+        found = next((one for one in own.leaves if piece in _spellings(one)), None)
+        return found if found is not None else own.leaves[0]
     head, dot, tail = name.rpartition(".")
     while dot:
         found = _leaf_of_branch(where, head, tail)
@@ -166,10 +172,16 @@ def _of_a_branch(where: Any, name: str) -> Any:
 
 def _leaf_of_branch(where: Any, branch: str, leaf: str) -> Any:
     """The leaf ``branch`` holds under the name ``leaf`` - the leaf list's own name for it,
-    or its column's - or ``None``."""
-    for one in where._leaves():
-        if str(one.branch).rstrip(".") != branch:
-            continue
+    or its column's - or ``None``.
+
+    The branch is looked up by the whole path it is reached by, as the tree looks one up:
+    ``x`` is the branch at the top of the tree even where a split object holds a leaf ``x``
+    of a branch whose short name is ``x`` too, which is what a macro reading ``x.x`` means.
+    """
+    found = where._branch_at(branch)
+    if found is None:
+        return None
+    for one in found.leaves:
         if leaf in _spellings(one):
             return one
     return None
@@ -938,7 +950,7 @@ class _Read:
                 self._branch_named = True
             return
         leaf = self._found(tree)
-        self._branch = None if leaf is None else self._where()._branch_info(self._name)
+        self._branch = None if leaf is None else self._where()._branch_at(self._name)
         self._leaf = leaf
         self._resolved = True
         if at_entry:

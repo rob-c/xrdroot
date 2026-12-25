@@ -30,7 +30,7 @@ from ...wbranch import (
 from ...wdeclared import CHAR_STAR
 from ...wpacking import BASIC
 from ...writer import BASKET_BYTES
-from .layout import BranchInfo, LeafInfo
+from .layout import BranchInfo, LeafInfo, whole_name
 
 __all__ = ["object_info"]
 
@@ -73,12 +73,18 @@ def _restore(column: Any, record: Any) -> None:
 
 
 def _info(
-    branch: Branch, entries: int, written: bool, basket_key: Callable[[str], int] | None = None
-) -> BranchInfo:
+    branch: Branch, entries: int, written: bool, basket_key: Callable[[str], int] | None = None,
+    top: str = "",
+) -> BranchInfo:  # fmt: skip
     """The branch and those under it; ``basket_key`` streams the baskets still filling of a
-    tree being filled, which ``TBranch::Streamer`` streams with their branch."""
+    tree being filled, which ``TBranch::Streamer`` streams with their branch.
+
+    ``top`` is the path of the branch above this one, which a member branch is reached by
+    beside its own short name: ``x`` under ``i`` is ``i.x``.
+    """
     baskets = branch.baskets
-    children = tuple(_info(child, entries, written, basket_key) for child in branch.children)
+    path = whole_name(top, branch.name)
+    children = tuple(_info(child, entries, written, basket_key, path) for child in branch.children)
     on_file = written and not isinstance(baskets, NoBaskets)
     return BranchInfo(
         branch.name,
@@ -96,6 +102,7 @@ def _info(
         branch.info.btype,
         clones=branch.info.clones,
         file_name=baskets.file_name,
+        full_name=path if top else "",
     )
 
 

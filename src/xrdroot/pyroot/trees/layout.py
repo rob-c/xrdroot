@@ -94,10 +94,29 @@ class BranchInfo(NamedTuple):
     clones: str = ""
     #: ``fFileName``: the file its baskets are in, when ``SetFile`` gave them one.
     file_name: str = ""
+    #: ``fFullName``: the whole path the branch is reached by - ``o.fV`` for a member of a
+    #: split object - beside the short name ``TBranch::GetName`` answers. Empty when the
+    #: branch is reached by its name alone, which every branch at the top of a tree is.
+    full_name: str = ""
 
     def walk(self) -> list[BranchInfo]:
         """This branch and every branch under it, in the order ROOT lists them."""
         return [self, *(below for child in self.children for below in child.walk())]
+
+
+def whole_name(top: str, name: str) -> str:
+    """The path a branch is reached by, given the path of the branch above it.
+
+    ROOT keeps two names per branch: the short one ``TBranch::GetName`` answers and the whole
+    one ``GetFullName`` answers. A sub-branch of a split object is named by its member alone
+    inside its parent (``x`` under ``i``) and reached as ``i.x``; one a macro named with a
+    trailing dot already carries the path its members are reached by (``m.`` holds ``m.x``),
+    so a name that begins with the path above it is not given it twice.
+    """
+    if not top:
+        return name
+    above = top.rstrip(".")  # a leaf-list branch's own trailing dot is no path of its own
+    return name if name.startswith(f"{above}.") else f"{above}.{name}"
 
 
 def element_class(branch: BranchInfo | None, leaf: LeafInfo) -> str:
@@ -226,16 +245,18 @@ def _leaf_of(slot: Any) -> LeafInfo:
 def _labelled(made: list[BranchInfo]) -> list[BranchInfo]:
     """The branches with each object's leaves named as the tree read back names their columns:
     a member's branch named as another object's already is goes by its top branch's name and
-    its own, ``top2.fMer`` - :meth:`xrdroot.tree.TTree._label`'s rule, in the tree's order."""
+    its own, ``top2.fMer`` - :meth:`xrdroot.tree.TTree._label`'s rule.
+
+    The branches of plain numbers take their columns first, whatever order the tree made them
+    in: a member is named against what the tree already calls a column, and a tree that holds
+    ``x`` beside an object of a member ``x`` names the member ``i.x`` whichever came first -
+    two leaves of one column, one of them the object's, cannot be told apart otherwise.
+    """
     seen: set[str] = set()
-    found = []
     for info in made:
-        if info.children:
-            found.append(_labelled_branch(info, "", seen))
-            continue
-        seen.update(leaf.column for leaf in info.leaves)
-        found.append(info)
-    return found
+        if not info.children:
+            seen.update(leaf.column for leaf in info.leaves)
+    return [_labelled_branch(info, "", seen) if info.children else info for info in made]
 
 
 def _labelled_branch(info: BranchInfo, top: str, seen: set[str]) -> BranchInfo:
@@ -383,11 +404,16 @@ def from_tree(tree: Any) -> list[BranchInfo]:
 
 
 def _nested(
-    record: Any, grouped: dict[int, tuple[Any, list[LeafInfo]]], remade: Remade
+    record: Any, grouped: dict[int, tuple[Any, list[LeafInfo]]], remade: Remade, top: str = ""
 ) -> BranchInfo:
-    """A branch read from a file and the branches under it, as ROOT nests them."""
+    """A branch read from a file and the branches under it, as ROOT nests them.
+
+    ``top`` is the path of the branch above this one, which a sub-branch's own name alone does
+    not spell: ``x`` under ``i`` is reached as ``i.x``, and ``TBranch::GetFullName`` says so.
+    """
     leaves = grouped.get(id(record), (record, []))[1]
-    children = tuple(_nested(child, grouped, remade) for child in record.branches)
+    path = whole_name(top, record.name)
+    children = tuple(_nested(child, grouped, remade, path) for child in record.branches)
     fid, btype = (record.element[4], record.element[5]) if record.element else (-1, 0)
     clones = record.element[1] if record.element else ""
     made = _recorded(record, leaves)
@@ -398,7 +424,9 @@ def _nested(
         held = sum(16 + basket.keylen + basket.last + 4 * len(basket.offsets)
                    for basket in record.baskets if basket is not None)
         made = made._replace(tot_bytes=held)
-    return made._replace(children=children, fid=fid, btype=btype, clones=clones)
+    return made._replace(
+        children=children, fid=fid, btype=btype, clones=clones, full_name=path if top else ""
+    )
 
 
 def _recorded(record: Any, leaves: list[LeafInfo]) -> BranchInfo:
