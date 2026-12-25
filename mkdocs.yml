@@ -263,6 +263,7 @@ nav:
   - "A branch keeps its own file apart from its file name": discoveries/a-branch-keeps-its-own-file-apart-from-its-file-name.md
   - "A directory's Save writes its key list, not its objects": discoveries/a-directorys-save-writes-its-key-list-not-its-objects.md
   - "An unnamed leaf in a leaf list is legal and warned about": discoveries/an-unnamed-leaf-in-a-leaf-list-is-legal-and-warned-about.md
+  - "A clone carries its source's reference table": discoveries/a-clone-carries-its-sources-reference-table.md
   - Instructions:
       - Triage merge conflicts before delegating: instructions/triage-merge-conflicts-mechanically-before-delegating-and-never.md
   - "A NumPy 2 breakage needs a second venv": instructions/a-second-venv-built-as-ci-builds-it-is-the-only-way-to-see-a-numpy-2.md

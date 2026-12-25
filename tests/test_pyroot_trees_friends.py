@@ -256,8 +256,6 @@ def test_clone_tree_of_nothing_then_fill_copies_the_entries_the_loop_picks():
     parent.SetBranchStatus("x", 1)
     clone = parent.CloneTree(0)
     assert [b.GetName() for b in clone.GetListOfBranches()] == ["Event", "x"]
-    with pytest.raises(ValueError, match="has read none yet"):
-        clone.Fill()
     for i in range(ENTRIES):
         parent.GetEntry(i)
         if parent.x > 8:
@@ -270,6 +268,20 @@ def test_clone_tree_of_nothing_then_fill_copies_the_entries_the_loop_picks():
     clone.Fill()
     assert clone.GetEntries("x == 99") == 1
     assert parent.CloneTree(5).GetEntries() == 5 and parent.CloneTree().GetEntries() == ENTRIES
+
+
+def test_a_clone_filled_before_its_source_read_anything_copies_what_the_source_declared():
+    """ROOT's ``CloneTree`` hands the clone the source branch's address, so a clone filled
+    before its source has read an entry copies what the source declared - ``execbref.C``
+    fills a clone of a tree that was never filled at all - and once an entry has been read
+    the entry is the source of truth."""
+    parent = _parent()
+    parent.SetBranchAddress("x", np.zeros(1, "f"))
+    clone = parent.CloneTree(0)
+    clone.Fill()
+    assert clone.GetEntries() == 1
+    assert clone.Draw("Event", "Event == 39", "goff") == 1
+    assert clone.Draw("x", "x == 0", "goff") == 1  # the clone's own address, not the parent's entry
 
 
 def test_a_clone_takes_counters_vectors_and_text_with_what_they_count(tmp_path):

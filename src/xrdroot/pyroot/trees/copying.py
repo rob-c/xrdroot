@@ -69,13 +69,27 @@ class Follow(Address):
             return bound.get(count)
         value = self.tree._current(self.column)
         if value is None:
+            return self._filled(count)
+        if count is None:
+            return value.item() if isinstance(value, np.generic) else value
+        return np.asarray(value).reshape(-1)[:count]
+
+    def _filled(self, count: int | None) -> Any:
+        """The source's own fill buffer, for a source that has read no entry yet.
+
+        ``CloneTree(0)`` copies each branch's address, so a clone filled before its source
+        read anything reads the variable the source's branch was declared with - ROOT's
+        ``execbref`` fills a clone of a tree that was never filled. Once an entry *has* been
+        read the entry is the source of truth, and this must not be consulted, or an entry
+        the clone has not reached would look like the one last read.
+        """
+        own = self.tree._own_addresses.get(self.column)
+        if own is None:
             raise ValueError(
                 f"the clone reads {self.column!r} from the entry {self.tree.GetName()!r} last "
                 f"read, and it has read none yet; call GetEntry on it before Fill"
             )
-        if count is None:
-            return value.item() if isinstance(value, np.generic) else value
-        return np.asarray(value).reshape(-1)[:count]
+        return own.get(count)
 
     def put(self, value: Any) -> None:
         """Nothing: a clone's leaves are the other tree's, which ``GetEntry`` fills there."""
@@ -787,6 +801,8 @@ def clone(tree: Any, made: Any, start: int, stop: int, selection: str | None,
                _rows(backing, start, stop, selection, aliases))  # fmt: skip
     model = tree._model()
     made._aliases = dict(model._aliases)
+    if tree._ref_branch is not None:  # ROOT's clone carries the table of referenced objects too
+        made.BranchRef()
     for held in model.GetUserInfo():
         made.GetUserInfo().Add(held.Clone())
     made._changed()
