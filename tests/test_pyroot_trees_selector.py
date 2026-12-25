@@ -556,6 +556,24 @@ def test_a_reader_of_a_branch_the_tree_does_not_have_is_refused_by_name():
         ROOT.TTreeReaderValue[np.float32](reader, "nope")
 
 
+def test_a_reader_of_a_member_a_branch_does_not_hold_is_refused_by_name():
+    """ROOT's ``SearchBranchWithCompositeName`` walks a dotted name back a dot at a time and
+    asks each branch for the leaf it names, so ``i.nope`` finds the branch ``i`` and no leaf
+    ``nope`` in it: the reader is refused rather than settled on the branch's first leaf."""
+    from xrdroot.pycint.execute import run_source
+
+    run_source("class Member { public: int x = 0; };", "member.C")
+    tree = ROOT.TTree("t", "split")
+    held = declared["Member"]()
+    held.x = 3
+    tree.Branch("i", held)
+    tree.Fill()
+    reader = ROOT.TTreeReader(tree)
+    assert ROOT.TTreeReaderValue[np.int32](reader, "i.x") is not None
+    with pytest.raises(KeyError, match=r"has no branch called 'i\.nope'"):
+        ROOT.TTreeReaderValue[np.int32](reader, "i.nope")
+
+
 def test_a_value_reader_hands_out_the_class_it_was_declared_for(monkeypatch):
     """``TTreeReaderValue<ClassC> fC(reader, "fC")`` of a branch split out of a ``ClassB``:
     the branch carries the class it was split from, and ROOT types its reader from the ``T``
