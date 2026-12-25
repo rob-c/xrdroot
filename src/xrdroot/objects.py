@@ -509,7 +509,7 @@ def read_tree(buf: Buffer, source: Source, name: str, classname: str = "TTree") 
         clustering = _tree_fields(buf, version, version > 5)
 
     branches = [b for b in buf.objarray(CLASSES) if isinstance(b, BranchRecord)]
-    tail = _tree_tail(buf, version, source)
+    tail = _tree_tail(buf, version, source, _tail_bytes(classname))
     buf.resume(end)
     tree = TTree(name, title, clustering.entries, branches, source, tail.friends)
     tree.stream_version = version
@@ -799,16 +799,29 @@ def _alias(buf: Buffer) -> tuple[str, str]:
 ALIASES: dict[str, Any] = {"TList": _alias_list}
 
 
-def _tree_tail(buf: Buffer, version: int, source: Source) -> TreeTail:
+#: What a ``TNtuple`` keeps after the ``TTree`` record inside its own: ``fNvar``, how many
+#: variables the ntuple has, which a plain tree does not write.
+NTUPLE_VARIABLES_BYTES = 4
+
+
+def _tail_bytes(classname: str) -> int:
+    """What a record leaves after its tree's tail: ``fBranchRef``, and an ntuple's ``fNvar``."""
+    return POINTER_BYTES if classname == "TTree" else POINTER_BYTES + NTUPLE_VARIABLES_BYTES
+
+
+def _tree_tail(
+    buf: Buffer, version: int, source: Source, trailing: int = POINTER_BYTES
+) -> TreeTail:
     """What a tree keeps in the members written after its branches.
 
     The leaves are stepped over, and the same members follow the branches from
     ``TTree`` version 15 to 20 - which ROOT keeps writing in one order - so they
     are read whatever the record's version says. A tail that does not read the
-    way that layout says, or that leaves anything but the last pointer,
-    ``fBranchRef``, at the end of the record, is a tree of another shape: its
-    columns are still read, and nothing the tail says is believed, a friend list
-    not being worth refusing them for.
+    way that layout says, or that leaves anything but the members ``trailing``
+    says the record ends with - the last pointer, ``fBranchRef``, and for an
+    ntuple its ``fNvar`` - is a tree of another shape: its columns are still
+    read, and nothing the tail says is believed, a friend list not being worth
+    refusing them for.
     """
     try:
         buf.skip_record()  # fLeaves, which the branches already hold
@@ -820,7 +833,7 @@ def _tree_tail(buf: Buffer, version: int, source: Source) -> TreeTail:
         user_info = _user_info(buf, source)
     except FormatError:
         return TreeTail([])
-    if buf.remaining != POINTER_BYTES:  # fBranchRef, the member this record ends with
+    if buf.remaining != trailing:  # fBranchRef, and an ntuple's fNvar: the end
         return TreeTail([])
     return TreeTail(
         [friend for friend in _listed(friends) if isinstance(friend, FriendRecord)],
