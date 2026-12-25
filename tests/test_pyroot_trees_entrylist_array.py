@@ -224,3 +224,50 @@ def test_a_chain_list_that_leaves_a_file_out_says_what_the_files_it_names_kept(t
     assert [None if inside is None else list(inside) for inside in chain._listed_elements()] == [
         [0]
     ]
+
+
+def test_subtracting_a_list_drops_the_entries_it_holds_of_the_same_tree():
+    """``Subtract`` is a set difference over the entries, not a shorter list.
+
+    ``TEntryList::Subtract`` removes the entries ``elist`` holds from this list, and leaves it
+    alone when the other list belongs to another tree - which is why the same tree name and
+    file name are compared, not merely the tree's name.
+    """
+    kept, dropped = TEntryList("kept", "", "T", "one.root"), TEntryList("drop", "", "T", "one.root")
+    for entry in (0, 1, 2, 3, 9, 10, 11, 20):
+        kept.Enter(entry)
+    for entry in (1, 2, 10, 99):
+        dropped.Enter(entry)
+
+    kept.Subtract(dropped)
+    assert [kept.GetEntry(i) for i in range(kept.GetN())] == [0, 3, 9, 11, 20]
+
+    kept.Subtract(TEntryList("elsewhere", "", "T", "other.root"))
+    kept.Subtract(TEntryList("empty", "", "T", "one.root"))
+    assert (kept.GetN(), kept.GetEntry(0)) == (5, 0)
+
+    kept.Subtract(kept)
+    assert (kept.GetN(), kept.GetEntry(0)) == (0, -1)
+    kept.Subtract(dropped)  # an empty list holds nothing to drop
+    assert kept.GetN() == 0
+
+
+def test_subtracting_from_a_list_of_sub_lists_asks_each_of_them():
+    """A list of whole trees has no entries of its own: ROOT hands ``Subtract`` to each sub-list."""
+    total = TEntryList("all", "")
+    for path, entries in (("one.root", (5, 6, 7)), ("two.root", (1, 2))):
+        sub = TEntryList("", "", "T", path)
+        for entry in entries:
+            sub.Enter(entry)
+        total.AddSubList(sub)
+    dropped = TEntryList("drop", "", "T", "one.root")
+    dropped.Enter(6)
+
+    total.Subtract(dropped)
+    assert [sub.GetN() for sub in total._lists] == [2, 2]
+    assert (total.GetN(), total.GetEntry(0), total.GetEntry(2)) == (4, 5, 1)
+    alone = TEntryList("alone", "", "T", "one.root")
+    for entry in (5, 6, 7, 9):
+        alone.Enter(entry)
+    alone.Subtract(total)  # a list of whole trees lends the one sub-list of this tree
+    assert [alone.GetEntry(i) for i in range(alone.GetN())] == [6, 9]

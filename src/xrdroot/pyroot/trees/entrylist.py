@@ -65,6 +65,31 @@ class _Runs:
         self.ends = np.concatenate([self.ends[:at], pieces_high, self.ends[at + 1 :]])
         self.starts, self.ends = self.starts.astype(np.int64), self.ends.astype(np.int64)
 
+    def subtract(self, starts: Any, ends: Any) -> None:
+        """The runs ``[starts[i], ends[i])`` dropped from those held, in one sweep.
+
+        ROOT drops a subtracted list entry by entry, which is the same set; the ends of every
+        run kept and every run dropped cut the number line into pieces whose membership never
+        changes, so the pieces that survive are found at once.
+        """
+        drop_low = np.asarray(starts, dtype=np.int64)
+        drop_high = np.asarray(ends, dtype=np.int64)
+        keep = drop_high > drop_low
+        drop_low, drop_high = drop_low[keep], drop_high[keep]
+        if not len(drop_low) or not len(self.starts):
+            return
+        edges = np.unique(
+            np.concatenate([self.starts, self.ends, drop_low, drop_high]).astype(np.int64)
+        )
+        opens = edges[:-1]
+        wanted = _covered(self.starts, self.ends, opens) & ~_covered(drop_low, drop_high, opens)
+        if not wanted.any():
+            self.starts, self.ends = _NONE, _NONE
+            return
+        begins = np.flatnonzero(wanted & np.concatenate([[True], ~wanted[:-1]]))
+        finishes = np.flatnonzero(wanted & np.concatenate([~wanted[1:], [True]]))
+        self.starts, self.ends = opens[begins], edges[finishes + 1]
+
     def find(self, entry: int) -> int:
         """The run holding ``entry``, or -1."""
         at = int(np.searchsorted(self.starts, entry, side="right")) - 1
@@ -87,6 +112,12 @@ class _Runs:
             return _NONE
         return np.concatenate([np.arange(s, e, dtype=np.int64)
                                for s, e in zip(self.starts, self.ends, strict=True)])  # fmt: skip
+
+
+def _covered(low: np.ndarray[Any, Any], high: np.ndarray[Any, Any], points: Any) -> Any:
+    """Whether each of ``points`` falls inside one of the sorted, disjoint runs ``[low, high)``."""
+    at = np.searchsorted(low, points, side="right") - 1
+    return (at >= 0) & (np.asarray(points) < high[np.maximum(at, 0)])
 
 
 def file_name(path: str) -> str:
@@ -364,6 +395,22 @@ class TEntryList(_TObjectLike):
                 target._subentries[int(entry)] = (
                     np.asarray(inside, dtype=np.int64) if held is None else np.union1d(held, inside)
                 )
+
+    def Subtract(self, other: TEntryList) -> None:
+        """``Subtract``: the entries ``other`` holds of this list's tree are dropped.
+
+        ROOT subtracts one sub-list at a time when this list has them, and otherwise looks
+        among ``other``'s sub-lists for the one of the same tree and file: a list of another
+        tree leaves this one as it was, and an empty one changes nothing.
+        """
+        if self._lists is not None:
+            for each in self._lists:
+                each.Subtract(other)
+            return
+        for each in other._lists if other._lists is not None else [other]:
+            if each._tree_name == self._tree_name and each._file_name == self._file_name:
+                self._runs.subtract(each._runs.starts, each._runs.ends)
+                break
 
     def AddSubList(self, other: TEntryList) -> None:
         """``AddSubList``: ``other`` as the next sub-list."""
