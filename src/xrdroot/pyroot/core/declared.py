@@ -19,6 +19,7 @@ from __future__ import annotations
 import datetime
 import functools
 import math
+import re
 from collections.abc import Callable, Mapping
 from contextvars import ContextVar
 from typing import Any, NamedTuple, cast
@@ -182,9 +183,12 @@ def _squashed_name(name: str) -> str:
     from .reflection import _plain_spelling
 
     text = _plain_spelling(name) if "<" in name else name
-    return text.strip().replace("ULong64_t", "unsigned long long").replace(
-        "Long64_t", "long long"
-    ).replace(" ", "")
+    return (
+        text.strip()
+        .replace("ULong64_t", "unsigned long long")
+        .replace("Long64_t", "long long")
+        .replace(" ", "")
+    )
 
 
 def declaration_of(cls: type, name: str | None = None) -> Declaration:
@@ -397,7 +401,13 @@ def new_value(classname: str) -> Any:
 
 #: What a default-made value of a basic type is, for the members of a ``std::pair``.
 _ZEROS = {
-    "int": 0, "double": 0.0, "float": 0.0, "long": 0, "short": 0, "char": "\x00", "bool": False,
+    "int": 0,
+    "double": 0.0,
+    "float": 0.0,
+    "long": 0,
+    "short": 0,
+    "char": "\x00",
+    "bool": False,
 }
 
 
@@ -684,6 +694,7 @@ def _probed(obj: Any, member: str) -> Callable[[Any], Any]:
     if callable(terse):
         return lambda held: getattr(held, member[1:])()
     if isinstance(getattr(obj, "_row", None), Mapping):
+
         def from_row(held: Any) -> Any:
             row = getattr(held, "_row", None)
             if isinstance(row, Mapping) and member in row:
@@ -938,6 +949,8 @@ def _asked_class(found: Any, cls: type, name: str) -> Any:
     if isinstance(found, cls):
         return found
     row = found if isinstance(found, Mapping) else None
+    if row is None and isinstance(getattr(found, "_xrd", None), Mapping):
+        row = found._xrd  # a record of a class no wrapper here is: its members as read
     if row is None and find_class(type(found).__name__) is not None:
         row = vars(found)  # an object of another class the session declared: its members
     if row is None:
@@ -983,6 +996,83 @@ def _new(cls: type) -> Any:
         return object.__new__(cls)
 
 
+#: A collection a file holds a member in, split into the class it holds: ``vector<int>`` keeps an
+#: ``int``, which a class declaring the ``int`` itself would have to be told how to read.
+_CONTAINER = re.compile(r"(?:std::)?(?:vector|list|deque|set|multiset|forward_list)<(?P<held>.+)>")
+
+#: The members ROOT has already refused to convert, by class and member: ``BuildOld`` lays a
+#: file's members out once for each class it reads, and warns once about each it leaves out.
+_REFUSED_CONVERSIONS: set[tuple[str, str]] = set()
+
+#: The members of a declared class that a file spells as a collection, by the class and by how
+#: many records the file holds of it: the spelling is asked for every member of every object
+#: read, and working it out walks every layout the class has - which for one entry of
+#: ``roottest``'s ``Event``, a thousand objects deep, was most of a twenty-second read.
+_FILE_SPELLINGS: dict[tuple[type, int], dict[str, str]] = {}
+
+
+def _convertible(cls: type, name: str, value: Any) -> bool:
+    """Can ROOT convert this member of the file's record into the member ``cls`` declares?
+
+    A file written from another model of a class can hold a member in a collection where the
+    class declares the value itself - ``roottest``'s ``OrderClass`` writes ``vector<int>
+    fArray`` and is read by a class declaring ``int fArray[2]``. ``TStreamerInfo::BuildOld``
+    cannot convert one to the other, so it warns and leaves the member at what the class's
+    constructor made it, which is what this says and does; every other member is converted.
+    """
+    theirs = _file_spelling(cls, name)
+    held = _CONTAINER.fullmatch(theirs)
+    if held is None:
+        return True
+    ours = next((field[1] for field in cls.__dict__["_cxx_layout_"][2] if field[0] == name), "")
+    if _squashed_name(held.group("held")) != _squashed_name(ours):
+        return True
+    if (cls.__name__, name) in _REFUSED_CONVERSIONS:
+        return False
+    _REFUSED_CONVERSIONS.add((cls.__name__, name))
+    from .messages import message
+
+    message(
+        "Warning",
+        "TStreamerInfo::BuildOld",
+        "Cannot convert %s::%s from type: %s to type: %s, skip element",
+        cls.__name__,
+        name,
+        theirs,
+        ours,
+    )
+    return False
+
+
+def _file_spelling(cls: type, name: str) -> str:
+    """How a file describes the member ``name`` of ``cls``, when a file's layout spells it as a
+    class the declaration's own type is not: ``vector<int>`` for a class that declares ``int``."""
+    return _file_spellings(cls).get(name, "")
+
+
+def _file_spellings(cls: type) -> dict[str, str]:
+    """Every member of ``cls`` a file spells as a collection, and the collection it spells it as.
+
+    Kept by the number of records the file holds of the class, because a second file that
+    describes the class another way is a second spelling of the same member.
+    """
+    from .reflection import FILE_INFOS, TClass
+
+    known = FILE_INFOS.get(cls.__name__, ())
+    key = (cls, len(known))
+    kept = _FILE_SPELLINGS.get(key)
+    if kept is not None:
+        return kept
+    spelled: dict[str, str] = {}
+    for info in TClass(cls.__name__).GetStreamerInfos():
+        for element in info.GetElements():
+            text = str(element.GetTypeName()).strip()
+            if _CONTAINER.fullmatch(text):
+                spelled.setdefault(element.GetName(), text)
+    _FILE_SPELLINGS[key] = spelled
+    return spelled
+
+
 def _fill(obj: Any, cls: type, row: Mapping[str, Any]) -> None:
     """``obj`` given the members of ``row``, by the declaration of ``cls``.
 
@@ -993,16 +1083,24 @@ def _fill(obj: Any, cls: type, row: Mapping[str, Any]) -> None:
     _own, bases, _fields = cls.__dict__["_cxx_layout_"]
     for base in bases:
         _fill_base(obj, cls, str(base), row.get(str(base)))
+    filled = dict(row)
     for name, attribute, made in _fills_of(cls):
         if name not in row:
             name = _dimensioned(name, row)
         if name not in row:
             name = _moved_from(cls, name, row) or name
         if name in row:
+            if not _convertible(cls, name, row[name]):
+                continue
             setattr(obj, attribute, made(row[name], getattr(obj, attribute, None)))
+            filled[name] = getattr(obj, attribute)
     from .schemarules import apply_code_rules
 
-    apply_code_rules(cls.__name__, row, obj)
+    # A rule's code works on the members the object now holds, not on the records the file
+    # kept them as: ROOT hands its rule code the read object, so ``onfile.persist`` there is
+    # the ``TObjArray`` the class declares - an array holding the session's ``TNamed``, not
+    # the plain record a buffer read one as.
+    apply_code_rules(cls.__name__, filled, obj)
 
 
 #: The rename rules the session's dictionaries declared, by the bare name of the class a
@@ -1054,11 +1152,14 @@ def _fills_of(cls: type) -> tuple[tuple[str, str, Callable[[Any, Any], Any]], ..
     found = _FILLS.get(cls)
     if found is None:
         found = _FILLS[cls] = tuple(
-            (str(name), _attribute(str(name)),
-             acting(
-                 str(comment),
-                 _member_maker(parse_type(_unwrap_unique_ptrs(str(spelled))), dims),
-             ))
+            (
+                str(name),
+                _attribute(str(name)),
+                acting(
+                    str(comment),
+                    _member_maker(parse_type(_unwrap_unique_ptrs(str(spelled))), dims),
+                ),
+            )
             for name, spelled, comment, dims in cls.__dict__["_cxx_layout_"][2]
             if not str(comment).startswith("!")
         )
@@ -1691,8 +1792,10 @@ def _chunked_run(items: list[Any], width: int) -> list[Any]:
     width is one or what came in is not a flat run: a record read hands a shaped array, whose
     items are the elements already, and chunking it again would nest what is not nested.
     """
-    if width > 1 and len(items) % width == 0 and all(
-        not isinstance(item, (list, tuple, np.ndarray, Mapping)) for item in items
+    if (
+        width > 1
+        and len(items) % width == 0
+        and all(not isinstance(item, (list, tuple, np.ndarray, Mapping)) for item in items)
     ):
         return [items[at : at + width] for at in range(0, len(items), width)]
     return items
@@ -1734,8 +1837,9 @@ def _put(target: Any, key: Any, value: Any) -> None:
 # -- a declared class's own methods -------------------------------------------------------------
 
 #: Each declared class's no-argument methods, worked out once: a name against how to ask one
-#: entry's object for what it answers. Held weakly, since a plan says nothing outside the class.
-_METHODS_OF: WeakKeyDictionary[type, dict[str, tuple[Any, str]]] = WeakKeyDictionary()
+#: entry's object for what it answers, and which member it gives back when it gives one.
+#: Held weakly, since a plan says nothing outside the class.
+_METHODS_OF: WeakKeyDictionary[type, dict[str, tuple[Any, str, Any]]] = WeakKeyDictionary()
 
 
 def object_methods(classname: str) -> dict[str, Any]:
@@ -1761,12 +1865,12 @@ def object_methods(classname: str) -> dict[str, Any]:
     held = _METHODS_OF.get(cls)
     if held is None:
         held = _METHODS_OF[cls] = _answered_by(cls, classname)
-    return {name: Answered(ask, kind) for name, (ask, kind) in held.items()}
+    return {name: Answered(ask, kind, gives) for name, (ask, kind, gives) in held.items()}
 
 
-def _answered_by(cls: type, classname: str) -> dict[str, tuple[Any, str]]:
+def _answered_by(cls: type, classname: str) -> dict[str, tuple[Any, str, Any]]:
     """The methods ``cls`` declares itself or inherits that take no argument, and their kinds."""
-    found: dict[str, tuple[Any, str]] = {}
+    found: dict[str, tuple[Any, str, Any]] = {}
     for kind in cls.__mro__:
         for method in kind.__dict__.get("_cxx_methods_", ()):
             name, returns, takes, _virtual, is_static, _const, _x, _y, spoken = method
@@ -1774,8 +1878,33 @@ def _answered_by(cls: type, classname: str) -> dict[str, tuple[Any, str]]:
                 continue
             ask = getattr(cls, str(name), None)
             if callable(ask) and str(name) not in found:
-                found[str(name)] = (_asking(classname, str(name)), _kind_of(str(returns)))
+                spelled = _kind_of(str(returns))
+                gives = _given_by(classname, str(name)) if spelled == "O" else None
+                found[str(name)] = (_asking(classname, str(name)), spelled, gives)
     return found
+
+
+def _given_by(classname: str, method: str) -> Callable[[Any], str]:
+    """Which member of one entry's object the object ``method`` gives back, if it gives one.
+
+    ``Event::GetHistogram()`` answers with the ``fH`` member itself, which is what makes
+    ``GetHistogram().GetXaxis()`` a name of that member's axis; a method that builds an
+    object of its own answers with something the entry does not hold, and leaves nothing
+    for the rest of an expression to be read off.
+    """
+
+    def given(record: Any) -> str:
+        made = made_from(classname, _by_declared_base(classname, record))
+        try:
+            value = getattr(made, method)()
+        except Exception:  # a method that cannot be asked of a sample names no member
+            return ""
+        for name, attribute, _made in _fills_of(type(made)):
+            if getattr(made, attribute, None) is value:
+                return str(name)
+        return ""
+
+    return given
 
 
 def _asking(classname: str, method: str) -> Callable[[Any], Any]:

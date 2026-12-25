@@ -31,6 +31,7 @@ from xrdroot.file import open_root
 from xrdroot.interp import flat_reader
 from xrdroot.pycint.execute import run_source
 from xrdroot.pycxx.runtime.namespace import DECLARED
+from xrdroot.pyroot.core import schemarules
 from xrdroot.pyroot.core.declared import (
     _member_maker,
     _root_member,
@@ -41,8 +42,10 @@ from xrdroot.pyroot.core.declared import (
     made_from,
     payload_of,
     plain_value,
+    requested_object,
     root_row,
 )
+from xrdroot.pyroot.core.files import TOther
 from xrdroot.rdobjects import flat_reader_for
 from xrdroot.streamers import read_infos
 from xrdroot.wclasses import checksum
@@ -208,6 +211,30 @@ def test_a_member_whose_type_changed_is_converted_as_cpp_converts_it():
 def test_a_record_of_a_class_no_one_declared_is_not_made_into_one():
     assert made_from("NoSuchClass", {"x": 1}) is None
     assert find_class("NoSuchClass") is None
+
+
+def test_a_record_no_wrapper_covers_is_read_into_the_class_the_pointer_names(monkeypatch):
+    """``00/test3`` asks a file for its ``obj`` key as an ``Axis`` where the key holds an
+    ``ACache``, and what makes that a read rather than a refusal is the ``#pragma read`` rules
+    of the model the session declares - applied to the members of a record this namespace has
+    no wrapper for, which is what a class of an older model is."""
+    monkeypatch.setattr(schemarules, "RULES", dict(schemarules.RULES))
+    run_source("class Now { public: int count; int doubled; };", "now.h", call=False)
+    schemarules.register_rule(
+        'sourceClass="Then" targetClass="Now" source="int count" '
+        'code="{ doubled = onfile.count*2; }"'
+    )
+    found = requested_object(TOther("Then", {"count": 6}), "Now *")
+    assert type(found) is find_class("Now")
+    assert (found.count, found.doubled) == (6, 12)
+
+
+def test_a_record_no_wrapper_covers_and_nothing_converts_is_handed_back_as_it_was_read():
+    """A key whose class nothing declares and whose pointer names nothing this session
+    declares either is the object the read already dressed, not a refusal: ROOT's
+    ``GetObject`` sets the pointer to what it found."""
+    held = TOther("NoSuchClass", None)
+    assert requested_object(held, "AlsoNotDeclared *") is held
 
 
 def test_a_member_that_is_one_number_is_made_as_its_types_reading_makes_one():
@@ -513,10 +540,24 @@ def test_an_enumeration_is_an_int_by_its_own_name():
 #:     (unsigned)c->GetCheckSum(), c->GetStreamerInfo()->GetClassVersion());
 #:     c->GetStreamerInfo()->GetElements()->ls();'
 MEMBERS_OF_ROOTS = {
-    "TDatime": (0xb44671ee, 1, (
-        ("TStreamerBasicType", "fDatime", "Date (relative to 1995) + time",
-         13, 4, 0, 0, NO_DIMS, "unsigned int", ()),
-    )),
+    "TDatime": (
+        0xB44671EE,
+        1,
+        (
+            (
+                "TStreamerBasicType",
+                "fDatime",
+                "Date (relative to 1995) + time",
+                13,
+                4,
+                0,
+                0,
+                NO_DIMS,
+                "unsigned int",
+                (),
+            ),
+        ),
+    ),
 }
 
 
@@ -544,7 +585,10 @@ def test_the_arrays_root_builds_its_classes_on_are_described_as_a_file_root_wrot
         assert CARRIED_LAYOUTS[name] == donor[name], name
     sum_, version, elements = CARRIED_LAYOUTS["TArrayF"]
     assert (sum_, version, [element[0] for element in elements]) == (
-        0x4700FA2E, 1, ["TStreamerBase", "TStreamerBasicPointer"])
+        0x4700FA2E,
+        1,
+        ["TStreamerBase", "TStreamerBasicPointer"],
+    )
     # The counter is the base's member, so the counted ``fArray`` names the class it lives in.
     assert elements[1][9] == (1, "fN", "TArray")
 
@@ -570,8 +614,10 @@ def test_a_member_that_is_one_of_the_array_classes_is_an_object_naming_it():
 
 
 def test_a_member_of_one_of_roots_classes_is_an_object_any():
-    fields = (Field("fDatime", "TDatime", "date and time", ()),
-              Field("fDatimeP", "TDatime*", "-> a pointer to one", ()))
+    fields = (
+        Field("fDatime", "TDatime", "date and time", ()),
+        Field("fDatimeP", "TDatime*", "-> a pointer to one", ()),
+    )
     elements = Catalogue({"C": Declaration("C", 1, True, (), fields)}).info("C")[2]
     assert [element[:4] for element in elements] == [
         ("TStreamerObjectAny", "fDatime", "date and time", 62),
@@ -1111,6 +1157,49 @@ def test_a_branch_of_a_container_of_a_declared_class_round_trips_both_split_leve
     assert {"Item", "Held", "Filled"} <= set(infos)
 
 
+BRANCHED_TWICE = r"""
+#include <vector>
+#include "TFile.h"
+#include "TTree.h"
+class Filled { public: int a = 12; double b = 32.23; Filled() {} };
+class Item { public: double c = 65.22; Filled d; int e = 8; Item() {} };
+void twice(const char *name) {
+   {
+      TFile f(name, "RECREATE");
+      TTree t("T", "a container branched twice under one name");
+      std::vector<Item> *v = new std::vector<Item>;
+      t.Branch("v", &v);
+      t.Branch("v", &v);
+      Item one; one.c = 1.5; one.e = 7;
+      v->push_back(one);
+      v->push_back(Item());
+      t.Fill();
+      t.Write();
+   }
+   TFile f(name);
+   TTree *t = (TTree *)f.Get("T");
+   std::vector<Item> *rv = nullptr;
+   t->SetBranchAddress("v", &rv);
+   t->GetEntry(0);
+   printf("v %d %g %d %d\n", (int)rv->size(), rv->at(0).c, rv->at(0).e, rv->at(0).d.a);
+}
+"""
+
+
+def test_a_container_of_a_declared_class_branched_a_second_time_is_filled(capfd):
+    """Branching one name twice binds the address the reading side would have, and the
+    object a branch walks is the container that address wraps rather than the address: a
+    ``Fill`` still walks the ``std::vector`` the program gave it, which is what
+    ``roottest``'s ``datamodelevolution`` writes ``TestVectorA`` twice to ask. ROOT keeps the
+    second ``Branch`` of a name as the first one, and so does this.
+
+    The writer read the address itself before, and ``TypeError: 'Vector' object is not
+    iterable`` is what a macro that fills such a branch got.
+    """
+    run_source(BRANCHED_TWICE, "twice.C", ("twice.root",))
+    assert capfd.readouterr().out.splitlines() == ["v 2 1.5 7 12"]
+
+
 def test_a_pointer_in_a_container_of_a_declared_class_round_trips_as_its_own_class():
     """A container of pointers holds objects of the class it declares and of classes
     derived from it - the file describes every one of them - and each item read back is
@@ -1198,7 +1287,11 @@ def test_a_pointer_to_a_vector_of_objects_is_written_as_the_container_it_points_
     run_source(VECTOR_POINTER, "writevector.C")
     tree = ROOT.TFile("vectorfile.root").Get("tree")
     assert [branch.GetName() for branch in tree.GetListOfBranches()] == [
-        "Top", "TopSplit99.", "TopCl", "TopClSplit99."]
+        "Top",
+        "TopSplit99.",
+        "TopCl",
+        "TopClSplit99.",
+    ]
     with open_root("vectorfile.root") as f:
         infos = f._source.streamers()
     assert {"TopLevel", "TopLevelCl", "Track"} <= set(infos)
@@ -1405,10 +1498,13 @@ def test_a_std_array_member_is_the_fixed_array_root_lays_out():
     def catalogue(*fields, bases=()):
         return Catalogue({"C": Declaration("C", 1, True, bases, fields)})
 
-    info = catalogue(Field("a0", "std::array<int,4>", "", ()),
-                     Field("a1", "std::array<float,2>", "", ())).info("C")
-    assert info[2] == (("TStreamerBasicType", "a0", "", 23, 16, 4, 1, (4, 0, 0, 0, 0), "int", ()),
-                       ("TStreamerBasicType", "a1", "", 25, 8, 2, 1, (2, 0, 0, 0, 0), "float", ()))
+    info = catalogue(
+        Field("a0", "std::array<int,4>", "", ()), Field("a1", "std::array<float,2>", "", ())
+    ).info("C")
+    assert info[2] == (
+        ("TStreamerBasicType", "a0", "", 23, 16, 4, 1, (4, 0, 0, 0, 0), "int", ()),
+        ("TStreamerBasicType", "a1", "", 25, 8, 2, 1, (2, 0, 0, 0, 0), "float", ()),
+    )
     # An array of objects is not a basic type's array, and is refused rather than guessed.
     with pytest.raises(UnsupportedFeatureError, match=r"C::v is a std::array<Thing,2>, which"):
         catalogue(Field("v", "std::array<Thing,2>", "", ())).info("C")
@@ -1437,10 +1533,16 @@ def test_a_fixed_array_is_taken_apart_into_what_it_holds_and_its_lengths():
     assert _array_shape(parse_type("std::array<std::array<int,4>,3>")) == (
         parse_type("int"), (3, 4))  # fmt: skip
     assert _array_shape(parse_type("std::array<int,4>")) == (parse_type("int"), (4,))
-    for nothing in ("int", "std::array<int,4>*", "std::array<int*>",
-                    "std::array<std::array<int*>,3>,3", "std::array<int,0>",
-                    "std::array<std::array<int>,3>", "std::array<std::array<int,3>,n>",
-                    "std::array<T*,3>"):
+    for nothing in (
+        "int",
+        "std::array<int,4>*",
+        "std::array<int*>",
+        "std::array<std::array<int*>,3>,3",
+        "std::array<int,0>",
+        "std::array<std::array<int>,3>",
+        "std::array<std::array<int,3>,n>",
+        "std::array<T*,3>",
+    ):
         assert _array_shape(parse_type(nothing)) is None, nothing
 
 
@@ -1464,7 +1566,8 @@ def test_a_std_array_of_a_std_array_is_the_two_dimensional_array_root_lays_out()
         ("TStreamerBasicType", "a3", "", 23, 36, 9, 2, (3, 3, 0, 0, 0), "int", ()),
         ("TStreamerBasicType", "a8", "", 25, 36, 9, 2, (3, 3, 0, 0, 0), "float", ()),
         ("TStreamerBasicType", "b", "", 23, 48, 12, 2, (3, 4, 0, 0, 0), "int", ()),
-        ("TStreamerBasicType", "c", "", 23, 96, 24, 3, (3, 4, 2, 0, 0), "int", ()))
+        ("TStreamerBasicType", "c", "", 23, 96, 24, 3, (3, 4, 2, 0, 0), "int", ()),
+    )
 
 
 def test_a_std_array_of_a_std_array_writes_its_values_row_by_row_as_its_plain_array_does():
@@ -1493,14 +1596,21 @@ def test_a_std_array_nested_deeper_than_root_records_is_refused_by_name():
 def test_a_std_array_of_a_std_array_of_objects_is_one_element_of_two_dimensions():
     """An array of objects nested in another is still one element - the object's type with
     the array offset on it, every value's worth of room, two dimensions outermost first."""
+
     def catalogue(*fields):
-        return Catalogue({"C": Declaration("C", 1, True, (), fields),
-                          "A": Declaration("A", 1, True, (), (Field("x", "int", "", ()),))})
+        return Catalogue(
+            {
+                "C": Declaration("C", 1, True, (), fields),
+                "A": Declaration("A", 1, True, (), (Field("x", "int", "", ()),)),
+            }
+        )
 
     info = catalogue(Field("v", "std::array<std::array<A,3>,3>", "", ()),
                      Field("w", "std::array<A,9>", "", ())).info("C")  # fmt: skip
-    assert info[2] == (("TStreamerObjectAny", "v", "", 82, 72, 9, 2, (3, 3, 0, 0, 0), "A", ()),
-                       ("TStreamerObjectAny", "w", "", 82, 72, 9, 1, (9, 0, 0, 0, 0), "A", ()))
+    assert info[2] == (
+        ("TStreamerObjectAny", "v", "", 82, 72, 9, 2, (3, 3, 0, 0, 0), "A", ()),
+        ("TStreamerObjectAny", "w", "", 82, 72, 9, 1, (9, 0, 0, 0, 0), "A", ()),
+    )
 
 
 def test_an_array_of_objects_whose_value_is_not_there_is_no_element_at_all():
@@ -1509,8 +1619,12 @@ def test_an_array_of_objects_whose_value_is_not_there_is_no_element_at_all():
     from xrdroot.pyroot.core.declared import _plain_member
 
     fields = (Field("v", "std::array<A,2>", "", ()),)
-    made = Catalogue({"C": Declaration("C", 1, True, (), fields),
-                      "A": Declaration("A", 1, True, (), (Field("x", "int", "", ()),))})
+    made = Catalogue(
+        {
+            "C": Declaration("C", 1, True, (), fields),
+            "A": Declaration("A", 1, True, (), (Field("x", "int", "", ()),)),
+        }
+    )
     field = made.declared("C").fields[0]
     assert _plain_member(None, field, made) == []
 
@@ -1518,22 +1632,33 @@ def test_an_array_of_objects_whose_value_is_not_there_is_no_element_at_all():
 def test_an_array_of_objects_is_written_one_record_after_another():
     """``std::array<A,2>`` and ``A a[2]`` are the same layout - ``kOffsetL + kObject``, two
     values' worth of room, two as the length - and the values go in one record each."""
-    def catalogue(*fields, bases=()):
-        return Catalogue({"C": Declaration("C", 1, True, bases, fields),
-                           "A": Declaration("A", 1, True, (), (Field("x", "int", "", ()),))})
 
-    info = catalogue(Field("v", "std::array<A,2>", "", ()),
-                     Field("w", "A", "", (2,))).info("C")
-    assert info[2] == (("TStreamerObjectAny", "v", "", 82, 16, 2, 1, (2, 0, 0, 0, 0), "A", ()),
-                       ("TStreamerObjectAny", "w", "", 82, 16, 2, 1, (2, 0, 0, 0, 0), "A", ()))
+    def catalogue(*fields, bases=()):
+        return Catalogue(
+            {
+                "C": Declaration("C", 1, True, bases, fields),
+                "A": Declaration("A", 1, True, (), (Field("x", "int", "", ()),)),
+            }
+        )
+
+    info = catalogue(Field("v", "std::array<A,2>", "", ()), Field("w", "A", "", (2,))).info("C")
+    assert info[2] == (
+        ("TStreamerObjectAny", "v", "", 82, 16, 2, 1, (2, 0, 0, 0, 0), "A", ()),
+        ("TStreamerObjectAny", "w", "", 82, 16, 2, 1, (2, 0, 0, 0, 0), "A", ()),
+    )
 
 
 def test_an_array_of_objects_writes_one_record_per_element_and_refuses_one_it_cannot():
     """The values of an array of objects go in one record each, and one whose class nothing
     describes is refused rather than laid out by guesswork."""
+
     def catalogue(*fields, bases=()):
-        return Catalogue({"C": Declaration("C", 1, True, bases, fields),
-                           "A": Declaration("A", 1, True, (), (Field("x", "int", "", ()),))})
+        return Catalogue(
+            {
+                "C": Declaration("C", 1, True, bases, fields),
+                "A": Declaration("A", 1, True, (), (Field("x", "int", "", ()),)),
+            }
+        )
 
     with pytest.raises(UnsupportedFeatureError, match="C::v is a std::array<Unknown,2>"):
         catalogue(Field("v", "std::array<Unknown,2>", "", ())).info("C")
@@ -1574,10 +1699,21 @@ def test_an_array_of_containers_is_roots_stl_element_with_the_array_offset():
                      Field("v", "vector<int>", "", (2, 3)),
                      Field("one", "vector<int>", "", ())).info("C")  # fmt: skip
     assert info[2] == (
-        ("TStreamerSTL", "fVectorD", "array of STL vectors of doubles", 320, 96, 4, 1,
-         (4, 0, 0, 0, 0), "vector<double>", (1, 8)),
+        (
+            "TStreamerSTL",
+            "fVectorD",
+            "array of STL vectors of doubles",
+            320,
+            96,
+            4,
+            1,
+            (4, 0, 0, 0, 0),
+            "vector<double>",
+            (1, 8),
+        ),
         ("TStreamerSTL", "v", "", 320, 144, 6, 2, (2, 3, 0, 0, 0), "vector<int>", (1, 3)),
-        ("TStreamerSTL", "one", "", 300, 24, 0, 0, NO_DIMS, "vector<int>", (1, 3)))
+        ("TStreamerSTL", "one", "", 300, 24, 0, 0, NO_DIMS, "vector<int>", (1, 3)),
+    )
 
 
 def test_an_array_of_containers_writes_every_element_into_its_one_record():
@@ -1611,8 +1747,9 @@ def test_an_array_of_containers_of_objects_is_one_record_of_columns():
 def test_an_array_of_containers_of_objects_takes_the_class_version_once():
     """A ``std::complex`` has no version of its own but a checksum, and an array of its
     containers writes that pair once for the array rather than once per element."""
-    made = Catalogue({"C": Declaration("C", 1, True, (), (
-        Field("v", "vector<complex<double> >", "", (2,)),))})
+    made = Catalogue(
+        {"C": Declaration("C", 1, True, (), (Field("v", "vector<complex<double> >", "", (2,)),))}
+    )
     buf = WBuffer()
     write_members(buf, Instance("C", {"v": [[{"_real": 1.5, "_imag": 2.5}], []]}), made)
     assert bytes(buf.data).hex() == (
@@ -1652,7 +1789,8 @@ def test_a_pointer_to_a_container_is_roots_stl_pointer_element():
     assert elements[1:] == (
         ("TStreamerSTL", "fVint", "", 71, 8, 0, 0, NO_DIMS, "vector<int>*", (41, 3)),
         ("TStreamerSTL", "fS", "", 71, 8, 0, 0, NO_DIMS, "string*", (365, 365)),
-        ("TStreamerSTL", "fA", "", 91, 16, 2, 1, (2, 0, 0, 0, 0), "vector<int>*", (41, 3)))
+        ("TStreamerSTL", "fA", "", 91, 16, 2, 1, (2, 0, 0, 0, 0), "vector<int>*", (41, 3)),
+    )
 
 
 def test_a_pointer_to_a_container_is_written_as_the_container_root_writes():
@@ -1674,11 +1812,31 @@ def test_a_container_of_pointers_to_strings_holds_pointers_to_objects():
     """``list<string *>`` is ``kObjectp``, 63, as any container of pointers is - ROOT needs no
     class of the kit for the thing pointed at, so the bigevent roottest's ``fListStringp`` is
     laid out rather than refused."""
-    made = Catalogue({"C": Declaration("C", 1, True, (), (
-        Field("fListStringp", "list<string *>", "STL list of pointers to strings", ()),))})
+    made = Catalogue(
+        {
+            "C": Declaration(
+                "C",
+                1,
+                True,
+                (),
+                (Field("fListStringp", "list<string *>", "STL list of pointers to strings", ()),),
+            )
+        }
+    )
     assert made.info("C")[2] == (
-        ("TStreamerSTL", "fListStringp", "STL list of pointers to strings", 300, 24, 0, 0,
-         NO_DIMS, "list<string*>", (2, 63)),)
+        (
+            "TStreamerSTL",
+            "fListStringp",
+            "STL list of pointers to strings",
+            300,
+            24,
+            0,
+            0,
+            NO_DIMS,
+            "list<string*>",
+            (2, 63),
+        ),
+    )
 
 
 def test_a_counted_array_of_strings_is_roots_streamer_loop_holding_the_counter():
@@ -1689,8 +1847,19 @@ def test_a_counted_array_of_strings_is_roots_streamer_loop_holding_the_counter()
     made = _a_class_holding_counted_strings()
     assert made.info("Probe")[2][1:] == (
         ("TStreamerBasicType", "fN", "how many strings", 6, 4, 0, 0, NO_DIMS, "int", ()),
-        ("TStreamerLoop", "fS", "[fN] the strings", 501, 8, 0, 0, NO_DIMS, "TString*",
-         (1, "fN", "Probe")))
+        (
+            "TStreamerLoop",
+            "fS",
+            "[fN] the strings",
+            501,
+            8,
+            0,
+            0,
+            NO_DIMS,
+            "TString*",
+            (1, "fN", "Probe"),
+        ),
+    )
 
 
 def _a_class_holding_counted_strings() -> Catalogue:
@@ -1706,11 +1875,11 @@ def test_a_counted_array_of_strings_is_written_as_one_record_of_them():
     the oracle's, for the same class holding ``a``, ``bb``, ``ccc`` and then nothing."""
     made = _a_class_holding_counted_strings()
     cases = {
-        "three": ({"fN": 3, "fS": ["a", "bb", "ccc"]},
-                  "4000001f0001" "00010000000000000000" "00000003"
-                  "4000000b000a" "0161" "026262" "03636363"),
-        "none": ({"fN": 0, "fS": None},
-                 "40000016" "0001" "00010000000000000000" "00000000" "40000002000a"),
+        "three": (
+            {"fN": 3, "fS": ["a", "bb", "ccc"]},
+            "4000001f000100010000000000000000000000034000000b000a016102626203636363",
+        ),
+        "none": ({"fN": 0, "fS": None}, "400000160001000100000000000000000000000040000002000a"),
     }
     for case, (members, expected) in cases.items():
         buf = WBuffer()
@@ -1759,6 +1928,7 @@ def test_only_a_pointer_a_count_says_how_many_of_is_a_streamer_loop():
     """The counted loop is the counted loop alone: an uncounted pointer is the one object it
     points at, an array of pointers is still the array the array rules make, and a pointer to
     a class nothing knows, or one star too many, is refused by name rather than guessed at."""
+
     def elements(*fields: Field) -> tuple[Element, ...]:
         return Catalogue({"C": Declaration("C", 1, False, (), fields)}).info("C")[2]
 
@@ -1803,8 +1973,7 @@ def test_a_counted_pointer_holding_fewer_objects_than_the_count_is_refused():
     made = _a_class_holding_counted_objects()
     buf = WBuffer()
     with pytest.raises(ValueError, match=r"fP holds 1 objects where fN says 2"):
-        write_instance(
-            buf, Instance("Probe", {"TObject": {}, "fN": 2, "fP": [{"fX": 1}]}), made)
+        write_instance(buf, Instance("Probe", {"TObject": {}, "fN": 2, "fP": [{"fX": 1}]}), made)
 
 
 def _a_class_holding_an_array_of_pointers(comment: str) -> Catalogue:
@@ -1830,8 +1999,7 @@ def test_an_array_of_pointers_an_arrow_owns_is_written_one_record_after_another(
                    made)  # fmt: skip
     # Two ``Point`` records, the version word and the version, then ``fX``: no tag of a class
     # in front of either, since the layout already says the elements are points.
-    assert bytes(buf.data).endswith(bytes.fromhex(
-        "40000006" "0001" "0000000b" "40000006" "0001" "00000016"))
+    assert bytes(buf.data).endswith(bytes.fromhex("4000000600010000000b40000006000100000016"))
 
 
 def test_an_array_of_pointers_with_no_arrow_is_written_with_a_tag_each():
@@ -1842,8 +2010,9 @@ def test_an_array_of_pointers_with_no_arrow_is_written_with_a_tag_each():
     assert made.info("Holder")[2][1][3] == 69
     buf = WBuffer()
     write_instance(buf, Instance("Holder", {"TObject": {}, "f": [{"fX": 16}]}), made)
-    assert bytes(buf.data).endswith(bytes.fromhex(
-        "40000014" "ffffffff" "506f696e7400" "40000006" "0001" "00000010" "00000000"))
+    assert bytes(buf.data).endswith(
+        bytes.fromhex("40000014ffffffff506f696e74004000000600010000001000000000")
+    )
 
 
 def test_an_array_of_pointers_holding_more_pointers_than_it_has_room_for_is_refused():
@@ -1882,7 +2051,8 @@ def test_a_member_of_a_template_instance_is_an_object_held_in_place_of_that_clas
         "template2<template1<int>>": Declaration("template2<template1<int>>", 1, True, (), ()),
     })  # fmt: skip
     assert made.info("Event")[2] == (
-        ("TStreamerObjectAny", "fTemplateMember", "", 62, 8, 0, 0, NO_DIMS, spelled, ()),)
+        ("TStreamerObjectAny", "fTemplateMember", "", 62, 8, 0, 0, NO_DIMS, spelled, ()),
+    )
     assert set(made.entries()) == {"Event", "template2<template1<int>>"}
 
 
@@ -1905,15 +2075,24 @@ def test_an_instantiated_template_is_described_by_the_declaration_and_not_by_roo
         spelled: Declaration(spelled, 1, True, (), ()),
     })  # fmt: skip
     assert made.info("Holder")[2][1] == (
-        "TStreamerObjectAny", "fTemplateMember", "", 62, 8, 0, 0, NO_DIMS, spelled, ())
+        "TStreamerObjectAny",
+        "fTemplateMember",
+        "",
+        62,
+        8,
+        0,
+        0,
+        NO_DIMS,
+        spelled,
+        (),
+    )
     buf = WBuffer()
     write_instance(buf, Instance("Holder", {
         "fN": 5, "fTemplateMember": {}, "fAfter": 3}), made)  # fmt: skip
     # The record ROOT 6.40.04 writes for a ``Holder`` of the same three members: no tag in
     # front of the member - the layout already says a class is held there - and no bytes of
     # its own, an empty class being nothing but its version word and its checksum.
-    assert bytes(buf.data) == bytes.fromhex(
-        "40000014" "0001" "00000005" "40000006" "0000" "f1819316" "00000003")
+    assert bytes(buf.data) == bytes.fromhex("40000014000100000005400000060000f181931600000003")
 
 
 TEMPLATE_MEMBER = r"""
@@ -1946,7 +2125,10 @@ def test_a_template_instance_is_found_by_the_spelling_a_streamer_names_it_with()
     assert spaced is not None
     assert find_class("template2<template1<int>>") is spaced
     assert set(catalogue_of(find_class("TemplateHolder")).declarations) == {
-        "TemplateHolder", "template1<int>", "template2<template1<int> >"}
+        "TemplateHolder",
+        "template1<int>",
+        "template2<template1<int> >",
+    }
 
 
 def test_an_object_holding_a_template_instance_is_written_and_read_back_whole():
@@ -1958,7 +2140,8 @@ def test_an_object_holding_a_template_instance_is_written_and_read_back_whole():
     h = ROOT.TFile("template-member.root").Get("h")
     assert type(h).__name__ == "TemplateHolder" and h.fN == 7
     assert _streamers("template-member.root")["TemplateHolder"]["fTemplateMember"].typename == (
-        "template2<template1<int> >")
+        "template2<template1<int> >"
+    )
 
 
 #: ROOT 6.40.04's ``TBufferFile::WriteObjectAny`` of a ``classWithComplex(1, 2, 3, 4)`` - a
@@ -2032,8 +2215,18 @@ def test_a_complex_in_an_array_behind_a_pointer_or_in_a_vector_is_roots_layout()
     assert elements[2:5] == (
         ("TStreamerObjectAny", "arr", "", 82, 48, 3, 1, (3, 0, 0, 0, 0), "complex<double>", ()),
         ("TStreamerObjectAnyPointer", "pnull", "", 69, 8, 0, 0, NO_DIMS, "complex<float>*", ()),
-        ("TStreamerObjectAnyPointer", "palways", "-> never null", 68, 8, 0, 0, NO_DIMS,
-         "complex<double>*", ()),
+        (
+            "TStreamerObjectAnyPointer",
+            "palways",
+            "-> never null",
+            68,
+            8,
+            0,
+            0,
+            NO_DIMS,
+            "complex<double>*",
+            (),
+        ),
     )
     assert elements[5][8:] == ("vector<complex<double> >", (1, 61))
     double = complex_type("double")
@@ -2064,15 +2257,14 @@ def test_a_complex_named_on_its_own_is_written_as_root_writes_the_object():
     catalogue = Catalogue({})
     buf = WBuffer()
     write_value(buf, "complex<double>", complex_type("double")(3, 4), catalogue)
-    assert bytes(buf.data).hex() == (
-        "400000160000db2371a140080000000000004010000000000000"
-    )
+    assert bytes(buf.data).hex() == ("400000160000db2371a140080000000000004010000000000000")
     assert catalogue.entries()["complex<double>"][:2] == (0xDB2371A1, 1)
 
 
 def test_a_complex_of_a_width_this_writer_has_no_number_for_is_refused():
     """A complex is two numbers of one width, so one of a type that is not a number this
     writer packs - or written without its width at all - is refused rather than guessed at."""
+
     def catalogue(*fields):
         return Catalogue({"C": Declaration("C", 1, True, (), fields)})
 
@@ -2081,7 +2273,7 @@ def test_a_complex_of_a_width_this_writer_has_no_number_for_is_refused():
             catalogue(Field("c", spelled, "", ())).info("C")
 
 
-DOXYGEN = r'''
+DOXYGEN = r"""
 class Documented {
 public:
    Int_t fPlain; ///< A plain persistent member.
@@ -2092,7 +2284,7 @@ public:
 
    ClassDef(Documented, 1);
 };
-'''
+"""
 
 
 def test_a_doxygen_trailing_comment_documents_a_member_it_does_not_hide_it():
@@ -2249,12 +2441,16 @@ def test_an_object_is_plain_data_by_the_plan_its_declaration_makes_once():
     outer = cls()
     plan = _plan(catalogue, "Outer")
     assert [(field.name, found is None) for field, _kept_in, found in plan.fields] == [
-        ("fN", True), ("fX", True), ("fArr", False), ("fVec", False), ("fInner", False)]
+        ("fN", True),
+        ("fX", True),
+        ("fArr", False),
+        ("fVec", False),
+        ("fInner", False),
+    ]
     taken = {field.name: _plain_member(getattr(outer, _attribute(field.name)), field, catalogue)
              for field, _kept_in, _found in plan.fields}  # fmt: skip
     assert dict(instance_of(outer, "Outer", catalogue).members) == taken
     assert taken["fN"] == 7 and taken["fInner"].members["v"] == 3
-
 
 
 def test_a_class_is_read_by_one_reader_however_many_records_it_has():
@@ -2343,8 +2539,7 @@ def test_a_tbits_member_inside_a_clones_array_element_is_the_bits_it_holds():
     run_source("class Bit { public: TBits fBits; };\nint nothing() { return 0; }", "bits.C", ())
     raw = np.zeros(2, np.uint8)
     raw[0] = 0b00010100  # bits 2 and 4
-    held = Clones([{"fBits": Named({"fNbits": 12, "fNbytes": 2, "fAllBits": raw}, "TBits")}],
-                  "Bit")
+    held = Clones([{"fBits": Named({"fNbits": 12, "fNbytes": 2, "fAllBits": raw}, "TBits")}], "Bit")
     back = converted(held, parse_type("TClonesArray*"), None)
     assert isinstance(back, TClonesArray)
     bit = next(iter(back))
@@ -2493,7 +2688,8 @@ def test_a_container_base_is_written_in_front_of_the_members_its_class_declares(
     # What the object holds is what its base holds: the member the base's element names.
     assert list(value.members["vector<unsigned short>"]) == [3, 5]
     assert ROOT_BYTES(value, catalogue) == bytes.fromhex(
-        "400000140001" "4000000a000a0000000200030005" "00000000")
+        "4000001400014000000a000a000000020003000500000000"
+    )
 
 
 def ROOT_BYTES(value: Instance, catalogue: Catalogue) -> bytes:
@@ -2555,8 +2751,10 @@ def test_a_container_of_roots_core_objects_is_written_by_the_members_their_layou
     write_members(buf, Instance("Drawn", {"objects": [held]}), catalogue)
     # The two empty containers the class declares first, then - version 10 of a member-wise
     # container, ``TObject``'s version and the count - one column per member of a ``TObject``.
-    assert bytes(buf.data)[24:].hex() == "40000010" + "400a" + "0001" + "00000001" \
-        + "00000000" + "03000000"
+    assert (
+        bytes(buf.data)[24:].hex()
+        == "40000010" + "400a" + "0001" + "00000001" + "00000000" + "03000000"
+    )
 
 
 def test_an_array_of_tstrings_is_one_string_element_with_the_array_offset():
@@ -2567,14 +2765,14 @@ def test_an_array_of_tstrings_is_one_string_element_with_the_array_offset():
     the twelve ``TString``s of the bigevent roottest's ``Event::fNames`` are described so."""
     made = _a_class_holding_an_array_of_tstrings()
     _version, _sum, elements = made.info("P")
-    assert elements[1] == (
-        "TStreamerString", "f", "", 85, 48, 2, 1, (2, 0, 0, 0, 0), "TString", ())
+    assert elements[1] == ("TStreamerString", "f", "", 85, 48, 2, 1, (2, 0, 0, 0, 0), "TString", ())
     assert checksum("P", elements) == 3007492621  # the oracle's for that class
 
 
 def _a_class_holding_an_array_of_tstrings() -> Catalogue:
-    return Catalogue({"P": Declaration("P", 1, True, ("TObject",), (
-        Field("f", "TString", "", (2,)),))})
+    return Catalogue(
+        {"P": Declaration("P", 1, True, ("TObject",), (Field("f", "TString", "", (2,)),))}
+    )
 
 
 def test_an_array_of_tstrings_is_written_one_string_after_another():
@@ -2584,8 +2782,10 @@ def test_an_array_of_tstrings_is_written_one_string_after_another():
     slot the object holds no string for is the empty string ROOT's own default-made
     ``TString`` is."""
     made = _a_class_holding_an_array_of_tstrings()
-    for given, expected in ((("ab", "cd"), "40000008000a026162026364"),
-                            (("ab",), "40000006000a02616200")):
+    for given, expected in (
+        (("ab", "cd"), "40000008000a026162026364"),
+        (("ab",), "40000006000a02616200"),
+    ):
         buf = WBuffer()
         write_instance(buf, Instance("P", {"TObject": {}, "f": list(given)}), made)
         assert bytes(buf.data).endswith(bytes.fromhex(expected)), given
@@ -2699,16 +2899,18 @@ def test_a_tdatime_member_is_the_moment_it_stands_for():
 
 
 def test_a_tdatime_is_the_one_packed_word_root_writes_for_it():
-    made = Catalogue({"C": Declaration("C", 1, True, (), (
-        Field("fD", "TDatime", "date and time", ()),))})
+    made = Catalogue(
+        {"C": Declaration("C", 1, True, (), (Field("fD", "TDatime", "date and time", ()),))}
+    )
     buf = WBuffer()
     write_members(buf, Instance("C", {"fD": datetime.datetime(2006, 1, 2, 15, 4, 5)}), made)
     assert bytes(buf.data).hex() == "2c44f105"  # what as_datetime unpacks
 
 
 def test_a_tdatime_that_is_not_a_moment_is_refused():
-    made = Catalogue({"C": Declaration("C", 1, True, (), (
-        Field("fD", "TDatime", "date and time", ()),))})
+    made = Catalogue(
+        {"C": Declaration("C", 1, True, (), (Field("fD", "TDatime", "date and time", ()),))}
+    )
     buf = WBuffer()
     with pytest.raises(UnsupportedFeatureError, match="a TDatime is written as the moment"):
         write_members(buf, Instance("C", {"fD": 20060102}), made)
@@ -2908,7 +3110,8 @@ def test_a_class_only_a_transient_member_reaches_is_not_laid_out():
     ``Node`` the transient members name, and whose file carries no ``LHCb::Node`` either."""
     run_source(
         "class Inner { public: int m_x = 3; };\n"
-        "class TransientMember { public: Inner m_t; //! transi\n" "};\n"
+        "class TransientMember { public: Inner m_t; //! transi\n"
+        "};\n"
         "class ValueMember { public: Inner m_v; };\n"
         "void holder() {}\n",
         "reached.C",
