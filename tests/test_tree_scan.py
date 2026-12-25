@@ -13,13 +13,32 @@ from __future__ import annotations
 
 import io
 import pathlib
+from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from xrdroot import chain, open_root
-from xrdroot.scan import Field, _printed
+from xrdroot.formula.columns import WholeObjectColumn
+from xrdroot.pyroot import TFile
+from xrdroot.scan import Field, _printed, _results
 
 DATA = pathlib.Path(__file__).parent / "data"
+
+#: What ROOT 6.40's ``Scan("*")`` heads its table with for ``small-evnt-tree-fullsplit.root``:
+#: ``evt`` member by member in the order its class holds them, no column of its own for the
+#: ``P3`` inside it (nothing has a dictionary of the class, so no value of it can be asked), and
+#: ``ArrayI16[10]`` short of the shape the reader lists that branch with.
+ROOT_EVT = (
+    "evt.Beg", "evt.I16", "evt.I32", "evt.I64", "evt.U16", "evt.U32",
+    "evt.U64", "evt.F32", "evt.F64", "evt.Str", "evt.ArrayI16", "evt.ArrayI32",
+    "evt.ArrayI64", "evt.ArrayU16", "evt.ArrayU32", "evt.ArrayU64", "evt.ArrayF32",
+    "evt.ArrayF64", "evt.N", "evt.SliceI16", "evt.SliceI32", "evt.SliceI64",
+    "evt.SliceU16", "evt.SliceU32", "evt.SliceU64", "evt.SliceF32", "evt.SliceF64",
+    "evt.StdStr", "evt.StlVecI16", "evt.StlVecI32", "evt.StlVecI64", "evt.StlVecU16",
+    "evt.StlVecU32", "evt.StlVecU64", "evt.StlVecF32", "evt.StlVecF64", "evt.StlVecStr",
+    "evt.End",
+)  # fmt: skip
 
 
 @pytest.fixture
@@ -196,6 +215,96 @@ def test_a_chain_is_scanned_across_its_files():
             "*        0 *         0 *         0 *",
             "*        5 *         5 *         0 *",
         ]
+
+
+def test_a_star_scans_every_branch_of_a_tree_that_holds_no_objects():
+    """``*`` of a tree of plain branches is each of them once, in the file's own order.
+
+    The expansion is the player's, which is what ``TTree::Scan`` asks - the engine's ``scan``
+    expands ``*`` to its readable columns itself - so the tree is reached the way a macro
+    reaches it, through ``TFile``.
+    """
+    with TFile(str(DATA / "small-flat-tree.root")) as f:
+        tree = f.Get("tree")
+        names = tree._scan_names("*").split(":")
+        readable = list(tree._source.readable())
+    assert names == readable
+
+
+def test_a_star_scans_a_whole_object_s_members_under_the_objects_name():
+    """A branch the file wrote as one object is scanned member by member, ``evt.I16``.
+
+    Three things make that less than a list of the branches: the branch holding a member of a
+    split object is no column of its own, or ROOT's header would carry ``I16`` beside
+    ``evt.I16``; a member no dictionary describes is left out, as the ``P3`` inside ``evt``
+    is; and a fixed-size array member is named without the shape the reader lists it with.
+
+    ROOT's header for this file is these eight-and-thirty names, then ``evt.P3.Px`` and its
+    two: this reader also lists the split object as a branch of its own, ``P3``, and the
+    three columns take that branch's name.
+    """
+    with TFile(str(DATA / "small-evnt-tree-fullsplit.root")) as f:
+        names = f.Get("tree")._scan_names("*").split(":")
+    assert [name for name in names if not name.startswith("P3.")] == list(ROOT_EVT)
+    assert names[-3:] == ["P3.Px", "P3.Py", "P3.Pz"]
+
+
+def test_a_star_leaves_out_a_branch_the_file_cannot_be_read_for():
+    """A branch whose bytes this reader refuses would print the same empty cell every row, so
+    a ``*`` that named it would spend the scan on it; ROOT lists no column it has no value for."""
+    with TFile(str(DATA / "small-flat-tree.root")) as f:
+        tree = f.Get("tree")
+        every = tree._scan_names("*").split(":")
+        tree._source.unreadable["Float64"] = "a shape no file has written"
+        assert tree._scan_names("*").split(":") == [n for n in every if n != "Float64"]
+
+
+def test_a_column_of_whole_objects_scans_as_the_zero_pointer_root_prints():
+    """ROOT does not stop a scan at a column it cannot ask a value of: it prints the pointer
+    the object was written as, which for one nothing held is ``0``. This table is ROOT's own
+    for ``object-branches-6.40.root``, from ``root -l -b -q``."""
+    with open_root(str(DATA / "object-branches-6.40.root")) as f:
+        assert f["t"].scan("tlv", entries=3) == _table("""
+            ************************
+            *    Row   *       tlv *
+            ************************
+            *        0 *         0 *
+            *        1 *         0 *
+            *        2 *         0 *
+            ************************
+        """)
+
+
+class _Refusing:
+    """A table whose read refuses one column of whole objects, as the engine's does."""
+
+    def __init__(self, column: str) -> None:
+        self.column = column
+        self.asked: list[list[str]] = []
+
+    def results(self, columns, read, total, missing):
+        self.asked.append(sorted(columns))
+        if isinstance(columns.get(self.column), np.ndarray):
+            return columns
+        raise WholeObjectColumn(self.column, "it holds whole objects one dictionary per value")
+
+
+def test_a_refused_column_the_scan_asked_for_becomes_a_column_of_zeros():
+    """The zeros go in the column the refusal names and the batch is read again, so a column
+    refused for what it holds is what ROOT prints a zero pointer for, not the end of the scan."""
+    refused = _Refusing("tlv")
+    read = SimpleNamespace(numbers=np.zeros(2))
+    given = _results(refused, {"tlv": object(), "n": object()}, read, 2, SimpleNamespace())
+    assert list(given["tlv"]) == [0.0, 0.0]
+    assert refused.asked == [["n", "tlv"], ["n", "tlv"]]  # the same columns, read again
+
+
+def test_a_refusal_naming_a_column_the_scan_never_asked_for_is_raised():
+    """The zeros are for a column the scan named, so a refusal naming anything else - an
+    expression's own, which no column of the scan is - has nowhere to go and is raised."""
+    read = SimpleNamespace(numbers=np.zeros(2))
+    with pytest.raises(WholeObjectColumn, match="one dictionary per value"):
+        _results(_Refusing("unasked"), {"tlv": object()}, read, 2, SimpleNamespace())
 
 
 def test_what_a_scan_cannot_mean_is_refused(flat):

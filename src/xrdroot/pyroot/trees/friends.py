@@ -17,7 +17,7 @@ from typing import Any, NamedTuple
 import numpy as np
 
 from ...objects import IndexRecord
-from ._base import ListOf
+from ._base import ListOf, null_list
 from .core import as_root_reads
 from .reading import _Reading
 
@@ -38,20 +38,51 @@ class TTreeIndex:
 
     def __init__(
         self,
-        major: str = "",
-        minor: str = "0",
-        keys: list[tuple[int, int]] | None = None,
+        major: Any = "",
+        minor: Any = "0",
+        keys: Any = None,
         *,
         tree: Any = None,
     ) -> None:
+        if tree is None and isinstance(keys, str) and _is_a_tree(major):
+            # TTreeIndex(tree, majorname, minorname): the form a macro writes, which has the
+            # tree read its own values for the two names rather than being given them.
+            tree, major, minor, keys = major, minor, keys, None
         self.major = str(major)
         self.minor = str(minor)
         self._tree = tree
         #: Every entry's two values, by entry: what is written, sorted, with the tree.
-        self.keys = list(keys or ())
+        self.keys = list(keys) if keys is not None else _index_keys(tree, self.major, self.minor)
         self._order: np.ndarray[Any, Any] | None = None
         self._rebuild()
+        self._report_duplicates()
 
+    def _report_duplicates(self) -> None:
+        """Say what ROOT says when two entries carry one key, and look only for that one
+        unless ``gDebug`` asks for every duplicate."""
+        from ..core import troot
+        from ..core.messages import Error, Warning
+
+        found = _duplicate_entries(self.keys)
+        if not found:
+            return
+        every = int(getattr(troot, "gDebug", 0)) >= 1
+        for entry in found if every else found[:1]:
+            major, minor = self.keys[entry]
+            Error(
+                "TTreeIndex::TTreeIndex",
+                "In entry %d, a duplicate key was found value at (%s, %s) = (%d, %d)",
+                entry,
+                self.major,
+                self.minor,
+                major,
+                minor,
+            )
+        if not every:
+            Warning(
+                "TTreeIndex::TTreeIndex",
+                "Further potential duplicates won't be checked, use gDebug >= 1 to check all.",
+            )
     def _rebuild(self) -> None:
         self.entries: dict[tuple[int, int], int] = {}
         for entry, key in enumerate(self.keys):
@@ -139,14 +170,34 @@ class TTreeIndex:
         return "TTreeIndex"
 
     def Print(self, option: Any = "") -> None:
-        """``TTreeIndex::Print``: print the index header and (with ``all``) sorted entries."""
-        print(f"Majorname={self.major} Minorname={self.minor}")
-        if "all" in str(option).lower():
-            rec = self.record()
-            for major, minor, entry in zip(
-                rec.majors.tolist(), rec.minors.tolist(), rec.entries.tolist(), strict=True
-            ):
-                print(f"({major}, {minor}) -> {entry}")
+        """``TTreeIndex::Print``: ROOT's own table of the entries in key order, each beside the
+        two values it is found by; ``all`` adds the number of the entry it was read from."""
+        every = "all" in str(option).lower()
+        rule = "*" * _index_table_width(4 if every else 3)
+        print()
+        print(rule)
+        print(f"*    Index of Tree: {_indexed_tree(self._tree)}")
+        print(rule)
+        columns: tuple[Any, ...] = ("serial", self.major, self.minor)
+        print(_index_row((*columns, "entry number") if every else columns))
+        print(rule)
+        for row in self._printed_rows(every):
+            print(_index_row(row))
+
+    def _printed_rows(self, every: bool) -> list[tuple[Any, ...]]:
+        """The serial, the entry's two values and - with ``all`` - its entry number, one tuple
+        per entry of the index."""
+        record = self.record()
+        rows = list(
+            zip(
+                range(len(self.keys)),
+                record.majors.tolist(),
+                record.minors.tolist(),
+                record.entries.tolist(),
+                strict=True,
+            )
+        )
+        return rows if every else [row[:3] for row in rows]
 
 
 class TChainIndex(TTreeIndex):
@@ -170,18 +221,21 @@ def _chain_index(counts: list[int], keys: list[tuple[int, int]]) -> type[TTreeIn
     start = 0
     ordered = True
     for count in counts:
-        part = keys[start:start + count]
+        part = keys[start : start + count]
         start += count
         if part:
             if previous is not None and previous > min(part):
-                Warning("TChainIndex::TChainIndex",
-                        "The indices in files of this chain aren't sorted.")
+                Warning(
+                    "TChainIndex::TChainIndex", "The indices in files of this chain aren't sorted."
+                )
                 ordered = False
             previous = max(part)
     if ordered:
         return TChainIndex
-    Warning("TTreePlayer::BuildIndex",
-            "Creating a TChainIndex unsuccessful - switching to TTreeIndex (much slower)")
+    Warning(
+        "TTreePlayer::BuildIndex",
+        "Creating a TChainIndex unsuccessful - switching to TTreeIndex (much slower)",
+    )
     return TTreeIndex
 
 
@@ -353,8 +407,11 @@ class _Friends(_Reading):
         from .copying import subset
 
         found = [self._entries_in(backing, friend._index) for _, friend in indexed]
-        rows = (np.arange(len(backing)) if scan else
-                np.flatnonzero(np.logical_and.reduce([matched >= 0 for matched in found])))
+        rows = (
+            np.arange(len(backing))
+            if scan
+            else np.flatnonzero(np.logical_and.reduce([matched >= 0 for matched in found]))
+        )
         view = as_root_reads(subset(backing, rows, self._name or "tree"))
         for (alias, friend), matched in zip(indexed, found, strict=True):
             places = matched[rows]
@@ -420,15 +477,20 @@ class _Friends(_Reading):
         """``SetTreeIndex(index)``: attach a ``TTreeIndex`` or ``TChainIndex`` to this tree."""
         self._index = index
 
-    def BuildIndex(self, major: str, minor: str = "0") -> int:
-        """Index the entries by ``major`` and ``minor``; how many were indexed comes back."""
-        read = self._backing().arrays([major, minor], aliases=self._known_aliases())
-        keys = list(zip(_integers(read[major]), _integers(read[minor]), strict=False))
+    def BuildIndex(self, major: str, minor: str = "0", *flags: Any) -> int:
+        """Index the entries by ``major`` and ``minor``.
+
+        A plain tree answers how many entries it indexed; a chain answers whether an index
+        could be built at all - ``1`` - because its index covers ranges of several files
+        rather than one run of entries. ROOT 6.40's two further flags choose a wider
+        comparison of the key values; the keys here are whole numbers of any width already.
+        """
+        keys = _index_keys(self, major, minor)
         cls = TTreeIndex
         if self._classname == "TChain":
             cls = _chain_index(self._backing().counts, keys)
         self._index = cls(major, minor, keys, tree=self)
-        return len(keys)
+        return 1 if self._classname == "TChain" else len(keys)
 
     def GetEntryNumberWithIndex(self, major: Any, minor: Any = 0) -> int:
         """The entry whose index values are these, or ``-1``."""
@@ -448,8 +510,13 @@ class _Friends(_Reading):
         return -1 if entry < 0 else self.GetEntry(entry)
 
     def SetEntryList(self, entries: Any, option: str = "") -> None:
-        """Go through only the entries in ``entries`` from now on; ``None`` for all again."""
-        self._entry_list = entries
+        """Go through only the entries in ``entries`` from now on; ``None`` for all again.
+
+        A C++ ``nullptr`` arrives here as ``0``, and ROOT reads a null list as no list at
+        all - ``tree->SetEntryList(0)`` is how a macro puts a tree back to every entry - so
+        the two spellings have to mean the same thing to the reads that follow.
+        """
+        self._entry_list = None if null_list(entries) else entries
 
     def GetEntryList(self) -> Any:
         return self._entry_list
@@ -458,13 +525,89 @@ class _Friends(_Reading):
         """The entries the entry list names, in order, by their numbers in this tree."""
         return self._entry_list._entries()
 
-    def _enter_in(self, entries: Any, kept: list[int]) -> None:
-        """Put this tree's entries ``kept`` in the list ``entries``, for ``Draw(">>list")``."""
-        entries._enter_many(kept, self)
+    def _listed_elements(self) -> list[Any] | None:
+        """Which elements of each listed entry the entry list keeps, entry by entry, or
+        ``None`` when it keeps whole entries - a plain ``TEntryList`` always does."""
+        subentries = getattr(self._entry_list, "_subentries", None)
+        if not subentries:
+            return None
+        return [subentries.get(int(entry)) for entry in self._listed()]
+
+    def _enter_in(self, entries: Any, kept: list[int], elements: Any = None) -> None:
+        """Put this tree's entries ``kept`` in the list ``entries``, for ``Draw(">>list")``,
+        each with the elements of it a cut kept if it kept some."""
+        entries._enter_many(kept, self, elements)
 
 
 def _integers(values: Any) -> list[int]:
-    return [int(value) for value in np.broadcast_to(np.asarray(values), (len(values),))]
+    """One whole number per entry of ``values``.
+
+    A branch of arrays holds an array of numbers per entry, and an index of such a branch is
+    an index of its first element - ROOT reads ``BuildIndex("otherNumbers")`` as
+    ``BuildIndex("otherNumbers[0]")`` - so that is what an entry contributes to a key.
+    """
+    array = np.asarray(values)
+    if array.ndim > 1 or array.dtype == object:
+        return [_first_number(value) for value in array]
+    return [int(value) for value in np.broadcast_to(array, (len(array),))]
+
+
+def _first_number(value: Any) -> int:
+    """The first number of one entry's array, or ``0`` where that entry holds none."""
+    items = list(value) if hasattr(value, "__len__") else [value]
+    return int(items[0]) if len(items) else 0
+
+
+def _is_a_tree(value: Any) -> bool:
+    """Is ``value`` a tree or a chain, the first argument of ROOT's own index constructor?"""
+    return hasattr(value, "GetEntries") and hasattr(value, "BuildIndex")
+
+
+def _index_keys(tree: Any, major: str, minor: str) -> list[tuple[int, int]]:
+    """The two values of every entry of ``tree``, which is what an index is built from."""
+    if tree is None:
+        return []
+    read = tree._backing().arrays([major, minor], aliases=tree._known_aliases())
+    return list(zip(_integers(read[major]), _integers(read[minor]), strict=False))
+
+
+def _duplicate_entries(keys: list[tuple[int, int]]) -> list[int]:
+    """Which entries carry a key an entry before them already has, in the order ROOT meets
+    them.
+
+    ROOT sorts the keys and compares neighbours, so of two entries sharing one key the one
+    that sorts second - the later entry of the tree - is the entry it names.
+    """
+    ordered = sorted((tuple(key), entry) for entry, key in enumerate(keys))
+    return [
+        entry
+        for (key, entry), (before, _) in zip(ordered[1:], ordered, strict=False)
+        if key == before
+    ]
+
+
+#: The widths of ROOT's ``TTreeIndex::Print`` table: the serial number, then the major and
+#: the minor value, each right-aligned in the field ROOT gives it. Its rule of stars is as
+#: long as the table these make and does not grow when a name outgrows its own field.
+_INDEX_FIELDS = (8, 16, 16, 16)
+
+
+def _index_row(values: tuple[Any, ...]) -> str:
+    """One line of ROOT's index table, from the serial and the values the line shows."""
+    widths = _INDEX_FIELDS[: len(values)]
+    return " : ".join(f"{value!s:>{width}}" for value, width in zip(values, widths, strict=True))
+
+
+def _index_table_width(columns: int) -> int:
+    """How long ROOT's rule of stars is, for a table of ``columns`` columns."""
+    return sum(_INDEX_FIELDS[:columns]) + 3 * (columns - 1)
+
+
+def _indexed_tree(tree: Any) -> str:
+    """The tree an index was built for, as ROOT's ``Print`` names it: name and title."""
+    if tree is None:
+        return ""
+    return f"{tree.GetName()}/{tree.GetTitle()}"
 
 
 def _is_number(text: str) -> bool:

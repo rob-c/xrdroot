@@ -138,6 +138,16 @@ def test_set_entry_list_makes_a_loop_a_draw_and_a_scan_go_through_its_entries_al
     assert parent.Draw("x", "", "goff") == ENTRIES
 
 
+def test_a_null_entry_list_puts_a_tree_back_to_every_entry():
+    parent = _parent()
+    parent.Draw(">>elist", "Event % 5 == 0", "entrylist")
+    parent.SetEntryList(hooks.registry()["elist"])
+    assert parent.Draw("x", "", "goff") == 8
+    parent.SetEntryList(0)  # a macro's `tree->SetEntryList(0)`: the null pointer is no list
+    assert parent.GetEntryList() is None
+    assert parent.Draw("x", "", "goff") == ENTRIES
+
+
 def test_an_entry_list_keeps_its_entries_once_each_and_in_order(capsys):
     elist = TEntryList("e", "some entries")
     assert elist.Enter(5) and elist.Enter(2) and not elist.Enter(5)
@@ -731,3 +741,101 @@ def test_a_branch_of_a_chain_answers_what_the_first_files_branch_is_made_of(tmp_
     chain.AddFriend(weights, "W")
     branch = chain._source["W.w"]
     assert branch.record is not None and branch.length == 1
+
+
+def _keyed() -> TTree:
+    """A tree of three runs and events, the second and third sorting into one another."""
+    run, event = np.zeros(1, "l"), np.zeros(1, "l")
+    t = TTree("ix", "index keys")
+    t.Branch("run", run, "run/l")
+    t.Branch("event", event, "event/l")
+    for pair in ((5, 4), (5, 2), (6, 1)):
+        run[0], event[0] = pair
+        t.Fill()
+    return t
+
+
+def test_an_index_asked_for_by_its_tree_reads_the_two_names_off_the_tree_itself():
+    """``TTreeIndex(tree, majorname, minorname)`` is the form a macro writes, and the tree is
+    what the values are read from there - nobody hands the index a list of keys."""
+    t = _keyed()
+    index = ROOT.TTreeIndex(t, "run", "event")
+    assert (index.GetMajorName(), index.GetMinorName(), index.GetN()) == ("run", "event", 3)
+    assert index.GetIndex().tolist() == [1, 0, 2]
+    assert index.GetTree() is t
+
+
+def test_a_branch_of_arrays_is_indexed_by_the_first_element_of_each_array():
+    """ROOT reads ``BuildIndex("otherNumbers")`` as ``otherNumbers[0]``, and an entry whose
+    array holds nothing keys by zero rather than dropping out of the index."""
+    from xrdroot.pyroot.trees.friends import _integers
+
+    assert _integers(np.asarray([[6996, 3500], [-2, 3498]])) == [6996, -2]
+    assert _integers(np.asarray([[], [9]], dtype=object)) == [0, 9]
+
+    event, numbers = np.zeros(1, "l"), np.zeros(3, "i")
+    t = TTree("arrays", "a branch of arrays")
+    t.Branch("event", event, "event/l")
+    t.Branch("numbers", numbers, "numbers[3]/I")
+    for i, row in enumerate(([0, 3500, 7000], [-2, 3498, 6998])):
+        event[0] = i
+        numbers[:] = row
+        t.Fill()
+    assert t.BuildIndex("numbers", "event") == 2
+    assert t.GetEntryNumberWithIndex(0, 0) == 0
+    assert t.GetEntryNumberWithIndex(-2, 1) == 1
+
+
+def _duplicated(pairs: list[tuple[int, int]]) -> TTree:
+    """A tree of ``pairs`` as ``run`` and ``event``, indexed by both."""
+    run, event = np.zeros(1, "l"), np.zeros(1, "l")
+    t = TTree("dupe", "duplicate keys")
+    t.Branch("run", run, "run/l")
+    t.Branch("event", event, "event/l")
+    for pair in pairs:
+        run[0], event[0] = pair
+        t.Fill()
+    return t
+
+
+def test_two_entries_sharing_one_key_are_reported_once_the_way_root_reports_them(capsys):
+    """ROOT names the later entry of the two that share a key, then says it looks for no
+    other duplicate unless ``gDebug`` is raised - both written to stderr, as ROOT writes them."""
+    _duplicated([(5, 0), (5, 1), (5, 1)]).BuildIndex("run", "event")
+    said = capsys.readouterr().err
+    assert (
+        "Error in <TTreeIndex::TTreeIndex>: In entry 2, a duplicate key was found value at "
+        "(run, event) = (5, 1)" in said
+    )
+    assert (
+        "Warning in <TTreeIndex::TTreeIndex>: Further potential duplicates won't be checked, "
+        "use gDebug >= 1 to check all." in said
+    )
+
+
+def test_a_raised_g_debug_makes_the_index_name_every_duplicate_and_no_warning(capsys, monkeypatch):
+    """``gDebug`` of one asks the index to check every entry, which ROOT does in place of the
+    warning that it stopped looking."""
+    from xrdroot.pyroot.core import troot
+
+    monkeypatch.setattr(troot, "gDebug", 1)
+    _duplicated([(5, 0), (5, 1), (5, 1), (7, 7), (7, 7)]).BuildIndex("run", "event")
+    said = capsys.readouterr().err
+    assert said.count("a duplicate key was found value at") == 2
+    assert "Further potential duplicates" not in said
+
+
+def test_an_index_with_neither_keys_nor_a_tree_prints_a_table_with_no_tree_name(capsys):
+    """A macro keeps an index before it builds one, and ROOT's table still has its title line
+    and its three columns then - only an index with keys has anything to list."""
+    index = ROOT.TTreeIndex("m", "n")
+    index.Print()
+    out = capsys.readouterr().out
+    assert "*    Index of Tree: \n" in out
+    assert "  serial :                m :                n\n" in out
+
+
+def test_build_index_takes_root_6_40_s_two_wider_comparison_flags():
+    """ROOT 6.40 grew ``BuildIndex(major, minor, majorgroup, minorgroup)``; the flags choose a
+    wider comparison of the key values, which whole numbers of any width already have."""
+    assert _keyed().BuildIndex("run", "event", True, True) == 3

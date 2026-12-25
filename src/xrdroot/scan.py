@@ -35,6 +35,7 @@ import numpy as np
 
 from .drawspec import split_names
 from .formula import Formula, FormulaError, compile_formula
+from .formula.columns import WholeObjectColumn
 from .formula.select import TreeNames, _Read, _shaped, _underlying
 from .formula.together import evaluate_together
 from .tree import Jagged
@@ -188,8 +189,9 @@ def _layout(
         raise ValueError("a column is at least one character wide, and precision is not negative")
     default = f"{column}.{precision}"
     wanted = list(conversions or [])
-    return Layout(names, [_field(at, wanted, default, column) for at in range(len(names))],
-                  instances)
+    return Layout(
+        names, [_field(at, wanted, default, column) for at in range(len(names))], instances
+    )
 
 
 def _field(at: int, wanted: list[str], default: str, column: int) -> Field:
@@ -273,8 +275,9 @@ class Table:
             compiled.append(self.selection)
         return compiled
 
-    def results(self, columns: Mapping[str, Any], read: Any, total: int,
-                missing: Mapping[str, Any]) -> list[Any]:
+    def results(
+        self, columns: Mapping[str, Any], read: Any, total: int, missing: Mapping[str, Any]
+    ) -> list[Any]:
         everything = self.expressions()
         given: dict[str, Any] = {
             "entries": total,
@@ -292,8 +295,9 @@ class Table:
         return self._with_blanks(made)
 
     @staticmethod
-    def _mask(made: list[Result], formulas: list[Formula], missing: Mapping[str, Any],
-              numbers: Any) -> None:
+    def _mask(
+        made: list[Result], formulas: list[Formula], missing: Mapping[str, Any], numbers: Any
+    ) -> None:
         """A formula has no value where any of its indexed friends is absent."""
         for i, formula in enumerate(formulas):
             aliases = {name.partition(".")[0] for name in formula.branches}
@@ -331,6 +335,30 @@ class Table:
         for result, field in zip(results, self.layout.fields, strict=False):
             line += self.layout.cell(result.at(entry, instance), field)
         return line + "*"
+
+
+def _read_column(source: Any, name: str, whole: Any, read: Any) -> Any:
+    """One column's values for a batch of entries, as the table prints them."""
+    return _shaped(_underlying(_column_of(source, name, whole)), read.column(name))
+
+
+def _results(table: Table, columns: dict[str, Any], read: Any, total: int, source: Any) -> Any:
+    """The batch's values, with zeros in a column ROOT prints the pointer of.
+
+    A member a split object branch holds as an object of its own - roottest's ``ACache``
+    keeps a ``TObjArray*`` - has no value an expression can read, but ROOT does not stop the
+    scan there: it prints the pointer the member was written as, which for one nothing held
+    is ``0``. So the engine's refusal, given the column's own name, becomes that column of
+    zeros and the rest of the batch is read as it was.
+    """
+    missing = getattr(source, "missing_friends", {})
+    while True:
+        try:
+            return table.results(columns, read, total, missing)
+        except WholeObjectColumn as refused:
+            if refused.column not in columns:
+                raise
+            columns = {**columns, refused.column: np.zeros(len(read.numbers))}
 
 
 def _whole_of(source: Any, branches: Sequence[str]) -> Any:
@@ -378,17 +406,15 @@ def _batches(
     whole = _whole_of(source, branches)
     for start in range(first, stop, step):
         read = _Read(source, start, min(start + step, stop), None, whole, borrowed=True)
-        columns = {n: _shaped(_underlying(_column_of(source, n, whole)), read.column(n))
-                   for n in branches}  # fmt: skip
-        results = table.results(columns, read, total, getattr(source, "missing_friends", {}))
+        columns = {n: _read_column(source, n, whole, read) for n in branches}
+        results = _results(table, columns, read, total, source)
         yield list(table.rows(results, read.numbers))
 
 
 def _checked(first_entry: int, entries: int | None, step: int) -> None:
     if first_entry < 0 or (entries is not None and entries < 0) or step < 1:
         raise ValueError(
-            "first_entry and entries count entries and cannot be negative, and step is at "
-            "least one"
+            "first_entry and entries count entries and cannot be negative, and step is at least one"
         )
 
 

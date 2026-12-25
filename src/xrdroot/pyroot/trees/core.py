@@ -19,7 +19,7 @@ from ..stl import std
 from ._base import _TObjectLike, hooks
 from .addresses import Address
 from .batch import Batch
-from .cuts import selection_aliases
+from .cuts import selection_aliases, selection_text
 from .filling import Filled, filled
 from .layout import BranchInfo, LeafInfo, from_store, from_tree
 from .memory import circular, tree_record
@@ -396,13 +396,14 @@ class _TreeCore(_TObjectLike):
     def _columns(self) -> list[str]:
         return [leaf.column for leaf in self._leaves()]
 
-    def GetEntries(self, selection: str | None = None) -> int:
+    def GetEntries(self, selection: Any = None) -> int:
         """How many entries there are - or, given a selection, how many it keeps."""
         if selection:
             return self._selected(selection)
         return self._store.entries if self._store is not None else len(self._source)
 
-    def _selected(self, selection: str) -> int:
+    def _selected(self, selection: Any) -> int:
+        selection = selection_text(selection)
         handlers("TVirtualTreePlayer")  # which is what counts them
         kept = 0
         source = self._backing()

@@ -91,7 +91,7 @@ def test_a_chain_index_counts_ranges_and_an_ntuple_source_requires_an_ntuple():
             tree.Fill()
             tree.Write()
         chain.Add(path)
-    assert chain.BuildIndex("x") == 4
+    assert chain.BuildIndex("x") == 1  # a chain answers a flag, not a count
     assert chain.GetTreeIndex().GetN() == 2
     chain.Reset()
     with pytest.raises(RuntimeError, match="not an RNTuple"):

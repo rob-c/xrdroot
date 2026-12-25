@@ -203,7 +203,7 @@ def test_cp_says_each_tree_copied_twice_is_already_there(capsys, made):
 
 
 def test_cp_says_what_it_could_not_copy(capsys, made):
-    assert run(capsys, f"{DATA / 'chain.1.root'}:tree", "out.root")[2].startswith(
+    assert run(capsys, f"{DATA / 'tdatime.root'}:tree", "out.root")[2].startswith(
         'Error in <rootcp>: failed to read object "tree". '
     )
 

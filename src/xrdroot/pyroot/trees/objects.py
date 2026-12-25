@@ -80,11 +80,20 @@ RECORD_HEAD = 6
 
 
 def _held(address: Any) -> Any:
-    """The object a branch was given: through a pointer's cell, or the object itself."""
+    """The object a branch was given: through a pointer's cell, or the object itself.
+
+    A second ``Branch`` of a name the tree already has binds the address the reading side
+    would - :class:`~.addresses.Vector`, ``Collection`` or ``Map`` - and a branch of objects
+    is read by walking the container that address wraps, one item at a time, not the address
+    itself. So the container is what is kept.
+    """
     if isinstance(address, NativeObject) or hasattr(type(address), "_cxx_layout_"):
         return address
     inner = getattr(address, "value", address)
-    return address if isinstance(inner, (int, float)) and inner == 0 else inner
+    if isinstance(inner, (int, float)) and inner == 0:
+        return address
+    wrapped = getattr(type(inner), "wraps", "")
+    return getattr(inner, wrapped) if wrapped else inner
 
 
 class Kind:
@@ -257,8 +266,7 @@ def _tuple_kind(spelling: str, split: int) -> Kind | None:
     names = [arg.text() for arg in args]
     if not names or any(name not in CPP_DTYPES or name == "long double" for name in names):
         return None
-    members = tuple((f"_{i}", np.dtype(CPP_DTYPES[name]).char)
-                    for i, name in enumerate(names))
+    members = tuple((f"_{i}", np.dtype(CPP_DTYPES[name]).char) for i, name in enumerate(names))
     return PairObject(members) if split > 0 else PairWhole(members)
 
 
@@ -924,7 +932,11 @@ def _member(obj: Any, name: str) -> Any:
 GETTERS = {"fName": "GetName", "fTitle": "GetTitle", "fString": "GetName"}
 #: A user class can have both a field fX and an unrelated method X.
 VECTOR_GETTERS = {
-    "fP": "Vect", "fE": "E", "fX": "X", "fY": "Y", "fZ": "Z",
+    "fP": "Vect",
+    "fE": "E",
+    "fX": "X",
+    "fY": "Y",
+    "fZ": "Z",
 }
 
 
@@ -978,8 +990,9 @@ def _element(classname: str) -> str | Layout:
     if classname in ("TLorentzVector", "TVector3"):
         from ..core.messages import Warning
 
-        Warning("TTree::Bronch", "Using split mode on a class: %s with a custom Streamer",
-                classname)
+        Warning(
+            "TTree::Bronch", "Using split mode on a class: %s with a custom Streamer", classname
+        )
     own = None if classname in INFOS else find_class(classname)
     return classname if own is None else declared(own)
 
@@ -1546,7 +1559,8 @@ class ClonedObject:
         into."""
         bare = {name: [Stored(one)] for name, one in self._kind.untouched(self._made).items()}
         columns = [
-            bare[name] * len(rows) if name in bare
+            bare[name] * len(rows)
+            if name in bare
             else stored(self._held[name], rows, self._source, self._marks(name))
             for name in self._names
         ]

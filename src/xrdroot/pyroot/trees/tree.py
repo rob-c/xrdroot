@@ -37,7 +37,7 @@ from .cache import TTreeCache
 from .copying import clone
 from .leaflist import Leaf, parse
 from .objects import object_slot
-from .player import MAX_ENTRIES, _Player
+from .player import MAX_ENTRIES, _count, _Player
 from .store import AUTO_FLUSH, AUTO_SAVE, INTEGERS, Slot
 
 __all__ = ["TTree"]
@@ -227,6 +227,19 @@ def _arranged(address: Any, leaflist: Any, bufsize: int, splitlevel: int) -> tup
     return address, leaflist, bufsize, splitlevel
 
 
+def _an_address(value: Any) -> bool:
+    """Is this an address ROOT was given as a number rather than as a pointer?
+
+    ``TTree::Branch`` has an ``int address`` overload, which hands the number to the tree
+    as the pointer it spells - ``Branch("i", i)`` slips through it and passes the *value*
+    of ``i``, not its address. Nothing can be read through a number, so the branch ROOT
+    builds from one is a zombie, and ``Branch`` answers with no branch at all and adds
+    none: the tree keeps the entries it fills and has no leaves.
+    ``roottest/root/tree/entrylist/runchain.C`` writes exactly that line.
+    """
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def _text(value: Any) -> Any:
     """ROOT's implicit ``const char*``: a string of C++'s is the characters it holds.
 
@@ -274,6 +287,49 @@ def _collection_branch_name(obj: Any, name: str, splitlevel: int) -> str:
     return f"{branch}." if splitlevel > 99 else branch
 
 
+#: ``TTreePlayer::Query``'s eight: the columns an empty expression asks for.
+QUERY_COLUMNS = 8
+#: ``TTreeFormula::PrintValue``'s ``decform`` "9.9": nine characters, nine digits of them.
+QUERY_FIELD = 9
+
+
+def _query_field(value: Any) -> str:
+    """One field of a query's row, printed as ``TTreeFormula::PrintValue`` prints a number.
+
+    Nine characters holding nine digits of it, and a number too long for that keeps its
+    exponent and loses digits off the end of its mantissa - which is what turns ROOT's
+    ``"1.23456789e+12"`` into ``"1.234e+12"`` and leaves ``0.000123456789`` as it is.
+    """
+    text = format(float(value), "9.9g")
+    exponent = text.find("e")
+    if exponent < 0 or len(text) <= QUERY_FIELD:
+        return text
+    return text[: exponent - (len(text) - QUERY_FIELD)] + text[exponent:]
+
+
+def _query_rows(values: list[Any]) -> list[list[str]]:
+    """A query's rows: each column's values printed, one row for each entry or element.
+
+    ROOT makes a row for every element of a branch that holds several - ``Query("arr")`` over
+    ``arr[2]`` is two rows - and prints a column of one value per entry on all of them, which
+    is the multiplicity ``TTreeFormulaManager`` gives a draw over the same branch.
+    """
+    shapes: list[tuple[int, ...]] = [getattr(column, "shape", ()) for column in values]
+    widest = max((shape[1] for shape in shapes if len(shape) == 2), default=1)
+    columns = [_query_column(column, widest) for column in values]
+    rows = len(columns[0]) if columns else 0
+    return [[_query_field(column[row]) for column in columns] for row in range(rows)]
+
+
+def _query_column(column: Any, widest: int) -> Any:
+    """One column of a query, one value per row: the elements of an entry that holds several
+    are rows of their own, and a column of one value per entry is repeated to them."""
+    import numpy as np
+
+    values = np.asarray(column)
+    return np.repeat(values, widest, axis=0) if values.ndim == 1 else values.reshape(-1)
+
+
 class TTree(_Player):
     """``TTree``: see the module's docstring."""
 
@@ -304,6 +360,10 @@ class TTree(_Player):
     _cache_size: int = 0
     #: Whether ``SetCacheSize(0)`` turned the cache off, so that nothing makes one again.
     _cache_off: bool = False
+
+    #: ``GetParentTree``: the tree this one was added to as a friend, and ``None`` if it was
+    #: added to none - ROOT keeps that back-pointer in the ``TFriendElement`` that holds it.
+    _parent_tree: Any = None
 
     @staticmethod
     def GetMaxTreeSize() -> int:
@@ -346,7 +406,7 @@ class TTree(_Player):
         leaflist: Any = None,
         bufsize: int = 32000,
         splitlevel: int = 99,
-    ) -> TBranch | int:
+    ) -> TBranch | int | None:
         """A new branch, read from ``address`` at every ``Fill``: see the module's docstring.
 
         ``Branch(collection)`` is ROOT's other form: one branch for each object the collection
@@ -370,6 +430,8 @@ class TTree(_Player):
                 self.SetBranchAddress(name, address, None)
             return self._added(name)
         address, leaflist, bufsize, splitlevel = _arranged(address, leaflist, bufsize, splitlevel)
+        if _an_address(address) and not leaflist:
+            return None
         return self._branch_from(name, address, leaflist, int(splitlevel), bufsize)
 
     def _branch_from(
@@ -687,6 +749,18 @@ class TTree(_Player):
         self._writable("FlushBaskets").flush(bool(create_cluster))
         return 0
 
+    def DropBaskets(self) -> None:
+        """``TTree::DropBaskets``: let go of the baskets the branches hold, so that the next read
+        brings them home from the file again.
+
+        ROOT drops every basket of every branch but the one a fill is writing, which is what a
+        read here keeps: a ``TBasket`` for each basket in memory - what ``GetListOfBaskets``
+        shows - and the block of :data:`~.batch.STEP` entries read last. A tree being filled
+        has read nothing, and has nothing to drop.
+        """
+        self._baskets_in_memory.clear()
+        self._batch.reset()
+
     def AutoSave(self, option: str = "") -> int:
         """Write the tree as it is so far, as ROOT's ``AutoSave`` does."""
         return self.Write()
@@ -757,6 +831,28 @@ class TTree(_Player):
 
         return copy_entries(self, tree, int(nentries), str(option))
 
+    def AddFriend(self, friend: Any, alias: Any = "", warn: bool = False) -> Any:
+        """``TTree::AddFriend``: ``friend`` read beside this tree - and told of this tree.
+
+        ROOT's list of friends is of ``TFriendElement``s, each of which keeps the tree it was
+        added to, which ``GetParentTree`` answers with; this kit's list is of the friends
+        themselves, so the tree that takes one tells it here. A friend of two trees answers
+        with the second, the last to take it.
+        """
+        added = super().AddFriend(friend, alias, warn)
+        if hasattr(added, "_parent_tree"):
+            added._parent_tree = self
+        return added
+
+    def GetParentTree(self) -> Any:
+        """``GetParentTree``: the tree this one is a friend of, and ``None`` if it is no friend.
+
+        ROOT asks this of a ``TFriendElement``, ``fTree->GetListOfFriends()->At(0)``; a macro
+        that does it reads the parent tree's name and binds its branches, so the tree the
+        friend was added to has to be the one that answers.
+        """
+        return self._parent_tree
+
     def Clone(self, newname: str = "") -> TTree:
         """``Clone([newname])``: a copy of this tree in the current directory, renamed if asked."""
         made = self.CloneTree()
@@ -806,6 +902,53 @@ class TTree(_Player):
         return clone(  # type: ignore[no-any-return]
             self, made, int(firstentry), stop, selection, self._selection_aliases()
         )
+
+    def Query(
+        self,
+        varexp: str = "",
+        selection: str = "",
+        option: str = "",
+        nentries: int = MAX_ENTRIES,
+        firstentry: int = 0,
+    ) -> Any:
+        """``TTree::Query``: the entries selected, as a result read a row at a time.
+
+        ROOT's makes a ``TTreeResult`` holding a row per entry for ``Next`` to hand out, or a
+        row per element of a branch that holds several, each field printed the way
+        ``TTreeFormula::PrintValue`` prints one: nine characters of nine digits, and a text
+        leaf whole, which this kit's fields cannot hold - ask for such a column with
+        ``arrays``, or print it with ``Scan``, which shows the text. ``option`` is ROOT's own,
+        unused there as it is here.
+        """
+        del option
+        from ...errors import UnsupportedFeatureError
+        from ..sql import TSQLResult
+
+        names = self._query_names(str(varexp))
+        for name in names:
+            _, leaf = self._leaf(name)
+            if leaf is not None and leaf.text:
+                raise UnsupportedFeatureError(
+                    f"TTree::Query prints a number as a field of nine characters, and {name!r} "
+                    f"holds text: read that column with arrays(), or print it with Scan, which "
+                    f"shows the text"
+                )
+        values = self._evaluated(":".join(names), selection, _count(nentries), firstentry)
+        return TSQLResult(names, _query_rows(values))
+
+    def _query_names(self, varexp: str) -> list[str]:
+        """The columns a query asks for, as ``TTreePlayer::Query`` splits them: every leaf for
+        ``"*"``, the first eight for nothing at all, and the expression's own names otherwise.
+        """
+        leaves = [leaf.name for leaf in self._leaves()]
+        text = varexp.strip()
+        if text == "*":
+            return leaves
+        if not text:
+            return leaves[:QUERY_COLUMNS]
+        from ...drawspec import split_names
+
+        return [str(name) for name in split_names(text)]
 
     def ReadFile(self, filename: str, descriptor: str = "", delimiter: Any = " ") -> int:
         """Read a text file of columns into new branches; how many lines were read."""
@@ -1015,6 +1158,22 @@ class TTree(_Player):
     def GetCacheSize(self) -> int:
         """``GetCacheSize``: the size of the cache this tree reads through, 0 for none."""
         return int(self._cache_size)
+
+    def GetReadCache(self, file: Any = None, create: Any = False) -> Any:
+        """``GetReadCache``: the ``TTreeCache`` this tree's reads go through, if it has one.
+
+        ROOT keeps a cache in the file the tree reads from, one for each tree of it, so asked
+        with a file this asks that file - and ``create`` makes a cache of ROOT's default size
+        when the file holds none for this tree. Asked without a file it is this tree's own
+        cache, the one ``SetCacheSize`` made.
+        """
+        if file is None:
+            return self._read_cache(create=bool(create))
+        held = file.GetCacheRead(self)
+        if held is None and create:
+            self.SetCacheSize()
+            held = file.GetCacheRead(self)
+        return held if held is not None and held.GetTree() is self else None
 
     def PrintCacheStats(self, option: str = "") -> None:
         """``PrintCacheStats``: print statistics for the attached ``TTreeCache``, if any."""

@@ -202,8 +202,12 @@ def test_tree_index_getters_and_print(
         idx.Print()
         idx.Print("all")
         captured = capsys.readouterr().out
-        assert "Majorname=a Minorname=b" in captured
-        assert "(0, 0) -> 0" in captured
+        # ROOT prints its own table: the tree it indexes, then the serial, major and minor
+        # columns, and with "all" the number of the entry each key was read from too.
+        assert "*    Index of Tree: src/src" in captured
+        assert "  serial :                a :                b\n" in captured
+        assert "       1 :                1 :               10\n" in captured
+        assert "       1 :                1 :               10 :                1\n" in captured
 
 
 def test_tree_copy_entries(tmp_path: Path) -> None:

@@ -34,7 +34,13 @@ from ...errors import UnsupportedFeatureError
 from ...formula.functions import Function
 from ..graphics.cutg import is_inside
 
-__all__ = ["INSIDE", "WITHOUT_VARIABLES", "cut_function", "selection_aliases"]
+__all__ = [
+    "INSIDE",
+    "WITHOUT_VARIABLES",
+    "cut_function",
+    "selection_aliases",
+    "selection_text",
+]
 
 #: What a selection calls the polygon test by: ``INSIDE(mass, time, x0, y0, x1, y1, ...)``.
 INSIDE = "xrdroot_inside"
@@ -132,9 +138,17 @@ def _polygon(varx: str, vary: str, xs: list[float], ys: list[float]) -> str:
     return f"{INSIDE}({varx}, {vary}, {', '.join(repr(number) for number in pairs)})"
 
 
-def selection_aliases(
-    tree: Any, aliases: Mapping[str, str] | None = None
-) -> dict[str, str] | None:
+def selection_text(selection: Any) -> str:
+    """A selection as the ``const char *`` a tree's method takes holds it.
+
+    A ``TCut`` builds one by conversion, its title being the selection it stands for, and
+    ``GetEntries(cut)`` of ROOT's reads the text - a bare ``TCut`` here would reach the
+    expression compiler as an object, which has no length to lex.
+    """
+    return selection if isinstance(selection, str) else str(selection)
+
+
+def selection_aliases(tree: Any, aliases: Mapping[str, str] | None = None) -> dict[str, str] | None:
     """ROOT's aliases, and every graphical cut of the session, as names a selection may write.
 
     ``None`` when there is nothing to add, which is the usual answer: no cut in

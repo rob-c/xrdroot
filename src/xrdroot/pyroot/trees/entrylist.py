@@ -61,8 +61,8 @@ class _Runs:
         start, end = int(self.starts[at]), int(self.ends[at])
         pieces_low = [s for s, e in ((start, entry), (entry + 1, end)) if e > s]
         pieces_high = [e for s, e in ((start, entry), (entry + 1, end)) if e > s]
-        self.starts = np.concatenate([self.starts[:at], pieces_low, self.starts[at + 1:]])
-        self.ends = np.concatenate([self.ends[:at], pieces_high, self.ends[at + 1:]])
+        self.starts = np.concatenate([self.starts[:at], pieces_low, self.starts[at + 1 :]])
+        self.ends = np.concatenate([self.ends[:at], pieces_high, self.ends[at + 1 :]])
         self.starts, self.ends = self.starts.astype(np.int64), self.ends.astype(np.int64)
 
     def find(self, entry: int) -> int:
@@ -108,14 +108,19 @@ def _entry_blocks(entries: np.ndarray[Any, Any], tobject: Any) -> list[Any]:
     for blk in range(nblocks):
         lo, hi = blk * BLOCK, (blk + 1) * BLOCK
         offsets = (entries[(entries >= lo) & (entries < hi)] - lo).astype(np.uint16)
-        blocks.append(Record("TEntryListBlock", {
-            "TObject": tobject,
-            "fNPassed": len(offsets),
-            "fN": len(offsets),
-            "fIndices": offsets,
-            "fType": 1,
-            "fPassing": True,
-        }))
+        blocks.append(
+            Record(
+                "TEntryListBlock",
+                {
+                    "TObject": tobject,
+                    "fNPassed": len(offsets),
+                    "fN": len(offsets),
+                    "fIndices": offsets,
+                    "fType": 1,
+                    "fPassing": True,
+                },
+            )
+        )
     return blocks
 
 
@@ -143,6 +148,9 @@ class TEntryList(_TObjectLike):
         super().__init__(name, title)
         self._runs = _Runs()
         self._lists: list[TEntryList] | None = None
+        #: Which elements of an entry a selection kept, by entry - an array list's answer to
+        #: a cut over a collection, where the entry survives but some of its elements do not.
+        self._subentries: dict[int, np.ndarray[Any, Any]] = {}
         self._tree_name, self._file_name = "", ""
         if isinstance(tree, str):
             self._tree_name, self._file_name = tree, str(filename or "")
@@ -184,9 +192,12 @@ class TEntryList(_TObjectLike):
 
         blocks = _entry_blocks(self._entries(), tobject) if self._lists is None else []
         sublists = (
-            [Record("TEntryList", sub._members(named, tobject), sub.GetTitle())
-             for sub in self._lists]
-            if self._lists is not None else None
+            [
+                Record("TEntryList", sub._members(named, tobject), sub.GetTitle())
+                for sub in self._lists
+            ]
+            if self._lists is not None
+            else None
         )
         return {
             "TNamed": named,
@@ -236,8 +247,7 @@ class TEntryList(_TObjectLike):
         into the list (``entering`` false) names a tree in memory as the tree does."""
         if tree is None:
             return self
-        names = (tree, str(filename or "")) if isinstance(tree, str) else \
-            _names_of(tree, entering)
+        names = (tree, str(filename or "")) if isinstance(tree, str) else _names_of(tree, entering)
         if self._lists is None and (not self._tree_name or names == self._names()):
             self._tree_name, self._file_name = names
             return self
@@ -248,20 +258,33 @@ class TEntryList(_TObjectLike):
 
     def _sub_list(self, names: tuple[str, str]) -> TEntryList:
         if self._lists is None:  # this list's entries become the first sub-list
-            first = TEntryList("", "", *self._names())
+            first = type(self)("", "", *self._names())
             first._runs, self._runs = self._runs, _Runs()
+            first._subentries, self._subentries = self._subentries, {}
             self._lists = [first]
         found = next((each for each in self._lists if each._names() == names), None)
         if found is None:
-            found = TEntryList("", "", *names)
+            found = type(self)("", "", *names)
             self._lists.append(found)
         return found
 
     # -- entries -----------------------------------------------------------------------------
 
-    def _enter_many(self, entries: Iterable[int], tree: Any = None) -> None:
+    def _enter_many(self, entries: Iterable[int], tree: Any = None,
+                    elements: Any = None) -> None:  # fmt: skip
+        """Put ``entries`` in, each once - and with ``elements``, which of each one's elements
+        to keep: the places in that entry's own collection a selection left."""
         values = np.unique(np.fromiter((int(e) for e in entries), dtype=np.int64))
-        self._target(tree, entering=False)._runs.add(values, values + 1)
+        target = self._target(tree, entering=False)
+        target._runs.add(values, values + 1)
+        for entry in values:
+            inside = None if elements is None else elements.get(int(entry))
+            if inside is None:
+                continue
+            held = target._subentries.get(int(entry))
+            target._subentries[int(entry)] = (
+                np.asarray(inside, dtype=np.int64) if held is None else np.union1d(held, inside)
+            )
 
     def Enter(self, entry: int, tree: Any = None, filename: Any = None) -> bool:
         """``Enter(entry[, tree])`` or ``Enter(entry, treename, filename)``: whether it is new."""
@@ -300,8 +323,9 @@ class TEntryList(_TObjectLike):
     def GetEntry(self, index: int) -> int:
         """The ``index``-th entry number, in order - through the sub-lists - or ``-1`` past the
         end."""
-        return self.GetEntryAndTree(index)[0] if self._lists is not None else \
-            self._runs.at(int(index))
+        return (
+            self.GetEntryAndTree(index)[0] if self._lists is not None else self._runs.at(int(index))
+        )
 
     def GetEntryAndTree(self, index: Any, treenum: Any = None) -> Any:
         """``GetEntryAndTree(index, treenum)``: the entry in its tree, and - into ``treenum`` -
@@ -335,6 +359,11 @@ class TEntryList(_TObjectLike):
         for each in other._lists if other._lists is not None else [other]:
             target = self._target(each._tree_name or None, each._file_name)
             target._runs.add(each._runs.starts, each._runs.ends)
+            for entry, inside in each._subentries.items():
+                held = target._subentries.get(int(entry))
+                target._subentries[int(entry)] = (
+                    np.asarray(inside, dtype=np.int64) if held is None else np.union1d(held, inside)
+                )
 
     def AddSubList(self, other: TEntryList) -> None:
         """``AddSubList``: ``other`` as the next sub-list."""
@@ -361,6 +390,7 @@ class TEntryList(_TObjectLike):
 
     def Reset(self) -> None:
         self._runs, self._lists, self._next = _Runs(), None, 0
+        self._subentries = {}
 
     def SetTree(self, tree: Any, filename: str = "") -> None:
         if isinstance(tree, str):
@@ -400,9 +430,41 @@ class TEntryList(_TObjectLike):
 
 
 class TEntryListArray(TEntryList):
-    """``TEntryListArray``: a ``TEntryList`` extended for sub-entry selections within arrays."""
+    """``TEntryListArray``: a ``TEntryList`` that also says which elements of each entry
+    a selection kept.
+
+    A cut over a collection's elements keeps some of them and not the entry, so a list of
+    the entry numbers alone cannot draw back what the cut drew: it would draw every element
+    of every entry it lists. The array list holds, for each entry, the places within that
+    entry's collection the cut passed, and reading the entries through it draws those alone.
+    """
 
     _classname = "TEntryListArray"
+
+    def __init__(self, name: Any = "", title: str = "", tree: Any = None,
+                 filename: Any = None) -> None:  # fmt: skip
+        """``TEntryListArray([name, title[, tree | treename, filename]])`` - or, given another
+        entry list, a copy of it with room for the elements a cut keeps."""
+        if isinstance(name, TEntryList):
+            self._taken_from(name)
+            return
+        super().__init__(name, title, tree, filename)
+
+    def _taken_from(self, other: TEntryList) -> None:
+        """Be ``other`` over again, sub-lists and all, each of them an array list too."""
+        super().__init__(other.GetName(), other.GetTitle(), other._tree_name, other._file_name)
+        self._runs = copy.deepcopy(other._runs)
+        self._subentries = {
+            int(entry): np.array(inside, dtype=np.int64)
+            for entry, inside in other._subentries.items()
+        }
+        if other._lists is not None:
+            made: list[TEntryList] = []
+            for sub in other._lists:
+                taken = TEntryListArray()
+                taken._taken_from(sub)
+                made.append(taken)
+            self._lists = made
 
 
 class TEventList(_TObjectLike):

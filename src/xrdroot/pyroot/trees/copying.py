@@ -10,7 +10,7 @@ across whole columns at a time rather than an entry at a time.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import numpy as np
@@ -831,15 +831,17 @@ def _subset_columns(backing: Any) -> dict[str, str]:
 
     A branch of one whole object per entry is left out: its entries are a class's bytes and not
     the numbers and text a tree of values holds columns of, and its members are no columns
-    beside it when the file keeps the object whole. The view carries the columns beside it, so
-    an expression that names one of those is read; one that asks for the object itself is
+    beside it when the file keeps the object whole. A collection's branch is not that: its
+    record says ``whole`` too, one object per entry, but the objects are the numbers each entry
+    holds, and ``is_jagged`` is how the two are told apart. The view carries the columns beside
+    it, so an expression that names one of those is read; one that asks for the object itself is
     refused by the formula, as it is for a tree with no view over it at all.
     """
     mapped: dict[str, str] = {}
     used: set[str] = set()
     for label in backing.readable():
         branch = backing[label]
-        if getattr(branch, "whole", False):
+        if getattr(branch, "whole", False) and not getattr(branch, "is_jagged", False):
             continue
         clean = label.partition("[")[0]
         if clean and clean not in used and not any(bad in clean for bad in "./;[] "):
@@ -848,27 +850,87 @@ def _subset_columns(backing: Any) -> dict[str, str]:
     return mapped
 
 
-def subset(backing: Any, rows: Any, name: str) -> Any:
+def _inside(values: Any, elements: Any) -> Any:
+    """A column of collections with only the elements of each row that ``elements`` names.
+
+    An entry a selection kept for a few of its elements keeps those places within its own
+    collection, so every collection column of the view is narrowed the same way."""
+    if not isinstance(values, Jagged):
+        return values
+    wanted = [
+        np.arange(int(length), dtype=np.int64)
+        if inside is None
+        else np.asarray(inside, dtype=np.int64)
+        for length, inside in zip(values.lengths(), elements, strict=True)
+    ]
+    starts = values.offsets[:-1]
+    taken = np.concatenate([np.zeros(0, np.int64), *[
+        starts[row] + pick for row, pick in enumerate(wanted)
+    ]])  # fmt: skip
+    ends = np.zeros(len(wanted) + 1, dtype=np.int64)
+    np.cumsum([len(pick) for pick in wanted], out=ends[1:])
+    return Jagged(values.content[taken], ends)
+
+
+def _gathered(read: dict[str, Any], elements: Any, counted: dict[str, str]) -> dict[str, Any]:
+    """A subset's columns with each row's ``elements`` kept: a collection keeps only the
+    elements the selection did, and the branch counting it says how many that left."""
+    kept = {label: _inside(values, elements) for label, values in read.items()
+            if label not in counted.values()}  # fmt: skip
+    for label, counter in counted.items():
+        kept[counter] = kept[label].lengths()
+    return kept
+
+
+def subset(backing: Any, rows: Any, name: str, elements: Any = None) -> Any:
     """The entries ``rows`` names of a tree, as a tree of their own, read from memory.
 
     A tree of no columns is one too, and ROOT writes them: the gh20033 test's step one to
     four files hold a tree filled ``nEntries`` times with nothing in it, the columns its
     ``Scan`` reads being its friends'. So a view of one is made with no columns rather than
     refused, which is what the writer asks ``empty`` for.
+
+    ``elements``, when given, says which elements of each row's collection to keep, row by
+    row: that is what an array entry list records and what reading through one draws.
     """
     col_map = _subset_columns(backing)
     own = list(col_map)
     every = np.asarray(rows, dtype=np.int64)
     raw = backing.arrays(own, entries=every) if own else {}
     read = {col_map[label]: raw[label] for label in own}
-    counted = {
-        col_map[label]: col_map[backing[label].leaf.count.name]
-        for label in own
-        if getattr(backing[label], "is_jagged", False)
-        and backing[label].leaf.count is not None
-        and backing[label].leaf.count.name in col_map
-    }
+    counted = _counted_in(backing, col_map, own)
     counted = {label: counter for label, counter in counted.items() if counter in read}
+    if elements is not None:
+        read = _gathered(read, elements, counted)
+    return memory_tree(name, _writing(name, read, counted, len(every)))
+
+
+def _counted_in(backing: Any, col_map: Mapping[str, str], own: Sequence[str]) -> dict[str, str]:
+    """For each counted run read here, the label of the branch that counts it, kept too.
+
+    A counted run's length lives in a branch of its own beside it, so a view that carries both
+    declares the run against the counter rather than copying the file's count over it: what an
+    array entry list keeps is some of an entry's elements, and the count has to follow them.
+    """
+    counted: dict[str, str] = {}
+    for label in own:
+        branch = backing[label]
+        if not getattr(branch, "is_jagged", False):
+            continue
+        count = branch.leaf.count
+        if count is None or count.name not in col_map:
+            continue
+        counted[col_map[label]] = col_map[count.name]
+    return counted
+
+
+def _writing(name: str, read: Mapping[str, Any], counted: Mapping[str, str], fills: int) -> Any:
+    """The function the view's memory tree is made by, as :func:`memory_tree` wants it.
+
+    A tree of no columns is one too, and ROOT writes them - the gh20033 test's files hold a tree
+    filled ``nEntries`` times with nothing in it - so such a view is made empty but filled, which
+    is what ``empty=`` says.
+    """
 
     def write(out: Any) -> None:
         from ...wtree import spec_of
@@ -881,9 +943,9 @@ def subset(backing: Any, rows: Any, name: str) -> Any:
         types = {counter: _code(read[counter]) for counter in counted.values()}
         tree = out.tree(name, specs, counters=types, empty=not specs)
         if not specs:
-            for _ in range(len(every)):
+            for _ in range(fills):
                 tree.fill()  # a tree of no columns still counts its entries, as ROOT's does
             return
         tree.extend({label: read[label] for label in specs})
 
-    return memory_tree(name, write)
+    return write

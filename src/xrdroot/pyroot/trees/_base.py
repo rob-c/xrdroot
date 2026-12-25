@@ -122,6 +122,15 @@ class ListOf(list, TObject):  # type: ignore[type-arg, misc]  # a list: unhashab
         return self.At(len(self) - 1)
 
 
+def null_list(entries: Any) -> bool:
+    """Is this ROOT's null entry-list pointer, which a translated macro spells ``0``?
+
+    ``tree->SetEntryList(0)`` is how a macro puts a tree back to going through every entry,
+    so a caller has to read the pointer's null as the same thing as no list at all.
+    """
+    return entries is None or entries == 0
+
+
 def _connect() -> None:
     """Take the core's hooks, if the core finished loading before the trees did."""
     from ..core import treelinks

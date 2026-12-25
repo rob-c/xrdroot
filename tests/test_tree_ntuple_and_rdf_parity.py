@@ -59,7 +59,7 @@ def test_tree_index_and_chain_index_clone_best_match_and_properties(tmp_path: Pa
     chain = ROOT.TChain("t", "t")
     chain.Add(str(f1))
     assert chain.GetEntryNumberWithBestIndex(10) == -1
-    assert chain.BuildIndex("k") == 3
+    assert chain.BuildIndex("k") == 1  # a chain answers a flag, not a count
     idx = chain.GetTreeIndex()
     assert isinstance(idx, ROOT.TChainIndex)
     assert (idx.ClassName(), idx.IsValid(), idx.GetTree() is chain) == ("TChainIndex", True, True)

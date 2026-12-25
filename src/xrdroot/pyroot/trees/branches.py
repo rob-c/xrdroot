@@ -61,6 +61,23 @@ class TLeaf(_TObjectLike):
     def GetTypeName(self) -> str:
         return self._info.typename
 
+    def GetFullName(self) -> str:
+        """``GetFullName``: the leaf's name with its branch's, as ROOT joins the two.
+
+        A leaf of a leaf list is ``branch.leaf``, and a branch whose own name already ends in
+        a dot - one ``Branch("arrdot.", &arr)`` makes - takes the leaf's name straight after
+        it, no dot doubled. A leaf of an object is named after the branch it stands for, so
+        ROOT answers the branch's name alone; a collection's one leaf is its count, named
+        after the branch with an underscore - ``vec_`` in the branch ``vec`` - which is
+        ``TLeafElement::GetFullName``'s answer for a branch of ``fType`` 3 or 4.
+        """
+        name = self._info.branch
+        if self._info.vector or self._info.name == f"{name}_":  # the leaf of the count
+            return f"{name.rstrip('.')}_"
+        if self._classname == "TLeafElement":
+            return name
+        return name + self.GetName() if name.endswith(".") else f"{name}.{self.GetName()}"
+
     def GetBranch(self) -> TBranch | None:
         return self._tree.GetBranch(self._info.branch)
 
@@ -172,6 +189,18 @@ class TLeaf(_TObjectLike):
         """What the entry last read holds for this leaf, as ROOT's buffer would."""
         return self._current()
 
+    def SetAddress(self, address: Any) -> None:
+        """``SetAddress``: point this leaf at the caller's own variable, which a read fills.
+
+        A leaf list hands one struct to the branch's ``Branch`` and a macro then re-points
+        single leaves at its members - ``leaf->SetAddress(&jets.et)`` - so a leaf's own
+        address, not only its branch's, is where its values are. Here that address is bound
+        on the tree by the leaf's column, which is the name its values are read by, so an
+        entry read fills the caller's object in place as ROOT's does.
+        """
+        if address is not None:  # ROOT's own null address detaches nothing this tree fills
+            self._tree.SetBranchAddress(self._info.column, address)
+
     def GetMaximum(self) -> Any:
         """``GetMaximum()``: maximum numeric value stored in this leaf across all entries."""
         backing = self._tree._backing()
@@ -262,6 +291,17 @@ class TBranch(_TObjectLike):
     def GetClassName(self) -> str:
         return self._info.classname
 
+    def GetID(self) -> int:
+        """``fID``: which of the streamer elements of the class it was split from this branch
+        stands for, and ``-1`` for a branch that stands for none - ``TBranch``'s answer,
+        which ``TBranchElement`` overrides with the one its member was given.
+
+        ROOT numbers the elements of a class with its base classes first, so the first member
+        of a class deriving from ``TObject`` is 1, its second 2; a macro reads it back by
+        index to find the element's own name and type (``fID`` in ``TBranchElement``).
+        """
+        return self._info.fid
+
     def GetClonesName(self) -> str:
         """``fClonesName``: the class of the objects a ``TClonesArray`` branch holds.
 
@@ -322,6 +362,20 @@ class TBranch(_TObjectLike):
         """
         leaves = [leaf for branch in self._info.walk() for leaf in branch.leaves]
         return self._tree._load(self._tree._in_chain(entry), [leaf.column for leaf in leaves])
+
+    def BackFill(self) -> int:
+        """``TBranch::BackFill``: fill this branch's address from the entry it read again.
+
+        ROOT's own loops read an entry and then hand each branch of it to the baskets of the
+        cluster it belongs to with ``BackFill``, which answers the bytes it wrote. What a
+        branch here has to fill is the entry its tree last read, read into the address it was
+        given, and those bytes come back; a branch with no address to read into - one a macro
+        only looked at - fills nothing and answers 0, as does one whose tree has read none.
+        """
+        entry = int(self._tree.GetReadEntry())
+        if entry < 0 or self.GetAddress() is None:
+            return 0
+        return self.GetEntry(entry)
 
     def SetAddress(self, address: Any) -> None:
         self._tree.SetBranchAddress(self._name, address)

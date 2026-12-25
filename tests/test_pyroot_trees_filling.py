@@ -172,6 +172,20 @@ def test_a_branch_made_a_second_time_binds_the_new_address_it_is_given():
     assert t.Branch("x") is not None  # with no address: the branch already there, as it was
 
 
+def test_a_branch_handed_a_number_where_an_address_belongs_is_no_branch_at_all():
+    """``tree->Branch("i", i)`` with ``i`` an ``int`` is a macro's mistake, and ROOT makes it
+    quietly: the call answers nothing, no branch is made, and the entries after it are filled
+    into a tree with no leaves - ``roottest/root/tree/entrylist/runchain.C`` writes exactly
+    that line. So a number is a number and never the address of something to read.
+    """
+    t = TTree("t", "t")
+    assert t.Branch("i", 7) is None
+    for _ in range(3):
+        t.Fill()
+    assert t.GetEntries() == 3 and not len(t.GetListOfBranches())
+    assert t.GetLeaf("i") is None
+
+
 def test_write_marks_no_cluster_and_an_autoflush_is_the_trees_own(tmp_path):
     path = str(tmp_path / "clusters.root")
     f = TFile(path, "RECREATE")

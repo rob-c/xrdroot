@@ -8,6 +8,8 @@ and every value read into an address is compared with what was filled.
 from __future__ import annotations
 
 import ctypes
+import pathlib
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -20,6 +22,9 @@ from xrdroot.pyroot.trees import TTree, wrap
 from xrdroot.pyroot.trees import batch as batching
 
 ENTRIES = 30
+
+#: A tree a file wrote as one ``Event`` object an entry, its ``P3`` split inside it.
+SPLIT = pathlib.Path(__file__).parent / "data" / "small-evnt-tree-fullsplit.root"
 
 
 class Cell:
@@ -485,6 +490,34 @@ def test_a_write_through_a_value_reader_s_pointer_is_part_of_its_entry(tmp_path)
         assert ik.__deref__() == 4
 
 
+def test_a_whole_objects_member_types_are_the_files_streamer_information() -> None:
+    """``Scan("*")`` names a member ``evt.Px`` only when something has a dictionary of the
+    class of it, and the branch cannot say which those are: a ``TBranchElement`` holding an
+    object whole carries one ``TLeafElement`` whose type is the object's, no member's. So the
+    types come from the streamer information the file describes the class with, which is where
+    the ``P3`` inside ``evt`` - a class nothing has a dictionary of - is told apart from the
+    ``short`` beside it.
+    """
+    from xrdroot.pyroot.trees.player import _member_types
+
+    with xrdroot.open_root(str(SPLIT)) as f:
+        evt = f["tree"].branches["evt"]
+        assert evt.typename == "dict"  # the branch's own type says nothing of a member
+        types = _member_types(evt)
+    assert types["I16"] == "short" and types["StlVecStr"] == "vector<string>"
+    assert types["P3"] == "P3"
+    assert types["SliceF64"] == "double*"
+
+
+def test_a_branch_of_a_tree_no_file_has_streamed_yet_offers_no_types() -> None:
+    """A tree still being filled has no streamer information behind its branches, so every
+    member of an object it holds is scanned - a guess that left one out would lose a column
+    ROOT prints."""
+    from xrdroot.pyroot.trees.player import _member_types
+
+    assert _member_types(SimpleNamespace()) == {}
+
+
 def test_a_leaf_list_may_repeat_a_leaf_name_of_another_branch(tmp_path) -> None:
     """ROOT-10397: ``Branch("z", &z, "n/I:z[n]/F")`` beside ``Branch("n", &n, "n/I")`` is a
     branch whose own leaves are ``n`` and ``z``; a leaf listed this way belongs to its branch,
@@ -511,3 +544,49 @@ def test_a_leaf_list_may_repeat_a_leaf_name_of_another_branch(tmp_path) -> None:
         while reader.Next():
             seen.append([float(one) for one in arr])
         assert seen == [[0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0], [0.0, 1.0, 2.0]]
+
+
+def test_dropping_the_baskets_lets_the_next_read_fetch_them_again(path) -> None:
+    """``roottest/root/tree/basket/basket`` scans three entries, calls ``DropBaskets`` and scans
+    the same entries again, which answers the same values out of baskets read once more."""
+    with xrdroot.open_root(path) as f:
+        tree = wrap(f["t"])
+        assert tree.GetEntry(3) > 0
+        assert tree.GetBranch("px").GetListOfBaskets().At(0) is not None
+        tree.DropBaskets()
+        assert tree.GetBranch("px").GetListOfBaskets().At(0) is None
+        px = ctypes.c_float()
+        assert tree.SetBranchAddress("px", px) == 0
+        assert tree.GetEntry(3) > 0 and px.value == 1.5
+
+
+def test_a_tree_read_from_a_file_answers_the_cache_it_reads_through(tmp_path) -> None:
+    """``roottest/root/tree/reader/numberBranchesRead`` asks a tree for its read cache -
+    ``TTree::GetReadCache(f, kTRUE)`` makes one of ROOT's default size - and a cache belongs
+    to one tree, so a file's other tree is answered with none."""
+    with xrdroot.create(str(tmp_path / "two.root")) as f:
+        for name in ("t", "u"):
+            made = _filled()
+            made.SetName(name)
+            made.SetDirectory(f)
+            made.Write()
+    with TFile.Open(str(tmp_path / "two.root")) as handle:
+        tree, other = handle.Get("t"), handle.Get("u")
+        assert tree.GetReadCache() is None and tree.GetReadCache(handle) is None
+        made = tree.GetReadCache(handle, True)
+        assert made is not None and made.GetTree() is tree
+        assert tree.GetReadCache(handle) is made and tree.GetReadCache() is made
+        assert other.GetReadCache(handle) is None
+
+
+def test_a_friend_answers_the_tree_it_was_added_to() -> None:
+    """``roottest/root/tree/interpreted/friends`` asks a friend for its parent tree - ROOT's
+    ``TFriendElement::GetParentTree`` - and reads that tree's name and branches."""
+    parent, friend = _filled(), _filled()
+    assert parent.GetParentTree() is None
+    parent.AddFriend(friend)
+    assert friend.GetParentTree() is parent
+    other = _filled()
+    other.AddFriend(friend)
+    assert friend.GetParentTree() is other  # the last tree to take it, as the last element would
+    assert parent.AddFriend("nowhere.root/none") is not None  # a zombie friend has no parent

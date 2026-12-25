@@ -21,7 +21,7 @@ from ...chain import Chain
 from ...wtree import CHAIN_UNKNOWN, ChainRecord
 from ..core.messages import message
 from ..core.paths import expanded
-from ._base import ListOf, _TObjectLike
+from ._base import ListOf, _TObjectLike, null_list
 from .entrylist import file_name
 from .tree import TTree
 
@@ -100,8 +100,11 @@ class _Element(_TObjectLike):
         if result == -3:
             message("Error", "TFile::TFile", f"file {path} does not exist")
         elif result == -4:
-            message("Error", "TChain::LoadTree",
-                    f"Cannot find tree with name {self.GetName()} in file {path}")
+            message(
+                "Error",
+                "TChain::LoadTree",
+                f"Cannot find tree with name {self.GetName()} in file {path}",
+            )
 
 
 class _Source(Chain):
@@ -158,17 +161,23 @@ def _synced(entries: Any, files: list[tuple[str, str]]) -> None:
     where = "In 'TChain::SetEntryList': "
     lists = entries._lists
     if lists is None:
-        raise RuntimeError(f"{where}the input TEntryList doesn't have sub entry lists. Please "
-                           "make sure too add them through TEntryList::AddSubList")
+        raise RuntimeError(
+            f"{where}the input TEntryList doesn't have sub entry lists. Please "
+            "make sure too add them through TEntryList::AddSubList"
+        )
     if len(lists) != len(files):
-        raise RuntimeError(f"{where}the number of sub entry lists in the input TEntryList "
-                           f"({len(lists)}) is not equal to the number of files in the chain "
-                           f"({len(files)})")
+        raise RuntimeError(
+            f"{where}the number of sub entry lists in the input TEntryList "
+            f"({len(lists)}) is not equal to the number of files in the chain "
+            f"({len(files)})"
+        )
     for index, (sub, (path, tree)) in enumerate(zip(lists, files, strict=True)):
         if (sub.GetTreeName(), sub.GetFileName()) != (tree, path):
-            raise RuntimeError(f"{where}the sub entry list at index {index} doesn't correspond to "
-                               f"treename '{tree}' and filename '{path}': it has treename "
-                               f"'{sub.GetTreeName()}' and filename '{sub.GetFileName()}'")
+            raise RuntimeError(
+                f"{where}the sub entry list at index {index} doesn't correspond to "
+                f"treename '{tree}' and filename '{path}': it has treename "
+                f"'{sub.GetTreeName()}' and filename '{sub.GetFileName()}'"
+            )
         sub.SetTreeNumber(index)
 
 
@@ -233,8 +242,9 @@ class TChain(TTree):
             count = entry["fEntries"]
             element._entries = cls.kMaxEntries if count == CHAIN_UNKNOWN else count
             made._elements.append(element)
-        made._patterns = [(s["fName"], s["fStatus"]) for s in record["fStatus"]
-                          if s["fStatus"] in (0, 1)]
+        made._patterns = [
+            (s["fName"], s["fStatus"]) for s in record["fStatus"] if s["fStatus"] in (0, 1)
+        ]
         return made
 
     def _changed(self) -> None:
@@ -266,7 +276,7 @@ class TChain(TTree):
         layout = super()._layout()
         if self._applied < len(self._patterns):
             leaves = [leaf for top in layout for branch in top.walk() for leaf in branch.leaves]
-            for pattern, status in self._patterns[self._applied:]:
+            for pattern, status in self._patterns[self._applied :]:
                 self._apply_status(leaves, pattern, status)
             self._applied = len(self._patterns)
         return layout
@@ -329,9 +339,9 @@ class TChain(TTree):
         """``SetEntryList(list[, "sync"])``: go through those entries; with ``"sync"`` the
         list's sub-lists are the chain's files in order, each numbered as its file is. A list of
         other trees is refused, unless it is empty: then the chain goes through no entry."""
-        if entries is not None and "sync" in str(option).lower():
+        if not null_list(entries) and "sync" in str(option).lower():
             _synced(entries, self._files)
-        if entries is not None and entries.GetN() and not self._any_is_ours(entries):
+        if not null_list(entries) and entries.GetN() and not self._any_is_ours(entries):
             message("Error", "TChain::SetEntryList", "No list found for the trees in this chain")
             entries = None
         self._chosen = None
@@ -356,18 +366,37 @@ class TChain(TTree):
             self._chosen = self._entry_list.GetN(), np.concatenate([none, *found])
         return self._chosen[1]
 
-    def _enter_in(self, entries: Any, kept: list[int]) -> None:
+    def _listed_elements(self) -> list[Any] | None:
+        """Which elements of each listed entry the entry list keeps, entry by entry, in the
+        chain's own order, or ``None`` when it keeps whole entries."""
+        subs = self._sub_lists(self._entry_list)
+        if not any(sub is not None and sub._subentries for sub in subs):
+            return None
+        found: list[Any] = []
+        for sub in subs:
+            if sub is not None:
+                found.extend(sub._subentries.get(int(entry)) for entry in sub._entries())
+        return found
+
+    def _enter_in(self, entries: Any, kept: list[int], elements: Any = None) -> None:
         """Into the sub-list of each file, which is there even if none of its entries is."""
         starts = self._backing().starts()
         for (path, tree), start, end in zip(self._files, starts[:-1], starts[1:], strict=True):
             own = entries._target(tree, file_name(path))
-            own._enter_many([entry - start for entry in kept if start <= entry < end])
+            inside = [entry for entry in kept if start <= entry < end]
+            own._enter_many(
+                [entry - start for entry in inside],
+                None,
+                None
+                if elements is None
+                else {entry - start: elements[entry] for entry in inside if entry in elements},
+            )
 
     def GetNtrees(self) -> int:
         return len(self._files)
 
     def GetListOfFiles(self) -> ListOf:
-        for path, tree in self._files[len(self._elements):]:
+        for path, tree in self._files[len(self._elements) :]:
             self._elements.append(_Element(tree, path))
         return _FilesList(self._elements)
 
@@ -412,8 +441,12 @@ class TChain(TTree):
         self._visited = index + 1
 
     def Draw(  # type: ignore[override]  # TTree::Draw has a different signature from TObject.
-        self, varexp: str, selection: str = "", option: str = "",
-        nentries: int = TTree.kMaxEntries, firstentry: int = 0,
+        self,
+        varexp: str,
+        selection: str = "",
+        option: str = "",
+        nentries: int = TTree.kMaxEntries,
+        firstentry: int = 0,
     ) -> int:
         chosen = super().Draw(varexp, selection, option, nentries, firstentry)
         if nentries:
@@ -676,9 +709,14 @@ class TChain(TTree):
         return 1 if (name or self._name) else 0
 
     def _chain_record(self, writer: Any) -> ChainRecord:
-        files = [(str(e.GetName()), str(e.GetTitle()),
-                  CHAIN_UNKNOWN if e.GetEntries() == self.kMaxEntries else e.GetEntries())
-                 for e in self.GetListOfFiles()]
+        files = [
+            (
+                str(e.GetName()),
+                str(e.GetTitle()),
+                CHAIN_UNKNOWN if e.GetEntries() == self.kMaxEntries else e.GetEntries(),
+            )
+            for e in self.GetListOfFiles()
+        ]
         return ChainRecord(writer, self._name, self._title, files, list(self._patterns))
 
     def _write_into(self, directory: Any, name: str) -> int:

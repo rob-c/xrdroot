@@ -307,14 +307,16 @@ def test_a_layout_of_one_name_keeps_its_checksum_and_version():
 
 
 #: ``ParticleImplVec`` declared ``ClassDefOverride(ParticleImplVec,10)`` over a ``Particle``
-#: whose own version moved from 11 to 12: the layout in memory, and the one a v1 file has.
+#: whose own version moved from 11 to 12: the layout in memory, and the one a v1 file has. The
+#: on-file number is the one today's algorithm ties from those very elements, which is what a file
+#: ROOT 6 wrote records - a file 5.34 wrote a number this algorithm no longer reproduces.
 IN_MEMORY = (
     0x8E42FEE8,
     10,
     (("TStreamerBase", "Particle", "", 0, 0, 0, 0, (0,) * 5, "BASE", (12,)),),
 )
 ON_FILE = (
-    0xB5AD127C,
+    0x21073774,
     10,
     (("TStreamerBase", "Particle", "", 0, 0, 0, 0, (0,) * 5, "BASE", (11,)),),
 )
@@ -1333,3 +1335,43 @@ def test_a_member_of_a_type_this_writer_does_not_lay_out_is_refused_by_name():
     assert _kind_of(element) == ""
     with pytest.raises(UnsupportedFeatureError, match="fOdd is of streamer type 4242"):
         _written_element(WBuffer(), "", element, {"fOdd": 1}, {})
+
+
+def test_a_view_keeps_a_collection_and_leaves_a_whole_object_out_of_its_columns():
+    """``object-branches-6.40.root`` holds both kinds of branch that are one object an entry:
+    ``numbers``, a collection whose objects are the values a row of its column holds, and
+    ``tlv``, ``h1`` and ``packed``, one class's bytes an entry, which no column of numbers is.
+
+    A view of the tree - what a scan through an entry list reads - carries the collection and
+    leaves the whole objects out: writing one back as a column would need the class's layout,
+    where the sorted collection beside it is told apart by ``is_jagged`` alone.
+    """
+    from xrdroot.pyroot.trees.copying import _subset_columns
+
+    with open_root(str(DATA / "object-branches-6.40.root")) as f:
+        backing = f["t"]
+        assert backing["numbers"].is_jagged and not backing["tlv"].is_jagged
+        mapped = _subset_columns(backing)
+    assert mapped["numbers"] == "numbers"  # a collection is a column of the values it holds
+    assert "tlv" not in mapped and "h1" not in mapped and "packed" not in mapped
+    assert "packed.fD" not in mapped  # a dot is no name a column of a tree can take
+
+
+def test_a_file_whose_checksum_todays_algorithm_cannot_reproduce_says_nothing(
+    monkeypatch, capsys
+):
+    """A 5.34 file ties a class's checksum by an older rule, so the number it records beside the
+    elements is one today's rule does not give; ``TClass::MatchLegacyCheckSum`` calls that a
+    match, and ROOT then builds the member-wise read actions without a word. A file 6 wrote ties
+    the number the elements describe, and the divergence is reported."""
+    from xrdroot import interp
+
+    source = Source(io.BytesIO(b""), "mixedBase_53410_v1.root", owned=True)
+    legacy = (ON_FILE[0] + 1, ON_FILE[1], ON_FILE[2])
+    monkeypatch.setattr(interp, "read_layouts", lambda _source: {"ParticleImplVec": [legacy]})
+    try:
+        interp.declare("ParticleImplVec", IN_MEMORY)
+        interp._divergence(source, "ParticleImplVec")()
+    finally:
+        interp.DECLARED.clear()
+    assert capsys.readouterr().out == ""

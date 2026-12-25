@@ -160,7 +160,8 @@ def test_an_unordered_chain_rebuilds_an_index_even_after_attaching_the_friend(ca
     parent = ROOT.TChain("t")
     parent.Add("main.root")
     parent.AddFriend(chain, "f")
-    assert chain.BuildIndex("k") == 4
+    # ROOT answers a chain with a flag - could an index be built? - never a count.
+    assert chain.BuildIndex("k") == 1
     assert "switching to TTreeIndex" in capsys.readouterr().err
     assert chain.GetTreeIndex().ClassName() == "TTreeIndex"
     assert chain.GetEntryNumberWithBestIndex(1) == 2

@@ -60,6 +60,9 @@ class Address:
     sized = False
     #: Does this hold text rather than numbers?
     text = False
+    #: The attribute this address keeps the object it wraps in, when it wraps one: what a
+    #: branch of objects walks instead of the address. Empty for an address of a leaf.
+    wraps: str = ""
 
     def get(self, count: int | None = None) -> Any:  # pragma: no cover - every kind has one
         raise NotImplementedError
@@ -267,6 +270,7 @@ def _dressed_read(classname: str, items: Any) -> Any:
 class Vector(Address):
     """A ``std.vector``: read whole, and made to hold the entry's values."""
 
+    wraps = "vector"
     room = None
     sized = True
 
@@ -276,9 +280,12 @@ class Vector(Address):
         self.text = vector.value_type == "string"
         #: The two members of a ``vector<pair<A,B>>``, or of a ``vector<complex<T>>``; the one
         #: member of a vector of one class's objects, its code the class's own name; or none.
-        self.members = _pair_members(vector.value_type) or _complex_members(
-            getattr(vector, "element", None)
-        ) or _object_members(vector.value_type) or _nested_members(vector.value_type)
+        self.members = (
+            _pair_members(vector.value_type)
+            or _complex_members(getattr(vector, "element", None))
+            or _object_members(vector.value_type)
+            or _nested_members(vector.value_type)
+        )
 
     @property
     def type_name(self) -> str:
@@ -308,6 +315,7 @@ class Collection(Address):
     record, which is what a reader of one expects, and never the container's printed form.
     """
 
+    wraps = "given"
     room = None
     sized = True
 
@@ -351,6 +359,7 @@ class Map(Address):
     the branch's split level, which is the freedom this writer's unsplit containers keep.
     """
 
+    wraps = "map"
     room = None
     sized = True
 
@@ -411,7 +420,8 @@ class Text(Address):
             if len(raw) >= len(holder):
                 raise IndexError(
                     f"writing {len(raw) + 1} bytes into a char[{len(holder)}], past its end, "
-                    "which C leaves undefined")
+                    "which C leaves undefined"
+                )
             holder[:] = 0
             holder[: len(raw)] = np.frombuffer(raw, dtype=np.uint8).astype(holder.dtype)
             return
