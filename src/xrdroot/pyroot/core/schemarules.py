@@ -16,6 +16,8 @@ import sys
 from collections.abc import Callable, Mapping
 from typing import Any
 
+import numpy as np
+
 from .objects import TObject
 
 __all__ = [
@@ -36,6 +38,17 @@ _BINOPS: dict[type[ast.operator], Callable[[Any, Any], Any]] = {
     ast.Mod: operator.mod,
 }
 
+#: Comparisons permitted inside safe expression-based ``#pragma read`` code blocks: a counted
+#: loop's condition is written as one, ``i < onfile.fN``.
+_COMPARES: dict[type[ast.cmpop], Callable[[Any, Any], Any]] = {
+    ast.Lt: operator.lt,
+    ast.LtE: operator.le,
+    ast.Gt: operator.gt,
+    ast.GtE: operator.ge,
+    ast.Eq: operator.eq,
+    ast.NotEq: operator.ne,
+}
+
 #: Unary operators permitted inside safe expression-based ``#pragma read`` code blocks.
 _UNOPS: dict[type[ast.unaryop], Callable[[Any], Any]] = {
     ast.UAdd: operator.pos,
@@ -44,19 +57,69 @@ _UNOPS: dict[type[ast.unaryop], Callable[[Any], Any]] = {
 
 #: One simple assignment statement inside a ``#pragma read`` C++ code block.
 _ASSIGN = re.compile(r"^\s*(?:newObj->)?([A-Za-z_]\w*)\s*=\s*(.+?)\s*$")
-#: Local variable declaration such as ``int i = 0``.
+#: Local variable declaration such as ``int i = 0`` or ``Char_t* gtc = fArray``: the type,
+#: which a rule spells as ROOT's typedefs do, and the name it gives the value.
 _LOCAL_DECL = re.compile(
-    r"^\s*(?:const\s+)?(?:int|long|unsigned|size_t|double|float|auto)\s+([A-Za-z_]\w*)\s*=\s*(.+?)\s*$"
+    r"^\s*(?:const\s+|static\s+)*(?:[A-Za-z_]\w*::)*[A-Za-z_]\w*\s*\**\s+([A-Za-z_]\w*)\s*=\s*(.+?)\s*$"
 )
 #: Indexed member assignment such as ``fArray[i++] = cont``.
 _INDEX_ASSIGN = re.compile(
     r"^\s*(?:newObj->)?([A-Za-z_]\w*)\s*\[\s*([A-Za-z_]\w*)(\+\+)?\s*\]\s*=\s*(.+?)\s*$"
 )
+#: A call of a member's method, such as ``all->Delete()`` or ``all->AddAll(onfile.persist)``:
+#: the member on the left, the method's name, and its arguments as C++ writes them.
+_MEMBER_CALL = re.compile(
+    r"^\s*(?:newObj->)?([A-Za-z_]\w*)\s*->\s*([A-Za-z_]\w*)\s*\((.*)\)\s*$", re.S
+)
+#: The words C++ spells a non-number value with, which a rule's code may assign.
+_KEYWORDS: dict[str, Any] = {"true": True, "false": False, "nullptr": None}
 #: Range-based ``for`` loop inside a schema-evolution rule code block.
 _RANGE_FOR = re.compile(
     r"^\s*for\s*\(\s*(?:const\s+)?(?:[\w:<>]+\s*[&*]?\s+)?([A-Za-z_]\w*)\s*:\s*([^)]+?)\)\s*(.+)$",
     re.S,
 )
+#: A counted ``for`` loop, ``for (int i = 0; i < 3; i++)``: the loop a rule walks an array
+#: with, saying element by element what the class now holds there.
+_COUNTED_FOR = re.compile(
+    r"^\s*for\s*\(\s*(?P<init>[^;]*);\s*(?P<cond>[^;]*);\s*(?P<step>[^);]*)\)\s*(?P<body>.+)$",
+    re.S,
+)
+#: How a counted loop moves its counter on: ``i++``, ``++i``, ``i--``, ``i += 2``.
+_STEPS = re.compile(
+    r"^\s*(?:(?P<post>[A-Za-z_]\w*)\s*(?P<op>\+\+|--)|(?P<pre>\+\+|--)\s*(?P<before>[A-Za-z_]\w*)"
+    r"|(?P<add>[A-Za-z_]\w*)\s*(?P<sign>[+-])=\s*(?P<amount>.+?))\s*$"
+)
+#: How many times a rule's loop may turn over before it is taken to be one that never ends.
+_LOOP_LIMIT = 1 << 20
+#: The array a rule's code makes with ``new``, which a NumPy buffer stands in for.
+_NEW_ARRAY = re.compile(r"\bnew\s+([A-Za-z_]\w*)\s*\[\s*([^\]]+?)\s*\]")
+#: What an array of each C++ type holds, in NumPy's words: a rule converting an ``int`` array
+#: to ``char`` writes each element through the narrower type, as C++ does.
+_DTYPES: dict[str, Any] = {
+    "Char_t": np.int8,
+    "UChar_t": np.uint8,
+    "char": np.int8,
+    "Short_t": np.int16,
+    "UShort_t": np.uint16,
+    "short": np.int16,
+    "Int_t": np.int32,
+    "UInt_t": np.uint32,
+    "int": np.int32,
+    "unsigned": np.uint32,
+    "Long_t": np.int64,
+    "ULong_t": np.uint64,
+    "long": np.int64,
+    "size_t": np.uint64,
+    "Float_t": np.float32,
+    "float": np.float32,
+    "Double_t": np.float64,
+    "double": np.float64,
+}
+#: A pointer's element, ``*(gtc + i)``, which is C++ for the ``i``th value of an array.
+_DEREF = re.compile(r"\*\s*\(\s*([A-Za-z_]\w*)\s*\+\s*([^()]+?)\s*\)")
+#: A write through a pointer, ``*(gtc + i) = value``, which is how a rule fills an array.
+_DEREF_ASSIGN = re.compile(r"^\s*\*\s*\(\s*([A-Za-z_]\w*)\s*\+\s*([^()]+?)\s*\)\s*=\s*(.+?)\s*$")
+
 #: ``std::cout << ...`` stream output inside a schema-evolution rule code block.
 _COUT = re.compile(r"^\s*(?:std::)?cout\s*<<\s*(.+)$", re.S)
 #: ``onfile.member`` reference inside a ``#pragma read`` code block.
@@ -79,6 +142,16 @@ def _safe_eval(node: ast.AST, env: Mapping[str, Any]) -> Any:
         left = _safe_eval(node.left, env)
         right = _safe_eval(node.right, env)
         return _BINOPS[type(node.op)](left, right)
+    if isinstance(node, ast.Subscript):
+        return _safe_eval(node.value, env)[int(_safe_eval(node.slice, env))]
+    if isinstance(node, ast.Compare):
+        left = _safe_eval(node.left, env)
+        for op, right in zip(node.ops, node.comparators, strict=True):
+            held = _safe_eval(right, env)
+            if not _COMPARES[type(op)](left, held):
+                return False
+            left = held
+        return True
     raise ValueError(f"unsupported schema-rule expression node: {type(node).__name__}")
 
 
@@ -89,19 +162,39 @@ def _eval_expr(
     locals_env: Mapping[str, Any] | None = None,
 ) -> Any:
     """Evaluate a C++ expression referencing ``onfile.<m>``, locals, or target attributes."""
-    env: dict[str, Any] = dict(vars(target_obj)) if hasattr(target_obj, "__dict__") else {}
+    env: dict[str, Any] = dict(_KEYWORDS)
+    env.update(vars(target_obj) if hasattr(target_obj, "__dict__") else {})
     if locals_env:
         env.update(locals_env)
+    held = _cpp_expression(expr, row, env)
+    return _safe_eval(ast.parse(held, mode="eval").body, env)
 
-    def _bind(match: re.Match[str]) -> str:
-        field = match.group(1)
-        key = f"__onfile_{field}"
-        env[key] = row[field]
+
+def _cpp_expression(expr: str, row: Mapping[str, Any], env: dict[str, Any]) -> str:
+    """``expr`` in Python's spelling: what the file's members hold, the array a rule makes,
+    and the element a pointer reaches.
+
+    A rule's code is C++ written for a dictionary: ``onfile.fN`` is a member of the file's
+    layout, ``new Char_t[n]`` an array to fill element by element, and ``*(gtc + i)`` the
+    ``i``th of them. Each is bound to a name in ``env`` - or rewritten as the subscript it
+    means - so the arithmetic itself is evaluated as an expression.
+    """
+
+    def member(found: re.Match[str]) -> str:
+        key = f"__onfile_{found.group(1)}"
+        env[key] = row[found.group(1)]
         return key
 
-    rewritten = _ONFILE.sub(_bind, expr.strip())
-    tree = ast.parse(rewritten, mode="eval")
-    return _safe_eval(tree.body, env)
+    def made(found: re.Match[str]) -> str:
+        key = f"__new_{len(env)}"
+        spelled = _ONFILE.sub(member, found.group(2).strip())
+        count = int(_safe_eval(ast.parse(spelled, mode="eval").body, env))
+        env[key] = np.zeros(count, _DTYPES.get(found.group(1), np.float64))
+        return key
+
+    spelled = _ONFILE.sub(member, expr.strip())
+    spelled = _NEW_ARRAY.sub(made, spelled)
+    return _DEREF.sub(r"\1[\2]", spelled)
 
 
 def _split_top_level(text: str, sep: str) -> list[str]:
@@ -115,8 +208,8 @@ def _split_top_level(text: str, sep: str) -> list[str]:
             in_str, esc = (in_str, False) if esc else (ch != '"', ch == "\\")
         elif ch == '"':
             in_str = True
-        elif ch in "{}":
-            depth += 1 if ch == "{" else -1
+        elif ch in "{}()":
+            depth += 1 if ch in "{(" else -1
         elif depth == 0 and text.startswith(sep, idx):
             parts.append(text[start:idx])
             idx += step
@@ -148,6 +241,23 @@ def _format_cout_part(
     return str(_eval_expr(token, onfile, target_obj, locals_env))
 
 
+def _apply_deref_assign(
+    match: re.Match[str],
+    onfile: Mapping[str, Any],
+    target_obj: Any,
+    locals_env: dict[str, Any],
+) -> bool:
+    """Apply ``*(gtc + i) = value``: the element a rule's own array holds at ``i``."""
+    name, where, rhs = match.groups()
+    held = locals_env.get(name)
+    if held is None:
+        raise KeyError(name)
+    held[int(_eval_expr(where, onfile, target_obj, locals_env))] = _eval_expr(
+        rhs, onfile, target_obj, locals_env
+    )
+    return True
+
+
 def _apply_index_assign(
     match: re.Match[str],
     onfile: Mapping[str, Any],
@@ -165,6 +275,15 @@ def _apply_index_assign(
     return True
 
 
+#: One statement's body without the braces a rule may put round it.
+def _unbraced(body: str) -> str:
+    """The statements of ``body``: a block's braces are how C++ groups them, not their text."""
+    inner = body.strip()
+    if inner.startswith("{") and inner.endswith("}"):
+        inner = inner[1:-1].strip()
+    return inner
+
+
 def _apply_range_for(
     match: re.Match[str],
     onfile: Mapping[str, Any],
@@ -173,9 +292,7 @@ def _apply_range_for(
 ) -> bool:
     """Execute ``for (T var : iterable) { ... }`` inside a schema rule."""
     var, iterable_expr, raw_body = match.groups()
-    inner = raw_body.strip()
-    if inner.startswith("{") and inner.endswith("}"):
-        inner = inner[1:-1].strip()
+    inner = _unbraced(raw_body)
     seq = _eval_expr(iterable_expr, onfile, target_obj, locals_env)
     applied = False
     for item in seq:
@@ -185,31 +302,140 @@ def _apply_range_for(
     return applied
 
 
+def _apply_counted_for(
+    match: re.Match[str],
+    onfile: Mapping[str, Any],
+    target_obj: Any,
+    locals_env: dict[str, Any],
+) -> bool:
+    """Execute ``for (int i = 0; i < 3; i++) { ... }`` inside a schema rule.
+
+    This is the loop a conversion rule walks an array with, saying for each element what the
+    class now holds there - ``fValues[i] = 1 + onfile.fValues[i]`` for a member the file kept
+    as floats and the class holds as doubles. The counter is a local the loop itself moves on,
+    so the same body runs until the condition says stop, or until the loop is taken to be one
+    that never ends.
+    """
+    inner = _unbraced(match.group("body"))
+    if match.group("init").strip():
+        _apply_stmt(match.group("init").strip(), onfile, target_obj, locals_env)
+    applied = False
+    for _turn in range(_LOOP_LIMIT):
+        if not _eval_expr(match.group("cond"), onfile, target_obj, locals_env):
+            return applied
+        if _apply_block(inner, onfile, target_obj, locals_env):
+            applied = True
+        _step_once(match.group("step"), onfile, target_obj, locals_env)
+    raise ValueError(f"the loop {' '.join(match.group('step').split())} never ends")
+
+
+def _step_once(
+    step: str,
+    onfile: Mapping[str, Any],
+    target_obj: Any,
+    locals_env: dict[str, Any],
+) -> None:
+    """Move a counted loop's counter on as ``i++``, ``++i``, ``i--`` or ``i += 2`` says."""
+    found = _STEPS.match(step)
+    if found is None:
+        _apply_stmt(step, onfile, target_obj, locals_env)
+        return
+    name = found.group("post") or found.group("before") or found.group("add")
+    held = locals_env.get(name)
+    if held is None:
+        raise KeyError(name)
+    sign = found.group("op") or found.group("pre")
+    if sign is not None:
+        locals_env[name] = int(held) + (-1 if sign == "--" else 1)
+        return
+    amount = int(_eval_expr(found.group("amount"), onfile, target_obj, locals_env))
+    locals_env[name] = int(held) + (amount if found.group("sign") == "+" else -amount)
+
+
 def _apply_stmt(
     stmt: str,
     onfile: Mapping[str, Any],
     target_obj: Any,
     locals_env: dict[str, Any],
 ) -> bool:
-    """Execute one C++ statement inside a schema-evolution rule code block."""
-    if (m := _RANGE_FOR.match(stmt)) is not None:
-        return _apply_range_for(m, onfile, target_obj, locals_env)
-    if (m := _COUT.match(stmt)) is not None:
-        chunks = [
-            _format_cout_part(p, onfile, target_obj, locals_env)
-            for p in _split_top_level(m.group(1), "<<")
-        ]
-        sys.stdout.write("".join(chunks))
-        return True
-    if (m := _LOCAL_DECL.match(stmt)) is not None:
-        locals_env[m.group(1)] = _eval_expr(m.group(2), onfile, target_obj, locals_env)
-        return False
-    if (m := _INDEX_ASSIGN.match(stmt)) is not None:
-        return _apply_index_assign(m, onfile, target_obj, locals_env)
-    if (m := _ASSIGN.match(stmt)) is not None:
-        setattr(target_obj, m.group(1), _eval_expr(m.group(2), onfile, target_obj, locals_env))
-        return True
+    """Execute one C++ statement inside a schema-evolution rule code block.
+
+    The forms are tried in the order a C++ parser settles them - a loop before the assignment its
+    header looks like, a member call last - so a rule's code costs one pass over this table and
+    each form is a function of its own.
+    """
+    for pattern, handler in _STATEMENTS:
+        found = pattern.match(stmt)
+        if found is not None:
+            return handler(found, onfile, target_obj, locals_env)
     return False
+
+
+def _apply_cout(
+    found: re.Match[str],
+    onfile: Mapping[str, Any],
+    target_obj: Any,
+    locals_env: dict[str, Any],
+) -> bool:
+    """``std::cout << a << b``: every operand set out for the reader, as the rule's code prints."""
+    chunks = [
+        _format_cout_part(part, onfile, target_obj, locals_env)
+        for part in _split_top_level(found.group(1), "<<")
+    ]
+    sys.stdout.write("".join(chunks))
+    return True
+
+
+def _apply_local_decl(
+    found: re.Match[str],
+    onfile: Mapping[str, Any],
+    target_obj: Any,
+    locals_env: dict[str, Any],
+) -> bool:
+    """``int total = 0``: a name the rule's own code goes on to use, held for the rest of it.
+
+    A declaration stands in for no statement of the class being read, so nothing is answered to
+    the file: the write is the local's own.
+    """
+    locals_env[found.group(1)] = _eval_expr(found.group(2), onfile, target_obj, locals_env)
+    return False
+
+
+def _apply_assign(
+    found: re.Match[str],
+    onfile: Mapping[str, Any],
+    target_obj: Any,
+    locals_env: dict[str, Any],
+) -> bool:
+    """``fArray[0] = 1`` or ``fN = 2``: a member of the object being read, set."""
+    setattr(target_obj, found.group(1), _eval_expr(found.group(2), onfile, target_obj, locals_env))
+    return True
+
+
+def _apply_member_call(
+    found: re.Match[str],
+    onfile: Mapping[str, Any],
+    target_obj: Any,
+    locals_env: Mapping[str, Any],
+) -> bool:
+    """``all->Delete()``: the method ``found`` names, called on the member the rule addresses.
+
+    A rule may work on what the target already holds - ``{ all->Delete(); all->AddAll(
+    onfile.persist); }`` empties a transient cache and fills it from what the file kept -
+    so the member named on the left is the object the call is made on, and each argument
+    is a whole expression of the rule's own.
+    """
+    held = getattr(target_obj, found.group(1), None)
+    method = getattr(held, found.group(2), None)
+    if not callable(method):
+        return False
+    arguments = [
+        _eval_expr(each, onfile, target_obj, locals_env)
+        for each in _split_top_level(found.group(3), ",")
+        if each.strip()
+    ]
+    method(*arguments)
+    return True
 
 
 def _apply_block(
@@ -250,7 +476,7 @@ def _version_matches(spec: str, version: int) -> bool:
         token = part.strip()
         if "-" in token:
             lo_s, _, hi_s = token.partition("-")
-            lo = int(lo_s) if lo_s.strip() else -10**9
+            lo = int(lo_s) if lo_s.strip() else -(10**9)
             hi = int(hi_s) if hi_s.strip() else 10**9
             if lo <= version <= hi:
                 return True
@@ -265,7 +491,7 @@ def _member_names(spec: str) -> tuple[str, ...]:
     for item in spec.split(";"):
         parts = item.strip().split()
         if parts:
-            names.append(parts[-1].lstrip("*&"))
+            names.append(parts[-1].partition("[")[0].lstrip("*&"))
     return tuple(names)
 
 
@@ -447,8 +673,7 @@ class TSchemaRuleSet(TObject):
         return [
             rule
             for rule in self._rules
-            if rule.GetSourceClass() == wanted
-            and (version is None or rule.TestVersion(version))
+            if rule.GetSourceClass() == wanted and (version is None or rule.TestVersion(version))
         ]
 
     def GetRules(self) -> Any:
@@ -520,3 +745,18 @@ def apply_code_rules(classname: str, onfile: Mapping[str, Any], target_obj: Any)
         if rule.Apply(onfile, target_obj):
             applied = True
     return applied
+
+
+#: Every form a rule's code may take, against the function that applies it: a loop before the
+#: assignment its own header looks like, and a member call last, as a C++ parser settles them.
+#: It sits here, after every handler, because the table is built when the module is imported.
+_STATEMENTS: tuple[tuple[re.Pattern[str], Callable[..., bool]], ...] = (
+    (_RANGE_FOR, _apply_range_for),
+    (_COUNTED_FOR, _apply_counted_for),
+    (_COUT, _apply_cout),
+    (_LOCAL_DECL, _apply_local_decl),
+    (_DEREF_ASSIGN, _apply_deref_assign),
+    (_INDEX_ASSIGN, _apply_index_assign),
+    (_ASSIGN, _apply_assign),
+    (_MEMBER_CALL, _apply_member_call),
+)

@@ -245,6 +245,159 @@ def test_schema_rule_registry_and_tclass_hooks() -> None:
     schemarules.RULES.pop("RuleTargetXYZ", None)
 
 
+def _code_rule(source: str, target: str, code: str) -> schemarules.TSchemaRule:
+    """One ``ACache`` rule of ``datamodelevolution``'s ``DataModelV2.h``: the members the file
+    keeps, the member the class declares now, and the code saying what it becomes."""
+    rule = schemarules.TSchemaRule()
+    rule.SetSourceClass("ACache")
+    rule.SetTargetClass("ACache")
+    rule.SetSource(source)
+    rule.SetTarget(target)
+    rule.SetCode(code)
+    return rule
+
+
+def test_a_rule_that_lifts_a_float_array_to_doubles_walks_it_with_a_counted_loop() -> None:
+    """``DataModelV2.h``'s third rule, word for word: the file kept ``float fValues[3]`` - "an
+    array of float that will become array of double", its comment says - and the class holds
+    ``double``, so ``for(Int_t i=0; i<3; i++) fValues[i] = 1+onfile.fValues[i]`` says element by
+    element what each becomes. The counter is a local the loop moves itself, and
+    ``onfile.fValues[i]`` an element of the array the file kept."""
+    rule = _code_rule(
+        "float fValues[3]",
+        "fValues",
+        "{ for(Int_t i=0; i<3; i++) fValues[i] = 1+onfile.fValues[i]; }",
+    )
+    target = SimpleNamespace(fValues=[0.0, 0.0, 0.0])
+    assert rule.Apply({"fValues": [1.5, 2.5, 3.5]}, target)
+    assert target.fValues == [2.5, 3.5, 4.5]
+
+
+def test_a_rule_that_narrows_an_int_array_to_chars_fills_a_new_array_through_a_pointer() -> None:
+    """``DataModelV2.h``'s second rule, whole: ``fArray = new Char_t[onfile.fN]`` is an array the
+    rule makes for the class, ``Char_t* gtc=fArray`` and ``Int_t* gti=onfile.fArray`` the two
+    pointers a counted loop walks it with, and ``*(gtc+i) = *(gti+i)+10`` the write through one
+    that reads through the other. The file's ``int`` array is narrowed to ``char`` as C++ narrows
+    it, so the class's member is an array of that width, not of the file's."""
+    rule = _code_rule(
+        "Int_t *fArray; Int_t fN;",
+        "fArray",
+        "{ fArray = new Char_t[onfile.fN]; Char_t* gtc=fArray; Int_t* gti=onfile.fArray; "
+        "for(Int_t i=0; i<onfile.fN; i++) *(gtc+i) = *(gti+i)+10; }",
+    )
+    target = SimpleNamespace(fArray=None)
+    assert rule.Apply({"fArray": [1, 2, 3], "fN": 3}, target)
+    assert (target.fArray.dtype.name, target.fArray.tolist()) == ("int8", [11, 12, 13])
+
+
+def test_a_rule_that_writes_through_a_pointer_it_never_declared_is_left_alone() -> None:
+    """``*(name + i) = value`` writes into an array the rule itself made; a name the rule never
+    made and the class does not hold is no array to write into, so the statement is passed over
+    as one the interpreter cannot read."""
+    rule = _code_rule("int fN", "fN", "{ *(nonesuch + 0) = 1; }")
+    target = SimpleNamespace(fN=0)
+    assert not rule.Apply({"fN": 3}, target)
+    assert target.fN == 0
+
+
+def test_a_rule_whose_counted_loop_never_ends_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A loop whose third clause walks its counter away from the bound - ``i--`` under ``i < 3``
+    - is one that never ends. The interpreter turns such a loop over ``_LOOP_LIMIT`` times and
+    then refuses it, rather than hanging on a rule a dictionary wrote wrongly; a real rule's
+    limit is a million turns, so the test lowers it."""
+    monkeypatch.setattr(schemarules, "_LOOP_LIMIT", 4)
+    rule = _code_rule("int fN", "fN", "{ for (Int_t i = 0; i < 3; i--) fN = onfile.fN; }")
+    assert not rule.Apply({"fN": 3}, SimpleNamespace(fN=0))
+
+
+def test_a_rule_that_walks_an_array_in_steps_of_two_adds_and_subtracts_at_its_counter() -> None:
+    """``i += 2`` and ``i -= 2`` move a counted loop's counter on by more than one, and either
+    sign may be written: a rule fills every other element of an array that way."""
+    rising = _code_rule(
+        "int fN", "fValues", "{ for (Int_t i = 0; i < 4; i += 2) fValues[i] = onfile.fN; }"
+    )
+    falling = _code_rule(
+        "int fN", "fValues", "{ for (Int_t i = 3; i >= 0; i -= 2) fValues[i] = onfile.fN; }"
+    )
+    up, down = SimpleNamespace(fValues=[0, 0, 0, 0]), SimpleNamespace(fValues=[0, 0, 0, 0])
+    assert rising.Apply({"fN": 7}, up) and falling.Apply({"fN": 7}, down)
+    assert (up.fValues, down.fValues) == ([7, 0, 7, 0], [0, 7, 0, 7])
+
+
+def test_a_rule_that_pre_increments_a_counter_declared_outside_the_loop() -> None:
+    """``++i`` is C++'s other spelling of ``i++`` - the one ``DataModelV2.h``'s own ``Print()``
+    writes - and a counted loop may leave its first clause out where a statement before it
+    declared the counter, so ``Int_t i = 1; for (; i < 3; ++i)`` counts from the second
+    element."""
+    rule = _code_rule(
+        "int fN", "fValues", "{ Int_t i = 1; for (; i < 3; ++i) fValues[i] = onfile.fN; }"
+    )
+    target = SimpleNamespace(fValues=[0, 0, 0])
+    assert rule.Apply({"fN": 9}, target)
+    assert target.fValues == [0, 9, 9]
+
+
+def test_a_loop_whose_third_clause_is_an_assignment_counts_by_that_member() -> None:
+    """A counted loop's third clause need not move a counter at all: ``total = total + 1`` is
+    C++'s other way to write it, run here as the assignment to the member it is, which is what
+    the loop's condition then reads."""
+    rule = _code_rule(
+        "int fN",
+        "fValues",
+        "{ for (Int_t i = 0; total < 3; total = total + 1) fValues[i] = total; }",
+    )
+    target = SimpleNamespace(fValues=[0, 0, 0], total=0)
+    assert rule.Apply({"fN": 3}, target)
+    assert (target.total, target.fValues) == (3, [2, 0, 0])
+
+
+def test_a_loop_body_holding_a_statement_the_interpreter_does_not_know_is_passed_over() -> None:
+    """A rule's code is read tolerantly: ``fValues[i] *= 2`` compounds where the interpreter
+    knows only ``=``, so the statement is passed over and the loop turns its counter over
+    without the rule having said anything about the object being read."""
+    rule = _code_rule("int fN", "fValues", "{ for (Int_t i = 0; i < 2; i++) fValues[i] *= 2; }")
+    target = SimpleNamespace(fValues=[3, 4])
+    assert not rule.Apply({"fN": 1}, target)
+    assert target.fValues == [3, 4]
+
+
+def test_a_loop_that_moves_a_counter_the_rule_never_declared_is_left_alone() -> None:
+    """``k++`` moves a counter the rule's code never declared: the loop cannot take its next
+    turn, so the rule stops where it had got to rather than counting on a name no member holds."""
+    rule = _code_rule(
+        "int fN", "fValues", "{ for (Int_t i = 0; i < 3; k++) fValues[i] = onfile.fN; }"
+    )
+    target = SimpleNamespace(fValues=[0, 0, 0])
+    assert not rule.Apply({"fN": 7}, target)
+    assert target.fValues == [7, 0, 0]
+
+
+def test_a_rule_that_refills_a_transient_cache_from_the_file_with_member_calls() -> None:
+    """``{ all->Delete(); all->AddAll(onfile.persist); }``: a rule works on what the target
+    already holds, so the member named before ``->`` is the object the method is called on and
+    each argument a whole expression of the rule's own - here the array the file kept."""
+    rule = _code_rule(
+        "TObjArray *persist", "all", "{ all->Delete(); all->AddAll(onfile.persist); }"
+    )
+    cache = SimpleNamespace(all=ROOT.TObjArray())
+    cache.all.Add(ROOT.TNamed("stale", "0"))
+    kept = [ROOT.TNamed("a", "1"), ROOT.TNamed("b", "2")]
+    assert rule.Apply({"persist": kept}, cache)
+    assert [one.GetName() for one in cache.all] == ["a", "b"]
+
+
+def test_a_rule_that_calls_a_method_the_target_does_not_answer_is_left_alone() -> None:
+    """A rule may name a member this model of the class does not have, and a method its member
+    does not answer: neither is a call that can be made, so the statement is passed over."""
+    cache = SimpleNamespace(all=ROOT.TObjArray(), nothing=None)
+    missing_method = _code_rule("int fN", "all", "{ all->Nonesuch(); }")
+    missing_member = _code_rule("int fN", "nothing", "{ nothing->Delete(); }")
+    assert (
+        missing_method.Apply({"fN": 1}, cache),
+        missing_member.Apply({"fN": 1}, cache),
+    ) == (False, False)
+
+
 def test_tbuffer_ownership_and_set_buffer_modes() -> None:
     buf = buffers.TBufferFile(buffers.TBuffer.kWrite)
     owned_0 = buf.IsOwner()

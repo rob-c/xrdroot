@@ -456,8 +456,11 @@ def _pair_run(item: Pair, mapped: bool = False) -> Callable[[Buffer], list[Any]]
     """A container of pairs, written like a map that is not one: all the firsts in a block,
     then all the seconds - or, of a member marked ``//||``, each pair a record of its own, and
     of a ``multimap``, which is ``mapped``, its key and its value with no record."""
-    one = (lambda buf: _pairs_of(Mapping(item.first, item.second), buf, 1)[0]) if mapped else (
-        _streamed(lambda buf: (_pair_part(item.first, buf), _pair_part(item.second, buf))))
+    one = (
+        (lambda buf: _pairs_of(Mapping(item.first, item.second), buf, 1)[0])
+        if mapped
+        else (_streamed(lambda buf: (_pair_part(item.first, buf), _pair_part(item.second, buf))))
+    )
 
     def read(buf: Buffer) -> list[Any]:
         version, end = buf.header()
@@ -1112,8 +1115,14 @@ def _chain_element(buf: Buffer) -> dict[str, Any]:
     """A chain element is a TNamed followed by its entry count, packet layout and status."""
     _version, end = buf.header()
     name, title = buf.named()
-    row = {"fName": name, "fTitle": title, "fEntries": buf.i64(),
-           "fNPackets": buf.i32(), "fPacketSize": buf.i32(), "fStatus": buf.i32()}
+    row = {
+        "fName": name,
+        "fTitle": title,
+        "fEntries": buf.i64(),
+        "fNPackets": buf.i32(),
+        "fPacketSize": buf.i32(),
+        "fStatus": buf.i32(),
+    }
     buf.resume(end)
     return row
 
@@ -2075,8 +2084,12 @@ def _container_step(member: Member, source: Source, seen: tuple[str, ...]) -> St
     if node is not None:
         return _parsed_step(member, node, named)
     if held is None:
-        return (_pointer_map(named, source, seen) or _pair_map(named, source, seen)
-                or _pair_sequence(named, source, seen) or _nested_containers(named, source, seen))
+        return (
+            _pointer_map(named, source, seen)
+            or _pair_map(named, source, seen)
+            or _pair_sequence(named, source, seen)
+            or _nested_containers(named, source, seen)
+        )
     return _objects_step(member, held[0], source, seen)
 
 
@@ -2097,13 +2110,19 @@ def _objects_step(member: Member, name: str, source: Source, seen: tuple[str, ..
     # with no member-wise bit in front, which is how such a container's own key holds its
     # items and how a branch of them is written here. Its columns answer ``None``, which
     # is what refuses a member-wise one at read time; each item whole comes back dressed
-    # as the object its class is in this kit.
+    # as the object its class is in this kit. The warning a comparison earns is ROOT's for a
+    # member of a member-wise record only: the collection a branch or a key holds whole is
+    # one ROOT compares with the class in memory when the file is opened, and says what it
+    # found of it there rather than again for each read.
     reconciled = _columns(name, _read_by_memory(source, name), seen)
     return _plainly(
         _objects(
             _dressed_object(name, source, seen),
             reconciled,
-            (_divergence(source, name), _byte_count(member.typename, source)),
+            (
+                _divergence(source, name) if seen else _never,
+                _byte_count(member.typename, source),
+            ),
             _member_wise_choice(name, source, seen, reconciled),
         )
     )
@@ -2136,9 +2155,7 @@ def _member_wise_choice(
         if checksum not in made:
             if on_file is None:
                 on_file = _on_file(source) or {}
-            layout = next(
-                (one for one in on_file.get(name, ()) if one[0] == checksum), None
-            )
+            layout = next((one for one in on_file.get(name, ()) if one[0] == checksum), None)
             made[checksum] = (
                 None
                 if layout is None
@@ -2211,6 +2228,42 @@ class _MemberWise:
         return found
 
 
+class _AtVersion:
+    """A source describing one class the way a record says it was written.
+
+    ROOT's ``hadd`` copies every input's streamer information into the file it writes, so a
+    merged file can hold several descriptions of one class - a ``TStreamerInfo`` for each
+    version and checksum an input had - and :func:`read_streamers` keeps only the last. A
+    record carries the version it was written by in the word after its byte count, so the
+    description to read it with is the one that word names.
+    """
+
+    def __init__(self, source: Source, name: str, layout: Described) -> None:
+        self._source = source
+        self._name = name
+        self._layout = layout
+        self.name = getattr(source, "name", "")
+
+    def __getattr__(self, what: str) -> Any:
+        return getattr(self._source, what)
+
+    def streamers(self) -> dict[str, dict[str, Member]]:
+        return {**self._source.streamers(), self._name: _members_of(self._layout)}
+
+
+def _at_version(source: Source, name: str, version: int) -> Described | None:
+    """The file's description of ``name`` at ``version``, if it describes it at that version.
+
+    A source that is no file describes the program's classes and has nothing older to offer.
+    """
+    if not hasattr(source, "info"):
+        return None
+    for layout in read_layouts(source).get(name, ()):
+        if layout[1] == version:
+            return layout
+    return None
+
+
 def _members_of(layout: Described) -> dict[str, Member]:
     """One layout as the reader takes it: a member by its name, in declaration order."""
     from .rdobjects import _member  # the one place an element becomes a reader's member
@@ -2245,6 +2298,27 @@ def _read_by_memory(source: Source, name: str) -> Source:
     return cast("Source", _MemberWise(source)) if chosen is mine else source
 
 
+def _never() -> None:
+    """Say nothing: the collection a branch or a key holds is reported at file open instead."""
+
+
+def _older_checksum(name: str, on_file: list[Described], mine: Described) -> bool:
+    """Whether the file's checksum for ``name`` was tied by an older algorithm than this kit's.
+
+    ROOT tied a class's checksum differently before the 6.00 series, so a file 5.34 wrote records
+    a number today's ``TStreamerInfo::GetCheckSum`` does not reproduce from the very elements it
+    describes beside it. ``TClass::MatchLegacyCheckSum`` accepts such a number as matching the
+    class in memory, and ROOT then builds its member-wise read actions without a word - which its
+    own reference output for the 5.34 files shows, and which the block would otherwise be wrong
+    about. A file 6 wrote ties its checksum the way the elements describe it, and is reported.
+    """
+    from pyrootfile.wclasses import checksum
+
+    return any(
+        checksum(name, elements) != recorded for recorded, at, elements in on_file if at == mine[1]
+    )
+
+
 def _divergence(source: Source, name: str) -> Callable[[], None]:
     """ROOT's ``CreateReadMemberWiseActions`` warning, said once per class and file.
 
@@ -2263,8 +2337,9 @@ def _divergence(source: Source, name: str) -> Callable[[], None]:
             return
         said = True
         on_file = _on_file(source) or {}
-        _layout, warning = reconcile(name, mine, on_file.get(name, []), filename)
-        if warning:
+        layouts = on_file.get(name, [])
+        _layout, warning = reconcile(name, mine, layouts, filename)
+        if warning and not _older_checksum(name, layouts, mine):
             sys.stdout.write(f"Warning in <CreateReadMemberWiseActions>: {warning}\n")
 
     return report
@@ -2350,9 +2425,7 @@ class _Pairs(NamedTuple):
     by_value: list[tuple[str, str]]
 
 
-def _pair_columns(
-    typename: str, source: Source, seen: tuple[str, ...]
-) -> Callable[[], _Pairs]:
+def _pair_columns(typename: str, source: Source, seen: tuple[str, ...]) -> Callable[[], _Pairs]:
     """The columns of a map's pairs, worked out when a map first has a pair to read."""
     pair = f"{PAIR_CLASS}<{typename.strip().partition('<')[2][:-1]}>"
     found: list[_Pairs] = []
@@ -2815,9 +2888,7 @@ def _kinds_of(found: type) -> tuple[Any, ...]:
     return (one,)
 
 
-def _whole_run(
-    buf: Buffer, count: int, kind: Any, one: Callable[[Buffer], Any]
-) -> list[Any]:
+def _whole_run(buf: Buffer, count: int, kind: Any, one: Callable[[Buffer], Any]) -> list[Any]:
     """``count`` items of a key, read as one block when they are numbers.
 
     A ``std::vector<int>`` of twenty-five million - what ``io/TFile/FlipOver`` writes nineteen of -
@@ -2879,25 +2950,35 @@ def _complex_parts(row: Any) -> tuple[Any, ...]:
     return tuple(row.values()) if isinstance(row, dict) else tuple(row)
 
 
-def whole_object(name: str, source: Source) -> Values | Refused:
-    """One object standing on its own, the way a key in a file holds one.
+def _self_describing(name: str, source: Source) -> Values | None:
+    """A key whose class streams itself, so the file describing it would not help.
 
-    A key's bytes are the object and nothing else: the record its class puts
-    in front of itself, and then its members in the order the file's streamer
-    information declares them - the same walk an unsplit branch entry takes.
+    A string key is its length and its bytes; a ``TDatime`` is one number; an array of numbers
+    and a collection each stream a count and their elements, with nothing member-like to walk.
     """
     if isinstance(parse(name), Str):
-        return Values("str", _string)  # a string key is its length and its bytes
+        return Values("str", _string)
     if name == "TDatime":
         return Values("datetime", _datime)
     if name in ARRAYS:
         return Values(ARRAYS[name].typename, _embedded(name, source, ()))
     if name in LISTS + OBJECT_ARRAYS + CLONES:
-        # A collection streams itself, so the file describing it would not help.
         return Values("list", _embedded(name, source, ()))
-    held = _key_container(name, source)
-    if held is not None:
-        return Values("list", held)
+    return None
+
+
+def _laid_out(source: Source, name: str, version: int | None) -> Source:
+    """The source to read ``name`` from: the file's description of it at ``version``, if any.
+
+    A merged file carries a ``TStreamerInfo`` per version and checksum its inputs had, and the
+    record says which one wrote it, so the reading is done against that description.
+    """
+    chosen = None if version is None else _at_version(source, name, version)
+    return source if chosen is None else cast("Source", _AtVersion(source, name, chosen))
+
+
+def _described_object(name: str, source: Source) -> Values | Refused:
+    """One class read member by member, or by the rule its own header lays its members out with."""
     try:
         by_hand = _by_hand(name, source, ())
         if by_hand is not None:
@@ -2907,6 +2988,25 @@ def whole_object(name: str, source: Source) -> Values | Refused:
         return Values("dict", _streamed(_members(name, source)))
     except _Unreadable as why:
         return Refused(f"it holds {why.reason}")
+
+
+def whole_object(name: str, source: Source, version: int | None = None) -> Values | Refused:
+    """One object standing on its own, the way a key in a file holds one.
+
+    ``version`` is the class version the record says it was written by, which decides
+    between the descriptions a merged file carries of one class (see :class:`_AtVersion`).
+
+    A key's bytes are the object and nothing else: the record its class puts
+    in front of itself, and then its members in the order the file's streamer
+    information declares them - the same walk an unsplit branch entry takes.
+    """
+    special = _self_describing(name, source)
+    if special is not None:
+        return special
+    held = _key_container(name, source)
+    if held is not None:
+        return Values("list", held)
+    return _described_object(name, _laid_out(source, name, version))
 
 
 def _plain(leaf: LeafRecord) -> Column:

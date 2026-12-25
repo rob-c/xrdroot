@@ -163,6 +163,7 @@ class Source:
         "companions",
         "_streamers",
         "_wholes",
+        "_layouts",
         "_pid",
         "_reopen",
         "_inherited",
@@ -188,7 +189,10 @@ class Source:
         self.companions: list[Any] = []
         self._streamers: dict[str, Any] | None = None
         #: How an object of each class standing alone in a key reads, worked out once.
-        self._wholes: dict[str, Any] = {}
+        self._wholes: dict[tuple[str, int | None], Any] = {}
+        #: Every description of every class the file records, read once: a merged file can give
+        #: one class several, and only the record itself says which of them its bytes follow.
+        self._layouts: dict[str, Any] | None = None
         self._pid = os.getpid()
         self._reopen = reopen
         self._inherited: IO[bytes] | None = None
@@ -224,18 +228,36 @@ class Source:
             self._streamers = read_streamers(self)
         return self._streamers
 
-    def whole(self, classname: str) -> Any:
+    def layouts(self) -> dict[str, Any]:
+        """Every description the file records of each class, read once and kept.
+
+        A file ROOT's ``hadd`` wrote can describe one class several ways - each input's own
+        streamer information is copied across - so how a record's bytes are laid out is a
+        question only the record's own version word answers, and a class with one description
+        has nothing to answer.
+        """
+        if self._layouts is None:
+            from .streamers import read_layouts
+
+            self._layouts = read_layouts(self)
+        return self._layouts
+
+    def whole(self, classname: str, version: int | None = None) -> Any:
         """How an object of ``classname`` standing alone in a key reads: worked out from the
         file's description of the class once, and kept with that description.
 
         Working the plan out costs several times what reading one object by it does, and
         a file of ten thousand histograms asks for the same plan ten thousand times.
+
+        ``version`` is the one the record says it was written by, which a merged file needs:
+        ROOT's ``hadd`` copies every input's streamer information, so one file can describe a
+        class several ways and only the record itself says which of them its bytes follow.
         """
-        found = self._wholes.get(classname)
+        found = self._wholes.get((classname, version))
         if found is None:
             from .interp import whole_object
 
-            found = self._wholes[classname] = whole_object(classname, self)
+            found = self._wholes[(classname, version)] = whole_object(classname, self, version)
         return found
 
     def _adopt(self) -> None:
@@ -558,7 +580,7 @@ class Directory:
             )
         from .interp import Refused
 
-        column = self._source.whole(key.classname)
+        column = self._source.whole(key.classname, _recorded_version(key, self._source))
         if isinstance(column, Refused):
             raise UnsupportedFeatureError(
                 f"{key.name!r} is a {key.classname}, and this reader will not guess at "
@@ -606,7 +628,7 @@ class Directory:
     def tree(self, name: str | None = None) -> Any:
         """The named tree, or the only one, so that a file with one just opens.
 
-            >>> events = xrdroot.open_root(url).tree()   # doctest: +SKIP
+        >>> events = xrdroot.open_root(url).tree()   # doctest: +SKIP
         """
         if name is not None:
             return self[name]
@@ -617,6 +639,27 @@ class Directory:
                 f"({', '.join(found) or 'none'}): name the one you want"
             )
         return self[found[0]]
+
+
+def _recorded_version(key: Key, source: Any) -> int | None:
+    """The class version the record of ``key`` says it was written by, if it says one.
+
+    ROOT puts the version word right after the byte count when a class streams its members
+    through a ``TStreamerInfo``, and ``0`` followed by a checksum for one that does not
+    version itself. A merged file can describe a class several ways, and this is the only
+    place a record says which of them its bytes follow - so a class the file describes only
+    once is not parsed at all: its one description is that class's, and a payload that is
+    not ROOT's object header at all (a ``string`` key's own bytes, say) is never misread.
+    """
+    if len(source.layouts().get(key.classname, ())) < 2:
+        return None
+    buf = key.buffer(source)
+    try:
+        version, _end = buf.header()
+    except FormatError:
+        return None
+    buf.pos = 0
+    return version or None
 
 
 def _directory_record(source: Source, seek: int, empty: bool = False) -> dict[str, int]:
