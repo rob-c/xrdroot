@@ -454,6 +454,9 @@ def test_the_real_pytorch_trains_the_users_model_to_tell_signal_from_background(
     import torch as real
 
     real.set_num_threads(1)
+    # Five epochs of one start in fifty land below the half-way line - 0.4655 against 0.3741 once,
+    # under four test workers - so the start is given, and this one separates the two by 0.6.
+    real.manual_seed(3)
     # The user's file builds and saves the model, which the method then loads and trains.
     real_user(tmp_path, 4, 2)
     options = (
