@@ -67,13 +67,13 @@ class _RVec(np.lib.mixins.NDArrayOperatorsMixin, _Vector):  # type: ignore[misc]
         self._lent = self._data.base is not None
 
     def __repr__(self) -> str:
-        return f"<{self.__cpp_name__} {self.data().tolist()!r}>"
+        return f"<{self.__cpp_name__} {self._elements().tolist()!r}>"
 
     def __str__(self) -> str:
         """As ROOT's ``operator<<`` writes an ``RVec``: ``{ 1, 2, 0.666667 }``, each element as
         a C++ stream writes it - six digits - and a ``bool`` as ``1`` or ``0``."""
         kind = self.dtype.kind
-        items = [f"{value:g}" if kind == "f" else str(int(value)) for value in self.data()]
+        items = [f"{value:g}" if kind == "f" else str(int(value)) for value in self._elements()]
         return "{ " + ", ".join(items) + " }"
 
     def __array_ufunc__(self, ufunc: Any, method: str, *inputs: Any, **kwargs: Any) -> Any:
@@ -115,10 +115,30 @@ class _RVec(np.lib.mixins.NDArrayOperatorsMixin, _Vector):  # type: ignore[misc]
         return not (self._lent and self._data.base is not None)
 
     def __eq__(self, other: object) -> Any:
-        return _made(np.equal(self.data(), np.asarray(other)))
+        return _made(np.equal(self._elements(), self._compared_with(other)))
 
     def __ne__(self, other: object) -> Any:
-        return _made(np.not_equal(self.data(), np.asarray(other)))
+        return _made(np.not_equal(self._elements(), self._compared_with(other)))
+
+    def _elements(self) -> Any:
+        """The elements as NumPy sees them - an ``RVec`` of characters is numbers.
+
+        ``data()`` answers the text of a ``char`` vector, because C++'s
+        ``std::vector<char>::data()`` is a ``char *`` and PyROOT gives one back as a ``str``.
+        An ``RVec`` is a vector of values to do arithmetic on - ROOT's own ``RVec<char>`` is
+        compared elementwise with another like any other - so everything that reads the
+        elements of one reads them here.
+        """
+        return self._data[: self._size]
+
+    def _compared_with(self, other: object) -> Any:
+        """Another ``RVec``'s elements, a string's characters as the numbers one holds, or
+        the array a sequence is - what this vector is compared with, element by element."""
+        if isinstance(other, _RVec):
+            return other._elements()
+        if isinstance(other, str):
+            return np.frombuffer(other.encode("latin-1"), dtype=self._data.dtype)
+        return np.asarray(other)
 
     #: An ``RVec``'s ``==`` answers the elementwise array NumPy makes of two, not a
     #: predicate a hash can agree with, so it stays what an unhashable value is.

@@ -77,3 +77,24 @@ def test_the_memory_of_an_empty_rvec_of_objects_is_shown_as_no_pointer() -> None
     kind = ROOT.RVec(ROOT.RVecHeld)
     assert repr(kind().data()) == "nullptr"
     assert [item.x for item in kind([ROOT.RVecHeld(1), ROOT.RVecHeld(2)])] == [1, 2]
+
+
+def test_an_rvec_of_characters_is_numbers_not_the_text_one_shows_the_c_pointer_as() -> None:
+    """``RVec<char> == RVec<char>`` compares elements.
+
+    ``data()`` is text for a ``char`` vector, as C++'s ``char *`` is, but an ``RVec`` holds
+    characters the way a vector of numbers does: ROOT compares two of them elementwise, so a
+    translation of ``orig == copy`` over ``RVec<char>``s answers a vector of booleans rather
+    than failing on ``np.equal(<U3, int8)``.
+    """
+    values, others = ROOT.RVec("char")([1, 2, 3]), ROOT.RVec("char")([1, 5, 3])
+    assert [bool(one) for one in values == others] == [True, False, True]
+    assert [bool(one) for one in values != others] == [False, True, False]
+    assert [bool(one) for one in values == [1, 2, 3]] == [True, True, True]
+    assert [bool(one) for one in values == "\x01\x02\x03"] == [True, True, True]
+
+
+def test_a_vector_of_characters_is_shown_as_the_numbers_it_holds() -> None:
+    values = ROOT.RVec("char")([65, 66, 67])
+    assert str(values) == "{ 65, 66, 67 }"
+    assert repr(values) == "<ROOT::VecOps::RVec<char> [65, 66, 67]>"
