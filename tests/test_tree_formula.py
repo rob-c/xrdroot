@@ -125,6 +125,33 @@ def test_a_mistake_that_names_no_name_is_reported_as_the_expression_written(capf
     ]
 
 
+def test_a_draw_that_cannot_compile_answers_minus_one_and_the_tree_goes_on(vectors, capfd):
+    assert vectors.Draw("nope", "", "goff") == -1
+    assert capfd.readouterr().err.splitlines() == [
+        'Error in <TTreeFormula::Compile>:  Bad numerical expression : "nope"',
+        "Info in <TSelectorDraw::AbortProcess>: Variable compilation failed: {nope,}",
+    ]
+    assert vectors.Draw("i", "", "goff") == 2
+
+
+@pytest.mark.parametrize(
+    ("varexp", "selection", "named"),
+    [
+        ("nope>>h2", "", "{nope,}"),
+        ("v>>h3", "nope", "{v,nope}"),
+        ("i:v>>h4", "nope", "{i:v,nope}"),
+    ],
+)
+def test_the_variables_a_failed_draw_names_leave_out_the_histogram_it_fills(
+    vectors, capfd, varexp, selection, named
+):
+    assert vectors.Draw(varexp, selection, "goff") == -1
+    reported = capfd.readouterr().err.splitlines()
+    assert reported[0] == 'Error in <TTreeFormula::Compile>:  Bad numerical expression : "nope"'
+    said = "Info in <TSelectorDraw::AbortProcess>: Variable compilation failed: "
+    assert reported[1] == f"{said}{named}"
+
+
 def test_a_formula_named_as_a_function_is_called_by_that_name_from_another(vectors):
     # ``runsubform``'s shape: the inner formula is listed under its own name first.
     inner = TTreeFormula("positive()", "i>5", vectors)

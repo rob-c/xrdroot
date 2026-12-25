@@ -23,11 +23,13 @@ import numpy as np
 
 from ...drawspec import split_names
 from ...errors import UnsupportedFeatureError
+from ...formula import FormulaError
 from ...jagged import Jagged
 from ...limits import DBL_MAX
 from ...stdio import executed, unflushed, unflushed_call
 from ..binding import handlers
 from ..core.references import session_identifiers
+from ..core.reflection import _undictionaried
 from ._base import hooks
 from .batch import Batch
 from .core import as_root_reads
@@ -157,7 +159,7 @@ class _Player(_Friends):
             return self._matched(backing, text, scan)
         from .copying import subset
 
-        return subset(backing, self._listed(), self._name or "tree")
+        return subset(backing, self._listed(), self._name or "tree", self._listed_elements())
 
     def Draw(  # type: ignore[override]  # TTree::Draw takes a tree's arguments, not TObject's
         self,
@@ -167,10 +169,24 @@ class _Player(_Friends):
         nentries: int = MAX_ENTRIES,
         firstentry: int = 0,
     ) -> int:
-        """``TTree::Draw``: fill a histogram, profile or graph; how many were selected."""
+        """``TTree::Draw``: fill a histogram, profile or graph; how many were selected.
+
+        An expression the formula cannot compile is no end of the program in ROOT:
+        ``TTreeFormula::Compile`` says which piece it could not read,
+        ``TSelectorDraw::AbortProcess`` says the variables failed, and ``Draw`` answers ``-1``
+        for the rows it selected, so the macro goes on to its next draw.
+        """
         text = str(varexp).strip()
         selection, option = str(selection or ""), str(option or "")
-        special = self._special_draw(text, selection, option, nentries, int(firstentry))
+        try:
+            return self._draw(text, selection, option, nentries, int(firstentry))
+        except FormulaError as refused:
+            _abort_process(refused, text, selection)
+            return -1
+
+    def _draw(self, text: str, selection: str, option: str, nentries: int, firstentry: int) -> int:
+        """The draw itself: what :meth:`Draw` hands its arguments on to."""
+        special = self._special_draw(text, selection, option, nentries, firstentry)
         if special is not None:
             return special
         from . import scatter
@@ -206,7 +222,7 @@ class _Player(_Friends):
         """``Draw(">>list")``, and ``Draw("hpx.GetRMS()")`` of methods of whole objects;
         ``None`` for any other expression."""
         if text.startswith(">>"):
-            return self._draw_list(text[2:].strip(), selection, nentries, firstentry)
+            return self._draw_list(text[2:].strip(), selection, option, nentries, firstentry)
         from .proxygen import draw_script
 
         scripted = draw_script(self, text, selection, option, nentries, firstentry)
@@ -345,22 +361,56 @@ class _Player(_Friends):
                 return tree, found
         return None, None
 
-    def _draw_list(self, name: str, selection: str, nentries: int, firstentry: int) -> int:
-        """``Draw(">>elist", cut)``: the entries the cut keeps, as a ``TEntryList``."""
-        from .entrylist import TEntryList
+    def _draw_list(
+        self, name: str, selection: str, option: str, nentries: int, firstentry: int
+    ) -> int:
+        """``Draw(">>elist", cut)``: the entries the cut keeps, as a ``TEntryList``.
+
+        With the ``entrylistarray`` option the list is a ``TEntryListArray``, which also says
+        which element of each entry's collection the cut kept: a cut over elements throws
+        some of them away and keeps the entry, so a list of the entries alone would draw
+        back elements the cut had dropped.
+        """
+        from .entrylist import TEntryList, TEntryListArray
 
         adding = name.startswith("+")
         name = name.lstrip("+").strip()
-        kept = self._kept(selection, nentries, firstentry)
+        listing = "entrylistarray" in option.lower()
+        kept, elements = self._passing(selection, nentries, firstentry, listing)
         if self._entry_list is not None:
             listed = self._listed()
-            kept = [int(listed[entry]) for entry in kept]
+            kept = [int(listed[row]) for row in kept]
+            if elements is not None and self._listed_elements() is not None:
+                raise UnsupportedFeatureError(
+                    "an array entry list drawn into a tree that is read through another "
+                    "entry list is not supported: the elements the two keep are numbered "
+                    "in different views of the tree; draw the list on the tree itself, or "
+                    "clear the list the tree already has"
+                )
         registry = hooks.registry()
         found = registry.get(name) if adding else None
-        made = found if isinstance(found, TEntryList) else TEntryList(name, selection)
-        self._enter_in(made, kept)
+        if isinstance(found, TEntryList):
+            made = found
+        else:
+            made = TEntryListArray(name, selection) if listing else TEntryList(name, selection)
+        self._enter_in(made, kept, elements)
         registry[name] = made
         return len(kept)
+
+    def _passing(
+        self, selection: str, nentries: int, firstentry: int, listing: bool
+    ) -> tuple[list[int], dict[int, Any] | None]:
+        """The entries a draw into a list keeps, and - when the list is an array list - which
+        elements of each of them the cut kept."""
+        if not listing or not selection:
+            return self._kept(selection, nentries, firstentry), None
+        from ...formula.select import passing
+
+        stop = None if _count(nentries) is None else firstentry + int(nentries)
+        kept, elements = passing(
+            self._view(), selection, firstentry, stop, aliases=self._selection_aliases()
+        )
+        return [int(entry) for entry in kept], elements
 
     def _kept(self, selection: str, nentries: int, firstentry: int) -> list[int]:
         """The entries ``selection`` keeps, of ``nentries`` from ``firstentry``."""
@@ -387,9 +437,7 @@ class _Player(_Friends):
         firstentry: int = 0,
     ) -> int:
         """``TTree::Project``: the named histogram filled with what ``Draw`` would draw."""
-        return self.Draw(
-            f"{varexp}>>{hname}", selection, f"goff{option}", nentries, firstentry
-        )
+        return self.Draw(f"{varexp}>>{hname}", selection, f"goff{option}", nentries, firstentry)
 
     def Scan(
         self,
@@ -403,7 +451,7 @@ class _Player(_Friends):
         settings, conversions = _scan_settings(option)
         with _scan_sink(getattr(self, "_tree_player", None)) as sink:
             text = self._view(f"{varexp} {selection}", scan=True).scan(
-                str(varexp or ""),
+                self._scan_names(varexp),
                 str(selection or ""),
                 entries=_count(nentries),
                 first_entry=int(firstentry),
@@ -420,6 +468,24 @@ class _Player(_Friends):
         if found is not None:
             return int(found.group(1))
         return len({line.split("*")[1] for line in text.splitlines()[3:-1] if "*" in line})
+
+    def _scan_names(self, varexp: Any) -> str:
+        """``*`` as ROOT expands it: each branch, a whole object's members under its name.
+
+        A branch the file wrote as one object - not split - is scanned member by member,
+        each named for the branch it came from, ``obj.x``; a member whose class nothing has
+        a dictionary of is left out, because ROOT cannot ask it for a value - it warns that
+        once as the file is read, which the reader here does too.
+        """
+        if str(varexp or "*") != "*":
+            return str(varexp or "")
+        source = self._source
+        groups = set(source.groups())
+        members = _split_members(source, groups)
+        found: list[str] = []
+        for name, branch in source.branches.items():
+            found.extend(_scanned_columns(name, branch, groups, members, source.unreadable))
+        return ":".join(found)
 
     def Print(self, option: str = "") -> None:
         """``TTree::Print``: the tree, then every branch, in ROOT's table."""
@@ -573,12 +639,89 @@ SAID = ("TString", "string")
 NODES = (1, 2)
 
 
+def _split_members(source: Any, groups: set[str]) -> set[str]:
+    """Every branch that is a member of a split object rather than a column of its own."""
+    return {member for name in groups for member in getattr(source.branches[name], "members", {})}
+
+
+def _scanned_columns(
+    name: str,
+    branch: Any,
+    groups: set[str],
+    members: set[str],
+    unreadable: Any,
+) -> list[str]:
+    """What ``*`` scans one branch as: nothing, one name per member, or the branch itself.
+
+    A split object's members are branches of their own here as well as members of the object,
+    and ROOT scans each once, under the object's name; a branch the file cannot be read for has
+    no value to print at all.
+    """
+    if name in members:
+        return []
+    if name in groups:
+        return _object_columns(name, branch)
+    if name in unreadable:
+        return []
+    return [_undimensioned(name)]
+
+
+def _object_columns(name: str, branch: Any) -> list[str]:
+    """A whole object's members as ``Scan`` names them: ``obj`` and ``obj.fValue``.
+
+    A member whose class nothing has a dictionary of is left out, because ROOT cannot ask
+    a value of one - it warns about it once, as the file is read.
+    """
+    types = _member_types(branch)
+    found: list[str] = []
+    for member in getattr(branch, "members", {}):
+        spelled = _undimensioned(member)
+        held = types.get(spelled, "")
+        if held and _undictionaried(held.rstrip("*").strip()):
+            continue
+        found.append(f"{name}.{spelled}")
+    return found
+
+
+def _member_types(branch: Any) -> dict[str, str]:
+    """What the file's streamer information says each member of an object holds."""
+    source = getattr(branch, "_source", None)
+    streamers = getattr(source, "streamers", None)
+    if streamers is None:
+        return {}
+    classname = getattr(getattr(branch, "record", None), "classname", "")
+    return {held: str(one.typename) for held, one in streamers().get(classname, {}).items()}
+
+
+def _undimensioned(name: str) -> str:
+    """A branch's name as ROOT names it, without the shape the reader lists it with: the
+    branch ``fValues[3]`` of a fixed-size array is ROOT's branch ``fValues``."""
+    return name.partition("[")[0]
+
+
 def _column_refused(refused: Any, name: str) -> None:
     """A column ``Scan`` could not compile, in ROOT's words: ``TTreeFormula::Compile`` says
     so and the scan prints the column empty rather than stopping."""
     from .formula import refused_expression
 
     refused_expression(refused, name)
+
+
+def _abort_process(refused: Any, text: str, selection: str) -> None:
+    """ROOT's two lines for a ``Draw`` whose variables did not compile.
+
+    ``TTreeFormula::Compile`` names the piece, and ``TSelectorDraw::AbortProcess`` names the
+    whole variable list: the drawn expressions as they were written, and the selection after
+    them - which is why a draw with neither a cut nor a second expression still shows a comma
+    before the closing brace. The ``>>name`` a draw fills is not part of that list; ROOT splits
+    the expressions from the histogram's spec before it compiles them.
+    """
+    from ..core.messages import Info
+    from .formula import refused_expression
+
+    drawn = text.partition(">>")[0].strip()
+    refused_expression(refused, drawn)
+    Info("TSelectorDraw::AbortProcess", "Variable compilation failed: {%s,%s}", drawn, selection)
 
 
 def _stop(first: int, count: int | None) -> int | None:
