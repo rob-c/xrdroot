@@ -1182,7 +1182,10 @@ def _io_written(text: str, outermost: bool, reachable: bool = True) -> str:
 
     Only a bare ``unique_ptr`` is rewritten - not one written with its ``std::`` - and the
     rewrite reaches through the standard library's own containers and nothing else, so a
-    ``unique_ptr`` inside ``edm::Wrapper`` keeps its name, as ROOT's own does.
+    ``unique_ptr`` inside ``edm::Wrapper`` keeps its name, as ROOT's own does. One inside the
+    type another ``unique_ptr`` holds is kept too - ``unique_ptr<list<unique_ptr<T> > >`` is
+    ``list<unique_ptr<T> >*`` - and every answer, rewritten or not, writes two closing
+    brackets apart: the oracle answers ``vector<list<int> >`` for ``vector<list<int>>``.
     """
     head, bracket, _ = text.partition("<")
     close = _outer_close(text) if bracket else None
@@ -1192,10 +1195,10 @@ def _io_written(text: str, outermost: bool, reachable: bool = True) -> str:
     arguments = _split_arguments(text[len(head) + 1 : close])
     if head.strip().removeprefix("const ").strip() == "unique_ptr" and not tail.strip():
         if not reachable:
-            return text
+            return _spaced_brackets(text)
         return _held_as_pointer(arguments[0], outermost)
     passes = reachable and _bare_name(head) in _IO_REACHES
     rewritten = ",".join(_io_written(argument, False, passes) for argument in arguments)
     if rewritten == ",".join(arguments):
-        return text
-    return f"{head}<{rewritten}>{tail.strip()}".replace("> >", ">>")
+        return _spaced_brackets(text)
+    return _spaced_brackets(f"{head}<{rewritten}>{tail.strip()}")

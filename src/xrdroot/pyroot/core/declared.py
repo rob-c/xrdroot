@@ -197,12 +197,17 @@ def declaration_of(cls: type, name: str | None = None) -> Declaration:
 
 
 def _unwrap_unique_ptrs(spelled: str) -> str:
-    """Use the same nested pointer spelling as the dictionary and class reflection."""
-    from ...cppstd.typenames import name_for_io
+    """The name a nested smart pointer is read and written by, as ``GetNameForIO`` gives it.
+
+    The rule is :func:`~xrdroot.pyroot.core.classedit._io_written`'s, so the name a member is
+    laid out under is the name reflection answers - a rewrite reaching through the standard
+    containers but never inside the type another ``unique_ptr`` holds.
+    """
+    from .classedit import _io_written
 
     if "unique_ptr" not in spelled or spelled.count("<") != spelled.count(">"):
         return spelled
-    return name_for_io(spelled)
+    return _io_written(spelled, True)
 
 
 def _checksum_type(spelled: str) -> str:

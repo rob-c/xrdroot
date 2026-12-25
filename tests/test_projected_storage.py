@@ -47,9 +47,17 @@ def test_split_clones_keep_their_dynamic_class_when_bound_through_a_base_pointer
 
 
 def test_reflection_and_persistence_agree_on_nested_smart_pointers():
+    """The oracle keeps the ``unique_ptr`` inside the type another one holds - ``Entry`` is not
+    reached through two smart pointers, only through the standard containers - and writes two
+    closing brackets apart even where nothing was rewritten."""
     given = "vector<unique_ptr<list<unique_ptr<const Entry>>>>"
-    assert ROOT.TClassEdit.GetNameForIO(given) == "vector<list<Entry*>*>"
+    assert ROOT.TClassEdit.GetNameForIO(given) == "vector<list<unique_ptr<const Entry> >*>"
     assert _unwrap_unique_ptrs(given) == ROOT.TClassEdit.GetNameForIO(given)
+    for written, read in [("unique_ptr<unique_ptr<const Entry> >", "unique_ptr<const Entry>*"),
+                          ("vector<list<unique_ptr<const Entry> > >",
+                           "vector<list<const Entry*> >"),
+                          ("vector<list<int>>", "vector<list<int> >")]:  # fmt: skip
+        assert ROOT.TClassEdit.GetNameForIO(written) == read
     assert ROOT.Internal.GetRenormalizedTypeName("size_t") == "std::uint64_t"
     assert ROOT.Internal.GetRenormalizedTypeName("ROOT::RVecI") == (
         "ROOT::VecOps::RVec<std::int32_t>"

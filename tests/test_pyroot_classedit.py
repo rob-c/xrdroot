@@ -229,7 +229,7 @@ def test_a_member_handed_to_root_reads_as_a_pointer_and_is_written_the_same_way(
         ("vector<unique_ptr<T>*>", "vector<unique_ptr<T>*>"),
         ("vector<T*>", "vector<T*>"), ("vector<const T*> ", "vector<const T*> "),
         ("std::vector<std::unique_ptr<int> >", "std::vector<std::unique_ptr<int> >"),
-        ("A<unique_ptr<T>>", "A<unique_ptr<T>>"),
+        ("A<unique_ptr<T>>", "A<unique_ptr<T> >"),
     ]:  # fmt: skip
         assert TClassEdit.GetNameForIO(written) == read
 
