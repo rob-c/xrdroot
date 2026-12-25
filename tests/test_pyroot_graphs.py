@@ -11,6 +11,7 @@ import pytest
 import xrdroot.pyroot as ROOT
 from pyrootsupport import expect, fresh
 from xrdroot import Graph
+from xrdroot.pyroot.core.divide import shortest_interval
 
 
 @pytest.fixture(autouse=True)
@@ -158,6 +159,58 @@ def test_error_bars_each_side_and_both():
         (a._xrd.classname, "TGraphAsymmErrors"),
         (e._xrd.classname, "TGraphErrors"),
     )
+
+
+def test_a_bayesian_division_is_the_posterior_mode_and_its_shortest_interval():
+    """ROOT 6.40.04's own numbers for one-bin histograms: ``BayesDivide`` is ``Divide(pass,
+    total, "cl=0.683 b(1,1) mode")``, which quotes the posterior's *mode* with the narrowest
+    interval holding 0.683 of it - so nothing passing and all of it passing are the flat
+    priors' ends, and the two full arms are a minimisation. An ``option`` changes none of it."""
+    wanted = [
+        (0.0, 0.0, 0.17426021402907987),
+        (0.3, 0.12189640302916516, 0.14476186502013605),
+        (0.7, 0.14476186937119484, 0.12189639867810664),
+        (1.0, 0.099172260463895157, 0.0),
+    ]
+    for (passed, total), (efficiency, low, high) in zip(((0, 5), (3, 10), (7, 10), (10, 10)),
+                                                        wanted, strict=True):  # fmt: skip
+        counted = ROOT.TH1D("counted", "", 1, 0, 1), ROOT.TH1D("all", "", 1, 0, 1)
+        counted[0].SetBinContent(1, passed)
+        counted[1].SetBinContent(1, total)
+        divided = ROOT.TGraphAsymmErrors()
+        assert divided.BayesDivide(counted[0], counted[1]) is None
+        assert divided.GetPointY(0) == pytest.approx(efficiency, abs=1e-14)
+        # a quantile end is exact to the last bit; the middle two are ROOT's own Brent
+        # minimisation stopped at 1e-10 on a flat minimum, so 5e-9 is that rule, not slack
+        assert divided.GetErrorYlow(0) == pytest.approx(low, abs=5e-9)
+        assert divided.GetErrorYhigh(0) == pytest.approx(high, abs=5e-9)
+        assert divided.BayesDivide(counted[0], counted[1], "goff") is None
+        assert divided.GetErrorYlow(0) == pytest.approx(low, abs=5e-9)
+
+
+def test_a_shortest_interval_is_a_quantile_at_a_flat_end_and_central_when_there_is_no_peak():
+    """``TEfficiency::BetaShortestInterval``'s three arms that do not minimise, against SciPy's
+    quantiles: a posterior whose peak is 0 or 1 gives up one end of the unit interval, and a
+    flat or U-shaped one (``a == b``, no larger than 1) has no narrowest interval at all, so
+    ROOT hands back the central one."""
+    assert shortest_interval(0.683, 1.0, 6.0) == pytest.approx(
+        (0.0, 0.17426021402907987), abs=1e-14)  # fmt: skip
+    assert shortest_interval(0.683, 11.0, 1.0) == pytest.approx(
+        (0.9008277395361048, 1.0), abs=1e-14)  # fmt: skip
+    assert shortest_interval(0.683, 0.5, 0.5) == pytest.approx(
+        (0.06071642376780226, 0.9392835762321977), abs=1e-14)  # fmt: skip
+
+
+def test_a_shortest_interval_is_narrower_than_the_central_one_around_its_mode():
+    """The arm ROOT minimises: on a posterior of ``p+1`` and ``t-p+1`` the narrowest 0.683 of
+    it is not the middle 0.683, which is what makes this method different from a central
+    Jeffreys interval."""
+    low, high = shortest_interval(0.683, 4.0, 8.0)
+    assert (low, high) == pytest.approx((0.17810359697083484, 0.44476186502013605), abs=5e-9)
+    central_low = ROOT.Math.beta_quantile((1 - 0.683) / 2, 4.0, 8.0)
+    central_high = ROOT.Math.beta_quantile((1 + 0.683) / 2, 4.0, 8.0)
+    assert (low < central_low, high < central_high) == (True, True)
+    assert high - low < central_high - central_low
 
 
 def test_print_is_a_line_per_point_with_its_bars(capsys):

@@ -69,6 +69,73 @@ def split_title(title: str) -> tuple[str, list[str]]:
     return pieces[0].replace("#semicolon", ";"), [piece for piece in pieces[1:] if piece]
 
 
+#: Each storage letter ROOT writes into a class name, by the array class it stands for.
+STORAGE = {
+    "C": "TArrayC", "S": "TArrayS", "I": "TArrayI", "L": "TArrayL64", "F": "TArrayF",
+    "D": "TArrayD",
+}  # fmt: skip
+
+
+def _letter_of(source: Any) -> str | None:
+    """The storage letter of the histogram made from this one - ``F`` for a ``TH2F`` or a
+    ``THnF`` - or ``None`` where ROOT knows no such type.
+
+    ROOT reads the letter out of the class name of a ``TH1``, which is ``TH2F``. A
+    ``THnBase`` of ours names itself after the template it is an instance of - ``THnT<float>``
+    where ROOT's own answer is ``THnF`` - so its letter is the one its array class has.
+    """
+    if isinstance(source, THnBase):
+        return {held: letter for letter, held in STORAGE.items()}.get(source._held)
+    called = str(source.ClassName())
+    if len(called) != 4 or called[:3] not in ("TH1", "TH2", "TH3") or called[3] not in STORAGE:
+        return None
+    return called[3]
+
+
+def _booked_along(kind: Any, name: str, source: Any, chunk: int | None) -> Any:
+    """The new histogram's axes: a ``THnBase``'s copied as they are, a ``TH1``'s an even grid
+    of their ends - which is what ROOT does, so a ``TH1`` of uneven bins loses them here too."""
+    if isinstance(source, THnBase):
+        axes = [source.GetAxis(d) for d in range(source.GetNdimensions())]
+        return kind(name, "", axes, *(() if chunk is None else (chunk,)))
+    axes = [source.GetXaxis(), source.GetYaxis(), source.GetZaxis()][: source.GetDimension()]
+    ends = [[getattr(axis, side)() for axis in axes] for side in ("GetNbins", "GetXmin", "GetXmax")]
+    made = kind(name, "", len(axes), *ends, *(() if chunk is None else (chunk,)))
+    for at, axis in enumerate(axes):
+        made.GetAxis(at).SetTitle(axis.GetTitle())
+    return made
+
+
+def _created_from(
+    name: Any, title: Any, source: Any, sparse: bool, chunk: int | None = None
+) -> Any:
+    """ROOT's ``THnBase::CreateHnAny``, which ``THn::CreateHn`` and ``THnSparse::CreateSparse``
+    are the two public halves of: a histogram of ``source``'s axes, holding its bins.
+
+    The title is kept as it was given, `;`s and all: ROOT's ``Init`` sets the whole string and
+    leaves the axes' titles to the axes it copies, where ``SetTitle`` would split it.
+    """
+    if source is None:
+        Error("THnBase::CreateHnAny", "Input parameter `h` is null, no histogram was provided "
+                                     "upon creation")  # fmt: skip
+        return None
+    if not isinstance(source, THnBase) and source.GetDimension() > 3:
+        Error("THnBase::CreateHnAny", "Can only handle 1..3 dimensional histograms!")
+        return None
+    letter = _letter_of(source)
+    if letter is None:
+        # ROOT says this from `THnSparse` whichever of the two asked, and misnames nothing else.
+        Warning("THnSparse::CreateHnAny", "Unknown Type of Histogram")
+        return None
+    from .sparse import SPARSE_CLASSES
+
+    kind = (SPARSE_CLASSES if sparse else DENSE_CLASSES)[STORAGE[letter]]
+    made = _booked_along(kind, str(name), source, None if chunk is None else int(chunk))
+    made._xrd.named["fTitle"] = made._title = str(title)
+    made.Add(source)
+    return made
+
+
 class THnBase(TNamed):
     """``THnBase``: what a histogram of many axes answers, whichever way it keeps its bins."""
 
@@ -406,6 +473,73 @@ class THnBase(TNamed):
         if "M" in upper:
             self._print_memory()
 
+    def PrintEntries(self, start: int = 0, howmany: int = -1, options: str = "") -> None:
+        """``PrintEntries(from, howmany, options)``: a line for each bin - with ``x`` walking
+        the axes' bins in the order a raster of them is numbered rather than the order they
+        were filled, and with ``0`` leaving out every bin that holds nothing, which in a
+        sparse histogram of many axes is the whole reason to ask.
+        """
+        text = str(options).lower()
+        wanted = self.GetNbins() if int(howmany) == -1 else int(howmany)
+        if "x" in text:
+            self._print_along_axes(max(int(start), 0), wanted, text)
+        else:
+            self._print_by_number(max(int(start), 0), wanted, text)
+
+    def _print_by_number(self, start: int, wanted: int, text: str) -> None:
+        """ROOT's walk by bin number, a bin left out being one more asked for - so ``0``
+        counts the lines printed rather than the bins looked at.
+
+        The walk stops at this histogram's last bin. ROOT's own loop does not, and once the
+        bins it is looking at are all empty - which ``0`` on a sparse histogram reaches as
+        soon as one of its bins has been emptied - its count of bins still to look at grows
+        as fast as its bin number does.
+        """
+        last, number = start + wanted, start
+        coordinates = [0] * self.GetNdimensions()
+        count = self.GetNbins()
+        while number < last and number < count:
+            value = self.GetBinContent(number, coordinates)
+            if not self._print_bin(value, _joined(coordinates), text, number):
+                last += 1
+            number += 1
+
+    def _print_along_axes(self, start: int, wanted: int, text: str) -> None:
+        """ROOT's walk along the axes: the coordinates count up like a number's digits, under-
+        and overflow bins included, and the walk is over once the first axis carries out."""
+        counts = [self.GetAxis(d).GetNbins() for d in range(self.GetNdimensions())]
+        where = [0] * len(counts)
+        remaining = start
+        for d in reversed(range(len(counts))):
+            where[d] = remaining % counts[d]
+            remaining //= counts[d]
+        last, seen = wanted, 0
+        while seen < last:
+            number = self.GetBin(where)
+            printed = self._print_bin(self.GetBinContent(number), _joined(where), text, number)
+            if not printed or "0" not in text:
+                last += 1
+            where[-1] += 1
+            for d in reversed(range(len(counts))):
+                if where[d] < counts[d] + 2:
+                    continue
+                where[d] = 0
+                if d > 0:
+                    where[d - 1] += 1
+                else:
+                    last = -1
+            seen += 1
+
+    def _print_bin(self, value: float, label: str, text: str, number: int) -> bool:
+        """One bin's line, or none at all when ``0`` asks for the empty ones to be left out."""
+        errors = self.GetCalculateErrors()
+        error = self.GetBinError(number) if errors else 0.0
+        if value == 0.0 and error == 0.0 and "0" in text:
+            return False
+        bar = f" (+/- {_g(error)})" if errors else ""
+        print(f"Bin at ({label}) = {_g(value)}{bar}")
+        return True
+
     def _print_axes(self) -> None:
         for d in range(self.GetNdimensions()):
             axis = self.GetAxis(d)
@@ -429,6 +563,11 @@ class THnBase(TNamed):
 def _g(value: float) -> str:
     """A number as ``printf``'s ``%g`` writes it."""
     return f"{value:g}"
+
+
+def _joined(coordinates: list[int]) -> str:
+    """One bin's coordinates as ROOT writes them into its line: comma-separated, no spaces."""
+    return ",".join(str(int(one)) for one in coordinates)
 
 
 def _histogram(
@@ -470,6 +609,12 @@ class THn(THnBase):
     """``THn``: every bin of the grid kept, the flow bins too."""
 
     CLASS_TITLE = "Base class for multi-dimensional histogram"
+
+    @staticmethod
+    def CreateHn(name: Any, title: Any, source: Any) -> Any:
+        """``THn::CreateHn(name, title, h)``: this histogram made from a ``TH1``, a ``TH2``, a
+        ``TH3``, a ``THn`` or a ``THnSparse``, with the axes and the bins of the one given."""
+        return _created_from(name, title, source, sparse=False)
 
 
 def _dense(letter: str, held: str) -> Any:

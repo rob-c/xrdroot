@@ -318,14 +318,19 @@ class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker, Contoured):
     def Add(self, other: Any, c: float = 1.0) -> bool:
         """``Add(h, c)``: ``c`` times a ``TH2Poly`` of the same bins added, bin by bin.
 
+        The bins must be the same polygons in the same order, not only as many: ROOT
+        compares each one's box, so a polygon with one vertex moved is not that bin.
         The moments add as ROOT's do - the sum of squared weights by ``c``
         squared, the others by ``|c|`` - and the entries by ``c``.
         """
-        theirs = other._xrd_bins
-        if len(theirs.contents) != len(self._xrd_bins.contents):
+        theirs, mine = other._xrd_bins, self._xrd_bins
+        if len(theirs.contents) != len(mine.contents):
             self.Error("Add", "Attempt to add histograms with different number of bins")
             return False
-        mine, c = self._xrd_bins, float(c)
+        if not np.array_equal(mine.boxes, theirs.boxes):
+            self.Error("Add", "Attempt to add histograms with different bin limits")
+            return False
+        c = float(c)
         mine.contents += c * theirs.contents
         mine.overflow += c * theirs.overflow
         factors = [abs(c), c * c, abs(c), abs(c), abs(c), abs(c), 0.0, abs(c), abs(c), abs(c)]
@@ -339,6 +344,20 @@ class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker, Contoured):
             theirs.sumw2()
             mine.squares = mine.squares + c * c * theirs.squares
         return True
+
+    def Merge(self, coll: Any) -> int:
+        """``Merge``: each ``TH2Poly`` of the collection added in turn, as ROOT does.
+
+        ROOT works this out as one :meth:`Add` after another, so a histogram whose bins differ
+        from these - one bin more, or one outline moved - stops the merge there with ROOT's
+        warning, and the ones after it are left out. The answer is the entries added up, or
+        ``0`` where it stopped.
+        """
+        for other in coll:
+            if not self.Add(other, 1.0):
+                self.Warning("Merge", "An issue was encountered during the merge operation.")
+                return 0
+        return int(self.GetEntries())
 
     def SetDirectory(self, directory: Any) -> None:
         """``SetDirectory``: a ``TH2Poly`` here belongs to no directory, so there is none to

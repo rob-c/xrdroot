@@ -1470,7 +1470,10 @@ class TFile(TDirectoryFile):
             return _open_archive_member(text)
         handlers("TFile")
         made = _opener(text)(name, option, ftitle, compress)
-        return None if made.IsZombie() else made
+        if made.IsZombie():
+            return None
+        _gone_into(made)
+        return made
 
     @staticmethod
     def SetCacheFileDir(
@@ -2409,6 +2412,19 @@ class TMemFile(TFile):
         count = min(limit, len(data))
         view[:count] = data[:count]
         return count
+
+
+def _gone_into(made: Any) -> None:
+    """Make a file that is not a :class:`TFile` the current directory, as opening one is.
+
+    ROOT opens an XML file with ``TXMLFile``, a ``TDirectoryFile``: ``TFile::Open`` reads it
+    and the read file is ``gDirectory`` at once, so a histogram written afterwards is a key
+    of it. The XML file here is its own directory and does not go through ``TFile``'s
+    constructor, which is what would have registered it.
+    """
+    if isinstance(made, TFile):
+        return  # ``TFile`` itself has done this in its constructor
+    set_current(made)
 
 
 def _opener(name: str) -> Any:

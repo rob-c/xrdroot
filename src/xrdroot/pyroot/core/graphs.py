@@ -865,6 +865,12 @@ class TGraphAsymmErrors(TGraph):
         if "v" in str(option).lower():
             self.Print()
 
+    def BayesDivide(self, passed: Any, total: Any, option: str = "") -> None:
+        """``BayesDivide(pass, total)``: the Bayesian efficiency ROOT's own method gives, which
+        is :meth:`Divide` with ``"cl=0.683 b(1,1) mode"`` - and an ``option`` it never reads,
+        kept so that a program written against the old signature still runs."""
+        self.Divide(passed, total, "cl=0.683 b(1,1) mode")
+
 
 class TGraphBentErrors(TGraphAsymmErrors):
     """``TGraphBentErrors``: bars whose ends are drawn apart from the points, each end's

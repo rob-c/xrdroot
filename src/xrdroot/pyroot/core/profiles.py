@@ -149,6 +149,20 @@ def _not_added(h1: Any, h2: Any) -> str:
     return "Attempt to add a non-profile object" if plain else NO_FUNCTION
 
 
+def _cells(array: Any) -> np.ndarray[Any, Any]:
+    """A per-cell array as ROOT numbers the cells: one axis after another, first axis fastest,
+    the under- and overflow bins with them."""
+    return np.asarray(array, dtype=np.float64).ravel(order="F")
+
+
+def _per_bin(top: Any, bottom: Any) -> np.ndarray[Any, Any]:
+    """``top/bottom`` cell by cell, and zero in a cell whose divisor is zero - an empty bin,
+    whose error ROOT gives as zero rather than as a warning."""
+    divisor = np.asarray(bottom, dtype=np.float64)
+    return np.divide(np.broadcast_to(top, divisor.shape), divisor,
+                     out=np.zeros_like(divisor), where=divisor != 0)  # fmt: skip
+
+
 class _Profiled:
     """What the three profiles share over their histogram's methods."""
 
@@ -156,6 +170,10 @@ class _Profiled:
     DIM: int
     Error: Any
     ResetStats: Any
+
+    #: ``TProfile::fgApproximate``, and one of these per profile class - see
+    #: :meth:`Approximate`, which sets the one of the class it was called on.
+    fgApproximate: bool = False
 
     def SavePrimitive(self, out: list[str], option: str = "") -> None:
         """``SavePrimitive``: a two- or three-dimensional profile's own text is ROOT's
@@ -238,7 +256,57 @@ class _Profiled:
         return float(errors[bin]) if 0 <= bin < len(errors) else 0.0
 
     def _errors(self) -> np.ndarray[Any, Any]:
-        return np.asarray(self._xrd.errors(flow=True)).ravel(order="F")
+        """The error of every bin, approximating it where :meth:`Approximate` asked for that.
+
+        A bin whose values are all the same has no spread of its own to give an error from, so
+        a fit drops it. ROOT's answer, and the reason this flag exists, is to take the spread
+        of the whole profile instead - twice over, as ``TProfileHelper::GetBinError`` writes it.
+        """
+        plain = np.asarray(self._xrd.errors(flow=True)).ravel(order="F")
+        return self._approximated(plain) if self.fgApproximate else plain
+
+    def _approximated(self, plain: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:
+        """``plain`` with ROOT's approximation put in the bins it applies to.
+
+        Only where the bin holds something, only for the mean's error and the spread - the two
+        modes whose error comes from the spread at all - and only where the bin's own spread is
+        no use: ``test`` below a ten-thousandth of the bin's own sums, or none at all.
+        """
+        if str(self._xrd.error_mode) in ("g", "i"):
+            return plain
+        entries = _cells(self._xrd.bin_entries(flow=True))
+        sums = _cells(self._xrd.sums(flow=True))
+        squares = np.asarray(self._xrd._value_squares()).ravel()
+        counts = _cells(self._xrd.counts(flow=True))
+        spread2 = np.abs(_per_bin(squares, entries) - _per_bin(sums, entries) ** 2)
+        small = (squares != 0) & (counts < 5)
+        test = np.where(small, _per_bin(spread2 * entries, squares), 1.0)
+        replace = ((test < 1e-4) | (spread2 <= 0)) & (entries != 0)
+        if not np.any(replace):
+            return plain
+        whole = np.full_like(plain, self._whole_spread())
+        if str(self._xrd.error_mode) == "s":
+            return np.where(replace, whole, plain)
+        return np.where(replace, _per_bin(whole, np.sqrt(np.maximum(counts, 0.0))), plain)
+
+    def _whole_spread(self) -> float:
+        """Twice the spread of every value in the profile, which is what ROOT substitutes.
+
+        The factor of two is ROOT's own, kept here as it stands: its comment asks why.
+        """
+        entries = float(np.sum(_cells(self._xrd.bin_entries(flow=True))))
+        sums = float(np.sum(_cells(self._xrd.sums(flow=True))))
+        squares = float(np.sum(np.asarray(self._xrd._value_squares()).ravel()))
+        return 2.0 * float(np.sqrt(abs(squares / entries - (sums / entries) ** 2)))
+
+    @classmethod
+    def Approximate(cls, approx: bool = True) -> None:
+        """``TProfile::Approximate``: whether ``GetBinError`` fills in a bin with no spread.
+
+        ROOT keeps one flag per profile class, so this sets the caller's class and leaves the
+        other two alone; each starts off, as ROOT's do.
+        """
+        cls.fgApproximate = bool(approx)
 
     def GetBinEntries(self, bin: int) -> float:
         return float(np.asarray(self._xrd.members["fBinEntries"])[int(bin)])

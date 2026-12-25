@@ -236,6 +236,54 @@ def test_an_empty_histogram_cannot_say_how_much_memory_a_bin_takes(capsys):
     assert empty.GetAxis(1).GetTitle() == "b"
 
 
+def test_the_entries_are_printed_in_the_four_ways_roots_reference_shows(capsys):
+    """roottest's ``hist/misc/testSparse.cxx`` asks for the entries four times: by bin number
+    in the order they were filled, the same with the empty bins left out, along the axes so a
+    raster of coordinates comes out, and along the axes with the empty ones left out.
+    """
+    sparse = R.THnSparseF("sparseHist", "sparseHist", 3, [5, 2, 2], [0.0] * 3, [5.0, 2.0, 2.0])
+    sparse.Fill([3, 0, 1])
+    sparse.Fill([3, 0, 1])
+    sparse.Fill([0, 1, 0])
+    sparse.PrintEntries()
+    sparse.PrintEntries(0, -1, "0")
+    sparse.PrintEntries(0, -1, "x")
+    sparse.PrintEntries(0, -1, "0x")
+    lines = capsys.readouterr().out.splitlines()
+    # ``GetNbins`` counts the two bins filled, so the two plain walks print both and stop.
+    assert lines[0:2] == ["Bin at (4,1,2) = 2", "Bin at (1,2,1) = 1"]
+    assert lines[2:4] == lines[0:2]
+    # ``x`` walks (5+2)*(2+2)*(2+2) = 112 bins, under- and overflow included, the last axis
+    # fastest - as the reference has it, one ``Bin at (0,0,0) = 0`` through ``(6,3,3) = 0``.
+    assert lines[4] == "Bin at (0,0,0) = 0"
+    assert lines[5] == "Bin at (0,0,1) = 0"
+    assert (lines[29], lines[74]) == ("Bin at (1,2,1) = 1", "Bin at (4,1,2) = 2")
+    assert lines[115] == "Bin at (6,3,3) = 0"
+    assert lines[116:] == ["Bin at (1,2,1) = 1", "Bin at (4,1,2) = 2"]
+    assert len(lines) == 118
+
+
+def test_a_bin_whose_error_is_kept_is_printed_with_it(capsys):
+    """ROOT prints ``(+/- %g)`` per bin only when the histogram keeps the squared weights."""
+    sparse = R.THnSparseD("e", "e;a;b", 2, [2, 2], [0.0, 0.0], [2.0, 2.0])
+    sparse.Sumw2()
+    sparse.Fill([0.5, 0.5])
+    sparse.Fill([0.5, 0.5])
+    sparse.PrintEntries()
+    assert capsys.readouterr().out == "Bin at (1,1) = 2 (+/- 1.41421)\n"
+
+
+def test_a_bin_holding_nothing_is_left_out_and_the_walk_stops_at_the_last_bin(capsys):
+    """A bin emptied after it was filled is made but holds nothing, so ``0`` leaves it out - and
+    the walk then stops at the histogram's last bin instead of looking for one more for ever."""
+    sparse = R.THnSparseD("e", "e;a;b", 2, [2, 2], [0.0, 0.0], [2.0, 2.0])
+    sparse.Fill([0.5, 0.5])
+    sparse.Fill([1.5, 1.5])
+    sparse.SetBinContent(sparse.GetBin([0.5, 0.5]), 0.0)
+    sparse.PrintEntries(0, -1, "0")
+    assert capsys.readouterr().out == "Bin at (2,2) = 1\n"
+
+
 def test_a_title_with_more_axes_than_the_histogram_is_refused_as_root_does(capsys):
     R.THnSparseD("e", "a;b;c;d;extra", 3, BINS, LOW, HIGH)
     assert capsys.readouterr().err == (

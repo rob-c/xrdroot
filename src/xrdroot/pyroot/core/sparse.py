@@ -15,7 +15,7 @@ from typing import Any
 
 from ...sparse import CHUNK_SIZE, SPARSE, SparseHistogram
 from .messages import Warning
-from .ndhists import THnBase
+from .ndhists import THnBase, _created_from
 from .wrapping import adopt, register
 
 __all__ = [
@@ -29,6 +29,13 @@ class THnSparse(THnBase):
 
     CLASS_TITLE = "Interfaces of sparse n-dimensional histogram"
     _engine = SparseHistogram
+
+    @staticmethod
+    def CreateSparse(name: Any, title: Any, source: Any, chunkSize: int = CHUNK_SIZE) -> Any:
+        """``THnSparse::CreateSparse(name, title, h[, chunkSize])``: this histogram made from a
+        ``TH1``, a ``TH2``, a ``TH3``, a ``THn`` or a ``THnSparse``, keeping only the bins that
+        hold anything and room for ``chunkSize`` of them at a time."""
+        return _created_from(name, title, source, sparse=True, chunk=chunkSize)
 
     def _book(self, rows: list[dict[str, Any]], rest: list[Any]) -> Any:
         """The engine, with the chunk size the constructor's last number gives."""
