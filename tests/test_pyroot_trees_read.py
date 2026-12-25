@@ -590,3 +590,21 @@ def test_a_friend_answers_the_tree_it_was_added_to() -> None:
     other.AddFriend(friend)
     assert friend.GetParentTree() is other  # the last tree to take it, as the last element would
     assert parent.AddFriend("nowhere.root/none") is not None  # a zombie friend has no parent
+
+
+def test_a_tree_only_filled_so_far_is_still_scanned_by_the_branches_it_has(capsys) -> None:
+    """``Scan()`` with no expression names every branch of the tree, and a tree that has been
+    filled but written nowhere is scanned from what it holds, not from a file it does not have:
+    roottest's ``runsimple.C`` scans a just-filled tree twice - before and after
+    ``ResetBranchAddresses`` - so reading the file side of it unguarded is a crash, not a scan.
+    """
+    made = TTree("t", "simple tree")
+    number = np.zeros(1, "i")
+    made.Branch("ik", number, "ik/I")
+    for value in (3, 4):
+        number[0] = value
+        made.Fill()
+    assert made.Scan() == 2
+    printed = capsys.readouterr().out
+    assert "*    Row   *        ik *" in printed
+    assert "*        1 *         4 *" in printed

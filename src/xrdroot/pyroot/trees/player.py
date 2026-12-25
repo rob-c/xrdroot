@@ -479,7 +479,7 @@ class _Player(_Friends):
         """
         if str(varexp or "*") != "*":
             return str(varexp or "")
-        source = self._source
+        source = self._backing()
         groups = set(source.groups())
         members = _split_members(source, groups)
         found: list[str] = []
