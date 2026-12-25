@@ -80,6 +80,7 @@ nav:
       - "A null pointer constant fits a pointer parameter and a number alike": discoveries/a-null-pointer-constant-fits-a-pointer-and-a-number-alike.md
       - "A pointer cast's const chooses its overload, and no type spelling writes it": discoveries/a-pointer-casts-const-chooses-its-overload.md
       - "A typedef of a function type names its parameters, not a declaration": discoveries/a-typedef-of-a-function-type-names-its-parameters-not-a-declaration.md
+      - "A dictionary lists the special members C++ declares": discoveries/a-dictionary-lists-the-special-members-c-plus-plus-declares.md
       - "ROOT's name splitting is bracket-aware, and a declared typedef reaches two tables": discoveries/roots-name-splitting-is-bracket-aware-and-a-declared-typedef-reaches-two-tables.md
       - "A branch's path names no leaf, and a leaf answers its own name": discoveries/a-branchs-path-names-no-leaf-and-a-leaf-answers-its-own-name.md
       - "A container of ROOT's own objects is written as the records its layout makes": discoveries/a-container-of-roots-own-objects-is-written-as-the-records-its-layout-makes.md

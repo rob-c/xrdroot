@@ -18,7 +18,7 @@ from __future__ import annotations
 import re
 import sys
 from collections.abc import Mapping
-from typing import Any, ClassVar, cast
+from typing import Any, ClassVar, NamedTuple, cast
 from weakref import WeakKeyDictionary
 
 from ...pycxx.runtime.namespace import DECLARED
@@ -3213,11 +3213,16 @@ class TClass(TNamed):
         """The ``TMethod`` of each function ``cls`` describes, then one a Python name alone made."""
         found: list[Any] = []
         spelled: set[str] = set()
-        raw_sigs = list(cls.__dict__.get("_cxx_methods_", ()))
+        every = list(cls.__dict__.get("_cxx_methods_", ()))
+        raw_sigs = [signature for signature in every if not signature[7]]
         raw_sigs.extend(_BUILTIN_SIGNATURES.get(cls.__name__, ()))
+        for signature in (*every, *raw_sigs):
+            # A member function template is listed by ``GetFunctionTemplate``, not here - but its
+            # Python attribute is no method of the class either.
+            spelled.add(_python_name(signature[0]))
         for signature in raw_sigs:
             found.append(TMethod(signature[0], self, tuple(signature)))
-            spelled.add(_python_name(signature[0]))
+        found.extend(self._implicit_specials(cls.__name__, raw_sigs))
         for name in sorted(vars(cls)):
             # Each overload's generated helper is already represented by its C++ signature.
             public = re.sub(r"__[0-9]+$", "", name)
@@ -3225,6 +3230,32 @@ class TClass(TNamed):
                 continue
             found.append(TMethod(name, self))
         return found
+
+    def _implicit_specials(self, name: str, signatures: Any) -> list[Any]:
+        """The members C++ declares for a class that does not spell them, as ROOT lists them.
+
+        A dictionary describes every one of them, in this order - ``TheStruct`` in
+        ``assertTmpltDefArgCtor`` is listed as ``(char*)``, ``()``, ``(const TheStruct&)``,
+        ``operator=(const TheStruct&)``, ``(TheStruct&&)``, ``operator=(TheStruct&&)`` and
+        ``~TheStruct()`` - and the move operations are the ones a user-declared destructor, copy
+        constructor or assignment takes away: ``NoCtor``, whose destructor is its own, lists the
+        copy pair and no move.
+        """
+        own = _own_specials(name, signatures)
+        made = [_special(name, "", "constructor")] if own.default else []
+        made.extend(
+            _special(name, written, kind)
+            for written, kind, absent in (
+                (f"const {name}&", "constructor", own.copies),
+                (f"const {name}&", "assignment", own.copies),
+                (f"{name}&&", "constructor", own.moves),
+                (f"{name}&&", "assignment", own.moves),
+            )
+            if absent
+        )
+        if own.destructor:
+            made.append((f"~{name}", "void", (), False, False, True, False, False, "destructor"))
+        return [TMethod(each[0], self, each) for each in made]
 
     def GetMethodAny(self, name: Any) -> Any:
         return next((m for m in self.GetListOfMethods() if m.GetName() == str(name)), None)
@@ -4259,6 +4290,55 @@ def _python_name(name: str) -> str:
     from ...pycxx.symbols import member_name
 
     return member_name(name)
+
+
+class _OwnSpecials(NamedTuple):
+    """Which of C++'s special members a class leaves to the compiler - absent from its own list."""
+
+    default: bool
+    copies: bool
+    moves: bool
+    destructor: bool
+
+
+def _special(name: str, written: str, kind: str) -> tuple[Any, ...]:
+    """The ``_cxx_methods_`` row of one special member C++ declares for a class."""
+    if kind == "assignment":
+        return ("operator=", f"{name}&", (written,), False, False, False, False, False, "function")
+    return (name, name, (written,), False, False, False, False, False, "constructor")
+
+
+def _takes(signatures: Any, called: str, written: str) -> bool:
+    """Does the class declare ``called`` taking exactly one parameter of type ``written``?"""
+    wanted = written.replace(" ", "")
+    return any(
+        signature[0] == called
+        and tuple(param.replace(" ", "") for param in signature[2]) == (wanted,)
+        for signature in signatures
+    )
+
+
+def _own_specials(name: str, signatures: Any) -> _OwnSpecials:
+    """Which special members a class declares, and so which ones the compiler's are.
+
+    A user-declared destructor, copy constructor or copy assignment suppresses the move
+    operations C++ would otherwise give the class, which is why the two answers differ: the
+    copy pair is absent unless spelled, the move pair unless spelled **and** nothing of the
+    other three is.
+    """
+    copy_ctor = _takes(signatures, name, f"const {name}&") or _takes(signatures, name, f"{name}&")
+    copy_assign = _takes(signatures, "operator=", f"const {name}&") or _takes(
+        signatures, "operator=", f"{name}&"
+    )
+    move = _takes(signatures, name, f"{name}&&") or _takes(signatures, "operator=", f"{name}&&")
+    destructor = any(signature[0] == f"~{name}" for signature in signatures)
+    taken = any(signature[-1] == "constructor" for signature in signatures)
+    return _OwnSpecials(
+        default=not taken,
+        copies=not copy_ctor and not copy_assign,
+        moves=not (move or destructor or copy_ctor or copy_assign),
+        destructor=not destructor,
+    )
 
 
 def _instance(name: str) -> bool:

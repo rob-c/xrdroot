@@ -1498,13 +1498,76 @@ def _holder():
 
 def test_a_declared_class_lists_each_overload_its_translation_describes():
     """A const function and a non-const one of the same parameters are two overloads, and a
-    function declared in the class and defined outside it is one - listed once."""
+    function declared in the class and defined outside it is one - listed once.
+
+    A member function template is not here: ``GetFunctionTemplate`` lists it, as ROOT's own
+    ``TListOfFunctions`` does for a class it described without one. The copy constructor and
+    copy assignment are, because the class's destructor only takes the move pair away.
+    """
     holder = _holder()
     names = [method.GetName() for method in holder.GetListOfMethods()]
     assert names == ["Holder", "Holder", "~Holder", "data", "data", "value", "config",
-                     "operator int", "templated", "declared", "outOfLine", "two",
-                     "mapped"]  # fmt: skip
+                     "operator int", "declared", "outOfLine", "two", "mapped", "Holder",
+                     "operator="]  # fmt: skip
     assert holder.GetListOfMethods().At(0) is holder.GetListOfMethods().At(0)
+
+
+#: Four classes that differ in which of C++'s special members they spell, as the ROOT 6.40.04
+#: oracle lists them: nothing declared, a destructor, and a constructor template alongside a
+#: declared default and ``char*``. The signatures are what ``TListOfFunctions`` answers with.
+SPECIALS = r"""
+struct Nothing { int a; };
+struct OwnDtor { virtual ~OwnDtor() {} double d; };
+struct Declared {
+   const char *fMember = nullptr;
+   template <class T = float> Declared(char) : fMember(T()) {}
+   Declared(char *) {}
+   Declared() = default;
+};
+"""
+
+
+def _signatures(name: str) -> list[tuple[str, str]]:
+    run_source(SPECIALS, "specials.C", call=False)
+    found = ROOT.TClass.GetClass(name).GetListOfMethods()
+    return [(method.GetName(), method.GetSignature()) for method in found]
+
+
+def test_a_class_that_declares_nothing_is_listed_with_the_pair_it_can_still_be_copied_by():
+    """``Nothing`` has no member of its own, and a dictionary still describes the six C++ gives."""
+    assert _signatures("Nothing") == [
+        ("Nothing", "()"),
+        ("Nothing", "(const Nothing&)"),
+        ("operator=", "(const Nothing&)"),
+        ("Nothing", "(Nothing&&)"),
+        ("operator=", "(Nothing&&)"),
+        ("~Nothing", "()"),
+    ]
+
+
+def test_a_destructor_of_its_own_leaves_a_class_the_copy_pair_and_no_move():
+    """C++ suppresses the move operations for a class whose destructor it did not write."""
+    assert _signatures("OwnDtor") == [
+        ("~OwnDtor", "()"),
+        ("OwnDtor", "()"),
+        ("OwnDtor", "(const OwnDtor&)"),
+        ("operator=", "(const OwnDtor&)"),
+    ]
+
+
+def test_a_constructor_template_is_no_constructor_of_the_class_that_declares_it():
+    """ROOT lists four constructors for ``Declared`` - and ``GetFunctionTemplate`` the fifth."""
+    assert _signatures("Declared") == [
+        ("Declared", "(char*)"),
+        ("Declared", "()"),
+        ("Declared", "(const Declared&)"),
+        ("operator=", "(const Declared&)"),
+        ("Declared", "(Declared&&)"),
+        ("operator=", "(Declared&&)"),
+        ("~Declared", "()"),
+    ]
+    templated = ROOT.TClass.GetClass("Declared").GetFunctionTemplate("Declared")
+    assert templated is not None
 
 
 def test_a_method_is_found_by_name_and_prototype_and_says_what_it_returns():
