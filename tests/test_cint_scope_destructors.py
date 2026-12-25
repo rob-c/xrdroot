@@ -226,6 +226,27 @@ void t() {
 """
 
 
+LOCAL_INDEX = """
+void t() {
+   ROOT::Internal::RPageAllocatorHeap allocator;
+   ROOT::Internal::RPagePool pool;
+   auto page = allocator.NewPage(1, 10);
+   page.GrowUnchecked(10);
+   ROOT::Internal::RPage::RClusterInfo clusterInfo(2, 40);
+   page.SetWindow(50, clusterInfo);
+   auto registered =
+      pool.RegisterPage(page, ROOT::Internal::RPagePool::RKey{1, std::type_index(typeid(void))});
+   printf("%d %d %d\\n",
+      pool.GetPage(ROOT::Internal::RPagePool::RKey{1, std::type_index(typeid(void))},
+         ROOT::RNTupleLocalIndex(2, 15)).Get().IsNull(),
+      pool.GetPage(ROOT::Internal::RPagePool::RKey{1, std::type_index(typeid(void))},
+         ROOT::RNTupleLocalIndex(0, 15)).Get().IsNull(),
+      pool.GetPage(ROOT::Internal::RPagePool::RKey{1, std::type_index(typeid(void))},
+         55).Get().GetGlobalRangeFirst());
+}
+"""
+
+
 def test_a_page_reference_a_pool_gives_out_is_released_as_its_scope_ends(capfd):
     """roottest's ``ntuple_pages.cxx``: ``auto pageRef = pool.RegisterPage(...)`` is a C++ local,
     and ROOT's ``~RPageRef`` gives the page back - so the second look-up finds no page while the
@@ -234,6 +255,15 @@ def test_a_page_reference_a_pool_gives_out_is_released_as_its_scope_ends(capfd):
     expect(("pageRef._destruct()" in text, True))
     run_source(PAGE_REF, "t.C", root=ROOT)
     expect((capfd.readouterr().out, "0 1\n"))
+
+
+def test_a_page_is_found_by_the_cluster_and_the_place_inside_it(capfd):
+    """``RPagePool::GetPage``'s ``RNTupleLocalIndex`` overload, as ``ntuple_pages.cxx`` uses it: a
+    page of ten elements whose window starts at global 50 in a cluster starting at 40 holds local
+    elements 10 to 19, so index 15 of cluster 2 is in it, index 15 of cluster 0 is not, and a
+    global index still finds it too."""
+    run_source(LOCAL_INDEX, "t.C", root=ROOT)
+    expect((capfd.readouterr().out, "0 1 50\n"))
 
 
 def test_a_page_reference_without_its_destructor_is_refused_by_name(monkeypatch):
