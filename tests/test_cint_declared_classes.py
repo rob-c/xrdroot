@@ -221,3 +221,67 @@ def test_an_override_takes_its_bases_defaults_where_it_has_none_of_its_own():
 
     made = Mine()
     assert (made.Print(), made.SetName(), made.Draw(1, 2), made.ls()) == ("[]", "kept", 3, "own")
+
+
+COLLECTING = r"""
+#include "TFile.h"
+#include "TTree.h"
+#include "TObject.h"
+#include "vector"
+class HeldCluster : public TObject {
+public:
+   Int_t nhits;
+   std::vector<Float_t> times;
+   HeldCluster() : nhits(0) { }
+   HeldCluster(Int_t n) : nhits(n) { }
+   ClassDefOverride(HeldCluster, 1);
+};
+class HeldLaben : public TObject {
+public:
+   Double_t trigger;
+   std::vector<HeldCluster> clusters;
+   HeldLaben() : trigger(0) { }
+   void Assign(Int_t n) {
+      clusters.clear();
+      trigger = n + 0.5;
+      for (int j = 0; j < n; ++j) { clusters.push_back(j); }
+   }
+   ClassDefOverride(HeldLaben, 1);
+};
+class HeldEvent : public TObject {
+public:
+   Int_t evnum;
+   HeldLaben laben;
+   HeldEvent() : evnum(0) { }
+   ClassDefOverride(HeldEvent, 1);
+};
+void heldwrite() {
+   TFile f("held.root", "RECREATE");
+   TTree t("heldtree", "events");
+   HeldEvent *e = new HeldEvent();
+   t.Branch("events", "HeldEvent", &e);
+   for (int i = 0; i < 3; ++i) {
+      e->evnum = i;
+      e->laben.Assign(i + 1);
+      t.Fill();
+   }
+   printf("clusters %d first %d second %d\n", (int) e->laben.clusters.size(),
+          e->laben.clusters[0].nhits, e->laben.clusters[1].nhits);
+   t.Write();
+   f.Close();
+}
+"""
+
+
+def test_a_push_of_another_type_builds_the_class_a_vector_stores(capfd):
+    """roottest's ``clusters.push_back(j)`` fills a ``std::vector<BxCluster>`` with ``BxCluster``
+    objects, C++ converting the ``int`` by the element's constructor. Kept as the ``int`` it was
+    given, the element has no ``nhits`` - and the tree's write then reads ``fBits`` off a number.
+    """
+    run_source(COLLECTING, "heldwrite.C")
+    out, _ = capfd.readouterr()
+    assert out.splitlines() == ["clusters 3 first 0 second 1"]
+    from xrdroot.file import open_root
+
+    written = open_root("held.root")
+    assert written.tree("heldtree").num_entries == 3

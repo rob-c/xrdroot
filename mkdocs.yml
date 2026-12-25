@@ -68,6 +68,7 @@ nav:
       - "An ntuple refuses a class it cannot lay out": discoveries/an-ntuple-refuses-a-class-it-cannot-lay-out.md
       - "A Scan column's title is the branch and its leaf": discoveries/a-scans-column-title-is-the-branch-and-its-leaf.md
       - "A split object names its members twice": discoveries/a-split-object-names-its-members-twice.md
+      - "A container of a macro's class builds what is pushed into it": discoveries/a-container-of-a-macros-class-builds-what-is-pushed-into-it.md
       - "One engine's tag bump is every dependent engine's release": discoveries/one-engines-tag-bump-is-every-dependent-engines-release.md
       - "A page reference is a C++ local, and its scope's end gives the page back": discoveries/a-page-reference-is-a-cpp-local-whose-scope-end-gives-the-page-back.md
       - "A pad's tick values come from the span it is drawn in": gotchas/a-pads-tick-values-come-from-the-span-it-is-drawn-in.md
