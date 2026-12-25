@@ -83,5 +83,46 @@ def test_a_named_env_reads_the_users_file_then_the_working_directorys_and_saves_
     fresh.SetValue("New", 1, ROOT.kEnvLocal)
     fresh.SaveLevel(ROOT.kEnvLocal)
     assert (work / "other.rc").read_text().split() == ["New:", "1"]
-    monkeypatch.setenv("HOME", str(work))
-    assert ROOT.TEnv("my.rc").Lookup("Shared").GetLevel() == ROOT.kEnvUser
+    monkeypatch.setenv("HOME", str(work))  # the user file is still $ROOTENV_USER_PATH's
+    here = ROOT.TEnv("my.rc")
+    assert here.Lookup("Kept").GetLevel() == ROOT.kEnvUser
+    assert here.Lookup("Shared").GetLevel() == ROOT.kEnvLocal
+    monkeypatch.delenv("ROOTENV_USER_PATH")
+    assert ROOT.TEnv("my.rc").Lookup("Kept") is None  # home's my.rc is the working one now
+
+
+def test_a_resource_line_needs_no_punctuation_between_its_name_and_its_value(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ROOT's own ``testTEnv`` writes this file with no separator at all and reads it back."""
+    (tmp_path / "envfile.txt").write_text(
+        "string          mystring\n"
+        'quotedstring    "my quoted string"\n'
+        "int             99\n"
+        "double          99.99\n"
+        "nocrstring      mystring"
+    )
+    monkeypatch.chdir(tmp_path)
+    env = ROOT.TEnv("envfile.txt")
+    assert env.GetValue("string", "none") == "mystring"
+    assert env.GetValue("quotedstring", "none") == '"my quoted string"'
+    assert env.GetValue("int", 0) == 99 and env.GetValue("double", 0.0) == 99.99
+    assert env.GetValue("nocrstring", "none") == "mystring"
+    assert ROOT.TEnv("envfile.txt").GetValue("double = 99.99", "") == ""
+
+
+def test_the_users_rootrc_is_read_where_rootenv_user_path_says(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``customRootrcPath.C`` sets the variable to its own directory and asks ``gEnv`` a value."""
+    user = tmp_path / "user"
+    user.mkdir()
+    (user / ".rootrc").write_text("customVal.customVal: 1\n")
+    monkeypatch.setenv("ROOTENV_USER_PATH", str(user))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.chdir(tmp_path)
+    made = environ._global()
+    assert made.GetValue("customVal.customVal", -1) == 1
+    assert made.Lookup("customVal.customVal").GetLevel() == ROOT.kEnvUser
+    monkeypatch.delenv("ROOTENV_USER_PATH")
+    assert environ._global().GetValue("customVal.customVal", -1) == -1

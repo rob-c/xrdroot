@@ -1,6 +1,7 @@
 """``TEnv`` and ``gEnv``: ROOT's resources - names and values, from ``.rootrc`` files and code.
 
-A resource file is lines of ``Name: value``; ``gEnv`` holds the defaults
+A resource file is lines of ``Name: value``, ``Name = value`` or ``Name value``;
+``gEnv`` holds the defaults
 xrdroot knows of ROOT's ``system.rootrc``, then the user's ``~/.rootrc``,
 then the working directory's ``.rootrc``, each over the one before, as
 ROOT reads them. ``GetValue(name, default)`` gives the value as the
@@ -80,8 +81,7 @@ class TEnv(TObject):
         self._name = str(name)
         if self._name:
             self.ReadFile(_user_file(self._name), kEnvUser)
-            if Path.cwd() != Path(os.path.expanduser("~")):  # else it is the user's file
-                self.ReadFile(self._name, kEnvLocal)
+            self.ReadFile(self._name, kEnvLocal)  # the same file twice is the same resource
 
     def GetRcName(self) -> str:
         return self._name
@@ -110,15 +110,21 @@ class TEnv(TObject):
         return [record for record in changed if record.fLevel == level]
 
     def ReadFile(self, fname: Any, level: Any = kEnvLocal) -> int:
-        """``ReadFile``: each ``Name: value`` line of the file set; ``-1`` if it cannot be read."""
+        """``ReadFile``: each ``Name value`` line of the file set; ``-1`` if it cannot be read.
+
+        A resource line separates its name from its value with a colon, an equals sign or
+        just whitespace: ROOT's own ``testTEnv`` fixture writes ``string          mystring``
+        with no punctuation at all, and reads ``mystring`` back. A line beginning with ``#``
+        is a comment, and quotes are part of the value - ``\"my quoted string\"`` stays quoted.
+        """
         path = Path(str(fname)).expanduser()
         if not path.is_file():
             return -1
         for line in path.read_text(errors="replace").splitlines():
-            name, colon, value = line.partition(":")
-            if colon and name.strip() and not name.lstrip().startswith("#"):
-                self.SetValue(name.strip(), value.strip(), level)
-                self._records[name.strip()].fModified = False
+            name, value = _resource(line)
+            if name is not None:
+                self.SetValue(name, value, level)
+                self._records[name].fModified = False
         return 0
 
     def SetValue(self, name: Any, value: Any = None, level: Any = kEnvChange,
@@ -168,10 +174,30 @@ def _user_file(name: str) -> Path:
     return Path(os.environ.get("ROOTENV_USER_PATH") or os.path.expanduser("~")) / name
 
 
+def _resource(line: str) -> tuple[str | None, str]:
+    """One resource line as its name and value, or ``(None, "")`` for a blank or comment line.
+
+    ROOT separates the two with a colon, an equals sign or whitespace alone, and a trailing
+    value keeps any quotes it was written with.
+    """
+    text = line.strip()
+    if not text or text.startswith("#"):
+        return None, ""
+    index = len(text)
+    for at, character in enumerate(text):
+        if character in ":= \t":
+            index = at
+            break
+    rest = text[index:].lstrip(" \t")
+    if rest.startswith((":", "=")):
+        rest = rest[1:]
+    return text[:index].strip() or None, rest.strip()
+
+
 def _rewrite(target: Path, saved: list[TEnvRec]) -> None:
     """``target`` with ``saved`` written over its lines of the same names, the old one ``.bak``."""
     names = {record.fName for record in saved}
-    kept = [line for line in _lines(target) if line.partition(":")[0].strip() not in names]
+    kept = [line for line in _lines(target) if _resource(line)[0] not in names]
     target.touch()
     written = [*kept, *(f"{r.fName + ':':<40} {r.fValue}" for r in saved)]
     Path(f"{target}.new").write_text("".join(line + "\n" for line in written))
@@ -185,11 +211,16 @@ def _lines(path: Path) -> list[str]:
 
 
 def _global() -> TEnv:
-    """``gEnv``: ROOT's defaults, then the user's ``.rootrc``, then the working directory's."""
+    """``gEnv``: ROOT's defaults, then the user's ``.rootrc``, then the working directory's.
+
+    The user's file is ``$ROOTENV_USER_PATH/.rootrc`` when that variable names a directory and
+    ``~/.rootrc`` otherwise, so a caller that points ``ROOTENV_USER_PATH`` at a directory of its
+    own - ``roottest/root/core/customRootrcPath.C`` does - finds its ``.rootrc`` read here.
+    """
     made = TEnv()
     for name, value in SYSTEM.items():
         made.SetValue(name, value, kEnvGlobal)
-    made.ReadFile(Path(os.path.expanduser("~")) / ".rootrc", kEnvUser)
+    made.ReadFile(_user_file(".rootrc"), kEnvUser)
     made.ReadFile(".rootrc", kEnvLocal)
     return made
 
