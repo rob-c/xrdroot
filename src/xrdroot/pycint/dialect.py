@@ -413,6 +413,25 @@ RETURNED = {
     ("TChain", "GetCurrentFile"): "TFile*",
     ("TTree", "GetCurrentFile"): "TFile*",
     ("TChain", "GetFile"): "TFile*",
+    #: The lookups that answer a pointer to an object, which a macro compares with ``0`` or with
+    #: ``nullptr`` as pointers - ``one->GetBranch("run2") != 0`` - and where two of them are the
+    #: same object or not. Without the pointer type, ``!= 0`` is Python's against ``None``, which
+    #: says a tree without the branch has it.
+    **{
+        (kind, name): "TBranch*"
+        for kind in ("TTree", "TChain")
+        for name in ("GetBranch", "FindBranch", "GetBranchLoop")
+    },
+    **{
+        (kind, name): "TTreeIndex*"
+        for kind in ("TTree", "TChain")
+        for name in ("GetTreeIndex", "GetTreeIndexObject")
+    },
+    ("TTree", "GetFriend"): "TFriendElement*",
+    ("TTree", "GetFriendElement"): "TFriendElement*",
+    ("TFriendElement", "GetTree"): "TTree*",
+    ("TFriendElement", "GetFile"): "TFile*",
+    ("TChain", "GetTree"): "TTree*",
     #: The same for a member of a class a macro declares: ``*(int *)(((char *)obj) +
     #: member->GetOffset()) = v`` is how roottest's ``datamodelevolution`` fills one, and a sum of
     #: no known type reads as a string concatenation there too.

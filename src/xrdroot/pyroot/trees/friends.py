@@ -54,6 +54,9 @@ class TTreeIndex:
         #: Every entry's two values, by entry: what is written, sorted, with the tree.
         self.keys = list(keys) if keys is not None else _index_keys(tree, self.major, self.minor)
         self._order: np.ndarray[Any, Any] | None = None
+        #: The parent tree this index was last measured against, and the names it cannot read.
+        self._parent: Any = None
+        self._unreadable: list[str] = []
         self._rebuild()
         self._report_duplicates()
 
@@ -83,6 +86,7 @@ class TTreeIndex:
                 "TTreeIndex::TTreeIndex",
                 "Further potential duplicates won't be checked, use gDebug >= 1 to check all.",
             )
+
     def _rebuild(self) -> None:
         self.entries: dict[tuple[int, int], int] = {}
         for entry, key in enumerate(self.keys):
@@ -132,14 +136,38 @@ class TTreeIndex:
         return self._sorted[stop - 1][1] if stop else -1
 
     def GetEntryNumberFriend(self, parent: Any) -> int:
-        """``TTreeIndex::GetEntryNumberFriend``: friend entry matching ``parent``'s current row."""
+        """``TTreeIndex::GetEntryNumberFriend``: friend entry matching ``parent``'s current row.
+
+        A parent that cannot read both of the index's names has no key to look the friend up
+        by, and ROOT then answers the parent's own entry - the friend read in step with it -
+        or ``-2`` when the friend has no such entry to read.
+        """
         entry = int(parent.GetReadEntry())
-        columns = parent._columns()
-        if self.major not in columns:
-            return entry
+        if not self.IsValidFor(parent):
+            return -2 if entry >= int(self._tree.GetEntries()) else entry
         major = parent._key(self.major, entry)
         minor = parent._key(self.minor, entry)
         return self.find(major, minor)
+
+    def IsValidFor(self, parent: Any) -> bool:
+        """``TTreeIndex::IsValidFor``: can this index be applied to ``parent``?
+
+        ROOT asks by compiling the major name and then the minor name as a formula on the
+        parent, with this index's own tree locked out of the search, so a parent that has
+        neither branch says so once per name in ``TTreeFormula::Compile``'s words and the
+        answer is no. The answer is kept for that parent, as ROOT keeps the two compiled
+        formulas and never compiles them again.
+        """
+        if self._parent is not parent:
+            from ..core.messages import Error
+
+            self._parent = parent
+            self._unreadable = [
+                name for name in (self.major, self.minor) if not _readable_on(parent, name)
+            ]
+            for name in self._unreadable:
+                Error("TTreeFormula::Compile", ' Bad numerical expression : "%s"', name)
+        return not self._unreadable
 
     def SetTree(self, tree: Any) -> None:
         self._tree = tree
@@ -343,6 +371,11 @@ class _Friends(_Reading):
         # entry, and ROOT warns "FriendElement ... has less entries than its parent Tree".
         indexed = getattr(friend, "_index", None) is not None
         theirs, ours = int(friend.GetEntries()), int(self.GetEntries())
+        if indexed:
+            # ROOT asks a friend's index whether it can be applied to the parent before the
+            # friend is added - its ``CheckReshuffling`` - which compiles the index's two
+            # names on the parent and says so when it cannot read them.
+            friend._index.IsValidFor(self)
         if not indexed and ours and theirs < ours and not _has_friend(friend, self):
             from ...pyroot.core.messages import message
 
@@ -393,6 +426,12 @@ class _Friends(_Reading):
         if index is None:
             friend._load(entry, None)
             return
+        if not index.IsValidFor(self):
+            # No key to look the friend up by: ROOT reads it at this tree's own entry, and has
+            # nothing to read past the end of the friend.
+            if entry < int(friend.GetEntries()):
+                friend._load(entry, None)
+            return
         found = index.find(self._key(index.major, entry), self._key(index.minor, entry))
         if found >= 0:
             friend._load(found, None)
@@ -406,7 +445,7 @@ class _Friends(_Reading):
             return self._chain_friends(backing)
         from .copying import subset
 
-        found = [self._entries_in(backing, friend._index) for _, friend in indexed]
+        found = [self._entries_in(backing, friend) for _, friend in indexed]
         rows = (
             np.arange(len(backing))
             if scan
@@ -455,19 +494,37 @@ class _Friends(_Reading):
                 found.append((alias, friend))
         return found
 
-    @staticmethod
-    def _entries_in(backing: Any, index: _Index) -> np.ndarray[Any, Any]:
+    def _entries_in(self, backing: Any, friend: Any) -> np.ndarray[Any, Any]:
         """The friend's entry for each of this tree's, by its index's two values; -1 where it
-        has none."""
-        read = backing.arrays([index.major, index.minor])
-        pairs = zip(_integers(read[index.major]), _integers(read[index.minor]), strict=True)
+        has none.
+
+        A friend whose index names the parent cannot read is read at the parent's own entry,
+        which is what ROOT's ``GetEntryNumberFriend`` answers there: in step to the end of the
+        friend, and none after it.
+        """
+        index = friend._index
+        if not index.IsValidFor(self):
+            places = np.arange(len(backing), dtype=np.int64)
+            return np.where(places < int(friend.GetEntries()), places, -1)
+        aliases = self._known_aliases()
+        names = [aliases.get(name, name) for name in (index.major, index.minor)]
+        read = backing.arrays(names, aliases=aliases)
+        pairs = zip(_integers(read[names[0]]), _integers(read[names[1]]), strict=True)
         return np.asarray([index.find(major, minor) for major, minor in pairs], dtype=np.int64)
 
     def _key(self, name: str, entry: int) -> Any:
-        """This tree's value of an index's name, for finding the friend's matching entry."""
-        if name in self._columns():
-            return np.asarray(self._batch.value(name, entry)).reshape(-1)[0]
-        return float(name) if _is_number(name) else entry
+        """This tree's value of an index's name, for finding the friend's matching entry.
+
+        The name is read as a formula reads it, through whatever ``SetAlias`` gave an
+        expression: roottest's ``execMissingParentValue`` aliases the parent's ``run`` as the
+        friend's ``run2`` so that the index does apply to it.
+        """
+        if _is_number(name):
+            return float(name)
+        aliases = self._known_aliases()
+        expression = aliases.get(name, name)  # a name a friend alone has is not this tree's
+        column = self._backing().arrays([expression], aliases=aliases)[expression]
+        return np.asarray(column).reshape(-1)[entry]
 
     def GetTreeIndex(self) -> Any:
         """``GetTreeIndex()``: the index built by ``BuildIndex`` or read from file, or ``None``."""
@@ -616,6 +673,18 @@ def _is_number(text: str) -> bool:
     except ValueError:
         return False
     return True
+
+
+def _readable_on(tree: Any, name: str) -> bool:
+    """Is ``name`` something a formula on ``tree`` alone can read: a column, a name ``SetAlias``
+    gave an expression, or a number written out with nothing else in it?"""
+    if _is_number(name):
+        return True
+    columns = getattr(tree, "_columns", None)
+    if columns is not None and name in columns():
+        return True
+    known = getattr(tree, "_known_aliases", None)
+    return known is not None and name in known()
 
 
 def _find_in_memory(tree_name: str) -> Any:

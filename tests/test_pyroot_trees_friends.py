@@ -94,6 +94,80 @@ def test_an_index_of_a_number_rather_than_a_branch_keys_on_the_number():
     assert oevent[0] == 25  # an index value of no branch is the entry, which matches nothing
 
 
+def _renamed(rows) -> TTree:
+    """A friend of the same rows whose index names two branches the parent has not.
+
+    ``rows`` is the order the friend fills them in, so a row read in step with the parent lands
+    on a row of another number and an index-driven read lands on the one that matches.
+    """
+    run2, event2, half = np.zeros(1, "i"), np.zeros(1, "i"), np.zeros(1, "f")
+    tree = TTree("Tw", "a friend whose index names branches the parent has not")
+    tree.Branch("Run2", run2, "Run2/I")
+    tree.Branch("Event2", event2, "Event2/I")
+    tree.Branch("half", half, "half/F")
+    for number in rows:
+        run2[0], event2[0], half[0] = 1 + number // 20, number, number * 0.5
+        tree.Fill()
+    return tree
+
+
+def test_an_index_of_names_the_parent_lacks_says_so_once_and_reads_in_step(capsys):
+    """``TTreeIndex::IsValidFor`` compiles both names on the parent, once for that parent.
+
+    A name the parent has neither as a branch nor as an alias is said so in
+    ``TTreeFormula::Compile``'s words, and the friend is then read in step with the parent - its
+    entry of the parent's number - until the friend has no such entry, which is ``-2``.
+    """
+    parent = _parent()
+    friend = _renamed(range(ENTRIES - 1, -1, -1))
+    friend.BuildIndex("Run2", "Event2")
+    parent.AddFriend(friend)
+    said = capsys.readouterr().err
+    assert said.count('Bad numerical expression : "Run2"') == 1
+    assert said.count('Bad numerical expression : "Event2"') == 1
+    index = friend.GetTreeIndex()
+    parent.GetEntry(7)
+    assert index.IsValidFor(parent) is False
+    assert capsys.readouterr().err == ""  # asked again, and nothing said again
+    assert index.GetEntryNumberFriend(parent) == 7
+
+    shorter = _renamed(range(0, ENTRIES, 4))
+    shorter.BuildIndex("Run2", "Event2")
+    parent.AddFriend(shorter, "S")
+    parent.GetEntry(ENTRIES - 1)
+    assert shorter.GetTreeIndex().GetEntryNumberFriend(parent) == -2
+    parent.GetEntry(3)
+    assert shorter.GetTreeIndex().GetEntryNumberFriend(parent) == 3
+    drawn = parent.Draw("S.half", "", "goff")
+    assert drawn == 10  # the friend read in step to its end, and no row after it
+    assert list(parent.GetV1()[:drawn]) == [number * 0.5 for number in range(0, ENTRIES, 4)]
+    capsys.readouterr()
+    assert parent.Scan("Event:S.half", "", "", 12) == 12
+    assert "*       11 *        11 *           *" in capsys.readouterr().out
+
+
+def test_a_rebuilt_index_finds_the_rows_the_parent_s_new_aliases_name():
+    """A new index compiles the two names again, so aliases set on the parent now answer them.
+
+    That is ``execMissingParentValue.C``: the first scan reads the friend in step, the index is
+    built again over the aliased names, and the second scan is correlated.
+    """
+    parent = _parent()
+    friend = _renamed(range(ENTRIES - 1, -1, -1))
+    friend.BuildIndex("Run2", "Event2")
+    parent.AddFriend(friend)
+    parent.SetAlias("Run2", "Run")
+    parent.SetAlias("Event2", "Event")
+    friend.BuildIndex("Run2", "Event2")
+    assert friend.GetTreeIndex().IsValidFor(parent) is True
+    parent.SetBranchAddress("half", np.zeros(1, "f"))
+    parent.GetEntry(7)
+    assert friend.GetTreeIndex().GetEntryNumberFriend(parent) == ENTRIES - 1 - 7
+    drawn = parent.Draw("Tw.half", "", "goff")
+    assert drawn == ENTRIES
+    assert list(parent.GetV1()[:drawn]) == [number * 0.5 for number in range(ENTRIES)]
+
+
 def test_a_friend_of_as_many_entries_is_drawn_beside_the_tree(tmp_path):
     parent = _parent()
     weights = TTree("W", "")
