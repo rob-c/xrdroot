@@ -112,7 +112,7 @@ def test_tree_branch_file_and_make_class(tmp_path: Path) -> None:
         x = np.array([0.0], dtype=np.float64)
         br = t.Branch("x", x, "x/D")
         br.SetFile(out)
-        assert br.GetFileName() == path
+        assert (br.GetFileName(), br.GetFile() is out) == ("", True)  # ROOT empties the name
         br.SetFile("side.root")
         assert (br.GetFileName(), br.GetMakeClass()) == ("side.root", 0)
         for val in (3.0, -2.0, 9.5):

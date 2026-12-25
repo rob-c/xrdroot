@@ -821,6 +821,19 @@ class TDirectoryFile(TDirectory):
         """
         write_project(self, str(dirname), str(classes), str(option))
 
+    def Save(self) -> None:
+        """``Save``: what the directory holds made part of the file, as ``TDirectoryFile::Save``.
+
+        ROOT's ``SaveSelf`` writes the key list and the directory's header only for a directory
+        modified since the last write, and everything written here is in the file when it is
+        written - a tree's ``Write`` finishes its record, and a key is made with its record. So
+        this asks the file to lay its bookkeeping out again, which for a write-through file is
+        nothing, and does nothing at all to a file opened to read.
+        """
+        writer = self._writable()
+        if writer is not None:
+            writer.checkpoint()
+
     def Close(self, option: str = "") -> None:
         """``Close``: what is in memory here forgotten - a tree never written included, which
         ``TDirectoryFile::Close`` leaves out of the file as it does every other object."""

@@ -260,6 +260,8 @@ nav:
   - "An isolation floor shrinks when the scope list is complete": discoveries/an-isolation-floor-shrinks-when-the-scope-list-is-complete.md
   - "A TEfficiency's settings are bits in its own saved word": discoveries/a-tefficiencys-settings-are-bits-in-its-own-word.md
   - "A program's start reads the rootmaps before its first line": discoveries/a-programs-start-reads-the-rootmaps-before-its-first-line.md
+  - "A branch keeps its own file apart from its file name": discoveries/a-branch-keeps-its-own-file-apart-from-its-file-name.md
+  - "A directory's Save writes its key list, not its objects": discoveries/a-directorys-save-writes-its-key-list-not-its-objects.md
   - Instructions:
       - Triage merge conflicts before delegating: instructions/triage-merge-conflicts-mechanically-before-delegating-and-never.md
   - "A NumPy 2 breakage needs a second venv": instructions/a-second-venv-built-as-ci-builds-it-is-the-only-way-to-see-a-numpy-2.md

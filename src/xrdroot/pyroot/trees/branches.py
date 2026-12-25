@@ -30,6 +30,10 @@ if TYPE_CHECKING:  # pragma: no cover - for the type checker, not for running
 
 __all__ = ["TBranch", "TBranchRef", "TLeaf", "TRefTable"]
 
+#: What ``TBranch.GetFile`` answers until the file a branch was named is opened: not ``None``,
+#: which is a branch whose baskets were told to go nowhere.
+_NOBODY: Any = object()
+
 #: ``RCompressionSetting::EDefaults::kUseCompiledDefault``: what a branch is set to
 #: when ``SetCompressionSettings`` is given nothing - zlib at level 1.
 DEFAULT_COMPRESSION = 101
@@ -277,21 +281,101 @@ class TBranch(_TObjectLike):
             self._classname = "TBranchElement"
         self._leaves = ListOf(TLeaf(tree, leaf, self) for leaf in info.leaves)
         self._compress: int | None = None
-        self._file_name = ""
+        #: The file its baskets are in, when ``SetFile`` named one: read back from the writer's
+        #: own record of it, since ROOT keeps it on the branch and one branch is asked about
+        #: through a fresh view here every time.
+        self._file_name = info.file_name
+        if not self._file_name:
+            self._file_name = self._kept_file_name()
+        #: The file this branch's baskets are in when it was given one, or opened into by
+        #: ``GetFile``: the tree's own file is asked for as the tree moves, which is what ROOT
+        #: leaves in ``fDirectory`` for a branch whose ``fFileName`` is empty.
+        self._own_file: Any = _NOBODY
+
+    def _kept_file_name(self) -> str:
+        """The file name kept for this branch: the writer's record of it, or the view's own.
+
+        A tree being filled keeps one in the writer it writes through, so that every view of a
+        branch answers the same; a tree read from a file has no writer, and the branch itself
+        keeps the name, as ROOT's ``fFileName`` does.
+        """
+        store = self._tree._store
+        return self._file_name if store is None else store.files.get(self._info.name, "")
 
     def SetFile(self, file_or_name: Any = "") -> None:
-        """``SetFile(file)``: this branch's baskets, and those of the branches under it, go to a
-        file of their own - found beside the tree's, unless it says where."""
-        getter = getattr(file_or_name, "GetName", None)
-        self._file_name = str(getter() if callable(getter) else file_or_name)
+        """``SetFile``: the file this branch's baskets go to - named, or the one it is handed.
+
+        ``SetFile(TFile*)`` gives the branch that directory as its own and empties its file name
+        when it is the tree's own file - ``TTree::SetDirectory`` does that to every branch it
+        moves; ``SetFile(const char*)`` names a file beside the tree's and leaves the directory
+        unset, the file being made when a basket first fills it. The branches under this one
+        take the same file, as ROOT's do.
+        """
+        held = file_or_name.__real__() if hasattr(file_or_name, "__real__") else file_or_name
+        getter = getattr(held, "GetName", None)
+        if callable(getter):
+            self._own_file = held
+            self._file_name = "" if held is self._tree.GetCurrentFile() else str(getter())
+        elif isinstance(held, str):  # a name beside the tree's, opened when it is first asked for
+            self._own_file = _NOBODY
+            self._file_name = held
+        else:  # ``SetFile(nullptr)``, and an object that names nothing: no file of its own
+            self._own_file = None
+            self._file_name = ""
+        self._diverted()
+
+    def _diverted(self) -> None:
+        """Tell the writer which branches put their baskets in a file of their own, if any."""
         store = getattr(self._tree, "_store", None)
-        if store is not None:
-            store.files.update((each.name, self._file_name) for each in self._info.walk())
-            self._tree._changed()
+        if store is None:
+            return
+        for each in self._info.walk():
+            if self._file_name:
+                store.files[each.name] = self._file_name
+            else:
+                store.files.pop(each.name, None)
+        self._tree._changed()
+
+    def GetFile(self, mode: int = 0) -> Any:
+        """``GetFile``: the file this branch's baskets are in, or the one they will go to.
+
+        Its own once ``SetFile`` gave it one, the tree's otherwise: a branch the tree made keeps
+        the directory the tree was in when it was made, and ``TTree::SetDirectory`` moves both.
+        ``mode`` 1 opens the file for writing, which is how ROOT's first basket in a branch of
+        its own makes that file appear in ``gROOT``'s list of files. A branch with no file name
+        of its own is in the tree's file, wherever the tree has been moved to since.
+        """
+        named = self.GetFileName()
+        if named:
+            held = self._own_file
+            if held is _NOBODY or held is None:  # not opened yet, or not there when last asked
+                held = self._own_file = self._open_own(mode, named)
+            return held
+        return None if self._own_file is None else self._tree.GetCurrentFile()
+
+    def _open_own(self, mode: int, name: str) -> Any:
+        """The branch's own file, found in ``gROOT``'s list of files or opened as ``mode`` says.
+
+        ROOT answers nothing for a name whose file is not there: ``GetFile(0)`` opens it to read,
+        ``TFile`` says the file does not exist and the branch has no file.
+        """
+        from ..core.files import TFile
+        from ..core.troot import gROOT
+
+        found = gROOT.GetListOfFiles().FindObject(name)
+        if found is not None:
+            return found
+        opened = TFile(name, "RECREATE" if mode else "READ")
+        return None if getattr(opened, "IsZombie", None) and opened.IsZombie() else opened
 
     def GetFileName(self) -> str:
-        """``GetFileName()``: the file of their own the baskets are in, or an empty string."""
-        return self._file_name or self._info.file_name
+        """``GetFileName()``: the file of their own the baskets are in, or an empty string.
+
+        Read back through the writer's record of it, so that one branch asked about twice
+        answers the same: ROOT keeps the name on the branch, and here a branch is reached
+        through a view of it that is made afresh each time.
+        """
+        return self._info.file_name or self._kept_file_name()
 
     def GetMakeClass(self) -> int:
         """``GetMakeClass()``: decomposed reading mode flag for this branch."""

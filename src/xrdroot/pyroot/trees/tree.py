@@ -22,6 +22,7 @@ from typing import Any, NoReturn
 
 from ...objects import DEFAULT_CACHE
 from ...wtree import Friendship
+from ..core.messages import message
 from ..core.records import recorded
 from .addresses import (
     Collection,
@@ -375,8 +376,6 @@ class TTree(_Player):
         """``TTree::SetMaxTreeSize``: the size past which ROOT would begin another file."""
         size = int(maxsize)
         if size > TTree.kMaxTreeSize:
-            from ..core.messages import message
-
             message("Warning", "TTree::SetMaxTreeSize",
                     "Tree size has to be <= %d. It has been reset to that value",
                     TTree.kMaxTreeSize)  # fmt: skip
@@ -678,9 +677,26 @@ class TTree(_Player):
         )
         self._attach_write_meta(directory)
         self._wrote._finish()  # its record, as ROOT writes one here rather than at the close
+        self._opened_apart(store)
         self._written = True
         self._layout_cache = None
         return max(sum(branch.tot_bytes for branch in self._layout()), 1)
+
+    def _opened_apart(self, store: Any) -> None:
+        """Keep a file a branch put its baskets in open, as ROOT's is once a basket filled it.
+
+        ``TBranch::GetFile`` opens a branch's own file when its first basket fills, so after a
+        ``Write`` the file is in ``gROOT``'s list of files and a macro can find it by name and
+        close it - roottest's ``runseparate.C`` does exactly that. The file itself is on disk,
+        written by the tree's ``Write``; opening it again for update is what keeps it listed.
+        """
+        from ..core.files import TFile
+        from ..core.troot import gROOT
+
+        listing = gROOT.GetListOfFiles()
+        for path in dict.fromkeys(store.files.values()):
+            if path and listing.FindObject(path) is None:
+                TFile(path, "UPDATE")
 
     def _attach_write_meta(self, directory: Any) -> None:
         """Attach index, friend records, and ``TBranchRef`` metadata to ``self._wrote``."""
@@ -776,8 +792,25 @@ class TTree(_Player):
             return
         real = directory.__real__() if hasattr(directory, "__real__") else directory
         if hasattr(real, "Append"):
-            real.Append(self, True)
+            real.Append(self)  # ROOT appends without replacing: a second tree keeps its name
         self._directory = real
+        self._took_the_file()
+
+    def _took_the_file(self) -> None:
+        """``TTree::SetDirectory``'s last part: every branch's file is the tree's new one.
+
+        A branch's baskets go to the file the tree is in unless ``SetFile`` gave it one of its
+        own, and a branch moved with its tree loses that one here: ROOT hands each branch - the
+        ``TBranchRef`` among them - ``SetFile`` of the tree's new file, which empties the name of
+        a branch whose own file *was* the tree's.
+        """
+        held = _root_file(self._directory)
+        if held is None and hasattr(self._directory, "GetName"):
+            held = self._directory
+        if self._ref_branch is not None:
+            self._ref_branch.SetFile(held)
+        for branch in self.GetListOfBranches():
+            branch.SetFile(held)
 
     def Reset(self, option: str = "") -> None:
         """Forget every entry, keeping the branches and their addresses."""
