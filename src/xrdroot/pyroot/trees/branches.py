@@ -302,6 +302,18 @@ class TBranch(_TObjectLike):
         """
         return self._info.fid
 
+    def GetFullName(self) -> str:
+        """``fFullName``: the branch's name, which already holds the whole path it is reached
+        by - ``o.fV`` for a member of a split object, and ``jets.`` for a branch a macro named
+        with its trailing dot.
+
+        ROOT keeps a short name beside the full one, and for a sub-branch of a split object
+        the short name is the member alone (``fV``); every branch the tree gives out hands its
+        whole path, which is what a macro prints beside the leaf's own full name
+        (``execGetBranch`` prints ``branch full name: p.f``) and what it looks a branch up by.
+        """
+        return self._name
+
     def GetClonesName(self) -> str:
         """``fClonesName``: the class of the objects a ``TClonesArray`` branch holds.
 

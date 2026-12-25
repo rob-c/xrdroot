@@ -200,6 +200,32 @@ def test_a_leaf_of_an_object_answers_the_branch_it_stands_for() -> None:
     expect((named.get("o.fV"), ["o.fV_"]), (named.get("o.fS"), ["o.fS"]))
 
 
+def test_a_branch_answers_its_own_name_as_its_full_name() -> None:
+    """``TBranch::GetFullName``: whatever path a branch is reached by is already its name, so
+    ``execGetBranch`` prints the same words for an ordinary branch's ``GetName`` and its
+    ``GetFullName`` - and a branch a macro named with its trailing dot keeps that dot.
+    """
+    tree = TTree("t", "names")
+    tree.Branch("jets", _counting(), "njets/I:et[njets]/F")
+    tree.Branch("jets.", _counting(), "njets/I:et[njets]/F")
+    tree.Branch("v", std.vector["int"]())
+    found = [tree.GetBranch(name).GetFullName() for name in ("jets", "jets.", "v")]
+    expect((found, ["jets", "jets.", "v"]))
+
+
+def test_a_split_branch_answers_the_dotted_path_it_is_reached_by() -> None:
+    """A sub-branch of a split object is printed by its whole path - ``execGetBranch``'s
+    ``branch full name: p.f`` - which is the name the tree hands it out under, while ROOT's
+    short name for it is the member alone.
+    """
+    run_source(MEMBER_CLASSES, "members.C")
+    tree = TTree("t", "names")
+    top = tree.Branch("o.", DECLARED["Outer"]())
+    tree.Fill()
+    named = {sub.GetName(): sub.GetFullName() for sub in top.GetListOfBranches()}
+    expect((named.get("o.fV"), "o.fV"), (named.get("o.fS"), "o.fS"))
+
+
 def test_back_fill_reads_the_entry_the_tree_is_on_into_the_branch_address(read_tree) -> None:
     """``TBranch::BackFill`` fills the address from the entry the tree read, and answers its
     bytes: the four of one float, over an address something else has overwritten since."""
