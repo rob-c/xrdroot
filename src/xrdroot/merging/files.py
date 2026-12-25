@@ -25,14 +25,16 @@ from __future__ import annotations
 
 import fnmatch
 import os
+import re
 import warnings
 from collections.abc import Iterable, Iterator, Sequence
 from typing import Any, NamedTuple
 
 from ..compression import CODES, LEVELS
 from ..errors import FormatError, ROOTError
-from ..file import Directory, Key, ROOTFile, open_root
+from ..file import Directory, Key, ROOTFile, Source, open_root
 from ..objects import TREE_CLASSES
+from ..streamers import read_infos
 from ..transport import parse
 from ..winfo import INFOS
 from ..writer import WritableDirectory, WritableFile, create
@@ -41,7 +43,7 @@ from .baskets import Moved
 from .infos import carry
 from .objects import list_record, mergeable, read_for_merging
 from .records import copy_record
-from .trees import TreeMerge, normal_codes
+from .trees import TreeMerge, normal_codes, rewritable
 
 __all__ = ["MergeWarning", "Merged", "merge", "resolve_compression", "walk"]
 
@@ -49,6 +51,40 @@ __all__ = ["MergeWarning", "Merged", "merge", "resolve_compression", "walk"]
 DIRECTORIES = ("TDirectory", "TDirectoryFile")
 #: The class of an RNTuple's anchor, which a directory lists like any key.
 NTUPLE = "ROOT::RNTuple"
+
+
+#: The class names a streamer element's text spells, one token at a time: a base's name, a
+#: member's type, or an argument of a container's type such as ``vector<BottomLevel>``'s.
+_TOKENS = re.compile(r"[A-Za-z_]\w*(?:::\w+)*")
+
+
+def _reached(name: str, full: dict[str, tuple[int, int, tuple[Any, ...]]]) -> set[str]:
+    """The classes the record of ``name`` holds: itself, its bases' and its members' classes.
+
+    A member-wise record names the class of each member it writes, and a container's
+    arguments are classes of their own, so what a file describes of a class reaches every
+    class whose description the reading of its bytes depends on.
+    """
+    seen = {name}
+    waiting = [name]
+    while waiting:
+        here = waiting.pop()
+        found = full.get(here)
+        if found is None:
+            continue
+        for element in found[2]:
+            for token in _spelled(element):
+                if token in full and token not in seen:
+                    seen.add(token)
+                    waiting.append(token)
+    return seen
+
+
+def _spelled(element: Any) -> Iterator[str]:
+    """The names an element's own text gives, whichever shape the element is."""
+    for field in element:
+        if isinstance(field, str):
+            yield from _TOKENS.findall(field)
 
 
 class MergeWarning(UserWarning):
@@ -186,6 +222,15 @@ class _Merger:
         #: What is worth saying about the merge, said as warnings once it is done.
         self.notes: dict[str, str] = {}
         self.infos: dict[str, dict[tuple[str, int], bytes]] = {}
+        #: The classes the input being taken in describes, each with the checksum, the version
+        #: and the members it gives it: what that input's records say of themselves.
+        self.full: dict[str, tuple[int, int, tuple[Any, ...]]] = {}
+        #: The checksum the file now holds each class at, by name and version: one description
+        #: of a class at one version is all a file can carry.
+        self.kept: dict[tuple[str, int], int] = {}
+        #: The input's classes whose record reaches a class the file describes otherwise, so
+        #: their bytes could not be read back through what the file now says.
+        self.collided: set[str] = set()
         self.moved = Moved(0, 0, 0)
         self.entries = 0
         #: The compression the input being taken in was written with.
@@ -203,6 +248,10 @@ class _Merger:
         # its baskets - describing nothing itself - would otherwise leave out. See
         # :mod:`.infos`; the copier carries its source's the same way.
         carry(self.out, top._source, self.infos)
+        self.full = dict(read_infos(top._source))
+        self.collided = {name for name in self.full if self._reaches_collision(name)}
+        for name, (checksum, version, _elements) in self.full.items():
+            self.kept.setdefault((name, version), checksum)
         self.input_codes = normal_codes(top.compression)
         self._take_directory(top, "", label, selection, in_place, False)
 
@@ -258,6 +307,9 @@ class _Merger:
         self._require_class(path, newest.classname, label, "")
         if newest.classname in TREE_CLASSES:
             if self.trees:
+                if not rewritable(directory._read(newest)):
+                    self._carry_tree(directory, path, keys, in_place)
+                    return
                 self._replace(path, newest, in_place)
                 self._take_tree(directory, path, newest, label, in_place)
             return
@@ -292,6 +344,23 @@ class _Merger:
             here, leaf = self.out._place(path)
             here._cycles[leaf] = key.cycle - 1
             self.replaced.append((here, leaf, key.cycle))
+
+    def _carry_tree(self, directory: Directory, path: str, keys: list[Key], in_place: bool) -> None:
+        """A tree with branches this writer cannot make again: the first input's, copied.
+
+        ROOT's ``hadd`` copies a tree's record rather than write it without the members it
+        cannot make again, so the file keeps the tree exactly as the input that came first
+        had it. A later input's tree of the same name is left out: a file's tree is read
+        through one description of its branches, and the one it holds is the first's.
+        """
+        if path in self.kinds:
+            self.notes[path] = (
+                f"{path!r} from {directory._source.name} is left out: the tree this file "
+                f"holds has branches that cannot be written again, so it is copied as the "
+                f"first input has it rather than merged"
+            )
+            return
+        self._carry(directory, path, keys[-1:], in_place)
 
     def _take_tree(
         self, directory: Directory, path: str, key: Key, label: str, in_place: bool
@@ -336,20 +405,51 @@ class _Merger:
             )
             raise
 
-    def _carry(
-        self, directory: Directory, path: str, keys: list[Key], in_place: bool
-    ) -> None:
+    def _carry(self, directory: Directory, path: str, keys: list[Key], in_place: bool) -> None:
         """An object nothing here merges: every cycle of it copied over, as ROOT does.
 
         ROOT says nothing about such an object - ``hadd`` carries a ``TF1`` in
-        without a word - so neither does this.
+        without a word - so neither does this, unless a later file described the
+        class another way at the same version (see :meth:`_as_described`).
         """
         self.kinds[path] = "copied"
         if in_place:
             return  # already in the file being written, where it stays
         here, leaf = self.out._place(path)
         for key in keys:
+            if not self._as_described(path, key, directory._source):
+                continue
             copy_record(here, leaf, key, directory._source, self.infos)
+
+    def _as_described(self, path: str, key: Key, source: Source) -> bool:
+        """Will this cycle read back through the description the file now holds of its class?
+
+        ``hadd`` keeps the first file's description of a class and copies later files' bytes
+        in beside it. An object reaches other classes - the members' types and the bases' -
+        and every one of those is read through the description the file has; a later input
+        that described one of them at the same version with other members gives another
+        checksum, and a file cannot hold both. It would say one thing about how long the
+        record is and hold another's bytes. ROOT's own ``hadd`` copies such a cycle in all
+        the same, and reading it back reports ``TBufferFile::CheckByteCount`` and answers
+        garbage; this leaves the cycle out, and says so.
+        """
+        if key.classname not in self.collided:
+            return True
+        self.notes[path] = (
+            f"{key.name!r} from {source.name} is left out: a {key.classname} reaches a "
+            f"class this file describes another way at the same version, so those bytes "
+            f"would read back as garbage"
+        )
+        return False
+
+    def _reaches_collision(self, name: str) -> bool:
+        """Does a record of ``name`` reach a class this file already describes otherwise?"""
+        for other in _reached(name, self.full):
+            found = self.full[other]
+            held = self.kept.get((other, found[1]))
+            if held is not None and held != found[0]:
+                return True
+        return False
 
     # -- the end ------------------------------------------------------------
 
@@ -378,7 +478,11 @@ def _merged(merger: Any, before: Any, value: Any, path: str, label: str) -> Any:
 
 
 def _open_output(
-    output: Any, algorithm: str | None, level: int | None, append: bool, force: bool,
+    output: Any,
+    algorithm: str | None,
+    level: int | None,
+    append: bool,
+    force: bool,
     title: str = "",
 ) -> tuple[WritableFile, bool]:
     """The file being written, and whether it was already there to be added to."""
@@ -564,4 +668,3 @@ def _take_input(
     finally:
         if owned:
             opened.close()
-

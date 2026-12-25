@@ -15,6 +15,7 @@ import io
 import pathlib
 import shutil
 import struct
+import types
 
 import numpy as np
 import pytest
@@ -25,7 +26,7 @@ from xrdroot import writer as writing
 from xrdroot.buffer import Buffer
 from xrdroot.file import Key
 from xrdroot.merging.baskets import _shifted
-from xrdroot.merging.trees import TreeMerge, exact_spec, normal_codes, plan
+from xrdroot.merging.trees import TreeMerge, _streamed, exact_spec, normal_codes, plan
 
 DATA = pathlib.Path(__file__).parent / "data"
 
@@ -55,6 +56,19 @@ def columns(path, name="tree"):
     with open_root(str(path)) as f:
         tree = f[name]
         return {branch: tree[branch].array() for branch in tree.keys()}, tree.num_entries
+
+
+def plan_of(path, name="tree"):
+    """What merging a tree whole plans to do with its branches."""
+    with open_root(str(path)) as f:
+        return plan(f[name], list(f[name].keys()))
+
+
+def events_of(path, name="tree", branch="evt"):
+    """Every object a tree's branch of whole objects holds, in the order it holds them, as the
+    members it was read into - written out again, since a member may be an array."""
+    with open_root(str(path)) as f:
+        return [repr(event) for batch in f[name].iterate([branch]) for event in batch[branch]]
 
 
 def require_concatenated(out, inputs, name="tree"):
@@ -90,6 +104,18 @@ def test_trees_root_wrote_merge_basket_for_basket_with_every_column_intact(tmp_p
     require_concatenated(out, HALVES)
     with open_root(str(out)) as f:
         assert all(branch.num_baskets == 2 for branch in f["tree"].branches.values())
+
+
+def test_a_tree_of_whole_objects_is_moved_basket_for_basket_too(tmp_path):
+    """A branch holding whole objects is streamed: its basket is a run of objects already written
+    the way this writer writes them, so the basket goes across as it is rather than being read -
+    the plan lists such a branch apart from the columns, which is what lets the merge take it."""
+    half = DATA / "chain.1.root"
+    out = tmp_path / "out.root"
+    merged = merge(out, [half, DATA / "chain.2.root"])
+    assert list(plan_of(half).streamed) == ["evt"]
+    assert merged.baskets == (2, 0, 0) and merged.entries == 0  # nothing went the slow way
+    assert events_of(out) == events_of(half) + events_of(DATA / "chain.2.root")
 
 
 def test_a_basket_copied_as_it_is_is_the_very_bytes_it_was(tmp_path):
@@ -404,11 +430,34 @@ def test_trees_with_different_branches_are_refused_naming_the_branches(tmp_path)
         merge(tmp_path / "out.root", [HALVES[0], other])
 
 
-def test_a_split_object_or_a_leaf_list_is_refused_rather_than_dropped(tmp_path):
-    with pytest.raises(UnsupportedFeatureError, match=r"evt: a split object"):
-        merge(tmp_path / "a.root", [DATA / "small-evnt-tree-fullsplit.root"])
-    with pytest.raises(UnsupportedFeatureError, match=r"pad.x1: one leaf of a branch of several"):
-        merge(tmp_path / "b.root", [DATA / "padding.root"])
+def test_a_tree_this_writer_cannot_make_again_is_copied_as_the_first_input_has_it(tmp_path):
+    """ROOT's ``hadd`` copies such a tree rather than write it without members it cannot make
+    again, so a split tree comes across whole - and a tree of a leaf list is copied too, its
+    branches intact."""
+    out = tmp_path / "a.root"
+    merge(out, [DATA / "small-evnt-tree-fullsplit.root"])
+    source = DATA / "small-evnt-tree-fullsplit.root"
+    with open_root(str(source)) as first, open_root(str(out)) as made:
+        assert sorted(made["tree"].branches) == sorted(first["tree"].branches)
+        assert len(made["tree"]) == len(first["tree"]) == 100
+    merge(tmp_path / "b.root", [DATA / "padding.root"])
+    with open_root(str(tmp_path / "b.root")) as made:
+        assert "pad.x1" in made["tree"].branches
+
+
+def test_a_whole_tree_this_writer_cannot_make_again_is_refused_at_the_merge(tmp_path):
+    """Asked for a whole tree, the merge itself refuses one it cannot write, naming the branch
+    and why - which is what a column selection of such a tree is told."""
+    with open_root(str(DATA / "small-evnt-tree-fullsplit.root")) as f:
+        with create(str(tmp_path / "w.root")) as written:
+            with pytest.raises(UnsupportedFeatureError, match=r"evt: a split object"):
+                TreeMerge(written, "events", f["tree"], "'events'")
+    with open_root(str(DATA / "padding.root")) as f:
+        with create(str(tmp_path / "v.root")) as written:
+            with pytest.raises(
+                UnsupportedFeatureError, match=r"pad.x1: one leaf of a branch of several"
+            ):
+                TreeMerge(written, "events", f["tree"], "'events'")
 
 
 def test_a_column_this_writer_cannot_write_refuses_the_tree_naming_it(tmp_path):
@@ -426,3 +475,60 @@ def test_a_tree_merged_into_a_file_being_added_to_leaves_its_baskets_where_they_
     assert out.stat().st_size < before + HALVES[1].stat().st_size + 20_000
     with open_root(str(out)) as f:  # the tree it was is replaced, as ROOT's hadd -a replaces it
         assert [key.cycle for key in f._keys] == [1]
+
+
+# -- the shapes a file has that the corpus has no example of ---------------------
+
+
+def _tree_as_written_otherwise(f, *, leaf="TLeafElement", classname="Event", first_entry=0,
+                               entries=10):  # fmt: skip
+    """The one whole-object branch of ``chain.1.root``'s tree as another vintage of ROOT wrote
+    it: which leaf the branch's record names, which class it holds, and how far its baskets
+    reach. The streamer information is the open file's own, since that is the file's.
+    """
+    real = f["tree"].branches["evt"]
+    record = types.SimpleNamespace(
+        whole=True,
+        classname=classname,
+        first_entry=first_entry,
+        entries=entries,
+        leaves=[types.SimpleNamespace(classname=leaf)],
+        walk=real.record.walk,
+    )
+    return types.SimpleNamespace(
+        branches={"evt": types.SimpleNamespace(record=record, is_jagged=False, leaf=real.leaf)},
+        _source=f._source,
+        num_entries=10,
+        typenames=lambda: {"evt": "dict"},
+    )
+
+
+def test_a_whole_object_branch_of_old_roots_leaf_shape_is_no_streamed_branch_to_carry():
+    """An older ROOT writes an unsplit object branch as a ``TBranchElement`` whose one leaf is a
+    ``TLeafObject`` rather than a ``TLeafElement``: the bytes are still a whole class per entry,
+    but this reader has no layout for that leaf, so the branch is not a streamed branch and the
+    merge reads and writes it entry by entry rather than carrying bytes it cannot describe."""
+    with open_root(str(DATA / "chain.1.root")) as f:
+        assert _streamed(f["tree"], "evt") is not None  # the shape the corpus does have
+        assert _streamed(_tree_as_written_otherwise(f, leaf="TLeafObject"), "evt") is None
+
+
+def test_a_second_input_naming_another_class_at_one_branch_is_read_entry_by_entry(tmp_path):
+    """A streamed branch holds one class's bytes per entry, and the file written keeps the first
+    input's description of that class for every entry of it: a second input whose branch names
+    another class cannot have its baskets copied across, though both branches are typed alike."""
+    with open_root(str(DATA / "chain.1.root")) as f, create(tmp_path / "out.root") as out:
+        merged = TreeMerge(out, "tree", f["tree"], "first.root")
+        otherwise = _tree_as_written_otherwise(f, classname="Otherwise")
+        merged._require_alike(otherwise, "second.root")  # the branch types are the first's ...
+        assert merged._fits(otherwise) is False  # ... and the class it holds is not
+
+
+def test_a_branch_added_after_the_tree_had_entries_is_read_entry_by_entry(tmp_path):
+    """A branch filled only from the fifth entry on covers fewer entries than its tree, so its
+    baskets copied across would leave the first input's column short: that input is read and
+    written entry by entry, which is where a branch's entries are counted rather than assumed."""
+    with open_root(str(DATA / "chain.1.root")) as f, create(tmp_path / "out.root") as out:
+        merged = TreeMerge(out, "tree", f["tree"], "first.root")
+        late = _tree_as_written_otherwise(f, first_entry=5, entries=5)
+        assert merged._fits(late) is False

@@ -31,7 +31,7 @@ from xrdroot import (
     merge,
     open_root,
 )
-from xrdroot.merging.files import codes_of, resolve_compression
+from xrdroot.merging.files import _reached, codes_of, resolve_compression
 from xrdroot.streamers import read_infos
 
 DATA = pathlib.Path(__file__).parent / "data"
@@ -183,6 +183,48 @@ def test_directories_are_walked_all_the_way_down_and_kept_when_empty(tmp_path):
         assert f["dir2"].keys() == [] and f["dir3"].keys() == []
         once = g["dir1/dir11/h1"]
         assert np.allclose(f["dir1/dir11/h1"].values(), 2 * once.values())
+
+
+def test_a_tree_this_writer_cannot_make_again_is_carried_over_once_beside_itself(tmp_path):
+    """The first input's tree is copied whole rather than written again; a later input's tree of
+    the same name cannot be merged into it, so it is passed over - and said so, naming the file
+    and why, since a cycle silently missing is one a reader would look for."""
+    source = DATA / "counted-members-6.40.root"
+    out = tmp_path / "out.root"
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", MergeWarning)
+        merge(out, [source, source])
+    said = [str(warning.message) for warning in caught]
+    assert len(said) == 3  # one for each of the file's three trees
+    assert all("has branches that cannot be written again" in message for message in said)
+    assert all(
+        f"from {source} is left out" in message and message.startswith("'") for message in said
+    )
+    with open_root(str(source)) as f, open_root(str(out)) as g:
+        assert sorted(g.keys()) == sorted(f.keys())  # one cycle each, not two
+        for name in f.keys():
+            assert g[name].num_entries == f[name].num_entries
+
+
+def test_a_file_that_describes_a_class_another_way_leaves_that_objects_cycle_out(tmp_path):
+    """A file holds one description of a class per version, so a cycle of an object whose bytes
+    reach a class this file describes differently at the same version could not be read back -
+    ``hadd`` carries it over all the same and the bytes are garbage. It is left out, said once
+    for the object, and the rest of the input's objects still come across."""
+    first, second = DATA / "split-members-6.40.root", DATA / "declared-objects-6.40.root"
+    out = tmp_path / "out.root"
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", MergeWarning)
+        merge(out, [first, second])
+    said = sorted(str(warning.message) for warning in caught)
+    assert [message.split(" from ")[0] for message in said] == ["'derived'", "'plain'"]
+    assert all(
+        "reaches a class this file describes another way at the same version" in message
+        for message in said
+    )
+    with open_root(str(second)) as f, open_root(str(out)) as g:
+        assert set(f.keys()) - set(g.keys()) == {"plain", "derived"}
+        assert g["a"] == f["a"]  # a class of its own comes across
 
 
 def test_a_name_only_a_later_input_holds_is_taken_up_too(tmp_path):
@@ -445,3 +487,12 @@ def test_a_new_output_takes_the_title_it_is_given_and_hadds_none_otherwise(tmp_p
         opened = ROOT.TFile(str(tmp_path / name))
         assert opened.GetTitle() == title
         opened.Close()
+
+
+def test_a_class_a_file_describes_nothing_of_reaches_nothing_of_its_own():
+    """What a class's record reaches is the classes its members and bases are, and a class the
+    file describes nothing of has no record to read members out of: the walk ends there rather
+    than reaching anything on its behalf."""
+    assert _reached("Nowhere", {}) == {"Nowhere"}
+    elements = (("TStreamerBasicType", "one", "", 3, 8, 1, 0, (0, 0, 0, 0, 0), "Long64_t", ()),)
+    assert _reached("Here", {"Here": (0x11, 1, elements)}) == {"Here"}

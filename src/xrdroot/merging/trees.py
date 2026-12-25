@@ -30,11 +30,15 @@ from __future__ import annotations
 
 import warnings
 from collections.abc import Mapping, Sequence
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ..compression import CODES
 from ..errors import UnsupportedFeatureError
+from ..streamers import read_infos
 from ..tree import Group
+from ..wbranch import DeclaredWhole, Described, Room
+from ..winfo import INFOS
 from ..writer import Record, _streamable
 from ..wtree import _Counter, _Text, _Variable, spec_of
 from .baskets import Moved, move_baskets
@@ -89,6 +93,7 @@ class Plan(NamedTuple):
     counters: dict[str, str]
     exact: dict[str, Any]
     inexact: list[str]
+    streamed: Mapping[str, Any] = MappingProxyType({})
 
 
 def _counted_by(tree: TTree) -> dict[int, str]:
@@ -138,14 +143,25 @@ def _numbers(branch: Branch, code: str, counters: Mapping[int, str]) -> Any:
     return code if leaf.length == 1 else (code, leaf.length)
 
 
-def _require_carried(tree: TTree, where: str) -> None:
-    """Refuse a tree with branches that neither way of writing it can carry."""
+def unstuck(tree: TTree) -> dict[str, str]:
+    """The branches neither way of writing a tree here can carry, each with the reason why."""
     stuck = dict(tree.unreadable)
     for name in tree.groups():
         stuck[name] = "a split object, whose members this writer does not write as members"
     for name, branch in tree.branches.items():
         if name not in stuck and len(branch.record.leaves) > 1:
             stuck[name] = "one leaf of a branch of several, which this writer does not write"
+    return stuck
+
+
+def rewritable(tree: TTree) -> bool:
+    """Can every branch of this tree be written again from columns this writer makes?"""
+    return not unstuck(tree)
+
+
+def _require_carried(tree: TTree, where: str) -> None:
+    """Refuse a tree with branches that neither way of writing it can carry."""
+    stuck = unstuck(tree)
     if stuck:
         listed = "; ".join(f"{name}: {why}" for name, why in stuck.items())
         raise UnsupportedFeatureError(
@@ -160,6 +176,38 @@ def _counter(spec: Any) -> str | None:
     return spec[1] if isinstance(spec, tuple) and isinstance(spec[1], str) else None
 
 
+def _described(tree: TTree) -> dict[str, tuple[int, int, tuple[Any, ...]]]:
+    """What the file the tree was read from says each of its classes is."""
+    source = getattr(tree, "_source", None)
+    return dict(read_infos(source)) if source is not None else {}
+
+
+def _streamed(tree: TTree, name: str) -> Any:
+    """The declaration a branch of one whole streamed object is written again with, or ``None``.
+
+    Such a branch keeps a class's bytes per entry rather than members' columns, so
+    the baskets go across as they are and what the written file needs is the class
+    described - and the source file's description is the only one there is. A class
+    ROOT streams itself is not one of those: it would have to be laid out member by
+    member here, so its branch is left to the slow way, which refuses it by name
+    rather than writing bytes this file cannot describe.
+    """
+    branch = tree.branches[name]
+    record = branch.record
+    if not record.whole or branch.is_jagged or len(record.leaves) != 1:
+        return None
+    if record.leaves[0].classname != "TLeafElement":
+        return None
+    classname = record.classname
+    found = _described(tree)
+    if classname in INFOS or classname not in found:
+        return None
+    checksum, version, _elements = found[classname]
+    described = tuple(Described(one, info[1], info[0], info[2]) for one, info in found.items())
+    rooms = {one.name: Room(one.basket_size, one.entry_offset_len) for one in record.walk()}
+    return DeclaredWhole(classname, checksum, version, described, split=0, rooms=rooms)
+
+
 def _counters(exact: Mapping[str, Any], names: Sequence[str]) -> dict[str, str]:
     """The counters coming with their runs, each against its integer type."""
     counters: dict[str, str] = {}
@@ -171,6 +219,32 @@ def _counters(exact: Mapping[str, Any], names: Sequence[str]) -> dict[str, str]:
         if isinstance(code, str) and code in COUNTER_BITS:
             counters[counter] = code
     return counters
+
+
+def _column_for(
+    tree: TTree,
+    name: str,
+    exact: Mapping[str, Any],
+    counters: Mapping[str, str],
+    streamed: dict[str, Any],
+) -> Any:
+    """What one column is declared as, noting the whole streamed object it is described by.
+
+    A branch this writer makes the same way is declared from its leaf. One it cannot - a branch
+    of whole objects - is declared from the source file's description of its class, which is the
+    only one there is; that record is what the merged file has to carry, so it is noted. Anything
+    else answers ``None`` and is left to the slow way, which reads its values off the entries.
+    """
+    spec = exact[name]
+    if spec is None:
+        spec = _streamed(tree, name)
+        if spec is not None:
+            streamed[name] = spec
+        return spec
+    counter = _counter(spec)
+    if counter is not None and counter not in counters:
+        return None  # counted by a branch not coming too, or not an integer
+    return spec
 
 
 def plan(tree: TTree, names: Sequence[str]) -> Plan:
@@ -187,17 +261,16 @@ def plan(tree: TTree, names: Sequence[str]) -> Plan:
     counters = _counters(exact, names)
     columns: dict[str, Any] = {}
     inexact: list[str] = []
+    streamed: dict[str, Any] = {}
     for name in names:
         if name in counters:
             continue
-        spec = exact[name]
-        counter = _counter(spec)
-        if counter is not None and counter not in counters:
-            spec = None  # counted by a branch not coming too, or not an integer
+        spec = _column_for(tree, name, exact, counters, streamed)
+        columns[name] = spec
         if spec is None:
             inexact.append(name)
-        columns[name] = spec
-    return Plan(columns, counters, {k: v for k, v in exact.items() if v is not None}, inexact)
+    kept = {k: v for k, v in exact.items() if v is not None}
+    return Plan(columns, counters, kept, inexact, streamed)
 
 
 def _mask(maximum: int, code: str) -> int:
@@ -284,6 +357,7 @@ class TreeMerge:
                     title=self.title,
                     counters=self.plan.counters,
                     classname=self.classname,
+                    allow_dots=True,
                 )
             except ValueError as why:
                 raise UnsupportedFeatureError(
@@ -325,6 +399,17 @@ class TreeMerge:
             branch = tree.branches[name]
             record = branch.record
             if exact_spec(branch, counted_by) != spec:
+                return False
+            if record.first_entry or record.entries != tree.num_entries:
+                return False
+        for name, spec in self.plan.streamed.items():
+            record = tree.branches[name].record
+            theirs = _streamed(tree, name)
+            # ROOT's ``hadd`` copies a whole-object branch's baskets from every input, and each
+            # input's file describes the class as that input had it, so the written file keeps
+            # the first one's description and the later entries read through theirs. A class
+            # that is not the same class is a tree of other branches, and is refused.
+            if theirs is None or theirs.classname != spec.classname:
                 return False
             if record.first_entry or record.entries != tree.num_entries:
                 return False
