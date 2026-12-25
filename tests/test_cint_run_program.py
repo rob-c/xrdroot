@@ -133,6 +133,7 @@ def test_quitting_after_a_macro_still_prints_and_exits_with_what_it_returned(
     assert run_and_quit(f"{path}+") == 7
     assert capsys.readouterr().out == "(int) 7\n"
 
+
 def test_a_rootmap_claiming_one_class_twice_is_warned_about_before_the_program_starts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -198,3 +199,28 @@ def test_a_python_script_keeps_the_buffer_python_gives_it_under_a_pipe(
     assert asked == []
     assert main(["run", "-n", str(write(tmp_path, "quiet.cxx", "void main() {}\n"))]) == 0
     assert asked == [True]
+
+
+ROWS = """
+#include <string>
+struct Row { std::string name; double z; };
+const char *name_of(int i) { return i ? "Fe" : "Si"; }
+Row rows[2] = {{{name_of(0)}, 14.0}, {{name_of(1)}, 26.0}};
+int main() {
+   printf("%s %g %s %g\\n", rows[0].name, rows[0].z, rows[1].name, rows[1].z);
+   Row one = {"U", 92.0};
+   printf("%s %g\\n", one.name, one.z);
+   return 0;
+}
+"""
+
+
+def test_an_array_of_a_macros_structs_is_one_object_per_braced_clause(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """ROOT's own ``geom/test/test_material_units.cxx`` braces a table of structs and reads the
+    fields off it; a clause left as a Python list answers nothing for a member, so the program
+    died on ``pdg.name`` before any number was compared."""
+    path = write(tmp_path, "rows.cxx", ROWS)
+    assert main(["run", "-n", str(path)]) == 0
+    assert capsys.readouterr().out == "Si 14 Fe 26\nU 92\n"
