@@ -378,3 +378,14 @@ def test_two_programs_threads_do_not_mix_what_they_send(server, handler):
         for one in threads:
             one.join()
     assert sorted(found) == sorted([(x, x.encode() * 3000) for x in "ab"] * 50)
+
+
+def test_a_stopped_server_asks_its_handler_nothing_more(server, handler):
+    """``process_ws`` answers a plain false once the server has stopped, without asking.
+
+    A socket can still hand over one last frame between the close and the thread's end, so the
+    stopped server is asked directly here rather than waited for.
+    """
+    server.SetTerminate()
+    assert server.process_ws(handler, None) is False
+    assert handler.asked.empty() and server.IsTerminated()
