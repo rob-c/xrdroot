@@ -19,7 +19,7 @@ from __future__ import annotations
 import difflib
 import re
 
-__all__ = ["filtered", "custom_diff", "exact", "unexpected_errors"]
+__all__ = ["filtered", "custom_diff", "custom_diff_merged", "streams", "exact", "unexpected_errors"]
 
 #: Lines custom_diff.py drops wherever they are.
 _SKIPPED = [
@@ -71,6 +71,38 @@ def custom_diff(reference: str, output: str) -> str:
         return ""
     lines = difflib.unified_diff(filtered(ref, False), filtered(out, False), "reference", "output")
     return "".join(lines)
+
+
+#: The lines ROOT's own diagnostics arrive on, which is how a merged reference is split.
+_DIAGNOSIS = re.compile(r"^(?:Error|Warning|Info|Fatal|SysError|Debug) in <")
+
+
+def streams(text: str) -> tuple[list[str], list[str]]:
+    """One text split into what the program printed and what ROOT diagnosed.
+
+    A roottest ``.ref`` for a test that checks both streams is written from one file the
+    driver fed both descriptors into, so where a diagnostic falls among the printed lines
+    is the buffering of two streams and not something a run can reproduce.
+    """
+    printed: list[str] = []
+    diagnosed: list[str] = []
+    for line in text.splitlines(keepends=True):
+        (diagnosed if _DIAGNOSIS.match(line) else printed).append(line)
+    return printed, diagnosed
+
+
+def custom_diff_merged(reference: str, output: str) -> str:
+    """The diff for a reference holding both streams: one subsequence at a time.
+
+    Each stream is compared with ``custom_diff``'s own rules, so a run whose diagnostics
+    interleave differently still passes while a missing or altered diagnostic does not.
+    Anything else is reported by comparing the two texts whole.
+    """
+    ref_out, ref_err = streams(reference)
+    out_out, out_err = streams(output)
+    same_printed = filtered(ref_out, True) == filtered(out_out, True)
+    same_diagnosed = filtered(ref_err, True) == filtered(out_err, True)
+    return "" if same_printed and same_diagnosed else custom_diff(reference, output)
 
 
 def exact(reference: str, output: str) -> str:

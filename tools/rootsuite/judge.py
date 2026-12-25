@@ -292,7 +292,10 @@ def captured(text: str) -> str:
 
 
 def _compare(test: Test, reference: str, output: str) -> str:
-    return (refdiff.custom_diff if test.custom_diff else refdiff.exact)(reference, output)
+    if not test.custom_diff:
+        return refdiff.exact(reference, output)
+    compare = refdiff.custom_diff_merged if test.merged else refdiff.custom_diff
+    return compare(reference, output)
 
 
 def _converted(script: Path, text: str, cwd: Path) -> str:

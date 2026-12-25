@@ -65,6 +65,45 @@ def test_unexpected_errors_forgive_aclic_and_auto_registration_lines():
     assert refdiff.unexpected_errors(errors) == ["Error: bad"]
 
 
+def test_streams_splits_root_s_diagnostics_from_what_the_program_printed():
+    text = 'one\nError in <TTreeFormula::Compile>:  Bad numerical expression : "run2"\ntwo\n'
+    printed, diagnosed = refdiff.streams(text)
+    assert printed == ["one\n", "two\n"]
+    assert diagnosed == ['Error in <TTreeFormula::Compile>:  Bad numerical expression : "run2"\n']
+
+
+def test_a_merged_reference_passes_when_only_the_two_streams_interleave_differently():
+    ref = "Error in <A::B>: bad\nError in <C::D>: worse\nnot yet found: 0\nfound: 1\n"
+    out = "not yet found: 0\nError in <A::B>: bad\nError in <C::D>: worse\nfound: 1\n"
+    assert refdiff.custom_diff(ref, out) != ""  # the same lines, in another order
+    assert refdiff.custom_diff_merged(ref, out) == ""
+
+
+def test_a_merged_reference_still_differs_when_a_diagnostic_is_missing():
+    ref = "Error in <A::B>: bad\nError in <C::D>: worse\nfound: 1\n"
+    out = "Error in <A::B>: bad\nfound: 2\n"
+    assert refdiff.custom_diff_merged(ref, out) != ""
+
+
+def test_a_merged_reference_still_differs_when_the_diagnostics_swap_places():
+    ref = "Error in <A::B>: bad\nError in <C::D>: worse\n"
+    out = "Error in <C::D>: worse\nError in <A::B>: bad\n"
+    assert refdiff.custom_diff_merged(ref, out) != ""
+
+
+def test_a_test_whose_reference_holds_both_streams_is_judged_merged():
+    assert roottest(outref="a/t.ref").merged
+    assert not roottest(outref="a/t.ref", errref="a/t.err").merged
+    assert not roottest(outref="a/t.ref", check_err=False).merged
+
+
+def test_the_judge_compares_a_merged_reference_stream_by_stream(root):
+    (root / "a/m.ref").write_text("Error in <A::B>: bad\nnot yet found: 0\nfound: 1\n")
+    out = "not yet found: 0\nError in <A::B>: bad\nfound: 1\n"
+    assert status(roottest(outref="a/m.ref"), result(out), root) == "PASS"
+    assert status(roottest(outref="a/m.ref"), result("not yet found: 9\n"), root) == "DIFF"
+
+
 # --- the driver and ctest ----------------------------------------------------
 
 

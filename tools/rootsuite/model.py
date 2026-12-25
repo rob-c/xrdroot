@@ -117,6 +117,16 @@ class Test:
     precmd: tuple[str, ...] = ()
     postcmd: tuple[str, ...] = ()
 
+    @property
+    def merged(self) -> bool:
+        """Is the reference one file the driver fed both streams into?
+
+        cmake writes a test's standard output and standard error to one file whenever the
+        test checks both, so such a reference's diagnostics sit wherever their own buffering
+        put them among the printed lines: see ``refdiff.custom_diff_merged``.
+        """
+        return self.check_out and self.check_err and not self.errref
+
     def to_json(self) -> dict[str, Any]:
         return {key: value for key, value in asdict(self).items() if value not in ((), "", None)}
 

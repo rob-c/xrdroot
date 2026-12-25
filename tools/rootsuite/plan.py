@@ -204,7 +204,7 @@ def _invocation(test: Test, context: Context, logs: Path, main: Line,
     building = frozenset({"build"}) if _shared(test) else frozenset()
     return Invocation(
         argv=argv, cwd=_cwd(test, context), env=_environment(test, context),
-        merge=test.check_out and test.check_err and not test.errref,
+        merge=test.merged,
         stdin=context.work / test.input if test.input else None,
         junit=logs / "junit.xml" if test.runner == "pyunittest" else None,
         before=(*_builds(test, context), *before), after=after,
