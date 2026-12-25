@@ -62,6 +62,8 @@ LIMITS = {"TLeafB": "i8", "TLeafS": "i16", "TLeafI": "i32", "TLeafL": "i64"}
 FEATURES_BYTES = 11
 #: What a null in an array of pointers takes.
 NULL_BYTES = 4
+#: How much a pointer takes on a streamed object's record - the ``fBranchRef`` a tree ends with.
+POINTER_BYTES = 4
 
 
 class LeafRecord:
@@ -800,13 +802,14 @@ ALIASES: dict[str, Any] = {"TList": _alias_list}
 def _tree_tail(buf: Buffer, version: int, source: Source) -> TreeTail:
     """What a tree keeps in the members written after its branches.
 
-    The leaves are stepped over. That layout holds from ``TTree`` version 16 on; an older tree has
-    no friends read, and neither does one whose tail does not read the way
-    the layout says, since the columns are there either way and a friend list
-    is not worth refusing them for.
+    The leaves are stepped over, and the same members follow the branches from
+    ``TTree`` version 15 to 20 - which ROOT keeps writing in one order - so they
+    are read whatever the record's version says. A tail that does not read the
+    way that layout says, or that leaves anything but the last pointer,
+    ``fBranchRef``, at the end of the record, is a tree of another shape: its
+    columns are still read, and nothing the tail says is believed, a friend list
+    not being worth refusing them for.
     """
-    if version < 16:
-        return TreeTail([])
     try:
         buf.skip_record()  # fLeaves, which the branches already hold
         aliases = buf.any(ALIASES)
@@ -814,13 +817,16 @@ def _tree_tail(buf: Buffer, version: int, source: Source) -> TreeTail:
         buf.take(4 * buf.i32())  # fIndex
         index = buf.any(TREE_INDEX)
         friends = buf.any(FRIENDS)
+        user_info = _user_info(buf, source)
     except FormatError:
+        return TreeTail([])
+    if buf.remaining != POINTER_BYTES:  # fBranchRef, the member this record ends with
         return TreeTail([])
     return TreeTail(
         [friend for friend in _listed(friends) if isinstance(friend, FriendRecord)],
         index if isinstance(index, IndexRecord) else None,
         dict(alias for alias in _listed(aliases) if isinstance(alias, tuple)),
-        _user_info(buf, source),
+        user_info,
     )
 
 

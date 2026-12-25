@@ -251,6 +251,40 @@ def test_a_tree_older_than_the_friend_layout_or_not_in_it_has_no_friends():
     assert _tree_tail(listed, 20, None).friends == []
 
 
+def tail_with_friends(*friends: tuple[str, str, str]) -> bytes:
+    """What a tree writes after its branches, with ``friends`` as what its ``fFriends`` holds.
+
+    The empty leaf array, no aliases, empty index values and no index, the friend list, no user
+    info, and the null ``fBranchRef`` the record ends with.
+    """
+    leaves = Out()
+    at = leaves.start(3)
+    leaves.end(at)
+    empty = struct.pack(">IiiI", 0, 0, 0, 0)
+    return bytes(leaves.data) + empty + friend_list(*friends) + b"\x00" * 8
+
+
+def test_a_trees_tail_after_the_branches_is_read_by_its_layout_not_its_version_word():
+    """ROOT writes those members in one order from version 15 to 20, so the word is no guide.
+
+    A ``TTree`` of version 15 - which roottest's ``dat_001.root`` is - keeps its recorded friend
+    where a version 20 tree keeps it, and a version 11 tree keeps nothing there.
+    """
+    tail = tail_with_friends(("al", "", "TF"))
+    for version in (15, 16, 19, 20):
+        found = _tree_tail(Buffer(tail), version, None)
+        assert [friend.alias for friend in found.friends] == ["al"]
+
+
+def test_a_tail_leaving_more_than_the_last_pointer_is_not_believed():
+    """Nothing but ``fBranchRef`` may follow the members read here.
+
+    A record whose tail runs on is a tree of another shape: its columns are still read and what
+    the tail says - a friend, an index - is not.
+    """
+    assert _tree_tail(Buffer(tail_with_friends() + b"\x00" * 4), 20, None).friends == []
+
+
 def test_a_friend_list_holding_something_else_keeps_only_the_friends():
     empty = Out()
     at = empty.start(3)

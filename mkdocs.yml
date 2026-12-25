@@ -64,6 +64,7 @@ nav:
       - "ROOT accepts an old checksum as a legacy one, then says nothing": discoveries/root-accepts-an-old-checksum-as-a-legacy-one-and-then-says-nothing.md
       - "A merged reference's diagnostics sit wherever buffering put them": discoveries/a-merged-references-diagnostics-sit-where-buffering-put-them.md
       - "An index naming what the parent lacks reads the friend in step": discoveries/an-index-naming-what-the-parent-lacks-reads-the-friend-in-step.md
+      - "A tree's tail is read by its layout, not by its version word": discoveries/a-trees-tail-is-read-by-its-layout-not-its-version-word.md
       - "A page reference is a C++ local, and its scope's end gives the page back": discoveries/a-page-reference-is-a-cpp-local-whose-scope-end-gives-the-page-back.md
       - "A pad's tick values come from the span it is drawn in": gotchas/a-pads-tick-values-come-from-the-span-it-is-drawn-in.md
       - "A QPixmap and a QImage rasterise antialiased polygons differently": gotchas/a-qpixmap-and-a-qimage-rasterise-antialiased-polygons.md
