@@ -266,25 +266,41 @@ def test_a_file_that_is_neither_gdml_nor_a_root_file_is_refused_by_name(tmp_path
         ROOT.TGeoManager.Import(str(path))
 
 
-def matter_stated_in_define(text: str = DOCUMENT) -> str:
-    """The document with its isotopes, elements and materials stated in ``<define>`` instead.
+def matter_moved_out(text: str, into: str = "<materials/>") -> str:
+    """The document with its isotopes, elements and materials taken out of ``<materials>`` and
+    put where ``into`` is, leaving an empty ``<materials/>`` in their place.
 
-    Geant4's exporter writes them there and leaves an empty ``<materials/>`` after them, which
-    is what ROOT's own ``geom/test/no_extrusion.gdml`` is. ROOT's reader dispatches on each
-    element's own name as it walks the document, so both spellings are one file to it.
+    ROOT's reader dispatches on each element's own name as it walks the document - ``<define>``,
+    ``<materials>`` and ``<gdml>`` itself are all just places it finds them in - so a file that
+    states its matter somewhere else is the same file to it.
     """
     opening, closing = "<materials>", "</materials>"
     start, end = text.index(opening) + len(opening), text.index(closing)
     emptied = text[: start - len(opening)] + "<materials/>" + text[end + len(closing) :]
-    return emptied.replace("</define>", text[start:end] + " </define>")
+    return emptied.replace(into, text[start:end] + into, 1)
 
 
-def test_matter_the_file_states_in_define_is_read_as_though_it_sat_in_materials(
-    tmp_path: Path,
-) -> None:
-    """ROOT 6.40.04 reads this document's matter out of ``<define>`` and answers two media, a
-    mixture ``Mix`` of one element, and a closed geometry - the figures pinned here."""
-    geometry = ROOT.TGeoManager.Import(str(written(tmp_path, matter_stated_in_define())))
+def matter_stated_in_define(text: str = DOCUMENT) -> str:
+    return matter_moved_out(text, "</define>")
+
+
+def matter_stated_under_gdml(text: str = DOCUMENT) -> str:
+    """The shape Geant4's exporter writes: the matter between ``</define>`` and
+    ``<materials/>``, the way ROOT's own ``geom/test/no_extrusion.gdml`` has it."""
+    return matter_moved_out(text)
+
+
+@pytest.mark.parametrize(
+    "document",
+    [matter_stated_in_define(), matter_stated_under_gdml()],
+    ids=["in-define", "under-gdml"],
+)
+def test_matter_stated_anywhere_in_the_file_is_read_as_though_it_sat_in_materials(
+    tmp_path: Path, document: str,
+) -> None:  # fmt: skip
+    """ROOT 6.40.04 reads this document's matter out of wherever it sits and answers two media, a
+    mixture ``Mix`` of one element, eight volumes and a closed geometry - pinned here."""
+    geometry = ROOT.TGeoManager.Import(str(written(tmp_path, document)))
     world, mix = geometry.GetTopVolume(), geometry.GetMaterial("Mix")
     expect((world.GetMedium().GetMaterial().GetName(), "LAr"),
            (geometry.GetListOfMedia().GetSize(), 2),

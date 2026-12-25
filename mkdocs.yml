@@ -91,7 +91,7 @@ nav:
       - "A container of a macro's class builds what is pushed into it": discoveries/a-container-of-a-macros-class-builds-what-is-pushed-into-it.md
       - "A braced list is built one level at a time": discoveries/a-braced-list-is-built-one-level-at-a-time.md
       - "A geometry's units are two namespaces, and a construction locks them": discoveries/a-geometrys-units-are-two-namespaces-and-a-construction-is-what-locks-them.md
-      - "A GDML file's matter may sit in <define>, and ROOT reads it there": discoveries/a-gdml-files-matter-may-sit-in-define-and-root-reads-it-there.md
+      - "A GDML file's matter may sit anywhere in it, and ROOT reads it there": discoveries/a-gdml-files-matter-may-sit-anywhere-in-it-and-root-reads-it-there.md
       - "One engine's tag bump is every dependent engine's release": discoveries/one-engines-tag-bump-is-every-dependent-engines-release.md
       - "A page reference is a C++ local, and its scope's end gives the page back": discoveries/a-page-reference-is-a-cpp-local-whose-scope-end-gives-the-page-back.md
       - "A pad's tick values come from the span it is drawn in": gotchas/a-pads-tick-values-come-from-the-span-it-is-drawn-in.md
