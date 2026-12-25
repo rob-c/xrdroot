@@ -7,7 +7,7 @@ import pytest
 
 import xrdroot.pyroot as ROOT
 from pyrootsupport import expect, fresh
-from xrdroot import Efficiency, Histogram, UnsupportedFeatureError
+from xrdroot import Efficiency, Histogram
 from xrdroot.pyroot.core import fits, treelinks, wrapping
 from xrdroot.pyroot.graphics import hook
 
@@ -199,11 +199,18 @@ def test_an_efficiencys_posterior_and_interval_are_read_from_its_bits():
         (bool(e.UsesShortestInterval()), True),
         (bool(e.UsesCentralInterval()), False),
     )
-    with pytest.raises(UnsupportedFeatureError, match="shortest Bayesian interval"):
-        e.GetEfficiencyErrorLow(1)
+    # ROOT's shortest interval for Beta(4.5, 0.5) - Jeffrey's prior on four passes of four
+    # trials - is [0.889248604642417, 1], quoted from the mode the efficiency is now: the
+    # top end *is* the mode, so that error bar is exactly nought. The lower end differs from
+    # ROOT's in the sixteenth figure alone, where the Beta quantile's own rounding sits.
+    assert e.GetEfficiencyErrorLow(1) == pytest.approx(0.11075139535758316, rel=1e-12)
+    assert e.GetEfficiencyErrorUp(1) == 0.0
     e.SetCentralInterval()
     assert (e.UsesShortestInterval(), e.UsesCentralInterval()) == (False, True)
-    assert e.GetEfficiencyErrorLow(1) > 0.2
+    # The central interval's ends are measured from the mean, and the mode reads them from
+    # itself: ROOT answers a negative upper bar here, and so does this.
+    assert e.GetEfficiencyErrorLow(1) == pytest.approx(0.20792549758500301, rel=1e-12)
+    assert e.GetEfficiencyErrorUp(1) == pytest.approx(-0.0046948161680874234, rel=1e-12)
     e.SetPosteriorAverage(False)
     assert e.UsesPosteriorMode()
     e.SetPosteriorAverage()
@@ -214,6 +221,26 @@ def test_an_efficiencys_posterior_and_interval_are_read_from_its_bits():
     assert e.UsesCentralInterval()
     e.SetStatisticOption(ROOT.TEfficiency.kFCP)
     assert (e.UsesPosteriorMode(), e.UsesShortestInterval()) == (False, False)
+
+
+def test_a_frequentist_interval_is_read_off_the_counts_root_leaves_to_it():
+    """Feldman-Cousins and the mid-P interval are ROOT's own constructions, not the engine's, so
+    an efficiency under either quotes ``passed / total`` and measures its bars from the two
+    ends the construction finds - which are ROOT's to the last figure."""
+    for option, low, high in (
+        (ROOT.TEfficiency.kFFC, 0.32749577704817057, 0.15898309182375669),
+        (ROOT.TEfficiency.kMidP, 0.28021316509693861, 0.17018419411033392),
+    ):
+        e = ROOT.TEfficiency("e", "", 1, 0.0, 1.0)
+        for _ in range(3):
+            e.Fill(True, 0.5)
+        e.Fill(False, 0.5)
+        e.SetStatisticOption(option)
+        expect(
+            (e.GetEfficiency(1), 0.75),
+            (e.GetEfficiencyErrorLow(1), pytest.approx(low, rel=1e-12)),
+            (e.GetEfficiencyErrorUp(1), pytest.approx(high, rel=1e-12)),
+        )
 
 
 def test_an_efficiencys_weights_and_priors_per_bin_are_kept_too():
