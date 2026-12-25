@@ -111,12 +111,12 @@ def _renamed(rows) -> TTree:
     return tree
 
 
-def test_an_index_of_names_the_parent_lacks_says_so_once_and_reads_in_step(capsys):
+def test_an_index_of_names_the_parent_lacks_says_so_once_for_that_parent(capsys):
     """``TTreeIndex::IsValidFor`` compiles both names on the parent, once for that parent.
 
     A name the parent has neither as a branch nor as an alias is said so in
-    ``TTreeFormula::Compile``'s words, and the friend is then read in step with the parent - its
-    entry of the parent's number - until the friend has no such entry, which is ``-2``.
+    ``TTreeFormula::Compile``'s words, and the index is then not valid for it, so its friend is
+    read in step with the parent - its entry of the parent's number.
     """
     parent = _parent()
     friend = _renamed(range(ENTRIES - 1, -1, -1))
@@ -131,6 +131,14 @@ def test_an_index_of_names_the_parent_lacks_says_so_once_and_reads_in_step(capsy
     assert capsys.readouterr().err == ""  # asked again, and nothing said again
     assert index.GetEntryNumberFriend(parent) == 7
 
+
+def test_a_friend_indexed_on_what_the_parent_lacks_is_read_in_step_to_its_end(capsys):
+    """Read in step, a shorter friend answers ``-2`` past its end and its own entry before it.
+
+    ``GetEntryNumberFriend`` is ``-2`` where the entry of the parent's number is past the
+    friend's end, which a drawn row then has no value for, so the friend stops the drawing.
+    """
+    parent = _parent()
     shorter = _renamed(range(0, ENTRIES, 4))
     shorter.BuildIndex("Run2", "Event2")
     parent.AddFriend(shorter, "S")
