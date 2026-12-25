@@ -978,12 +978,14 @@ def refused_class(cxx: Any) -> str:
     size is one byte at most, is stored all the same.
 
     Only a field the writer makes is refused: a reader's fields come from a file, which holds
-    the class's own layout and needs no dictionary of the session's. A name that is spelled as a
-    template or a qualified name is left to the kit's own vocabulary - ``ROOT::RVec<int>`` is a
-    field of ROOT's own, not a class its table has to describe.
+    the class's own layout and needs no dictionary of the session's. A name spelled as a template
+    is left to the kit's own vocabulary - ``ROOT::RVec<int>`` is a field of ROOT's own, not a
+    class its table has to describe - and a lower-case name is no class of ROOT's at all
+    (``std::string``). A **qualified** class name is asked of the table like any other: ROOT's
+    ``TClass::GetClass("my::Struct")`` answers nothing for a class no dictionary describes.
     """
     text = _spelled(str(cxx))
-    if "<" in text or "::" in text or not _is_class(text):
+    if "<" in text or not _is_class(text):
         return ""
     if text == "TObject":
         return "TObject is only supported through RField<TObject>"

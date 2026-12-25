@@ -50,11 +50,13 @@ oracle for both:
 `fields.py::refused_class(cxx) -> str` answers ROOT's reason, or `""`, and
 `model.py::field_of(..., refuse=True)` raises it as `RException`:
 
-- a spelling that is a template (`<`) or qualified (`::`) is left to the kit's own vocabulary —
-  `ROOT::RVec<int>` is a field ROOT keeps, not a class its table describes;
-- a bare capitalised name is refused as unknown when `_undescribed` says nothing describes it;
-  a class table that cannot be asked about the class at all counts as describing nothing,
-  because ROOT's refusal needs a class and there is none;
+- a spelling that is a template (`<`) is left to the kit's own vocabulary — `ROOT::RVec<int>` is
+  a field ROOT keeps, not a class its table describes — and a lowercase spelling is no class of
+  ROOT's (`std::string`);
+- a **bare or qualified** capitalised name is refused as unknown when `_undescribed` says nothing
+  describes it (`my::Struct`, `ROOT::Math::SMatrix` with no arguments); a class table that cannot
+  be asked about the class at all counts as describing nothing, because ROOT's refusal needs a
+  class and there is none;
 - `TObject` is refused by name;
 - a class that cannot be split and holds more than one byte is refused as "cannot be stored
   natively in RNTuple";

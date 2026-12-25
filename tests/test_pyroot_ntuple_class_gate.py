@@ -77,6 +77,13 @@ def test_a_templated_spelling_is_left_to_the_kits_own_vocabulary(spelling: str) 
     assert refused_class(spelling) == ""
 
 
+@pytest.mark.parametrize("spelling", ["my::Struct", "ROOT::RNoDictionary", "ROOT::Math::SMatrix"])
+def test_a_qualified_class_name_is_asked_of_the_table_like_any_other(spelling: str) -> None:
+    """A namespace is not a template: ``TClass::GetClass("my::Struct")`` answers nothing for a
+    class no dictionary describes, so ROOT refuses the field and names it as it was spelled."""
+    assert refused_class(spelling) == f"RField: no I/O support for type {spelling}"
+
+
 def test_a_reader_still_makes_a_field_of_a_name_no_dictionary_describes() -> None:
     """``RFieldBase::Create`` is the reader's and the assembler's door: the file it is told
     about holds the class's layout, so the class gate must not close it."""
