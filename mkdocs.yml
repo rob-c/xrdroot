@@ -62,6 +62,7 @@ nav:
       - "ROOT's surf z range already matches; its wireframe does not": discoveries/roots-surf-z-range-matches-but-its-wireframe-does-not.md
       - "A file's spelling of a class is asked for once for each record": discoveries/a-files-spelling-of-a-class-is-asked-for-once-per-record.md
       - "ROOT accepts an old checksum as a legacy one, then says nothing": discoveries/root-accepts-an-old-checksum-as-a-legacy-one-and-then-says-nothing.md
+      - "A page reference is a C++ local, and its scope's end gives the page back": discoveries/a-page-reference-is-a-cpp-local-whose-scope-end-gives-the-page-back.md
       - "A pad's tick values come from the span it is drawn in": gotchas/a-pads-tick-values-come-from-the-span-it-is-drawn-in.md
       - "A QPixmap and a QImage rasterise antialiased polygons differently": gotchas/a-qpixmap-and-a-qimage-rasterise-antialiased-polygons.md
       - "A frame's cost is the process's CPU time, not the wall clock": gotchas/a-frames-cost-is-process-time-not-the-wall-clock-on-a-shared-machine.md

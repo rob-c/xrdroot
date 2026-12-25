@@ -205,3 +205,44 @@ def test_a_collection_that_owns_its_objects_takes_them_with_it(capfd):
     run_source(OWNING, "t.C", root=ROOT)
     lines = capfd.readouterr().out.splitlines()
     assert lines == ["0 gone", "1 0 1 kept", "2 gone", "0 1 3 kept", "gone"]
+
+
+PAGE_REF = """
+void t() {
+   ROOT::Internal::RPageAllocatorHeap allocator;
+   ROOT::Internal::RPagePool pool;
+   auto page = allocator.NewPage(2, 2);
+   page.GrowUnchecked(2);
+   ROOT::Internal::RPage::RClusterInfo clusterInfo(1, 2);
+   page.SetWindow(0, clusterInfo);
+   {
+      auto pageRef = pool.RegisterPage(page,
+         ROOT::Internal::RPagePool::RKey{1, std::type_index(typeid(float))});
+      printf("%d ", pageRef.Get().IsNull());
+   }
+   printf("%d\\n", pool.GetPage(
+      ROOT::Internal::RPagePool::RKey{1, std::type_index(typeid(float))}, 1).Get().IsNull());
+}
+"""
+
+
+def test_a_page_reference_a_pool_gives_out_is_released_as_its_scope_ends(capfd):
+    """roottest's ``ntuple_pages.cxx``: ``auto pageRef = pool.RegisterPage(...)`` is a C++ local,
+    and ROOT's ``~RPageRef`` gives the page back - so the second look-up finds no page while the
+    block held one, which is what makes the reference's going out of scope visible at all."""
+    text = translate(PAGE_REF, "t.C")
+    expect(("pageRef._destruct()" in text, True))
+    run_source(PAGE_REF, "t.C", root=ROOT)
+    expect((capfd.readouterr().out, "0 1\n"))
+
+
+def test_a_page_reference_without_its_destructor_is_refused_by_name(monkeypatch):
+    """The page reference is a class of the reader's storage, so a translator that reaches a
+    scope's end has to find ``_destruct`` on it - as roottest's ``Pages.Pool`` says when it is
+    missing: ``'RPageRef' object has no attribute '_destruct'``."""
+    from pycxx.errors import MacroError
+    from pyrootfile.rntuple.pages import RPageRef
+
+    monkeypatch.delattr(RPageRef, "_destruct")
+    with pytest.raises(MacroError, match="'RPageRef' object has no attribute '_destruct'"):
+        run_source(PAGE_REF, "t.C", root=ROOT)
