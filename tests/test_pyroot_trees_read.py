@@ -16,7 +16,7 @@ import pytest
 
 import xrdroot
 from xrdroot.pycint.runtime import store_reference
-from xrdroot.pyroot import TFile, TTreeReader, TTreeReaderArray, TTreeReaderValue
+from xrdroot.pyroot import TClonesArray, TFile, TTreeReader, TTreeReaderArray, TTreeReaderValue
 from xrdroot.pyroot.stl import std
 from xrdroot.pyroot.trees import TTree, wrap
 from xrdroot.pyroot.trees import batch as batching
@@ -241,6 +241,37 @@ def test_a_leaf_answers_roots_questions_about_itself_and_its_value(tree):
     assert "Double_t" in repr(leaf)
     assert tree.GetLeaf("px").GetLeafCount() is None
     assert (tree.GetLeaf("s").GetValue(), tree.GetLeaf("s").GetLen()) == (2.0, 1)
+
+
+def test_a_branchs_own_name_is_no_leafs_and_a_leaf_answers_its_own_and_its_whole_name() -> None:
+    """ROOT's ``TTree::GetLeafImpl`` with no branch named compares a leaf's own name and its
+    full name - the branches above it and its own - and nothing else, which is why
+    ``execLeafFullName`` reads ``t.GetLeaf("arr")`` and expects nothing for a branch ``arr``
+    holding ``arr_`` and ``arr.fUniqueID``; a branch's path is what ``GetBranch`` answers, and
+    the leaf it names is ``t.GetLeaf("arr_")`` or ``t.GetLeaf("arr/fUniqueID")``.
+    """
+    tree = TTree("t", "leaves")
+    clones = TClonesArray("TNamed", 2)
+    tree.Branch("arr", clones)
+    tree.Branch("n", np.zeros(1, "i4"), "n/I")
+    tree.Fill()
+    names = [(leaf.GetName(), str(leaf.GetFullName())) for leaf in tree.GetListOfLeaves()]
+    assert names == [
+        ("arr_", "arr_"),
+        ("arr.fUniqueID", "arr.fUniqueID"),
+        ("arr.fBits", "arr.fBits"),
+        ("arr.fName", "arr.fName"),
+        ("arr.fTitle", "arr.fTitle"),
+        ("n", "n.n"),
+    ]
+    assert tree.GetLeaf("arr") is None
+    assert tree.GetLeaf("nothing") is None
+    assert tree.GetLeaf("nothing/n") is None
+    assert tree.GetLeaf("arr/n") is None
+    assert tree.GetLeaf("arr_").ClassName() == "TLeafElement"
+    assert tree.GetLeaf("arr/fName") is None
+    assert tree.GetLeaf("arr/arr_").GetName() == "arr_"
+    assert str(tree.GetLeaf("n").GetFullName()) == str(tree.GetLeaf("n/n").GetFullName()) == "n.n"
 
 
 def test_a_tree_finds_its_leaves_by_name_or_by_branch_and_name(tree):

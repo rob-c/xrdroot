@@ -631,24 +631,22 @@ class _Reading(_TreeCore):
     def GetLeaf(self, name: str, leafname: str | None = None) -> TLeaf | None:
         """The leaf ``name`` - or ``leafname`` of the branch ``name`` - or ``None``.
 
-        A leaf is named by its own name, by ``branch.leaf`` and by the path of the branches
-        above it, and every name of one leaf answers the same ``TLeaf``: ROOT has one object
-        per leaf, and ``EXPECT_EQ(t.GetLeaf("a"), t.GetLeaf("c.a"))`` says so.
-
-        ``branch.leaf`` is read as ROOT's ``SearchBranchWithCompositeName`` reads it - the
-        branch first, then its leaf - before any branch is asked for a column of that name:
-        ``x.x`` is the leaf of the branch ``x``, not whatever member a split object happens
-        to carry under that column.
+        ROOT's ``TTree::GetLeaf`` reads ``name`` as ``branch/leaf`` when it carries a slash, and
+        otherwise asks ``GetLeafImpl(nullptr, name)``: a leaf whose own name is ``name``, or one
+        whose full name - the path of the branches above it and the leaf's own name - is. So
+        ``t.GetLeaf("a")`` and ``t.GetLeaf("c.a")`` answer the same leaf, which is what
+        ``ColumnWithSimpleStruct`` asks (ROOT-10942), and ``t.GetLeaf("arr")`` answers nothing
+        for a branch ``arr`` whose leaves are ``arr_`` and ``arr.fUniqueID``.
         """
         if leafname is not None:
             branch = self.GetBranch(name)
             return None if branch is None else branch.GetLeaf(leafname)
-        leaf = self._leaf_by_path(str(name).replace("/", "."))
-        if leaf is None:
-            leaf = self._leaf_info(name.replace("/", "."))
-        if leaf is not None:
-            return self._leaf_of(leaf)
-        return self._friend_leaf(name)
+        where, sep, below = str(name).rpartition("/")
+        if sep:
+            branch = self.GetBranch(where)
+            return None if branch is None else branch.GetLeaf(below)
+        leaf = self._leaf_named(str(name))
+        return self._leaf_of(leaf) if leaf is not None else self._friend_leaf(name)
 
     def _leaf_of(self, leaf: Any) -> TLeaf:
         """The one ``TLeaf`` of a leaf of the tree, made the first time it is asked for."""

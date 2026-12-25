@@ -377,7 +377,7 @@ class _TreeCore(_TObjectLike):
             return self._filled_record, 0
         return (tree_record(self._name, self._title, layout) if self._in_memory() else None), 0
 
-    def _leaves(self) -> list[Any]:
+    def _leaves(self) -> list[LeafInfo]:
         """Every leaf of every branch, those under a branch of objects among them."""
         return [leaf for top in self._layout() for branch in top.walk() for leaf in branch.leaves]
 
@@ -545,37 +545,23 @@ class _TreeCore(_TObjectLike):
         branch = self._reader_branch(name)
         return None if branch is None else branch.record
 
-    def _leaf_by_path(self, name: str) -> Any:
-        """The leaf a dotted name leads to, as ``TTree::SearchBranchWithCompositeName`` finds one.
+    def _leaf_named(self, name: str) -> LeafInfo | None:
+        """The leaf ``name`` names by itself, as ``TTree::GetLeafImpl`` finds one with no branch
+        asked for: a leaf whose own name is ``name``, or one whose full name - the path of the
+        branches above it and its own name - is.
 
-        ROOT names a leaf of a split object by the branches above it - ``GetLeaf("c.a")`` and
-        ``GetLeaf("a")`` answer the same leaf, which is what ``ColumnWithSimpleStruct`` asks
-        (ROOT-10942) - so a name with a branch's name in front of the leaf's is looked for
-        down every branch of the tree. A branch of a file names its children by their whole
-        path already (``topbranch.fCoordinates.fX``), so the prefix goes in front only where
-        the child does not carry it, and the leaf's own name comes last either way.
+        A branch's path alone names no leaf: a branch of a leaf list holds leaves named
+        ``arr_``, ``arr.fUniqueID`` and the rest, and ROOT's ``GetLeaf("arr")`` answers nothing
+        for it - which is what ``execLeafFullName`` checks, having once answered ``Int_t``.
         """
-        for top in self._layout():
-            for branch in top.walk():
-                prefix = _branch_path(branch, top)
-                for leaf in branch.leaves:
-                    if name in (prefix, f"{prefix}.{leaf.name}"):
-                        return leaf
+        found = next((leaf for leaf in self._leaves() if leaf.name == name), None)
+        if found is not None:
+            return found
+        for leaf in self._leaves():
+            made = self._leaf_of(leaf)
+            if str(made.GetFullName()) == name:
+                return leaf
         return None
-
-
-def _branch_path(branch: Any, top: Any) -> str:
-    """The name a leaf of ``branch`` carries in front of its own: its path in the tree.
-
-    A branch under a split object is named for its own member alone in a tree made here
-    (``a`` under ``c``) and by its whole path in one read from a file (``c.a``), so the top
-    branch's name goes in front of it only where it is not there already.
-    """
-    name = str(branch.name).rstrip(".")
-    above = str(top.name).rstrip(".")
-    if branch is top or not above or name.startswith(f"{above}."):
-        return name
-    return f"{above}.{name}"
 
 
 class TClusterIterator:
