@@ -425,8 +425,16 @@ def _nested(
                    for basket in record.baskets if basket is not None)
         made = made._replace(tot_bytes=held)
     return made._replace(
-        children=children, fid=fid, btype=btype, clones=clones, full_name=path if top else ""
+        children=children, fid=fid, btype=btype, clones=clones, full_name=_reached_as(top, path)
     )
+
+
+def _reached_as(top: str, path: str) -> str:
+    """The full name a sub-branch answers, and nothing for one at the top of the tree, whose
+    name is the whole path it is reached by already."""
+    if not top:
+        return ""
+    return path
 
 
 def _recorded(record: Any, leaves: list[LeafInfo]) -> BranchInfo:

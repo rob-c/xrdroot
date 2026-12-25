@@ -10,6 +10,7 @@ from __future__ import annotations
 import ctypes
 import pathlib
 from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 import pytest
@@ -243,19 +244,25 @@ def test_a_leaf_answers_roots_questions_about_itself_and_its_value(tree):
     assert (tree.GetLeaf("s").GetValue(), tree.GetLeaf("s").GetLen()) == (2.0, 1)
 
 
-def test_a_branchs_own_name_is_no_leafs_and_a_leaf_answers_its_own_and_its_whole_name() -> None:
-    """ROOT's ``TTree::GetLeafImpl`` with no branch named compares a leaf's own name and its
-    full name - the branches above it and its own - and nothing else, which is why
-    ``execLeafFullName`` reads ``t.GetLeaf("arr")`` and expects nothing for a branch ``arr``
-    holding ``arr_`` and ``arr.fUniqueID``; a branch's path is what ``GetBranch`` answers, and
-    the leaf it names is ``t.GetLeaf("arr_")`` or ``t.GetLeaf("arr/fUniqueID")``.
-    """
+@pytest.fixture
+def named_clones_tree() -> Any:
+    """A tree with a ``TClonesArray`` of ROOT's own ``TNamed`` beside a leaf of its own."""
     tree = TTree("t", "leaves")
-    clones = TClonesArray("TNamed", 2)
-    tree.Branch("arr", clones)
+    tree.Branch("arr", TClonesArray("TNamed", 2))
     tree.Branch("n", np.zeros(1, "i4"), "n/I")
     tree.Fill()
-    names = [(leaf.GetName(), str(leaf.GetFullName())) for leaf in tree.GetListOfLeaves()]
+    return tree
+
+
+def test_a_clones_array_branch_lists_a_leaf_for_its_count_and_one_per_member(
+    named_clones_tree: Any,
+) -> None:
+    """A branch of a ``TClonesArray`` has no leaf of its own: its count leaf is ``arr_``, and
+    every member of the class it holds is a leaf under it, as ROOT's leaf list shows them.
+    """
+    names = [
+        (leaf.GetName(), str(leaf.GetFullName())) for leaf in named_clones_tree.GetListOfLeaves()
+    ]
     assert names == [
         ("arr_", "arr_"),
         ("arr.fUniqueID", "arr.fUniqueID"),
@@ -264,14 +271,27 @@ def test_a_branchs_own_name_is_no_leafs_and_a_leaf_answers_its_own_and_its_whole
         ("arr.fTitle", "arr.fTitle"),
         ("n", "n.n"),
     ]
-    assert tree.GetLeaf("arr") is None
-    assert tree.GetLeaf("nothing") is None
-    assert tree.GetLeaf("nothing/n") is None
-    assert tree.GetLeaf("arr/n") is None
-    assert tree.GetLeaf("arr_").ClassName() == "TLeafElement"
-    assert tree.GetLeaf("arr/fName") is None
-    assert tree.GetLeaf("arr/arr_").GetName() == "arr_"
-    assert str(tree.GetLeaf("n").GetFullName()) == str(tree.GetLeaf("n/n").GetFullName()) == "n.n"
+
+
+def test_a_branchs_own_name_is_no_leafs_and_a_leaf_answers_its_own_and_its_whole_name(
+    named_clones_tree: Any,
+) -> None:
+    """ROOT's ``TTree::GetLeafImpl`` with no branch named compares a leaf's own name and its
+    full name - the branches above it and its own - and nothing else, which is why
+    ``execLeafFullName`` reads ``t.GetLeaf("arr")`` and expects nothing for a branch ``arr``
+    holding ``arr_`` and ``arr.fUniqueID``; a branch's path is what ``GetBranch`` answers, and
+    the leaf it names is ``t.GetLeaf("arr_")`` or ``t.GetLeaf("arr/arr_")``.
+    """
+    assert named_clones_tree.GetLeaf("arr") is None
+    assert named_clones_tree.GetLeaf("nothing") is None
+    assert named_clones_tree.GetLeaf("nothing/n") is None
+    assert named_clones_tree.GetLeaf("arr/n") is None
+    assert named_clones_tree.GetLeaf("arr/fName") is None
+    assert named_clones_tree.GetLeaf("arr_").ClassName() == "TLeafElement"
+    assert named_clones_tree.GetLeaf("arr/arr_").GetName() == "arr_"
+    assert str(named_clones_tree.GetLeaf("n").GetFullName()) == "n.n"
+    assert str(named_clones_tree.GetLeaf("n/n").GetFullName()) == "n.n"
+
 
 
 def test_a_tree_finds_its_leaves_by_name_or_by_branch_and_name(tree):

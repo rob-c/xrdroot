@@ -855,15 +855,30 @@ def _clones(value: Any, catalogue: Catalogue) -> Clones:
     held = str(value._class)
     name = str(getattr(value, "_name", "")) or held + "s"
     raw = list(value)[: value.GetEntriesFast()]
-    if catalogue.declared(held) is None and held in INFOS and held not in STRINGS:
-        rows = [None if item is None else Instance(held, root_row(item, held)) for item in raw]
-        return Clones(held, name, rows, value._bypass)
+    if _one_of_roots_own(held, catalogue):
+        return Clones(held, name, _instances_of_roots_class(held, raw), value._bypass)
+    return Clones(held, name, _instances_of_declared(held, raw, catalogue), value._bypass)
+
+
+def _one_of_roots_own(held: str, catalogue: Catalogue) -> bool:
+    """Is the array's class one of ROOT's, which no catalogue here declares and whose members
+    the streamer information in ``INFOS`` names?"""
+    return catalogue.declared(held) is None and held in INFOS and held not in STRINGS
+
+
+def _instances_of_roots_class(held: str, raw: list[Any]) -> list[Instance | None]:
+    """ROOT's own objects as the members their layout names, one per entry of the array."""
+    return [None if item is None else Instance(held, root_row(item, held)) for item in raw]
+
+
+def _instances_of_declared(held: str, raw: list[Any], catalogue: Catalogue) -> list[Any]:
+    """The objects of a class a program declared, made from that class's declaration - which
+    is read into the catalogue first, if it is not there yet."""
     if held not in catalogue.declarations:
         cls = find_class(held)
         if cls is not None:
             catalogue.declarations.update(catalogue_of(cls).declarations)
-    items = [None if item is None else instance_of(item, held, catalogue) for item in raw]
-    return Clones(held, name, items, value._bypass)
+    return [None if item is None else instance_of(item, held, catalogue) for item in raw]
 
 
 def _moment(value: Any) -> datetime.datetime:
