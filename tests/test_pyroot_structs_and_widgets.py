@@ -92,6 +92,15 @@ def test_base64_and_md5_are_the_coders_they_name():
     assert digest.AsString() != "900150983cd24fb0d6963f7d28e17f72"
 
 
+def test_base64_encodes_the_length_it_is_given_and_only_that():
+    """ROOT's ``TBase64::Encode(data, len)`` takes a buffer and its length, which is how
+    ``roottest/root/core/base64.C`` calls it: a length shorter than the text stops there."""
+    text = "This is test binary"
+    assert R.TBase64.Encode(text, len(text)) == "VGhpcyBpcyB0ZXN0IGJpbmFyeQ=="
+    assert R.TBase64.Encode(text, 4) == R.TBase64.Encode("This")
+    assert R.TBase64.Decode(R.TBase64.Encode(text, 4)) == "This"
+
+
 def test_a_long_array_is_sized_zero_filled_and_indexed_from_zero():
     empty = R.TArrayL64(3)
     assert empty.GetSize() == 3 and list(empty.GetArray()) == [0, 0, 0]

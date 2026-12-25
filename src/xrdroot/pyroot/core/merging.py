@@ -329,8 +329,14 @@ class TFileMerger:
             "skip_keys": self._names if flags & TFileMerger.kSkipListed else None,
         }
 
-    def Merge(self) -> bool:
-        """``Merge``: everything added, into the output file."""
+    def Merge(self, mergerSequentially: Any = False) -> bool:
+        """``Merge``: everything added, into the output file.
+
+        ROOT's ``mergerSequentially`` asks for the inputs to be merged into the output one file
+        after another rather than in a single pass, which changes how much is held in memory and
+        not what the merged file holds; this merger writes the inputs in the order they were
+        added either way, so the flag is accepted and answered the same.
+        """
         mode = self._options | (TFileMerger.kNoTrees if self._notrees else 0)
         return self.PartialMerge(mode)
 

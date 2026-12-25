@@ -140,11 +140,20 @@ class TBase64:
     ClassName = "TBase64"
 
     @staticmethod
-    def Encode(text: Any) -> TString:
-        """The base64 of ``text``, as ``TBase64::Encode`` gives it."""
+    def Encode(text: Any, length: Any = None) -> TString:
+        """The base64 of ``text``, as ``TBase64::Encode`` gives it.
+
+        ROOT's declaration takes the buffer and its length - ``Encode(data, len)``, which is what
+        ``base64.C`` writes - so a caller that names a length has only that many bytes encoded. A
+        Python caller hands the text itself, so the length is optional here; without one the whole
+        text is what is encoded.
+        """
         import base64
 
-        return TString(base64.b64encode(str(text).encode()).decode())
+        raw = str(text).encode()
+        if length is not None:
+            raw = raw[: int(length)]
+        return TString(base64.b64encode(raw).decode())
 
     @staticmethod
     def Decode(text: Any) -> TString:
