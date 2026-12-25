@@ -2,9 +2,11 @@
 
 Adding a small number to a large one loses the low bits; Kahan's compensation keeps them in a
 carry beside the sum, so ``Result()`` is the sum plus what the additions dropped. ROOT's
-``Math/Util.h`` is the reference for the arithmetic, including how two compensated sums combine:
-their sums and their carries add separately, because the carry of one is no more precise than
-the other's.
+``Math/Util.h`` is the reference for every operation here, including the one that looks
+surprising: combining two compensated sums corrects the right-hand sum by **both** carries and
+then keeps only the rounding of that addition, so the carries of the pair are spent rather than
+added. ``KahanAddSubtractAssignTest.BelowFloatPrecision`` in ROOT's ``testKahan`` is the test
+that pins it, and a carry added to a carry answers a different number.
 
 ``KahanSum<T>`` here is one class: the element type and the unroll width of
 ``KahanSum<double, 4>`` say which template a macro meant, not how the sum is kept.
@@ -23,6 +25,12 @@ def _deref(value: Any) -> Any:
     return deref() if callable(deref) else value
 
 
+def _is_container(value: Any) -> bool:
+    """Is this value ROOT's ``Add(const Container_t&)`` argument - something with a size and
+    index access, which is what the template's ``inputs[i]`` needs of it?"""
+    return callable(getattr(value, "size", None)) and hasattr(value, "__getitem__")
+
+
 class KahanSum:
     """``ROOT::Math::KahanSum<T>``: a compensated sum with its carry.
 
@@ -31,9 +39,14 @@ class KahanSum:
     subscript reaches this one class and ``Accumulate`` is its own.
     """
 
-    def __init__(self, initialValue: Any = 0.0, carry: Any = 0.0) -> None:
+    def __init__(self, initialValue: Any = 0.0, carry: Any = None) -> None:
+        """``KahanSum(initialValue = T{})`` - and ``KahanSum(other)``, which C++ reads as the
+        copy constructor, since a sum is the exact match a ``T`` conversion never wins."""
+        if carry is None and isinstance(initialValue, KahanSum):
+            self.fSum, self.fCarry = initialValue.fSum, initialValue.fCarry
+            return
         self.fSum = initialValue
-        self.fCarry = carry
+        self.fCarry = 0.0 if carry is None else carry
 
     @classmethod
     def __class_getitem__(cls, arguments: Any) -> type[KahanSum]:
@@ -41,12 +54,21 @@ class KahanSum:
         return cls
 
     def Add(self, x: Any, end: Any = None) -> KahanSum:
-        """``Add(value)``, or ``Add(begin, end)`` of an iterator range, as ROOT has both."""
+        """``Add(value)``, ``Add(container)``, or ``Add(begin, end)`` - ROOT's three overloads.
+
+        A container is added element by element as ROOT's ``Add(const Container_t&)`` does, since
+        a ``std::vector`` has no arithmetic of its own; an iterator range is walked; anything else
+        is the single value the compensated step takes.
+        """
         if end is not None:
             at = x
             while at != end:
                 self.Add(_deref(at))
                 at += 1
+            return self
+        if _is_container(x):
+            for index in range(x.size()):
+                self.Add(x[index])
             return self
         corrected = x - self.fCarry
         total = self.fSum + corrected
@@ -64,41 +86,55 @@ class KahanSum:
         return self.fSum
 
     def _combined(self, other: Any, add: bool) -> KahanSum:
-        """Two compensated sums combined: sums with sums, carries with carries, as ROOT does."""
-        if not isinstance(other, KahanSum):
-            other = KahanSum(other)
-        pair = (self.fSum + other.fSum, self.fCarry + other.fCarry) if add else (
-            self.fSum - other.fSum, self.fCarry - other.fCarry)
-        return KahanSum(*pair)
+        """``other`` folded in as ROOT's ``operator+=``/``operator-=`` do it.
+
+        ``Math/Util.h`` corrects the right-hand sum by the sum **and** the carry of both sides,
+        then keeps only what the addition of the corrected value lost - the carries are spent,
+        not added - and it writes ``-=`` with both signs flipped, which is why this is one
+        function with a sign. ROOT's header calls the result consistent even where a
+        zero-initialised sum swallows ``other``'s carry, and ``testKahan`` pins exactly that.
+        """
+        sign = 1 if add else -1
+        corrected = sign * other.Sum() - (self.fCarry + sign * other.Carry())
+        total = self.fSum + corrected
+        return KahanSum(total, (total - self.fSum) - corrected)
+
+    def _with(self, other: Any, add: bool) -> KahanSum:
+        """A copy of this sum with one value folded in - a sum by KahanIncrement, a number by
+        ``Add``, as ``operator+=(T)`` holds the whole of ROOT's arithmetic for a bare value.
+
+        A plain number is no operand of ``operator+`` in C++, which has the two ``KahanSum``
+        arguments only; the translator writes a C++ ``sum += 2.0`` of a variable whose type it
+        cannot know as ``sum = sum + 2.0``, so both spellings reach this class here.
+        """
+        made = KahanSum(self.fSum, self.fCarry)
+        if isinstance(other, KahanSum):
+            folded = self._combined(other, add)
+            made.fSum, made.fCarry = folded.fSum, folded.fCarry
+        else:
+            made.Add(other if add else -other)
+        return made
 
     def __add__(self, other: Any) -> KahanSum:
-        return self._combined(other, True)
-
-    __radd__ = __add__
+        return self._with(other, True)
 
     def __sub__(self, other: Any) -> KahanSum:
-        return self._combined(other, False)
+        return self._with(other, False)
 
-    def __rsub__(self, other: Any) -> KahanSum:
-        return KahanSum(other)._combined(self, False)
-
-    def __mul__(self, other: Any) -> KahanSum:
-        other = other if isinstance(other, KahanSum) else KahanSum(other)
-        return KahanSum(self.fSum * other.fSum, self.fCarry * other.fCarry)
-
-    __rmul__ = __mul__
-
-    def __truediv__(self, other: Any) -> KahanSum:
-        other = other if isinstance(other, KahanSum) else KahanSum(other)
-        return KahanSum(self.fSum / other.fSum, self.fCarry / other.fCarry)
+    def __neg__(self) -> KahanSum:
+        """``operator-()``: both the sum and the carry negated, as ROOT writes it."""
+        return KahanSum(-self.fSum, -self.fCarry)
 
     def __iadd__(self, other: Any) -> KahanSum:
-        made = self.__add__(other)
+        """``operator+=``: a sum as ROOT's KahanIncrement, a number as ``Add``."""
+        made = self._with(other, True)
         self.fSum, self.fCarry = made.fSum, made.fCarry
         return self
 
     def __isub__(self, other: Any) -> KahanSum:
-        made = self.__sub__(other)
+        """``operator-=``: ROOT declares it for a sum only, so a value is subtracted as ``Add``
+        subtracts one - which is what a translated ``sum -= 2.0`` asks of this class."""
+        made = self._with(other, False)
         self.fSum, self.fCarry = made.fSum, made.fCarry
         return self
 
