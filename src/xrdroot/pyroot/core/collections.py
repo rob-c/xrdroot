@@ -18,8 +18,11 @@ import threading
 from collections.abc import Iterator
 from typing import Any
 
+from pycxx.std.cells import Dangling
+
 from ...cppstd.containers import TEMPLATES as _TEMPLATES
 from ...cppstd.containers import string as StdString
+from ...errors import UnsupportedFeatureError
 from ...stdio import printf
 from . import objects
 from .objects import Indent, TNamed, TObject
@@ -118,6 +121,20 @@ def _looked_up(name: Any) -> str | None:
     if isinstance(name, str):
         return name
     return str(name) if isinstance(name, (StdString, TString)) else None
+
+
+def _kept_as_given(obj: Any) -> Any:
+    """``Add``'s argument as the object ROOT would keep.
+
+    ``l.Add(&(*g))`` - a pointer to the element a ``std::vector`` iterator stands at - is the
+    element: an iterator is a position, and it moves, while ROOT keeps the address of the
+    object, so the object is what is kept here. A pointer C++ made from a number names no
+    object at all, and asking one to be an object would refuse in a sentence - ROOT holds
+    ``(TObject *)1`` in a list all the same - so such a pointer is kept as the pointer it is.
+    """
+    if isinstance(obj, Dangling):
+        return obj
+    return obj.__deref__() if hasattr(obj, "__deref__") else obj
 
 
 def _named_by(obj: Any, option: str) -> None:
@@ -316,10 +333,7 @@ class TCollection(TObject):
 
             message("Error", "TList::AddLast", "argument is a null pointer")
         _named_by(obj, opt)
-        # ``l.Add(&(*g))`` - a pointer to the element a ``std::vector`` iterator stands at -
-        # is the element: an iterator is a position, and it moves. ROOT keeps the address of
-        # the object, so the object is what is kept here.
-        obj = obj.__deref__() if hasattr(obj, "__deref__") else obj
+        obj = _kept_as_given(obj)
         with MUTEX:
             self._items.append(obj)
             self._included(obj)
@@ -409,6 +423,16 @@ class TCollection(TObject):
     def MakeIterator(self, dir: bool = True) -> TIterator:
         """``MakeIterator(dir)``: a walk over the objects this holds, forward or back."""
         return TCollectionIter(self, dir)
+
+    def begin(self) -> TIter:
+        """``begin()``: ROOT's ``TCollection::begin``, an owning ``TIter`` over what is held.
+
+        ROOT added ``begin`` and ``end`` so that a C++ range-for walks a collection, and the
+        iterator it hands out is one over the objects held when it is asked for - no more,
+        as every collection's own walk is. ``roottest``'s ``RangeExpression`` makes one of
+        every collection it walks; a program that keeps it walks the same objects.
+        """
+        return TIter(self)
 
     def Print(self, option: str = "", *rest: Any) -> None:
         """``Print``: ROOT's ``Collection name=...`` header, then each entry one level in."""
@@ -925,6 +949,115 @@ class TClonesArray(TObjArray):
         """
         return self.ConstructedAt(index)
 
+    def ExpandCreate(self, n: int) -> None:
+        """``ExpandCreate(n)``: the array left holding exactly ``n`` objects, all constructed.
+
+        The objects it already holds stay the ones it holds - ROOT only makes the slots that
+        were not filled yet - and the ones past ``n`` are destroyed, which is what a branch
+        growing or shrinking its array between two fills needs: ``roottest``'s ``writeclass``
+        expands one from 1 to 2 and writes what it had in slot 0 both times.
+        """
+        from ...pycxx.runtime.objects import delete
+
+        count = int(n)
+        if count < 0:
+            from .messages import message
+
+            message("Error", "TClonesArray::ExpandCreate", "n must be positive (%d)", count)
+            return
+        for gone in self._items[count:]:
+            if gone is not None:
+                delete(gone)
+        del self._items[count:]
+        self._kept = {at: held for at, held in self._kept.items() if at < count}
+        self._changed()
+        for index in range(len(self._items), count):
+            self.ConstructedAt(index)
+
+    def AbsorbObjects(self, other: Any, idx1: int | None = None,
+                      idx2: int | None = None) -> None:  # fmt: skip
+        """``AbsorbObjects(other[, idx1, idx2])``: another array's objects taken over here.
+
+        The objects taken are the pointers, not copies, and they are put after the ones this
+        array holds, so that a branch's array grows as more of a collection is read back. The
+        other array keeps what was not taken, closed up over the slots the taken ones leave,
+        which is how ``roottest``'s ``execTClonesArrayAbsorb`` comes to find 40 entries in the
+        target and none in the source.
+
+        ROOT declares this twice - once for everything the other array holds, once for the
+        inclusive range of two indices - and has no third spelling, so one index alone is
+        refused rather than quietly read as the range up to the end.
+        """
+        if other is None or other is self:
+            return
+        if (idx1 is None) != (idx2 is None):
+            raise UnsupportedFeatureError(
+                "AbsorbObjects takes every object another array holds, or an inclusive range of "
+                "two indices, and one index alone is neither"
+            )
+        taken = _absorbed_range(other, idx1, idx2)
+        if taken is None:
+            return
+        for obj in taken:
+            self.AddAt(obj, len(self._items))
+
+
+def _absorbed_range(other: Any, idx1: int | None, idx2: int | None) -> list[Any] | None:
+    """The objects ``AbsorbObjects`` takes from ``other``, cut out of it - or none, with ROOT's
+    error said, when what was asked for is not a range of its slots.
+
+    ROOT's last index is the last object taken and not a count, which is why ``roottest``'s
+    ``execTClonesArrayAbsorb`` spells the whole of an array as ``0`` to ``GetEntriesFast()-1``,
+    and a last index before the first is refused rather than read as "to the end". An array
+    holding nothing has no range to be wrong about, so ROOT says nothing about one.
+    """
+    count = other.GetEntriesFast()
+    if count == 0:
+        return None
+    first = 0 if idx1 is None else int(idx1)
+    last = count - 1 if idx2 is None else int(idx2)
+    if first > last:
+        _absorb_error("range is not valid: idx1>idx2")
+        return None
+    if last >= count:
+        _absorb_error("range is not valid: idx2 out of bounds")
+        return None
+    if first < 0:
+        _refused_index(first, count)
+        return None
+    taken: list[Any] = other._items[first : last + 1]
+    del other._items[first : last + 1]
+    for obj in taken:
+        other._excluded(obj)
+    other._kept = _renumbered(other._kept, first, last)
+    other._changed()
+    return taken
+
+
+def _absorb_error(text: str) -> None:
+    """ROOT's error for a range ``AbsorbObjects`` cannot take."""
+    from .messages import message
+
+    message("Error", "TClonesArray::AbsorbObjects", text)
+
+
+def _refused_index(at: int, count: int) -> None:
+    """ROOT's word on an index before the array, which it then reads anyway; nothing is taken."""
+    from .messages import message
+
+    message("Error", "TObjArray::operator[]", "index %d out of bounds (size: %d)", at, count)
+
+
+def _renumbered(kept: dict[int, Any], idx1: int, idx2: int) -> dict[int, Any]:
+    """The objects an array keeps for its slots once ``idx1`` to ``idx2`` have gone from it: the
+    ones past them move down by as many slots as went, as the objects held there do."""
+    moved = idx2 - idx1 + 1
+    renumbered: dict[int, Any] = {}
+    for at, obj in kept.items():
+        if not idx1 <= at <= idx2:
+            renumbered[at - moved if at > idx2 else at] = obj
+    return renumbered
+
 
 def _cleared(obj: Any, option: str) -> None:
     """One object of a clones array as ``Clear("C")`` leaves it for the next to use its slot."""
@@ -1318,6 +1451,20 @@ class TMap(THashTable):
             self.SetName(name.GetName())
         elif name is not None:
             self.SetName(name)
+        #: ROOT's ``fOwnKeys`` and ``fOwnValues``, which a map is told by
+        #: :meth:`SetOwnerKeyValue`: a map is often keyed by an object it made and valued by
+        #: one somebody else owns, so neither goes with it until it is told.
+        self._own_keys = False
+        self._own_values = False
+
+    def SetOwnerKeyValue(self, ownKeys: bool = True, ownValues: bool = True) -> None:
+        """``SetOwnerKeyValue(ownKeys, ownValues)``: which of the two a map deletes with it.
+
+        ``roottest``'s ``TMap`` deletes a map each of the four ways it can be told and asks
+        whether the key and the value are still there, which is why the two words are kept
+        apart rather than folded into the collection's own ``SetOwner``.
+        """
+        self._own_keys, self._own_values = bool(ownKeys), bool(ownValues)
 
     def Add(self, obj: Any, opt: Any = None) -> None:
         """``Add(key, value)``: a new pair at the end - or, when a pair with that key is
@@ -1378,17 +1525,21 @@ class TMap(THashTable):
         return found.Key()
 
     def Delete(self, option: str = "") -> None:
-        """``Delete``: every key and every value deleted with the map, as ROOT's deletes
-        them."""
+        """``Delete``: the map emptied, and the keys and the values it was told it owns
+        deleted with them - either of the two on its own when only one was asked for."""
         from ...pycxx.runtime.objects import delete
 
         for pair in self._items:
-            for obj in (pair.Key(), pair.Value()):
-                if obj is not None:
-                    delete(obj)
-        self._items.clear()
-        self._by_name.clear()
-        self._stamp += 1
+            if self._own_keys and pair.Key() is not None:
+                delete(pair.Key())
+            if self._own_values and pair.Value() is not None:
+                delete(pair.Value())
+        self.Clear()
+
+    def _destruct(self) -> None:
+        """``delete map``: what the map owns goes with it, whether or not the collection
+        itself was made an owner - ROOT's two flags are its own, not ``fOwner``'s."""
+        self.Delete()
 
     def __getitem__(self, key: Any) -> Any:
         return self.GetValue(key)

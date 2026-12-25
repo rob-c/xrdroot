@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 
 import pytest
+from pycxx.runtime.objects import delete
+from pycxx.std.cells import Dangling
 
 import xrdroot.pyroot as ROOT
 from pyrootsupport import expect, fresh
@@ -17,6 +19,23 @@ def _fresh(tmp_path):
 
 def named(*names):
     return [ROOT.TNamed(name, name.upper()) for name in names]
+
+
+class _Spy(ROOT.TNamed):
+    """A named object that says when it is destroyed, which is what ``roottest``'s
+    ``TObjectSpy`` asks of the objects a map was told it owns."""
+
+    destroyed = False
+
+    def _destruct(self) -> None:
+        self.destroyed = True
+
+
+def _spy_at(clones, at: int) -> _Spy:
+    """A destructor-watching object in one slot of a clones array."""
+    held = _Spy(f"spied{at}", "")
+    clones.AddAt(held, at)
+    return held
 
 
 def test_an_array_says_how_many_slots_it_has_room_for_which_double_when_they_run_out():
@@ -205,6 +224,24 @@ def test_a_collection_makes_the_iterator_root_gives_it():
         (type(ROOT.TClonesArray().MakeIterator()).__name__, "TObjArrayIter"),
         (type(ROOT.TOrdCollection().MakeIterator()).__name__, "TCollectionIter"),
     )
+
+
+def test_a_collection_begins_the_walk_a_range_for_is_given():
+    """``TCollection::begin`` is what a C++ ``for (auto obj : coll)`` stands on, and ROOT
+    answers an owning ``TIter`` of the walk the collection itself makes - which is what
+    ``roottest``'s ``RangeExpression`` asks every collection it walks for."""
+    held = ROOT.TObjArray()
+    held.Add(ROOT.TNamed("a", "A"))
+    walk = held.begin()
+    expect(
+        (type(walk).__name__, "TIter"),
+        (walk.Next(), held.At(0)),
+        (walk.Next(), None),
+        (type(ROOT.TList().begin()).__name__, "TIter"),
+    )
+    mapped = ROOT.TMap()
+    mapped.Add(ROOT.TNamed("k", ""), ROOT.TNamed("v", ""))
+    assert mapped.begin().Next().GetName() == "k"
 
 
 def test_an_arrays_iterator_leaves_its_empty_slots_out():
@@ -623,10 +660,27 @@ def test_a_map_is_named_after_the_object_it_is_given():
 
 def test_a_map_deletes_the_keys_and_values_it_holds():
     held = ROOT.TMap()
-    held.Add(ROOT.TNamed("key", "KEY"), ROOT.TNamed("value", "VALUE"))
+    key = _Spy("key", "KEY")
+    held.Add(key, ROOT.TNamed("value", "VALUE"))
     held.Add(ROOT.TNamed("bare", ""), None)
+    held.SetOwnerKeyValue()
     held.Delete()
-    assert held.GetSize() == 0
+    assert (key.destroyed, held.GetSize()) == (True, 0)
+
+
+def test_a_map_is_told_which_of_its_keys_and_values_it_deletes():
+    """``SetOwnerKeyValue(ownKeys, ownValues)``: ROOT keeps the two apart, since a map is
+    often keyed by an object it made and valued by one somebody else owns. ``roottest``'s
+    ``TMap`` deletes a map all four ways a map can be told and asks afterwards whether the
+    key and the value are still there."""
+    for own_keys, own_values in ((False, False), (False, True), (True, False), (True, True)):
+        held = ROOT.TMap("mapped")
+        key, value = _Spy("key", "KEY"), _Spy("value", "VALUE")
+        held.Add(key, value)
+        held.SetOwnerKeyValue(own_keys, own_values)
+        delete(held)
+        assert (key.destroyed, value.destroyed) == (own_keys, own_values)
+        assert held.GetSize() == 0
 
 
 def test_a_pair_is_called_and_compared_by_its_keys_name():
@@ -670,6 +724,75 @@ def test_a_clones_array_slot_asked_for_by_new_is_constructed_at_it() -> None:
     made = clones.New(1)
     assert made is clones.ConstructedAt(1)
     assert made is clones.New(1)
+
+
+def test_a_clones_array_expands_to_the_objects_asked_for_keeping_the_ones_it_holds():
+    """``ExpandCreate(n)``: ROOT makes the objects of the slots that were not filled yet and
+    leaves the ones it holds alone, which is how ``roottest``'s ``writeclass`` grows an array
+    from one object to two between two fills and still writes what it put in slot 0."""
+    clones = ROOT.TClonesArray("TNamed", 5)
+    clones.ExpandCreate(3)
+    assert (clones.GetEntries(), clones.GetSize()) == (3, 5)
+    kept = clones.At(0)
+    kept.SetName("kept")
+    clones.ExpandCreate(5)
+    expect(
+        (clones.At(0), kept),
+        ([obj.GetName() for obj in clones], ["kept", "", "", "", ""]),
+        (len(list(clones)), 5),
+    )
+    # Past the room it has the array grows, and ROOT's growth is its own: six slots wanted of
+    # five make ten, which is the count the array keeps afterwards for the slot asked of it.
+    clones.ExpandCreate(6)
+    assert (clones.GetEntries(), clones.GetSize(), clones.At(5).GetName()) == (6, 10, "")
+    clones.ExpandCreate(0)
+    assert (clones.GetEntries(), clones.GetSize(), list(clones)) == (0, 10, [])
+
+
+def test_a_clones_array_made_shorter_destroys_the_objects_it_stops_holding():
+    """The objects past ``n`` are destroyed, and the empty slots among them hold nothing to
+    destroy - a branch that shrinks its array between two fills gets the memory back."""
+    clones = ROOT.TClonesArray("TNamed", 3)
+    kept, gone = _spy_at(clones, 0), _spy_at(clones, 2)
+    clones.ExpandCreate(1)
+    expect(
+        ((kept.destroyed, gone.destroyed), (False, True)),
+        ((clones.GetEntries(), clones.At(0)), (1, kept)),
+    )
+    grown = clones.ConstructedAt(2)
+    assert (type(grown).__name__, grown.GetName(), grown is gone) == ("TNamed", "", False)
+
+
+def test_a_clones_array_expanded_to_a_negative_number_says_root_s_error(capfd):
+    clones = ROOT.TClonesArray("TNamed", 2)
+    clones.ExpandCreate(2)
+    clones.ExpandCreate(-1)
+    said = capfd.readouterr().err
+    assert "Error in <TClonesArray::ExpandCreate>: n must be positive (-1)" in said
+    assert clones.GetEntries() == 2
+
+
+def test_a_containers_member_is_asked_for_the_class_of_the_container_itself():
+    """``TStreamerElement::GetClass`` - ``GetClassPointer``'s answer - is the class of the
+    member's own type name, so a container's is the container's and not the held type's.
+    ``roottest``'s ``cling/stl/map`` asks it of a ``map<int,map<int,int> >`` member to show
+    that map has a collection proxy of its own and is not emulated."""
+    from xrdroot.pyroot.core import reflection
+
+    def element(kind: str, typename: str, extras: tuple[int, ...]):
+        made = (kind, "member", "", 300, 24, 1, 0, (0,) * 5, typename, extras)
+        return reflection.element_of(made)
+
+    nested = element("TStreamerSTL", "map<int,map<int,int> >", (4, 61))
+    held = nested.GetClass()
+    proxy = held.GetCollectionProxy()
+    expect(
+        (held.GetName(), "map<int,map<int,int> >"),
+        (proxy is not None, True),
+        (bool(proxy.GetProperties() & ROOT.TVirtualCollectionProxy.kIsEmulated), False),
+        (element("TStreamerSTL", "vector<TNamed>", (1, 61)).GetClass().GetName(), "vector<TNamed>"),
+        (element("TStreamerBasicType", "int", ()).GetClass(), None),
+    )
 
 
 def test_a_bare_std_name_is_the_std_template_pyroot_gives():
@@ -886,3 +1009,15 @@ def test_a_string_is_added_to_by_so_many_characters_of_another():
     s.Append("hello", 3).Append("x", 3).Append(b"abc").Prepend(ROOT.TString("hello"), 2)
     s.Prepend("y", 2).Insert(2, "defg", 1)
     assert s == "yydhehelxxxabc"
+
+
+def test_a_pointer_made_from_a_number_is_kept_as_the_pointer_it_is():
+    """``roottest``'s ``datamodelevolution/misc/writeTree.C`` fills a list with ``(TObject *)1``,
+    which is never read through. A pointer C++ made from a number names no object here, so a
+    list keeps it as the pointer it is rather than refusing what ROOT holds all the same."""
+    place = Dangling(1)
+    held = ROOT.TList()
+    held.Add(place)
+    assert held.GetEntries() == 1
+    assert held.At(0) is place
+    assert "naming no object here" in repr(held.At(0))
