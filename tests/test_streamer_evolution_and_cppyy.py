@@ -546,11 +546,21 @@ def test_reflection_methods_custom_streamer_io_ctor_and_tlist() -> None:
 
 
 def test_unique_ptr_unwrapping_and_pragma_read_loading() -> None:
+    # ROOT lays a member out under its normalised name, so a `std::unique_ptr<T>` member is a
+    # `T*`: an interpreted Holder answers `TH1*`, `vector<const uq::MyObj*>` and
+    # `list<unique_ptr<const uq::MyObj,default_delete<const uq::MyObj> > >*` for the three
+    # smart-pointer members below, and keeps a `shared_ptr` as it was written.
     assert (
         declared._unwrap_unique_ptrs("std::unique_ptr<TH1>"),
         declared._unwrap_unique_ptrs("std::vector<std::unique_ptr<const MyObj>>"),
         declared._unwrap_unique_ptrs("unique_ptr<unclosed"),
-    ) == ("TH1*", "std::vector<MyObj*>", "unique_ptr<unclosed")
+        declared._unwrap_unique_ptrs("std::map<std::unique_ptr<A>, std::shared_ptr<B> >"),
+    ) == (
+        "TH1*",
+        "std::vector<const MyObj*>",
+        "unique_ptr<unclosed",
+        "std::map<A*,std::shared_ptr<B> >",
+    )
 
     src = (
         '#pragma read sourceClass="A" targetClass="A" source="int x" target="y" '

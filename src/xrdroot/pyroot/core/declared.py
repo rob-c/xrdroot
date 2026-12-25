@@ -197,17 +197,19 @@ def declaration_of(cls: type, name: str | None = None) -> Declaration:
 
 
 def _unwrap_unique_ptrs(spelled: str) -> str:
-    """The name a nested smart pointer is read and written by, as ``GetNameForIO`` gives it.
+    """The name a nested smart pointer is read and written by, as ROOT lays the member out.
 
     The rule is :func:`~xrdroot.pyroot.core.classedit._io_written`'s, so the name a member is
     laid out under is the name reflection answers - a rewrite reaching through the standard
-    containers but never inside the type another ``unique_ptr`` holds.
+    containers but never inside the type another ``unique_ptr`` holds. A member declared
+    ``std::unique_ptr<TH1>`` is laid out as ``TH1*``: the layout name comes from the spelling
+    normalised first, so the ``std::`` a ``GetNameForIO`` caller still sees is gone.
     """
     from .classedit import _io_written
 
     if "unique_ptr" not in spelled or spelled.count("<") != spelled.count(">"):
         return spelled
-    return _io_written(spelled, True)
+    return _io_written(spelled, True, qualified=True)
 
 
 def _checksum_type(spelled: str) -> str:

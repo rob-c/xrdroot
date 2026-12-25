@@ -1137,6 +1137,12 @@ _COMPLEX_KINDS = {"double": 1, "float": 2, "int": 3, "long": 4}
 #: and nothing of anyone else's - a ``unique_ptr`` inside ``edm::Wrapper`` keeps its name.
 _IO_REACHES = _STD_CLASSES | {"unique_ptr", "array", "tuple"}
 
+#: The spellings of that smart pointer a name normalised before it is laid out has dropped the
+#: ``std::`` from. ROOT answers ``TH1*`` for the layout of a member declared
+#: ``std::unique_ptr<TH1>``, while ``GetNameForIO`` - which is handed the name as written -
+#: leaves the qualified spelling alone.
+_QUALIFIED_UNIQUE_PTRS = frozenset({"std::unique_ptr", "::std::unique_ptr"})
+
 
 def _last_top_level(text: str, needle: str) -> int | None:
     """Where *needle* last stands at a spelling's outermost level - the scope in front of a
@@ -1177,13 +1183,26 @@ def _held_as_pointer(held: str, outermost: bool) -> str:
     return f"{kept}{_without_indirection(text)}*"
 
 
-def _io_written(text: str, outermost: bool, reachable: bool = True) -> str:
+def _is_unique_ptr(head: str, qualified: bool) -> bool:
+    """Whether this template's name is a ``unique_ptr`` the rewrite reaches.
+
+    ``GetNameForIO`` is handed a name as it was written, and leaves one written
+    ``std::unique_ptr`` alone; a member's layout name comes from the normalised spelling, its
+    ``std::`` already dropped, so the caller that wants that one asks with *qualified*.
+    """
+    name = head.strip().removeprefix("const ").strip()
+    return name == "unique_ptr" or (qualified and name in _QUALIFIED_UNIQUE_PTRS)
+
+
+def _io_written(text: str, outermost: bool, reachable: bool = True,
+                qualified: bool = False) -> str:
     """The name a member of this type is read and written by, as ``GetNameForIO`` gives it.
 
-    Only a bare ``unique_ptr`` is rewritten - not one written with its ``std::`` - and the
-    rewrite reaches through the standard library's own containers and nothing else, so a
-    ``unique_ptr`` inside ``edm::Wrapper`` keeps its name, as ROOT's own does. One inside the
-    type another ``unique_ptr`` holds is kept too - ``unique_ptr<list<unique_ptr<T> > >`` is
+    Only a bare ``unique_ptr`` is rewritten - not one written with its ``std::``, unless
+    *qualified* says the spelling has been normalised - and the rewrite reaches through the
+    standard library's own containers and nothing else, so a ``unique_ptr`` inside
+    ``edm::Wrapper`` keeps its name, as ROOT's own does. One inside the type another
+    ``unique_ptr`` holds is kept too - ``unique_ptr<list<unique_ptr<T> > >`` is
     ``list<unique_ptr<T> >*`` - and every answer, rewritten or not, writes two closing
     brackets apart: the oracle answers ``vector<list<int> >`` for ``vector<list<int>>``.
     """
@@ -1193,12 +1212,13 @@ def _io_written(text: str, outermost: bool, reachable: bool = True) -> str:
         return text
     tail = text[close + 1 :]
     arguments = _split_arguments(text[len(head) + 1 : close])
-    if head.strip().removeprefix("const ").strip() == "unique_ptr" and not tail.strip():
+    if _is_unique_ptr(head, qualified) and not tail.strip():
         if not reachable:
             return _spaced_brackets(text)
         return _held_as_pointer(arguments[0], outermost)
     passes = reachable and _bare_name(head) in _IO_REACHES
-    rewritten = ",".join(_io_written(argument, False, passes) for argument in arguments)
+    rewritten = ",".join(_io_written(argument, False, passes, qualified)
+                         for argument in arguments)  # fmt: skip
     if rewritten == ",".join(arguments):
         return _spaced_brackets(text)
     return _spaced_brackets(f"{head}<{rewritten}>{tail.strip()}")
