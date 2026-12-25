@@ -1327,11 +1327,12 @@ def converted(value: Any, found: Spelled, current: Any) -> Any:
 
 
 class _PointedString(StdString):
-    """A ``std::string *`` read back from a file: both a ``std::string`` and a cell's ``.value``."""
+    """A ``std::string *`` read back from a file: both a ``std::string`` and a cell's ``.value``.
 
-    @property
-    def value(self) -> str:
-        return str(self)
+    The two are one thing now that a ``std::string`` carries a read-write ``value`` of its own - a
+    ``void f(std::string &)`` stores into the caller's text through it - so a pointed string needs
+    nothing beyond the class it is.
+    """
 
 
 def _pointed_at(value: Any, found: Spelled, current: Any) -> Any:
