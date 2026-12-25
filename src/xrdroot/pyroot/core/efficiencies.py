@@ -18,8 +18,15 @@ from ...efficiency import (
     SHORTEST_INTERVAL,
     USE_WEIGHTS,
     Efficiency,
+    agresti_coull,
+    beta_central_interval,
+    clopper_pearson,
+    feldman_cousins,
+    normal_interval,
+    wilson_interval,
 )
 from .histcore import axis_specs
+from .messages import message
 from .objects import TAttFill, TAttLine, TAttMarker, TNamed, renamed
 from .wrapping import adopt, register, remember, unwrap, wrap
 
@@ -287,6 +294,53 @@ class TEfficiency(TNamed, TAttLine, TAttFill, TAttMarker):
         except (ValueError, TypeError):
             return False
         return True
+
+    @staticmethod
+    def AgrestiCoull(total: float, passed: float, level: float, bUpper: Any) -> float:
+        """``TEfficiency::AgrestiCoull``: the Wald interval with two phantom passes and
+        failures added, whose coverage is far closer to the level asked for than the plain
+        one's at small counts."""
+        return agresti_coull(total, passed, level, bool(bUpper))
+
+    @staticmethod
+    def BetaCentralInterval(level: float, alpha: float, beta: float, bUpper: Any) -> float:
+        """``TEfficiency::BetaCentralInterval``: one end of the equal-tailed interval of the
+        Beta posterior the two shapes describe. An invalid shape is reported and answered with
+        the whole interval, as ROOT does, rather than raising where its C++ could not."""
+        try:
+            return beta_central_interval(level, alpha, beta, bool(bUpper))
+        except ValueError:
+            message(
+                "Error",
+                "TEfficiency::BayesianCentral",
+                "Invalid input parameters - return %d",
+                1 if bUpper else 0,
+            )
+            return 1.0 if bUpper else 0.0
+
+    @staticmethod
+    def ClopperPearson(total: float, passed: float, level: float, bUpper: Any) -> float:
+        """``TEfficiency::ClopperPearson``: the exact interval, which every other method in
+        this class is an approximation to."""
+        return clopper_pearson(total, passed, level, bool(bUpper))
+
+    @staticmethod
+    def FeldmanCousins(total: float, passed: float, level: float, bUpper: Any) -> float:
+        """``TEfficiency::FeldmanCousins``: one end of the interval a Neyman construction
+        ordered by likelihood ratio gives, which is never empty at a zero count."""
+        return feldman_cousins(total, passed, level, bool(bUpper))
+
+    @staticmethod
+    def Normal(total: float, passed: float, level: float, bUpper: Any) -> float:
+        """``TEfficiency::Normal``: the textbook normal approximation, clamped to ``[0, 1]``
+        where it would leave them."""
+        return normal_interval(total, passed, level, bool(bUpper))
+
+    @staticmethod
+    def Wilson(total: float, passed: float, level: float, bUpper: Any) -> float:
+        """``TEfficiency::Wilson``: the score interval, which unlike the normal one stays
+        inside ``[0, 1]`` at a zero or a full count."""
+        return wilson_interval(total, passed, level, bool(bUpper))
 
 
 def _counted(args: tuple[Any, ...]) -> Any:
