@@ -22,8 +22,8 @@ from .products import multiplied
 
 __all__ = [
     "TArray",
-    "TArrayD", "TArrayF", "TArrayI", "TArrayL", "TArrayS", "TArrayC",
-    "TARRAYS", "TVectorD", "TVectorF", "TVectorT",
+    "TArrayD", "TArrayF", "TArrayI", "TArrayL", "TArrayL64", "TArrayS", "TArrayC",
+    "TARRAYS", "TVectorD", "TVectorF", "TVectorT", "array_from",
 ]
 
 
@@ -225,10 +225,16 @@ class TArray(TObject):
         """This array's ROOT class name: ``TArrayD`` for an array of doubles."""
         return type(self).__name__
 
-    def __init__(self, n: Any = 0, values: Any = None) -> None:
+    def __init__(self, n: Any = None, values: Any = None) -> None:
+        """``TArrayD(n)``, ``TArrayD(sequence)`` - ROOT's ``TArrayD(Int_t n)`` takes a size and
+        PyROOT also takes the run of values - or ``TArrayD(values=...)``, where the count is
+        the number of values given."""
         super().__init__()
-        size = len(n) if np.ndim(n) > 0 else int(n)
-        source = n if np.ndim(n) > 0 else values
+        if n is None:
+            size, source = (0, None) if values is None else (len(np.atleast_1d(values)), values)
+        else:
+            size = len(n) if np.ndim(n) > 0 else int(n)
+            source = n if np.ndim(n) > 0 else values
         self._v = (np.zeros(size, dtype=self.DTYPE) if source is None else
                    np.array(np.asarray(source)[:size], dtype=self.DTYPE))  # fmt: skip
 
@@ -265,6 +271,12 @@ class TArray(TObject):
         grown[:kept] = self._v[:kept]
         self._v = grown
 
+    def Adopt(self, n: Any, values: Any = None) -> None:
+        """``Adopt(n, values)``: take over ``n`` values of the caller's, which here is the same
+        as ``Set`` - the numbers are copied into this array rather than pointed at, since a
+        NumPy array owns its own memory and the caller's cannot be taken away from it."""
+        self.Set(n, values)
+
     def Reset(self, value: Any = 0) -> None:
         self._v[:] = value
 
@@ -285,8 +297,15 @@ class TArray(TObject):
         values: list[Any] = self._v.tolist()
         return iter(values)
 
-    def GetArray(self) -> np.ndarray[Any, Any]:
-        return self._v
+    def GetArray(self) -> np.ndarray[Any, Any] | None:
+        """``GetArray()``: the values, or ``None`` for an array holding none.
+
+        ROOT's ``fArray`` is a pointer it allocates only when there is something to point at,
+        so an array of no values answers NULL - and a macro testing ``a->GetArray() == NULL``
+        for an empty one reads that as ``None``, where an empty NumPy array would answer a
+        comparison of no elements rather than a plain yes.
+        """
+        return self._v if len(self._v) else None
 
     @property
     def fArray(self) -> np.ndarray[Any, Any]:
@@ -325,6 +344,14 @@ class TArrayL(TArray):
     DTYPE = np.dtype(np.int64)
 
 
+class TArrayL64(TArray):
+    """``TArrayL64``: an array of 64-bit longs, the same width as ``TArrayL`` here and a class
+    of its own in ROOT because on a 32-bit build a ``long`` is 32 bits and a ``Long64_t`` is
+    not."""
+
+    DTYPE = np.dtype(np.int64)
+
+
 class TArrayS(TArray):
     """``TArrayS``: an array of shorts."""
 
@@ -344,9 +371,24 @@ TARRAYS: dict[str, type[TArray]] = {
     "TArrayS": TArrayS,
     "TArrayI": TArrayI,
     "TArrayL": TArrayL,
+    "TArrayL64": TArrayL64,
     "TArrayF": TArrayF,
     "TArrayD": TArrayD,
 }
+
+
+def array_from(classname: str, values: Any) -> TArray | None:
+    """The array a record of ``classname`` read is, or ``None`` for anything else.
+
+    ``TArray``'s ``Streamer`` writes its ``fN`` and then its ``fArray`` and nothing else, so a
+    record of one reads as the run of numbers it holds rather than as members - which leaves
+    the class name the file gives as the only thing that says which array it is, and with it
+    the width of the numbers, a ``TArrayF``'s floats being narrower than a ``TArrayD``'s.
+    """
+    array = TARRAYS.get(classname)
+    if array is None or isinstance(values, (dict, str, bytes)) or values is None:
+        return None
+    return array(np.asarray(values).ravel())
 
 
 class _TVectorT:

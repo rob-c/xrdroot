@@ -958,12 +958,26 @@ def _dressed(classname: str, members: Any, named: str) -> Any:
     """A record read as its members, made into its class: one the kit makes again, one C++
     declared, a value such as a ``std::complex``, or else an object that only says what it is
     - by ``named``, the class it was read as."""
-    made = from_members(classname, members)  # a null TRef is false, and made
+    made = _root_array(classname, members)
+    if made is None:
+        made = from_members(classname, members)  # a null TRef is false, and made
     if made is None:
         made = made_from(classname, members)
     if made is None:
         made = _value_of(classname, members)
     return made if made is not None else TOther(named, members)
+
+
+def _root_array(classname: str, members: Any) -> Any:
+    """A ``TArray`` of ROOT's read as the numbers it holds, made into its own class.
+
+    ``TArray``'s ``Streamer`` writes no members a reader can name - a count and a run of
+    numbers, and the numbers are what reading one gives - so a ``TArrayD`` and a ``TArrayF``
+    of the same count read alike and only the key's class name tells them apart.
+    """
+    from ..vectors import array_from
+
+    return array_from(classname, members)
 
 
 def _value_of(classname: str, members: Any) -> Any:

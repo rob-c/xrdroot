@@ -1,6 +1,6 @@
 """ROOT's remaining core plumbing: the small utilities real, the interfaces recorded.
 
-``TBase64``, ``TMD5``, ``TArrayL64``, ``TPoint``, ``TRefCnt``, ``TRegexp`` and ``TColorNumber``
+``TBase64``, ``TMD5``, ``TPoint``, ``TRefCnt``, ``TRegexp`` and ``TColorNumber``
 are implemented for what they do. The rest - ``TVirtual*`` interfaces, handlers, iterators and
 imp classes - are recorded: an interface has no behaviour of its own, and a handler exists to be
 registered with something that dispatches events this kit does not run.
@@ -15,7 +15,7 @@ from .strings import TString
 #: Every ROOT name this module answers for - every one but ``TApplication``, which is a
 #: real class the interpreter's runtime owns and this list's stub would shadow.
 NAMES = (
-"TApplicationImp", "TArrayL64", "TAttBBox", "TAttBBox2D", "TAttPad", "TBase64",
+"TApplicationImp", "TAttBBox", "TAttBBox2D", "TAttPad", "TBase64",
 "TBtInnerNode", "TBtItem", "TBtLeafNode", "TBtNode", "TBtree", "TBtreeIter",
 "TBuffer3D", "TBuffer3DCutTube", "TBuffer3DSphere", "TBuffer3DTube", "TBuffer3DTubeSeg",
 "TBuffer3DTypes", "TCanvasImp", "TClassGenerator", "TClassRef",
@@ -177,33 +177,6 @@ class TMD5:
     def Update(self, text: str) -> None:
         """Add text to what is digested."""
         self._text += text
-
-class TArrayL64:
-    """ROOT's ``TArrayL64``: a fixed-length array of 64-bit integers, indexed from zero."""
-
-    ClassName = "TArrayL64"
-
-    def __init__(self, size: int = 0, values: Any = None) -> None:
-        #: The elements, zero-filled to the size asked for.
-        self._values = [int(v) for v in values] if values is not None else [0] * int(size)
-
-    def GetSize(self) -> int:
-        """How many elements the array holds."""
-        return len(self._values)
-
-    def __getitem__(self, index: int) -> int:
-        return self._values[index]
-
-    def __setitem__(self, index: int, value: int) -> None:
-        self._values[index] = int(value)
-
-    def GetArray(self) -> list[int]:
-        """Every element, as a Python list."""
-        return list(self._values)
-
-    def Set(self, size: int) -> None:
-        """Resize, keeping what fits and zero-filling the rest."""
-        self._values = (self._values + [0] * int(size))[: int(size)]
 
 class TPoint:
     """ROOT's ``TPoint``: two integers, the position of a drawable on a pad."""

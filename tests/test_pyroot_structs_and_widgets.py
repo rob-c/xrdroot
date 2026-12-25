@@ -94,15 +94,15 @@ def test_base64_and_md5_are_the_coders_they_name():
 
 def test_a_long_array_is_sized_zero_filled_and_indexed_from_zero():
     empty = R.TArrayL64(3)
-    assert empty.GetSize() == 3 and empty.GetArray() == [0, 0, 0]
+    assert empty.GetSize() == 3 and list(empty.GetArray()) == [0, 0, 0]
     filled = R.TArrayL64(values=[1, 2])
-    assert filled.GetArray() == [1, 2]
+    assert list(filled.GetArray()) == [1, 2]
     filled[0] = 7
     assert filled[0] == 7
     filled.Set(3)
-    assert filled.GetArray() == [7, 2, 0]
+    assert list(filled.GetArray()) == [7, 2, 0]
     filled.Set(1)
-    assert filled.GetArray() == [7]
+    assert list(filled.GetArray()) == [7]
 
 
 def test_a_point_a_reference_count_and_a_colour_are_the_numbers_they_hold():

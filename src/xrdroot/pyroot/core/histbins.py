@@ -427,6 +427,28 @@ class Bins:
         cells: np.ndarray[Any, Any] = self._xrd._cells()
         return cells
 
+    def GetAt(self, index: Any) -> float:
+        """``GetAt(index)``: one cell by its place in the array of them, as ``TArrayD::At``.
+
+        A histogram is an array of its cells - ``TH1`` derives from ``TArrayD`` - so this is
+        the same number ``GetBinContent(index)`` gives, underflow and overflow included, and
+        the way a macro reads the cells straight out of ROOT's ``fArray``.
+        """
+        return float(self._xrd._cells()[int(index)])
+
+    At = GetAt
+
+    def GetSize(self) -> int:
+        """``GetSize()``: how many cells the array of them holds, flow included."""
+        return len(self._xrd._cells())
+
+    def GetSum(self) -> float:
+        """``GetSum()``: every cell added up, as ``TArrayD::GetSum`` - a histogram is an array
+        of its cells, so this is not ``Integral()``: the entries below and above the axes'
+        ranges are added in.
+        """
+        return float(np.asarray(self._xrd._cells()).sum())
+
     def GetSumw2(self) -> np.ndarray[Any, Any]:
         """``GetSumw2``: the squared weights, empty for a histogram not keeping them."""
         squares = self._xrd._sumw2()
