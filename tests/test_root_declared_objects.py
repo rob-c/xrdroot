@@ -1474,6 +1474,8 @@ def test_roots_objects_among_members_are_handed_to_the_writer_as_it_takes_them()
     buf = WBuffer()
     write_instance(buf, Instance("Slot", {"v": 1}), Catalogue({"Slot": decl}))
     assert _clones(ROOT.TClonesArray("Slot"), Catalogue({"Slot": decl})).name == "Slots"
+    never_declared = _clones(ROOT.TClonesArray("NoSuchClass"), Catalogue({}))
+    assert (never_declared.classname, never_declared.items) == ("NoSuchClass", [])
     holder = Declaration("H", 1, True, (), (Field("c", "TClonesArray*", "->", ()),))
     write_instance(
         WBuffer(), Instance("H", {"c": Clones("Slot", "Slots", [None])}),
