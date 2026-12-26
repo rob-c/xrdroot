@@ -29,6 +29,14 @@ def test_the_namespace_holds_roots_classes_by_their_names():
         )
 
 
+def test_stat_says_whether_a_path_exists(tmp_path):
+    """C++'s ``struct stat buffer; stat(name, &buffer)`` reads both calls as ``ROOT.stat``:
+    the declaration asks for an empty buffer and the call answers zero or minus one."""
+    buffer = ROOT.stat()
+    assert ROOT.stat(tmp_path, buffer) == 0
+    assert ROOT.stat(tmp_path / "missing", buffer) == -1
+
+
 def test_a_name_root_has_and_this_does_not_is_refused_by_that_name():
     with pytest.raises(AttributeError, match=r"TNoSuchThing; xrdroot\.pyroot does not yet"):
         ROOT.TNoSuchThing  # noqa: B018

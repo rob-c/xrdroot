@@ -9,7 +9,9 @@ that name is if the kit has it.
 
 from __future__ import annotations
 
+import os
 import sys
+from types import SimpleNamespace
 from typing import Any
 
 from ...rdf.frame import DisableImplicitMT, EnableImplicitMT, GetThreadPoolSize, IsImplicitMTEnabled
@@ -21,6 +23,7 @@ __all__ = [
     "IsImplicitMTEnabled",
     "GetThreadPoolSize",
     "EnableThreadSafety",
+    "stat",
     "TSeq",
     "TSeqI",
     "TSeqL",
@@ -38,6 +41,23 @@ def EnableThreadSafety() -> None:
     from .directories import enable_thread_local_directories
 
     enable_thread_local_directories()
+
+
+def stat(path: Any = None, buffer: Any = None) -> Any:
+    """POSIX ``stat``: zero when ``path`` exists, minus one when it does not.
+
+    C++ writes ``struct stat buffer; stat(name, &buffer)`` and the translator reads both
+    as calls to this name: no path makes the empty buffer a declaration asked for, while a
+    path fills that buffer (which a caller only compares for existence) and returns success.
+    """
+    if path is None:
+        return SimpleNamespace()
+    del buffer
+    try:
+        os.stat(str(path))
+    except OSError:
+        return -1
+    return 0
 
 
 class TSeqI:
