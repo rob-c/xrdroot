@@ -23,10 +23,12 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Callable, Iterable
+from functools import cmp_to_key
 from typing import Any
 
 import numpy as np
 
+from ...cppstd.objects import DTYPES
 from ...rdf import kernels
 from ...rdf import vecops as _batched
 from ...tree import Jagged
@@ -42,6 +44,9 @@ from ..vectorvalue import register as _register_vector_value
 
 __all__ = ["RVec", "RVecB", "RVecC", "RVecD", "RVecF", "RVecI", "RVecL", "RVecLL", "RVecU",
            "RVecUL", "RVecULL", "VecOps"]  # fmt: skip
+
+#: No fallback was passed to ``at``, which then behaves as an index that can throw.
+_NO_FALLBACK = object()
 
 
 class _RVec(np.lib.mixins.NDArrayOperatorsMixin, _Vector):  # type: ignore[misc]
@@ -61,10 +66,16 @@ class _RVec(np.lib.mixins.NDArrayOperatorsMixin, _Vector):  # type: ignore[misc]
         if not (isinstance(memory, np.ndarray) and _is_count(rest)):
             super()._construct(first, *rest)
             return
-        lent = memory.reshape(-1)[: rest[0]]
+        lent = np.asarray(memory).reshape(-1)[: rest[0]]
         self._data = lent if lent.dtype == self.dtype else lent.astype(self.dtype)
         self._size = len(self._data)
         self._lent = self._data.base is not None
+
+    def at(self, index: int, fallback: Any = _NO_FALLBACK) -> Any:
+        """The element at ``index``, or ``fallback`` past the end, as ROOT's RVec overloads it."""
+        if fallback is not _NO_FALLBACK and not (0 <= index < len(self)):
+            return fallback
+        return self[index]
 
     def __repr__(self) -> str:
         return f"<{self.__cpp_name__} {self._elements().tolist()!r}>"
@@ -79,8 +90,14 @@ class _RVec(np.lib.mixins.NDArrayOperatorsMixin, _Vector):  # type: ignore[misc]
     def __array_ufunc__(self, ufunc: Any, method: str, *inputs: Any, **kwargs: Any) -> Any:
         """NumPy's arithmetic, an ``RVec`` again when one is its left side; an array, as
         PyROOT gives back ``array == rvec``, when an array is."""
-        given = [each.data() if isinstance(each, _Vector) else each for each in inputs]
+        given = [_operand(each) for each in inputs]
+        out = kwargs.get("out")
+        if out is not None:
+            kwargs["out"] = tuple(_operand(each) for each in out)
         found = getattr(ufunc, method)(*given, **kwargs)
+        if out is not None:
+            returns = tuple(each if each is not None else found[i] for i, each in enumerate(out))
+            return returns[0] if len(returns) == 1 else returns
         return found if isinstance(inputs[0], np.ndarray) else _made(found)
 
     def __getitem__(self, index: Any) -> Any:
@@ -104,7 +121,7 @@ class _RVec(np.lib.mixins.NDArrayOperatorsMixin, _Vector):  # type: ignore[misc]
         destroyed, so ``isSmall`` is false for good after the vector has grown - and false
         for a vector reading through memory it was handed, which is not its own buffer.
         """
-        return self.Owns() and len(self._data) <= inline_capacity(self.dtype)
+        return not self._lent and len(self._data) <= inline_capacity(self.dtype)
 
     def Owns(self) -> bool:
         """ROOT's ``Owns()``: whether the memory is this vector's, and not one it adopted.
@@ -268,10 +285,24 @@ def _made(values: Any) -> Any:
     return values
 
 
+def _operand(value: Any) -> Any:
+    """The array an operation reads from a vector, or the value itself."""
+    if isinstance(value, _RVec):
+        return value._elements() if value.chars else value.data()
+    if isinstance(value, _ObjectVector):
+        data = value.data()
+        content = np.empty(len(data), dtype=object)
+        content[:] = list(data)
+        return content
+    if isinstance(value, _Vector):
+        return value.data()
+    return value
+
+
 def _batch(value: Any) -> Any:
     """One entry's argument as the batched functions take it: a batch of one collection."""
-    if isinstance(value, (_Vector, list, tuple, np.ndarray)):
-        content = np.asarray(value.data() if isinstance(value, _Vector) else value)
+    if isinstance(value, (_Vector, _ObjectVector, list, tuple, np.ndarray)):
+        content = np.asarray(_operand(value))
         return Jagged(content, [0, len(content)])
     return value
 
@@ -323,7 +354,17 @@ def _collection(value: Any) -> bool:
     kind = type(value)
     if type(kind) is not type:
         return False
-    return kind in (list, tuple, np.ndarray) or _Vector in kind.__mro__
+    return (
+        kind in (list, tuple, np.ndarray)
+        or _Vector in kind.__mro__
+        or _ObjectVector in kind.__mro__
+    )
+
+
+def _is_choice_int(value: Any) -> bool:
+    """Whether ``value`` is one of the integer types ROOT's template accepts."""
+    kind = type(value)
+    return type(kind) is type and kind in _CHOICE_INTS
 
 
 class _CombinationsEntry(_OneEntry):
@@ -332,8 +373,12 @@ class _CombinationsEntry(_OneEntry):
     def __call__(self, *values: Any) -> Any:
         if len(values) == 2 and self._function is _COMBINATIONS_FUNCTION:
             first, second = values
-            if type(type(second)) is type and type(second) in _CHOICE_INTS and _collection(first):
-                content = np.asarray(first.data() if isinstance(first, _Vector) else first)
+            if _is_choice_int(first) and _is_choice_int(second):
+                left = np.repeat(np.arange(int(first), dtype=np.uint64), int(second))
+                right = np.tile(np.arange(int(second), dtype=np.uint64), int(first))
+                return _made(left), _made(right)
+            if _is_choice_int(second) and _collection(first):
+                content = np.asarray(_operand(first))
                 count, width = len(content), int(second)
                 table = kernels._table(count, width)
                 return tuple(_made(table[:, i]) for i in range(width))
@@ -401,10 +446,208 @@ def _as_rvec(given: Any) -> Any:
     return made
 
 
-def _stable_sort(values: Any) -> Any:
+def _stable_sort(values: Any, comparator: Any = _NO_FALLBACK) -> Any:
     """``VecOps.StableSort(v)``: stable-sorted copy of ``v`` as an ``RVec``."""
-    arr = np.asarray(values)
-    return _made(np.sort(arr, kind="mergesort"))
+    return _arranged(values, comparator)
+
+
+def _sort(values: Any, comparator: Any = _NO_FALLBACK) -> Any:
+    """``VecOps.Sort(v)``: sorted copy of ``v``, with ROOT's optional comparator."""
+    return _arranged(values, comparator)
+
+
+def _arranged(values: Any, comparator: Any) -> Any:
+    """A copy of ``values`` in the order ``comparator`` puts it, or ascending."""
+    if isinstance(values, _ObjectRVec):
+        return type(values)(_ordered(list(values.data()), comparator))
+    content = np.asarray(_operand(values))
+    if comparator is _NO_FALLBACK:
+        return _made(np.sort(content, kind="mergesort"))
+    return _made(np.asarray(_ordered(list(content), comparator), dtype=content.dtype))
+
+
+def _ordered(items: list[Any], comparator: Any) -> list[Any]:
+    """The elements of ``items`` in comparator order; stable for equal elements."""
+    if comparator is _NO_FALLBACK:
+        return sorted(items, key=_sort_key)
+    return sorted(items, key=cmp_to_key(lambda a, b: _comparison(comparator, a, b)))
+
+
+def _sort_key(value: Any) -> Any:
+    """A natural key for values whose own ``<`` is elementwise (an ``RVec``)."""
+    if isinstance(value, _RVec):
+        return tuple(value._elements().tolist())
+    if isinstance(value, _ObjectRVec):
+        return tuple(value.data())
+    return value
+
+
+def _comparison(comparator: Any, first: Any, second: Any) -> int:
+    """``-1``, ``0`` or ``1`` for a C++ predicate comparator."""
+    if comparator(first, second):
+        return -1
+    return 1 if comparator(second, first) else 0
+
+
+def _product(values: Any, init: Any = _NO_FALLBACK) -> Any:
+    """``Product(v)`` or ROOT's ``Product(v, init)``."""
+    if init is _NO_FALLBACK:
+        return _unbatched(_batched.Product(_batch(values)))
+    result = init
+    for item in np.asarray(_operand(values)):
+        result = result * item
+    return result
+
+
+def _mean(values: Any, zero: Any = _NO_FALLBACK) -> Any:
+    """``Mean(v)`` in double, or ROOT's ``Mean(v, zero)`` in ``zero``'s type."""
+    if zero is _NO_FALLBACK:
+        return _unbatched(_batched.Mean(_batch(values)))
+    content = np.asarray(_operand(values))
+    if len(content) == 0:
+        return zero
+    total = zero
+    for item in content:
+        total = total + item
+    return total / len(content)
+
+
+def _take(values: Any, index: Any, default: Any = _NO_FALLBACK) -> Any:
+    """``Take(v, index)`` and ROOT's three-argument form that pads with ``default``."""
+    if default is _NO_FALLBACK:
+        return _unbatched(_batched.Take(_batch(values), _batch(index)))
+    if isinstance(index, (_Vector, _ObjectVector, list, tuple, np.ndarray)):
+        content = np.asarray(_operand(values))
+        positions = np.asarray(_operand(index)).reshape(-1)
+        picked = [content[int(pos)] if 0 <= int(pos) < len(content)
+                  else default for pos in positions]
+        if content.dtype.kind == "O":
+            return type(values)(picked)
+        return _made(np.asarray(picked, dtype=content.dtype))
+    return _unbatched(_batched.Take(_batch(values), index, default))
+
+
+def _argsort(values: Any, comparator: Any = _NO_FALLBACK) -> Any:
+    """``Argsort(v)``: positions in ascending order, or by a C++ comparator."""
+    if comparator is _NO_FALLBACK:
+        return _unbatched(_batched.Argsort(_batch(values)))
+    content = np.asarray(_operand(values))
+    order = sorted(range(len(content)),
+                   key=cmp_to_key(lambda a, b: _comparison(comparator, content[a], content[b])))
+    return _made(np.asarray(order, dtype=np.uint64))
+
+
+def _stable_argsort(values: Any, comparator: Any = _NO_FALLBACK) -> Any:
+    """``StableArgsort(v)``: positions in stable order, or by a comparator."""
+    return _argsort(values, comparator)
+
+
+def _numeric_dtype(kind: Any, default: str) -> np.dtype:
+    """The NumPy dtype of a VecOps template argument, or ROOT's default."""
+    return np.dtype(default if kind is None else DTYPES.get(str(kind), default))
+
+
+def _ret_dtype(kinds: tuple[Any, ...]) -> np.dtype:
+    """The return dtype of a range generator: its second template argument, else double."""
+    return _numeric_dtype(kinds[1] if len(kinds) > 1 else None, "double")
+
+
+def _cast_range(values: np.ndarray, dtype: np.dtype) -> Any:
+    """Floor an integral range then cast, as ROOT's ``Linspace``/``Arange`` do."""
+    if dtype.kind in "iu":
+        values = np.floor(values)
+    return _made(values.astype(dtype))
+
+
+def _linspace(kinds: tuple[Any, ...], arguments: tuple[Any, ...]) -> Any:
+    """ROOT's ``Linspace``: ``n`` values from ``start`` to ``end``, or an empty vector."""
+    start, end = arguments[0], arguments[1]
+    count = arguments[2] if len(arguments) > 2 else 128
+    endpoint = arguments[3] if len(arguments) > 3 else True
+    dtype = _ret_dtype(kinds)
+    if count == 0 or count > 2**63 - 1:
+        return _made(np.array([], dtype=dtype))
+    if count == 1:
+        return _cast_range(np.array([np.longdouble(start)]), dtype)
+    step = (np.longdouble(end) - np.longdouble(start)) / np.longdouble(count - int(bool(endpoint)))
+    values = np.longdouble(start) + np.arange(count, dtype=np.longdouble) * step
+    values[0] = np.longdouble(start)
+    return _cast_range(values, dtype)
+
+
+def _logspace(kinds: tuple[Any, ...], arguments: tuple[Any, ...]) -> Any:
+    """ROOT's ``Logspace``: ``base`` to the exponents ``Linspace`` would give."""
+    start, end = arguments[0], arguments[1]
+    count = arguments[2] if len(arguments) > 2 else 128
+    endpoint = arguments[3] if len(arguments) > 3 else True
+    base = arguments[4] if len(arguments) > 4 else 10.0
+    dtype = _ret_dtype(kinds)
+    if count == 0 or count > 2**63 - 1:
+        return _made(np.array([], dtype=dtype))
+    if count == 1:
+        exponent = np.longdouble(start)
+        return _cast_range(np.array([np.power(np.longdouble(base), exponent)]), dtype)
+    step = (np.longdouble(end) - np.longdouble(start)) / np.longdouble(count - int(bool(endpoint)))
+    exponents = np.longdouble(start) + np.arange(count, dtype=np.longdouble) * step
+    return _cast_range(np.power(np.longdouble(base), exponents), dtype)
+
+
+def _arange(kinds: tuple[Any, ...], arguments: tuple[Any, ...]) -> Any:
+    """ROOT's ``Arange``: ``start``, ``start + step``, ... before ``end``."""
+    start, end, step = arguments
+    dtype = _ret_dtype(kinds)
+    span = np.longdouble(end) - np.longdouble(start)
+    count = int(np.ceil(span / np.longdouble(step))) if step else 0
+    if count <= 0 or count > 2**63 - 1:
+        return _made(np.array([], dtype=dtype))
+    values = np.longdouble(start) + np.arange(count, dtype=np.longdouble) * np.longdouble(step)
+    return _cast_range(values, dtype)
+
+
+def _construct(kinds: tuple[Any, ...], arguments: tuple[Any, ...]) -> Any:
+    """``Construct<T>(pts, etas, phis, masses)``: an ``RVec<T>`` built from columns."""
+    import xrdroot.pyroot as root
+
+    target: Any = root
+    for part in filter(None, str(kinds[0]).split("::")):
+        target = getattr(target, part)
+    columns = [np.asarray(_operand(value)) for value in arguments]
+    items = [target(*row) for row in zip(*columns, strict=True)]
+    return RVec[kinds[0]](items)
+
+
+def _invariant_masses_px_py_pz_m(*arguments: Any) -> Any:
+    """``InvariantMasses_PxPyPzM``: pair mass from Cartesian momenta and masses."""
+    arrays = [np.asarray(_operand(value)) for value in arguments]
+    dtype = np.result_type(*(array.dtype for array in arrays))
+    x1, y1, z1, m1, x2, y2, z2, m2 = [array.astype(dtype) for array in arrays]
+    e1 = np.sqrt(x1 * x1 + y1 * y1 + z1 * z1 + m1 * m1)
+    e2 = np.sqrt(x2 * x2 + y2 * y2 + z2 * z2 + m2 * m2)
+    total = (e1 + e2) ** 2 - (x1 + x2) ** 2 - (y1 + y2) ** 2 - (z1 + z2) ** 2
+    return _made(np.sqrt(np.maximum(total, 0)).astype(dtype))
+
+
+class _TemplateCall:
+    """A VecOps template function: called bare, or with ``[...]`` type arguments."""
+
+    def __init__(self, function: Callable[[tuple[Any, ...], tuple[Any, ...]], Any],
+                 name: str) -> None:
+        self._function = function
+        self._name = name
+
+    def __call__(self, *arguments: Any) -> Any:
+        return self._function((), arguments)
+
+    def __getitem__(self, kinds: Any) -> Callable[..., Any]:
+        given = kinds if isinstance(kinds, tuple) else (kinds,)
+
+        def called(*arguments: Any) -> Any:
+            return self._function(given, arguments)
+
+        return called
+
+    def __repr__(self) -> str:
+        return f"<ROOT::VecOps::{self._name} template>"
 
 
 def _unique(values: Any) -> Any:
@@ -426,7 +669,19 @@ class _VecOps:
     AsRVec = staticmethod(_as_rvec)
     FromRVec = staticmethod(_from_rvec)
     StableSort = staticmethod(_stable_sort)
+    Sort = staticmethod(_sort)
     Unique = staticmethod(_unique)
+    Product = staticmethod(_product)
+    Mean = staticmethod(_mean)
+    Take = staticmethod(_take)
+    Argsort = staticmethod(_argsort)
+    StableArgsort = staticmethod(_stable_argsort)
+    Combinations = _one(_COMBINATIONS_FUNCTION)
+    Linspace = _TemplateCall(_linspace, "Linspace")
+    Logspace = _TemplateCall(_logspace, "Logspace")
+    Arange = _TemplateCall(_arange, "Arange")
+    Construct = _TemplateCall(_construct, "Construct")
+    InvariantMasses_PxPyPzM = staticmethod(_invariant_masses_px_py_pz_m)
 
     def __getattr__(self, name: str) -> Any:
         found = getattr(_batched, name, None)

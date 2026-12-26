@@ -33,9 +33,10 @@ def test_bad_arities_keep_the_original_error():
     with pytest.raises(TypeError):
         rvec.VecOps.Combinations(rvec.RVecF([1]))
 
-def test_scalar_first_arguments_keep_the_original_error():
-    with pytest.raises(TypeError):
-        rvec.VecOps.Combinations(1,2)
+def test_two_sizes_make_two_index_vectors():
+    first, second = rvec.VecOps.Combinations(2, 3)
+    assert list(first) == [0, 0, 0, 1, 1, 1]
+    assert list(second) == [0, 1, 2, 0, 1, 2]
 
 def test_negative_choices_keep_the_original_error():
     with pytest.raises(ValueError):

@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 import xrdroot.pyroot as ROOT
+from xrdroot.pycint.runtime import Cell
 
 ROOT.gInterpreter.Declare("""
 struct RVecHeld { int x = 3; RVecHeld() = default; RVecHeld(int a) : x(a) {}
@@ -92,6 +93,29 @@ def test_an_rvec_of_characters_is_numbers_not_the_text_one_shows_the_c_pointer_a
     assert [bool(one) for one in values != others] == [False, True, False]
     assert [bool(one) for one in values == [1, 2, 3]] == [True, True, True]
     assert [bool(one) for one in values == "\x01\x02\x03"] == [True, True, True]
+
+
+def test_a_vector_of_characters_is_written_as_the_numbers_it_holds(tmp_path) -> None:
+    path = tmp_path / "chars.root"
+    with ROOT.TFile(str(path), "RECREATE"):
+        tree = ROOT.TTree("chars", "a char vector and an unsigned one")
+        chars = ROOT.RVec["char"]([1, 2, 3])
+        others = ROOT.RVec["unsigned char"]([4, 5, 6])
+        tree.Branch("chars", chars)
+        tree.Branch("others", others)
+        tree.Fill()
+        tree.Write()
+    with ROOT.TFile.Open(str(path)) as handle:
+        back = handle.Get("chars")
+        chars = Cell(ROOT.RVec["char"]())
+        others = Cell(ROOT.RVec["unsigned char"]())
+        back.SetBranchAddress("chars", chars)
+        back.SetBranchAddress("others", others)
+        assert back.GetEntry(0) > 0
+        assert chars.value.data() == "\x01\x02\x03"
+        assert others.value.data() == "\x04\x05\x06"
+        assert ROOT.VecOps.Sum(chars.value) == 6
+        assert ROOT.VecOps.Sum(others.value) == 15
 
 
 def test_a_vector_of_characters_is_shown_as_the_numbers_it_holds() -> None:

@@ -299,6 +299,10 @@ class Vector(Address):
             # The rows stay the objects they are: a pair's members are read by name, and NumPy
             # would flatten every pair into two numbers.
             return list(data)
+        if isinstance(data, str):
+            # A char vector's data() is C++'s char *, which PyROOT hands back as text; the
+            # branch writes bytes, one number per element, not one string.
+            data = np.frombuffer(data.encode("latin-1"), dtype=self.dtype)
         return list(map(str, data)) if self.text else np.array(data)
 
     def put(self, value: Any) -> None:
