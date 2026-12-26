@@ -24,6 +24,7 @@ FAMILIES = (
     "cformat",
     "cmemory",
     "messages",
+    "cmdline",
     "results",
     "tminuit",
     "minuit",

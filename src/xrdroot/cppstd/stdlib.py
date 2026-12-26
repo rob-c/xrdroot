@@ -266,7 +266,13 @@ from pycxx.std.stdlib import (
     nano as nano,
 )
 from pycxx.std.stdlib import (
+    nullopt as nullopt,
+)
+from pycxx.std.stdlib import (
     numeric_limits as numeric_limits,
+)
+from pycxx.std.stdlib import (
+    optional as optional,
 )
 from pycxx.std.stdlib import (
     output_iterator_tag as output_iterator_tag,
@@ -375,7 +381,9 @@ __all__ = [
     "micro",
     "milli",
     "nano",
+    "nullopt",
     "numeric_limits",
+    "optional",
     "output_iterator_tag",
     "placeholders",
     "rand",

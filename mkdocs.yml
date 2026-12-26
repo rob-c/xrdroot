@@ -297,6 +297,7 @@ nav:
   - "Allocate a source before its handle and let a field keep only its store": discoveries/allocate-a-source-before-its-handle-and-let-a-field-keep-only-its-store.md
   - "A geometry keeps a navigator array per thread": discoveries/a-geometry-keeps-a-navigator-array-per-thread.md
   - "std::memory_order is named on std and atomics accept it": discoveries/std-memory-order-is-named-on-std-and-atomics-accept-it.md
+  - "ROOT's option parser groups only one-letter short flags": discoveries/roots-option-parser-groups-only-one-letter-short-flags.md
 
 markdown_extensions:
   - admonition
