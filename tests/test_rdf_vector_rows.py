@@ -35,6 +35,17 @@ def test_native_float_rows_keep_signed_zero_infinities_and_nan_payloads(name):
     assert found[0].data().tobytes() == rvec._made(array).data().tobytes()
 
 
+def test_native_rows_keep_roots_inline_storage_state():
+    small = Jagged(np.array([1., 2.], dtype='float64'), [0, 2])
+    large = Jagged(np.arange(12., dtype='float64'), [0, 12])
+    small_rows = vectorrows.rows(small, rvec._made)
+    large_rows = vectorrows.rows(large, rvec._made)
+    assert small_rows is not None and large_rows is not None
+    assert small_rows[0].isSmall() == rvec._made(np.asarray(small[0])).isSmall() is True
+    assert large_rows[0].isSmall() == rvec._made(np.asarray(large[0])).isSmall() is False
+    assert small_rows[0].Owns() and large_rows[0].Owns()
+
+
 def test_empty_batches_do_not_build_a_vector_specialization(monkeypatch):
     calls = []
     monkeypatch.setattr(rvec, 'RVec', lambda *args: calls.append(args))

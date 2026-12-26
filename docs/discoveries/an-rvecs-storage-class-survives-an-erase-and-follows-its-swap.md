@@ -17,6 +17,10 @@ flowchart TD
 
 The same pointer-identity rule makes a vector created by `(pointer, n)` neither small nor owning, and keeps it non-small after adopting is left behind. `ROOT::Internal::VecOps::RVecInlineStorageSize<T>::value` is the inline element count by type (12 for `int`, 8 for `double` on x86-64).
 
+## Native RDF rows
+
+The native RDF row fast path boxes each entry with `object.__new__` and fills the storage slots directly, so a new slot on `_RVec` has to be accepted by `vectorrows._vector_fields` and initialised there too. The class attribute `dtype` can be replaced by a test or a wrapper; the small-vector checks read `_data.dtype` so construction and assignment do not add descriptor reads to the original constructor's call count.
+
 ## Arithmetic and the VDT names
 
 An integral `RVec<int>` divided by an integral scalar or vector is C++ integer division (truncated toward zero); the translator's `div()` helper only sees `RVec` objects and would otherwise fall into floating-point division, so `_RVec.__array_ufunc__` casts true-divide results back to the integral dtype. `ROOT.vdt.fast_*` delegates to `xrdroot.cppstd.cmath`'s existing VDT wrappers, the same functions `ROOT::VecOps` uses for fast maths.

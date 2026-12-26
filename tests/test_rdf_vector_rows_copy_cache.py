@@ -14,7 +14,7 @@ from xrdroot.tree import Jagged
 def _assert_copy_storage(kind: Any, source: Any) -> None:
     first, second = copy.deepcopy(source), copy.deepcopy(source)
     assert type(kind.__slotnames__) is list
-    assert kind.__slotnames__ == ['_lent', '_bounds', '_data', '_size']
+    assert kind.__slotnames__ == ['_lent', '_small', '_bounds', '_data', '_size']
     assert first._data is not source._data and second._data is not first._data
     assert first.capacity() == second.capacity() == source.capacity()
 
@@ -52,7 +52,9 @@ def test_real_deepcopies_leave_row_boxing_bit_exact_and_independent(
 
 @pytest.mark.parametrize('cached', [None, (), ('_data', '_size'), {}, [], ['_data'],
                                     ['_data', '_size', 'extra'], ['_size', '_data'],
-                                    ['_data', '_data'], [0, '_size']])
+                                    ['_data', '_data'], [0, '_size'],
+                                    ['_lent', '_bounds', '_data', '_size'],
+                                    ['_lent', '_small', '_data', '_bounds', '_size']])
 def test_malformed_slot_caches_keep_the_original_row_constructor(
     monkeypatch: pytest.MonkeyPatch, cached: Any,
 ) -> None:
@@ -118,7 +120,7 @@ def test_real_copy_cache_keeps_signed_zero_and_nan_payload_bits_in_boxed_rows(
     kind = rvec.RVec[column.content.dtype]
     copy.deepcopy(kind([0, 1]))
     assert type(kind.__slotnames__) is list
-    assert kind.__slotnames__ == ['_lent', '_bounds', '_data', '_size']
+    assert kind.__slotnames__ == ['_lent', '_small', '_bounds', '_data', '_size']
     rows = vectorrows.rows(column, rvec._made)
     assert rows is not None
     assert [row.data().view(integer).tolist() for row in rows] == [bits[:3], bits[3:]]

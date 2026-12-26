@@ -84,7 +84,7 @@ class _RVec(np.lib.mixins.NDArrayOperatorsMixin, _Vector):  # type: ignore[misc]
         memory = first.data() if isinstance(first, _Vector) else first
         if not (isinstance(memory, np.ndarray) and _is_count(rest)):
             super()._construct(first, *rest)
-            self._small = len(self._data) <= inline_capacity(self.dtype)
+            self._small = len(self._data) <= inline_capacity(self._data.dtype)
             return
         lent = np.asarray(memory).reshape(-1)[: rest[0]]
         self._data = lent if lent.dtype == self.dtype else lent.astype(self.dtype)
@@ -94,20 +94,20 @@ class _RVec(np.lib.mixins.NDArrayOperatorsMixin, _Vector):  # type: ignore[misc]
 
     def _room(self, size: int) -> None:
         """Grow the storage - and once past the inline buffer, it stops being small."""
-        if self._small and int(size) > inline_capacity(self.dtype):
+        if self._small and int(size) > inline_capacity(self._data.dtype):
             self._small = False
         super()._room(size)
 
     def push_back(self, value: Any) -> None:
         """Append one element, leaving the inline buffer once there is no room for it."""
-        if self._small and self._size + 1 > inline_capacity(self.dtype):
+        if self._small and self._size + 1 > inline_capacity(self._data.dtype):
             self._small = False
         super().push_back(value)
 
     def assign(self, values: Any, *rest: Any) -> None:
         """Replace the elements, keeping ROOT's inline-vs-allocated storage state."""
         super().assign(values, *rest)
-        if self._small and len(self._data) > inline_capacity(self.dtype):
+        if self._small and len(self._data) > inline_capacity(self._data.dtype):
             self._small = False
 
     def at(self, index: int, fallback: Any = _NO_FALLBACK) -> Any:

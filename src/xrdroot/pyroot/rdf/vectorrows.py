@@ -142,10 +142,10 @@ def _vector_fields(kind: type[Any]) -> bool:
     if names != _VECTOR_COPY_FIELDS:
         return False
     cached = fields['__slotnames__']
-    if type(cached) is not list or len(cached) != 4:
+    if type(cached) is not list or len(cached) != 5:
         return False
     return (all(type(name) is str for name in cached)
-            and cached == ['_lent', '_bounds', '_data', '_size'])
+            and cached == ['_lent', '_small', '_bounds', '_data', '_size'])
 
 
 def _construction(kind: type[Any]) -> bool:
@@ -153,7 +153,8 @@ def _construction(kind: type[Any]) -> bool:
     it is pointed at, and hands everything else on to ``_Vector``'s, so both must be theirs."""
     methods = ((kind, '__init__', 'xrdroot.pyroot.rdf.rvec', '_RVec'),
                (stl._Vector, '__init__', 'pycxx.std.containers', '_Vector'),
-               (kind, 'assign', 'pycxx.std.containers', '_Vector'),
+               (kind, 'assign', 'xrdroot.pyroot.rdf.rvec', '_RVec'),
+               (stl._Vector, 'assign', 'pycxx.std.containers', '_Vector'),
                (kind, '_construct', 'xrdroot.pyroot.rdf.rvec', '_RVec'),
                (stl._Vector, '_construct', 'pycxx.std.containers', '_Vector'))
     return all(_method(*method) for method in methods)
@@ -211,5 +212,6 @@ def rows(column: Any, maker: Any) -> list[Any] | None:
         vector._bounds = bounds
         vector._data = content[start:stop].astype(dtype, copy=True).reshape(-1)
         vector._size = len(vector._data)
+        vector._small = vector._size <= rvec.inline_capacity(dtype)
         made.append(vector)
     return made
