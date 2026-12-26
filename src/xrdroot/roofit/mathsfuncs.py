@@ -7,6 +7,7 @@ import sys as _sys
 
 from pyroofit.mathsfuncs import (
     approx_erf,
+    asinh,
     bernstein,
     bernstein_events,
     bernstein_integral,
@@ -26,6 +27,7 @@ from pyroofit.mathsfuncs import (
 )
 
 __all__ = [
+    "asinh",
     "approx_erf",
     "bernstein",
     "bernstein_events",

@@ -474,10 +474,6 @@ def test_a_sum_of_functions_prints_its_terms_as_root_does(capsys: Any) -> None:
     ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="realsum.py:50: a term not depending on the observables is not times their volume",
-)
 def test_a_sum_of_functions_integrates_a_term_free_of_the_observable_over_its_range() -> None:
     """A term that does not depend on ``x`` still integrates to itself times the range of ``x``."""
     x = observable()

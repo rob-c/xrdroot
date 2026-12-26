@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from xrdroot.roofit.arg import Proxy, RooAbsArg, _observable_names
+from xrdroot.roofit.arg import Proxy, RooAbsArg, RooRealProxy, _observable_names
 from xrdroot.roofit.collections import RooArgList, RooArgSet
 from xrdroot.roofit.pdfs.basic import RooGaussian
 from xrdroot.roofit.real import RooAbsReal
@@ -57,6 +57,20 @@ def test_a_list_input_prints_its_members_in_brackets() -> None:
     assert Proxy("coefs", RooArgList(a, b), many=True).text() == "coefs=(a,b)"
     assert Proxy("one", a).text() == "one=a"
     assert Proxy("coefs", RooArgList(a, b), many=True).args() == [a, b]
+
+
+def test_a_real_proxy_is_roo_real_proxy_and_assigns_through_to_its_argument() -> None:
+    """Translated ROOT models hold their inputs in ``RooRealProxy`` and assign to them."""
+    from xrdroot.pyroot import ROOT
+
+    x, _m, _s, g = gaussian()
+    assert RooRealProxy.__module__ == "pyroofit.arg"
+    assert ROOT.RooRealProxy is RooRealProxy
+    proxy = RooRealProxy("x", "the x", g, x)
+    assert (float(proxy), proxy.max(), proxy.min()) == (1.0, 10.0, -10.0)
+    g.input = proxy
+    g.input = 2.5
+    assert x.getVal() == 2.5
 
 
 def test_the_names_and_titles_of_a_node_can_be_changed_together() -> None:

@@ -284,6 +284,7 @@ nav:
   - "A class derived from a library header's class is rebased on the library's": discoveries/a-class-derived-from-a-library-headers-class-is-rebased-on-the-librarys.md
   - "The batch-mode RooFit surface is ROOT's shape laid over an event-at-a-time engine": discoveries/the-batch-mode-roofit-surface-is-roots-shape-over-an-event-at-a-time-engine.md
   - "A batch evaluator's model is evaluated once over the whole column": discoveries/a-batch-evaluators-model-is-evaluated-once-over-the-whole-column.md
+  - "A hand-written RooFit model reads its proxies through the C++ virtuals": discoveries/a-hand-written-roofit-model-reads-its-proxies-through-the-c-virtuals.md
   - Instructions:
       - Triage merge conflicts before delegating: instructions/triage-merge-conflicts-mechanically-before-delegating-and-never.md
   - "A NumPy 2 breakage needs a second venv": instructions/a-second-venv-built-as-ci-builds-it-is-the-only-way-to-see-a-numpy-2.md

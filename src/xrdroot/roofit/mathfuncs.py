@@ -5,6 +5,7 @@ from __future__ import annotations
 from .mathsfuncs import (
     __all__,
     approx_erf,
+    asinh,
     bernstein,
     bernstein_events,
     bernstein_integral,
@@ -26,6 +27,7 @@ from .mathsfuncs import (
 __all__ = list(__all__)
 _REEXPORTED = (
     approx_erf,
+    asinh,
     bernstein,
     bernstein_events,
     bernstein_integral,

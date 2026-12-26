@@ -8,6 +8,7 @@ import sys as _sys
 from pyroofit.arg import (
     Proxy,
     RooAbsArg,
+    RooRealProxy,
     _observable_names,
     graph_changed,
 )
@@ -15,6 +16,7 @@ from pyroofit.arg import (
 __all__ = [
     "Proxy",
     "RooAbsArg",
+    "RooRealProxy",
     "_observable_names",
     "graph_changed",
 ]
