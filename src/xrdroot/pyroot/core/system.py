@@ -16,6 +16,7 @@ from __future__ import annotations
 import ctypes
 import os
 import pathlib
+import platform
 import re
 import resource
 import shutil
@@ -479,6 +480,10 @@ class TSystem(TNamed):
 
     def GetBuildArch(self) -> str:
         return os.uname().machine
+
+    def GetBuildNode(self) -> str:
+        """``GetBuildNode``: ROOT's configure-time ``uname -a``, as ``fBuildNode`` holds it."""
+        return " ".join(platform.uname()[:5])
 
     def Now(self) -> int:
         """``Now``: milliseconds of the clock, as ``TTime`` counts them."""

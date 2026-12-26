@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import pathlib
+import platform
 import re
 import time
 
@@ -179,6 +180,7 @@ def test_gsystem_reads_and_sets_the_environment(monkeypatch):
         (ROOT.gSystem.GetUid(), os.getuid()),
         (bool(ROOT.gSystem.GetUserInfo() is None), True),
         (bool(ROOT.gSystem.GetBuildArch()), True),
+        (ROOT.gSystem.GetBuildNode().split()[0], platform.uname().system),
         (bool(ROOT.gSystem.Now() > 0), True),
     )
 
