@@ -56,7 +56,7 @@ dependencies = [
   "pymultiplot @ git+https://github.com/rob-c/pymultiplot@v1.1.4",
   "pycanvas @ git+https://github.com/rob-c/pycanvas@v1.4.8",
   "pytmva @ git+https://github.com/rob-c/pytmva@v1.3.6",
-  "pyroofit @ git+https://github.com/rob-c/pyroofit@v2.3.27",
+  "pyroofit @ git+https://github.com/rob-c/pyroofit@v2.3.28",
   "pydatabrowse @ git+https://github.com/rob-c/pydatabrowse@v2.0.7",
   "pyfitslite @ git+https://github.com/rob-c/pyfitslite@v1.0.0",
 ]

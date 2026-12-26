@@ -323,6 +323,7 @@ nav:
   - "ROOT's CladStorage is a std::vector over pyfit's gradient and curvature": discoveries/roots-clad-storage-is-a-vector-over-pyfits-gradient.md
   - "RooFunctor bindings take ROOT's dimension-first GradFunctor": discoveries/roots-roofunctor-bindings-take-the-gradfunctor-dimension-first.md
   - "A standalone RooDataSet key is read as its own collection": discoveries/a-standalone-roodataset-key-is-read-as-its-own-collection.md
+  - "A linear variable sets the variable it turns": discoveries/a-linear-variable-sets-the-variable-it-turns.md
 
 markdown_extensions:
   - admonition

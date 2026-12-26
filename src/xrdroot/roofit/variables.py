@@ -8,6 +8,7 @@ import sys as _sys
 from pyroofit.variables import (
     RooAbsRealLValue,
     RooConstVar,
+    RooLinearVar,
     RooRealVar,
     RooStringVar,
     is_infinite,
@@ -16,6 +17,7 @@ from pyroofit.variables import (
 __all__ = [
     "RooAbsRealLValue",
     "RooConstVar",
+    "RooLinearVar",
     "RooRealVar",
     "RooStringVar",
     "is_infinite",
