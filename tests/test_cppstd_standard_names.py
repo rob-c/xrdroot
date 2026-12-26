@@ -201,10 +201,13 @@ def test_hash_char_traits_and_the_string_aliases() -> None:
     assert traits.find("abc", ord("b")) == 1
     assert traits.find("abc", ord("z")) > 2  # npos: past the end
     assert traits.to_char_type(65) == "A"
+    assert ROOT.std.basic_string["char"] is str
+
+
+def test_an_initializer_list_builds_each_element_as_its_type() -> None:
     initializer = ROOT.std.initializer_list["int"]
     assert issubclass(initializer, list)
     assert list(initializer(["2", 3.5])) == [2, 3]
-    assert ROOT.std.basic_string["char"] is str
 
 
 def test_a_tuple_is_its_values_and_an_auto_ptr_is_its_object() -> None:
