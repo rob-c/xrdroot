@@ -211,6 +211,24 @@ def test_a_declaration_puts_what_it_declares_in_the_namespace(monkeypatch):
         ROOT.__dict__.pop("answer", None)
 
 
+def test_a_declared_name_is_bound_without_searching_the_namespace(monkeypatch):
+    """``Declare`` publishes its name in the namespace's own dictionary, without autoloading it."""
+
+    def declared():
+        return 42
+
+    def autoload(name):
+        raise AssertionError(f"declaring searched the namespace for {name!r}")
+
+    monkeypatch.setitem(troot._PROVIDED, "autoload", lambda: autoload)
+    assert "declared_probe" not in ROOT.__dict__
+    try:
+        troot._name_declared("declared_probe", declared)
+        assert ROOT.declared_probe is declared
+    finally:
+        ROOT.__dict__.pop("declared_probe", None)
+
+
 def test_load_text_declares_what_the_text_declares(monkeypatch):
     """ROOT's ``LoadText`` is the text of a file the interpreter now holds: what it
     declares is callable at once, which is what roottest's regression tests ask of it."""

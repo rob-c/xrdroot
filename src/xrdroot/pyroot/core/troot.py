@@ -1107,7 +1107,9 @@ def _name_declared(name: str, value: Any) -> None:
     from ..pythonizing import looked_up
 
     pyroot = sys.modules["xrdroot.pyroot"]
-    if isinstance(value, type) or getattr(pyroot, name, None) is not value:
+    # The namespace's own dictionary, not ``getattr``: that would search for the name being
+    # declared, and autoload the translator for an ordinary function declaration.
+    if isinstance(value, type) or pyroot.__dict__.get(name) is not value:
         setattr(pyroot, name, looked_up(value, name))
 
 
