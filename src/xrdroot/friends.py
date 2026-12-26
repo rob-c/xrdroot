@@ -89,7 +89,7 @@ def basket_source(written: str, source: Source) -> Source:
             return companion
     config = source._reopen.config if source._reopen is not None else None
     reopen = Reopener(target, config)
-    opened = Source(reopen(), target, owned=True, reopen=reopen)
+    opened = Source.opening(reopen, target, reopen)
     source.companions.append(opened)
     return opened
 

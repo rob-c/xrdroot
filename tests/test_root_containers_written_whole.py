@@ -13,6 +13,7 @@ description in the file.
 
 from __future__ import annotations
 
+import weakref
 from pathlib import Path
 from typing import Any
 
@@ -317,3 +318,17 @@ void const_read(const char *name) { TFile f(name); auto h = (ConstHolder*)f.Get(
     DECLARED["const_read"](path)
     assert capsys.readouterr().out == "1 5\n"
     assert open_root(path)["h"]["v1"] == [{"n": 5}]
+
+
+def test_asking_a_file_for_a_whole_object_does_not_keep_its_source(tmp_path: Path) -> None:
+    """The cache of a class's whole-object reader must not point back at the file."""
+    run_source(FLAT, "whole_cache.C")
+    path = tmp_path / "flat.root"
+    DECLARED["flat_write"](str(path))
+    opened = open_root(str(path))
+    source = opened._source
+    reference = weakref.ref(source)
+    found = opened["p"]
+    assert found is not None
+    del found, opened, source
+    assert reference() is None

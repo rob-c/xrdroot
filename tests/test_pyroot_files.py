@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pathlib
 import struct
+from typing import Any
 
 import pytest
 
@@ -1037,3 +1038,32 @@ def test_the_files_a_program_leaves_open_are_held_by_being_that_file():
     assert id(first) not in files._OPEN and id(second) in files._OPEN
     files._close_all()
     assert files._OPEN == {} and not second.IsOpen()
+
+
+def test_a_source_in_a_cycle_closes_before_its_handle_finalises(tmp_path: Any) -> None:
+    """A source has to be allocated before the handle it owns.
+
+    Python finalises cyclic garbage in allocation order. A source made around an
+    already-open handle asks to close it after the handle's own finaliser has
+    warned ``unclosed file`` in whichever test triggers the collection.
+    """
+    import gc
+    import sys
+
+    path = tmp_path / "ring.root"
+    made = ROOT.TFile(str(path), "RECREATE")
+    made.Close()
+    seen: list[Any] = []
+    previous = sys.unraisablehook
+    sys.unraisablehook = seen.append
+    try:
+        def held() -> None:
+            opened = xrdroot.open_root(str(path))
+            ring = [opened]
+            ring.append(ring)
+
+        held()
+        gc.collect()
+    finally:
+        sys.unraisablehook = previous
+    assert not [item for item in seen if isinstance(item.exc_value, ResourceWarning)]

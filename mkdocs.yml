@@ -294,6 +294,7 @@ nav:
   - "A URL has two doors, so a write refusal belongs in TFile.__init__": gotchas/a-url-has-two-doors-so-a-write-refusal-belongs-in-tfile-init.md
   - "A file xrdroot writes names xrdroot, and the harness masks that name only": instructions/a-file-says-xrdroot-wrote-it-and-the-harness-masks-only-that.md
   - "A tree's own back-pointers and the shorthand closures must be weak": discoveries/a-trees-own-back-pointers-and-the-shorthand-closures-must-be-weak.md
+  - "Allocate a source before its handle and let a field keep only its store": discoveries/allocate-a-source-before-its-handle-and-let-a-field-keep-only-its-store.md
 
 markdown_extensions:
   - admonition

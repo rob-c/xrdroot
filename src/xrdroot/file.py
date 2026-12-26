@@ -17,7 +17,7 @@ import os
 import struct
 import weakref
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, Any
+from typing import IO, TYPE_CHECKING, Any, cast
 
 from .buffer import Buffer, as_datetime
 from .compression import decompress
@@ -201,6 +201,22 @@ class Source:
         if owned and "://" in name:
             _closed_at_exit(self)
 
+    @classmethod
+    def opening(
+        cls, opener: Callable[[], IO[bytes]], name: str, reopen: Reopener | None = None
+    ) -> Source:
+        """Open ``name`` through ``opener``, with this source older than the handle it wraps.
+
+        Python finalises the objects of a cyclic garbage collection in allocation order.
+        A source made around a handle that already exists is asked to close after the
+        handle's own finaliser has run, which warns ``unclosed file`` in whichever test
+        triggers the collection; a source allocated first closes its handle first.
+        """
+        made = cls.__new__(cls)
+        cls.__init__(made, cast(IO[bytes], None), name, True, reopen)
+        made.handle = opener()
+        return made
+
     def __del__(self) -> None:
         """Close the handle this object opened, so a file nobody closed is still no leak.
 
@@ -257,7 +273,9 @@ class Source:
         if found is None:
             from .interp import whole_object
 
-            found = self._wholes[(classname, version)] = whole_object(classname, self, version)
+            found = self._wholes[(classname, version)] = whole_object(
+                classname, weakref.proxy(self), version
+            )
         return found
 
     def _adopt(self) -> None:
@@ -802,9 +820,9 @@ def open_root(target: Any, *, config: Config | None = None) -> ROOTFile:
     # The opener is kept, not just called: a worker process reading this tree
     # needs a handle of its own, and this is how it gets one.
     reopen = Reopener(target, config)
-    handle = reopen()
+    source = Source.opening(reopen, str(target), reopen)
     try:
-        return ROOTFile(Source(handle, str(target), owned=True, reopen=reopen))
+        return ROOTFile(source)
     except BaseException:
-        handle.close()  # a file that will not open should not leak the handle
+        source.close()  # a file that will not open should not leak the handle
         raise
