@@ -71,16 +71,17 @@ def test_a_file_a_test_leaves_open_is_closed_and_no_longer_gfile(tmp_path: Path)
         file.Close()
 
 
-def test_an_installed_line_processor_is_put_back() -> None:
+def test_the_line_processor_fixture_starts_and_ends_each_test_without_one() -> None:
     from xrdroot.pyroot.core import troot
 
     troot.set_line_processor(lambda line: 1)
     try:
         restored = _conftest("_no_installed_line_processor")()
         next(restored)
+        assert troot._PROCESSOR == []
         troot.set_line_processor(lambda line: 2)
         _finish(restored)
-        assert troot._PROCESSOR[0]("x") == 1
+        assert troot._PROCESSOR == []
     finally:
         troot.set_line_processor(None)
 

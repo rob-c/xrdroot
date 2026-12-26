@@ -192,18 +192,21 @@ def _no_installed_line_processor():
 
     ``gROOT.ProcessLine`` keeps the translator's function in ``troot._PROCESSOR`` after the
     first call that found it; a later test that replaces the translator module still sees
-    that cached callable unless the process starts each test without one.
+    that cached callable unless the process starts each test without one. A module-scoped
+    fixture can call C++ before this fixture is entered, so both ends start empty rather
+    than restoring what happened to be cached then.
     """
     import sys
 
     troot = sys.modules.get("xrdroot.pyroot.core.troot")
-    saved = list(troot._PROCESSOR) if troot is not None else None
+    if troot is not None:
+        troot._PROCESSOR[:] = []
     try:
         yield
     finally:
         troot = sys.modules.get("xrdroot.pyroot.core.troot")
         if troot is not None:
-            troot._PROCESSOR[:] = saved or []
+            troot._PROCESSOR[:] = []
 
 
 @pytest.fixture(autouse=True)
