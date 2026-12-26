@@ -572,3 +572,9 @@ def test_a_zero_function_has_no_moments_to_give():
     assert f2.CentralMoment2(1, 0, 1, 0, 0, 1) == 0.0
     assert f3.Moment3(1, 0, 1, 0, 0, 1, 0, 0, 1) == 0.0
     assert f3.CentralMoment3(1, 0, 1, 0, 0, 1, 0, 0, 1) == 0.0
+
+
+def test_a_weighted_box_function_reports_its_wrapped_functions_names():
+    f2 = ROOT.TF2("weighted2", "x*y", 0, 1, 0, 1)
+    weighted = funcs._BoxWeighted(f2, ((0, 1.0, 0.0),))
+    assert (weighted.ClassName(), weighted.GetName()) == (f2.ClassName(), f2.GetName())
