@@ -55,8 +55,15 @@ def test_an_eval_backend_is_a_command_with_a_name_and_a_number():
                                         backend.CodegenNoGrad)]
     assert names == ["legacy", "cuda", "codegen", "codegen_no_grad"]
     assert backend.defaultValue() == 1 and backend("CPU").value() == 1
+    default = backend.defaultValue()
+    assert default == 1 and default == "cpu"
+    assert default != "cuda" and default != 2
+    assert isinstance(default, backend) and default.name() == "cpu"
+    assert backend(1).name() == "cpu"
     with pytest.raises(ValueError, match="not one of RooFit's backends"):
         ROOT.RooFit.EvalBackend("gpu")
+    with pytest.raises(ValueError, match="not one of RooFit's backends"):
+        ROOT.RooFit.EvalBackend(9)
 
 
 def test_std_get_takes_an_element_of_a_tuple_pair_or_vector_and_a_lone_value_is_its_own_first():

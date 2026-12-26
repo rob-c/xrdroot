@@ -226,7 +226,12 @@ class EvalBackend(RooCmdArg):
         CodegenNoGrad = "codegen_no_grad"
 
     def __init__(self, backend: Any = "cpu") -> None:
-        text = backend._backend if isinstance(backend, EvalBackend) else str(backend).lower()
+        if isinstance(backend, EvalBackend):
+            text = backend._backend
+        elif isinstance(backend, int) and not isinstance(backend, bool):
+            text = next((name for name, value in BACKENDS.items() if value == backend), "")
+        else:
+            text = str(backend).lower()
         if text not in BACKENDS:
             raise ValueError(f"'{backend}' is not one of RooFit's backends: {', '.join(BACKENDS)}")
         super().__init__("EvalBackend", text)
@@ -260,7 +265,29 @@ class EvalBackend(RooCmdArg):
 
     @staticmethod
     def defaultValue() -> int:
-        return BACKENDS["cpu"]
+        return _BackendValue("cpu")
+
+
+class _BackendValue(int, EvalBackend):
+    """``EvalBackend::defaultValue()``: ROOT's enum value, usable both as its number and
+    as the command a C++ variable declared ``EvalBackend backend = ...`` is implicitly
+    made into."""
+
+    def __new__(cls, backend: str) -> _BackendValue:
+        return int.__new__(cls, BACKENDS[backend])
+
+    def __init__(self, backend: str) -> None:
+        EvalBackend.__init__(self, backend)
+
+    def __eq__(self, other: Any) -> bool:
+        if isinstance(other, str):
+            return self._backend == other.lower()
+        return int.__eq__(self, other)
+
+    def __ne__(self, other: Any) -> bool:
+        return not self.__eq__(other)
+
+    __hash__ = int.__hash__
 
 
 class _Namespace:
