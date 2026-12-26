@@ -23,9 +23,11 @@ from typing import Any
 
 import numpy as np
 
+from ...pycxx.runtime.objects import NullPointer
 from ..core.declared import made_from
 from ..core.files import items_dressed
 from ..core.genvector import four_vector
+from ..core.objects import _NullPointer
 from ._base import _TObjectLike
 from .addresses import Value
 from .core import python_value
@@ -210,16 +212,29 @@ def _is_entry_list(value: Any) -> bool:
 
 
 def _tree_of(tree: Any, where: Any) -> Any:
-    """The tree a reader walks: a tree, or a tree's name and the file or directory it is in.
+    """The tree a reader walks: a tree, or a tree's name and the file or directory it is in."""
+    if not isinstance(tree, str):
+        return _tree_object(tree)
+    return _tree_named(tree, where)
+
+
+def _tree_object(tree: Any) -> Any:
+    """A tree given as an object: a typed null pointer is no tree, anything else wraps."""
+    from . import wrap
+
+    if isinstance(tree, (NullPointer, _NullPointer)):
+        return None
+    return tree if hasattr(tree, "_batch") else wrap(tree)
+
+
+def _tree_named(tree: str, where: Any) -> Any:
+    """A tree looked up by name; one that is not there is ROOT's error and no tree.
 
     A name given no directory is looked for in ``gDirectory``, as ROOT's ``TTreeReader(keyname)``
-    looks for it; one that is not there is ROOT's error, and a reader with no tree - which
-    says ``kEntryNoTree`` of every entry it is asked for - rather than a refusal here.
+    looks for it; the reader then says ``kEntryNoTree`` of every entry rather than refusing.
     """
     from . import wrap
 
-    if not isinstance(tree, str):
-        return tree if hasattr(tree, "_batch") else wrap(tree)
     if where is None:
         from ..core.directories import gDirectory
 

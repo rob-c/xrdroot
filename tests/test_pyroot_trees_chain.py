@@ -13,6 +13,7 @@ import pytest
 
 import xrdroot
 import xrdroot.pyroot as ROOT
+from xrdroot.pycxx.runtime.objects import NullPointer
 from xrdroot.pyroot.stl import std
 from xrdroot.pyroot.trees import (
     TChain,
@@ -182,6 +183,19 @@ def test_a_reader_is_made_from_a_tree_a_chain_a_path_or_nothing(files):
         assert empty.Next() and empty.GetTree().GetEntries() == PER_FILE
         from_xrd = TTreeReader(f["events"])
         assert from_xrd.GetEntries() == PER_FILE
+
+
+def test_a_reader_told_a_null_tree_has_no_tree():
+    """A cast null pointer is no tree: the reader stays on ``kEntryNoTree`` and ``GetTree``
+    answers nothing, as it does for a name ROOT could not find."""
+    for null in (ROOT.MakeNullPointer("TTree"), NullPointer("TTree*")):
+        reader = TTreeReader()
+        reader.SetTree(null)
+        assert reader.GetTree() is None
+        assert (reader.GetEntryStatus(), reader.IsInvalid()) == (
+            TTreeReader.kEntryNoTree,
+            True,
+        )
 
 
 def test_a_reader_given_an_entry_list_walks_only_its_entries(files):
