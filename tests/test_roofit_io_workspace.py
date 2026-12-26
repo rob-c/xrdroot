@@ -168,3 +168,15 @@ def test_a_log_normal_systematics_formula_reads_back_by_its_numbered_variables()
     for pull, value in ((1.5, 1.6074268420962645), (-0.7, -0.5592570547576211)):
         ws.var("alpha_syst2").setVal(pull)
         assert formula.getVal() == pytest.approx(value, rel=1e-12)
+
+
+def test_a_standalone_argset_key_keeps_its_shared_binning() -> None:
+    """ROOT 6.16 wrote a RooArgSet key alone, with an old linked list of shared binnings."""
+    with open_root(str(DATA / "roofit-realvar-binnings.root")) as f:
+        from_file = f["SetWithX"]
+    local = RooArgSet()
+    from_file.snapshot(local)
+    x = local["x"]
+    assert x.hasBinning("sharedBinning")
+    binning = x.getBinning("sharedBinning")
+    assert (binning.lowBound(), binning.highBound(), binning.binWidth(0)) == (-5.0, 10.0, 10.0)

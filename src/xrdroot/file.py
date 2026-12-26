@@ -596,6 +596,12 @@ class Directory:
             return require("io.workspace", "RooWorkspace")(
                 key.buffer(self._source), self._source.streamers()
             )
+        if key.classname in ("RooArgSet", "RooArgList"):  # a collection with no workspace around it
+            from .plugins import require
+
+            return require("io.roofit_object", "default")(
+                key.buffer(self._source), self._source.streamers(), key.classname
+            )
         from .interp import Refused
 
         column = self._source.whole(key.classname, _recorded_version(key, self._source))

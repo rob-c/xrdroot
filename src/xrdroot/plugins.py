@@ -26,6 +26,9 @@ PROVIDERS: dict[tuple[str, str], tuple[str, str, str]] = {
     ('io.workspace', 'RooWorkspace'): (
         'roofit', 'xrdroot.roofit.io.workspace', 'read_workspace',
     ),
+    ('io.roofit_object', 'default'): (
+        'roofit', 'xrdroot.roofit.io.read', 'read_object',
+    ),
     ('canvas.streamer', 'TCanvas'): (
         'graphics', 'xrdroot.canvas.streamer', 'streamer_for',
     ),
