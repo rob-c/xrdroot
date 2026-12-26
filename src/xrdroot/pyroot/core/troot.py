@@ -1097,6 +1097,28 @@ def SetHeuristicMemoryPolicy(enabled: Any) -> bool:
 gROOT = TROOT()
 
 
+def _already_bound(pyroot: Any, name: str, value: Any) -> bool:
+    """Whether the namespace's own lookup already answers ``name`` with ``value``.
+
+    Only the namespace's dictionary, a macro's variables and the session's declared table
+    are consulted; asking the namespace further would autoload the translator for the name
+    being declared.
+    """
+    if name in pyroot.__dict__:
+        return bool(pyroot.__dict__[name] is value)
+    variables = pyroot.__dict__["_VARIABLES"]
+    if name in variables:
+        return bool(variables[name].read() is value)
+
+    from ...pycxx.runtime.namespace import DECLARED
+    from ..pythonizing import looked_up
+
+    for each in (name, name + "_"):
+        if each in DECLARED:
+            return bool(looked_up(DECLARED[each], name) is value)
+    return False
+
+
 def _name_declared(name: str, value: Any) -> None:
     """``ROOT.name`` of what ``gInterpreter.Declare`` declared: a class, or a global.
 
@@ -1107,9 +1129,7 @@ def _name_declared(name: str, value: Any) -> None:
     from ..pythonizing import looked_up
 
     pyroot = sys.modules["xrdroot.pyroot"]
-    # The namespace's own dictionary, not ``getattr``: that would search for the name being
-    # declared, and autoload the translator for an ordinary function declaration.
-    if isinstance(value, type) or pyroot.__dict__.get(name) is not value:
+    if isinstance(value, type) or not _already_bound(pyroot, name, value):
         setattr(pyroot, name, looked_up(value, name))
 
 

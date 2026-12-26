@@ -4,4 +4,4 @@
 
 ## What to do
 
-`_name_declared` reads `pyroot.__dict__` instead. A declared class is always bound and a function is bound unless that dictionary already holds the same function, so no autoload search happens for an ordinary declaration. `tests/test_pyroot_groot.py` covers publishing with an autoload provider that raises, and the fake-translator declaration test now passes on its own.
+`_name_declared` now asks only the namespace's own dictionary, a macro's variables and the session's `DECLARED` table. A declared class is always bound; a function is bound only when those places do not already answer its name with that exact object, so `__getattr__` keeps returning the live overload set as later lines declare more overloads. `tests/test_pyroot_groot.py` covers publishing with an autoload provider that raises and hiding a macro variable, and `tests/test_pycint_session_functions.py` keeps the overload-set tests passing.

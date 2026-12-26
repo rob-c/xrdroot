@@ -229,6 +229,22 @@ def test_a_declared_name_is_bound_without_searching_the_namespace(monkeypatch):
         ROOT.__dict__.pop("declared_probe", None)
 
 
+def test_a_declared_name_hides_a_macro_variable_of_the_same_name(monkeypatch):
+    """A declaration the namespace does not hold itself replaces a macro variable of its name."""
+    from xrdroot.pycxx.variables import VARIABLES, Variable
+
+    monkeypatch.setitem(VARIABLES, "declared_probe", Variable({"held": 7}, "held"))
+
+    def declared():
+        return 42
+
+    try:
+        troot._name_declared("declared_probe", declared)
+        assert ROOT.declared_probe is declared
+    finally:
+        ROOT.__dict__.pop("declared_probe", None)
+
+
 def test_load_text_declares_what_the_text_declares(monkeypatch):
     """ROOT's ``LoadText`` is the text of a file the interpreter now holds: what it
     declares is callable at once, which is what roottest's regression tests ask of it."""
