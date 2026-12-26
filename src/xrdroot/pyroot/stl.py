@@ -14,6 +14,7 @@ import numpy
 from ..cppstd import bitset, random, stdlib, vectorassign, vectorvalue
 from ..cppstd import containers as _generic
 from ..cppstd.containers import _ARRAY_TYPE as _ARRAY_TYPE
+from ..cppstd.containers import _CHAR_TYPES as _CHAR_TYPES
 from ..cppstd.containers import _DTYPE_CLASSES as _DTYPE_CLASSES
 from ..cppstd.containers import _DTYPE_META as _DTYPE_META
 from ..cppstd.containers import _DTYPE_NAMES as _DTYPE_NAMES
@@ -244,7 +245,10 @@ class _RVecTemplate(_Template):
     """
 
     def __getitem__(self, arguments: Any) -> Any:
-        return _rvec_of(arguments)
+        given = arguments[0] if isinstance(arguments, tuple) and len(arguments) == 1 else arguments
+        if isinstance(given, str) and given in _CHAR_TYPES:
+            return _rvec_of(given)
+        return _Template.__getitem__(self, arguments)
 
 
 _generic.set_type_resolver(_resolve_root_type)

@@ -126,6 +126,9 @@ def test_a_character_rvec_name_does_not_turn_the_number_class_into_text() -> Non
     assert characters is not numeric
     assert getattr(numeric, "chars", False) is False
     assert isinstance(numeric([1, 2]).data(), np.ndarray)
+    assert stl.TEMPLATES["RVec"]["char"] is characters
+    assert stl.TEMPLATES["RVec"][np.dtype("int8")] is numeric
+    assert stl.class_for("ROOT::VecOps::RVec<double>") is ROOT.RVec["double"]
 
 
 def test_a_vector_of_characters_is_shown_as_the_numbers_it_holds() -> None:
