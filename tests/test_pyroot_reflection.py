@@ -394,8 +394,10 @@ def test_a_container_is_interpreted_until_a_dictionary_is_generated_for_it():
     container = ROOT.TClass.GetClass("vector<TObject*>")
     size = container.GetMethodWithPrototype("size", "")
     assert (container.GetState(), ROOT.TClass.kInterpreted) == (3, 3)
-    assert ROOT.gInterpreter.GenerateDictionary("vector<TObject*>") == 0
+    assert not container.IsLoaded()
+    assert ROOT.gInterpreter.GenerateDictionary("vector<TObject*>") == 1
     again = ROOT.TClass.GetClass("vector<TObject*>")
+    assert again.IsLoaded()
     expect(
         (again.GetState(), ROOT.TClass.kHasTClassInit),
         (again.GetState(), ROOT.TClass.kLoaded),
@@ -433,8 +435,19 @@ def test_a_declared_classs_method_is_found_by_name_and_prototype():
     )
 
 
+def test_generate_dictionary_refuses_an_empty_class_list_as_root_does(capsys):
+    """``TCling::GenerateDictionary`` says what it was not given, under its full scope."""
+    assert ROOT.gInterpreter.GenerateDictionary("", "") == 0
+    assert ROOT.gInterpreter.GenerateDictionary(None, None) == 0
+    printed = capsys.readouterr().err
+    assert printed == (
+        "Error in <TInterpreter::TCling::GenerateDictionary>: "
+        "Cannot generate dictionary without passing classes.\n"
+    ) * 2
+
+
 def test_a_dictionary_generated_for_several_classes_is_noted_for_each():
-    assert ROOT.gInterpreter.GenerateDictionary("vector<int>; std::vector<double>; ") == 0
+    assert ROOT.gInterpreter.GenerateDictionary("vector<int>; std::vector<double>; ") == 1
     expect(
         (ROOT.TClass.GetClass("vector<int>").GetState(), ROOT.TClass.kHasTClassInit),
         (ROOT.TClass.GetClass("std::vector<double>").GetState(), ROOT.TClass.kHasTClassInit),

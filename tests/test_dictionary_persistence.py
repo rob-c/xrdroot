@@ -38,7 +38,7 @@ def test_a_reference_follows_a_file_layout_into_a_loaded_dictionary():
     old = ref.GetClass()
     assert old is not None and not old.IsLoaded()
     ROOT.gInterpreter.Declare("struct DelayedPoint { int x; };")
-    assert ref.GetClass().IsLoaded() and ref.GetClass() != old
+    assert ref.GetClass().HasInterpreterInfo() and ref.GetClass() != old
     assert ROOT.TClassRef(ref.GetClass()).GetName() == "DelayedPoint"
 
 

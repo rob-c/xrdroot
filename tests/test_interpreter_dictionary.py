@@ -41,12 +41,12 @@ def test_a_dictionary_translates_multiple_headers_and_concrete_template_types() 
     interp.AddIncludePath(directory)
     request = "digitiser::Row;digitiser::Box<double>;vector<digitiser::Row>;Bin; "
     headers = 'row.h; <vector>; "bins.h";row.h;'
-    assert interp.GenerateDictionary(request, headers) == 0
+    assert interp.GenerateDictionary(request, headers) == 1
     row = ROOT.digitiser.Row
     assert row(5).square() == 25
     _check_selected_types()
     _check_declaration(first)
-    assert interp.GenerateDictionary(request, headers) == 0
+    assert interp.GenerateDictionary(request, headers) == 1
     assert ROOT.digitiser.Row is row
     assert len(loading.LOADED) == 1
 
@@ -74,13 +74,13 @@ def _check_declaration(first: Path) -> None:
 
 def test_a_missing_header_and_an_unknown_class_cannot_register_a_dictionary(capsys) -> None:
     generate = ROOT.gInterpreter.GenerateDictionary
-    assert generate("Absent", "missing.h") == 1
+    assert generate("Absent", "missing.h") == 0
     assert "missing.h" in capsys.readouterr().err
     Path("present.h").write_text("struct Present {};")
-    assert generate("Absent", "present.h") == 1
+    assert generate("Absent", "present.h") == 0
     assert "Absent" in capsys.readouterr().err
     assert not loading.LOADED and "Absent" not in reflection.GENERATED
-    assert generate("std::vector<int>", "vector;ROOT/RVec.hxx;TObject.h") == 0
+    assert generate("std::vector<int>", "vector;ROOT/RVec.hxx;TObject.h") == 1
     assert ROOT.TClass.GetClass("vector<int>").GetState() == ROOT.TClass.kHasTClassInit
 
 

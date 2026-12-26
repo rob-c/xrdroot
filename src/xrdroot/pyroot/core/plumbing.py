@@ -57,7 +57,10 @@ class TClassRef:
         from .reflection import FILE_INFOS, TClass
 
         found = TClass.GetClass(self._name)
-        if found is None or not (found.IsLoaded() or self._name in FILE_INFOS):
+        described = found is not None and (
+            found.GetState() >= found.kInterpreted or self._name in FILE_INFOS
+        )
+        if not described:
             return None
         return found
 

@@ -2291,11 +2291,8 @@ class TClass(TNamed):
         )
 
     def IsLoaded(self) -> bool:
-        """A declaration in an included header alone does not load a dictionary."""
-        filename = getattr(self._declared(), "_cxx_decl_", ("",))[0]
-        if filename.endswith((".h", ".hh", ".hpp", ".hxx")) and self.IsForeign():
-            return _dictionaried(self._name)
-        return self.HasDictionary()
+        """``IsLoaded``: is the class's state ``kHasTClassInit``, as ROOT answers?"""
+        return self.GetState() == self.kHasTClassInit
 
     def GetAttributeMap(self) -> Any:
         """``GetAttributeMap()``: genreflex/dictionary metadata attached to this class."""
@@ -4857,6 +4854,7 @@ def _load_container(text: str) -> None:
     head = text.partition("<")[0]
     if gInterpreter.autoloading and head in COLLECTIONS:
         gSystem.Load(f"lib{head}Dict")
+        note_generated_dictionary(text)
 
 
 def _lookup_registered(text: str, load: bool, spelled: Any, silent: bool = False) -> TClass | None:

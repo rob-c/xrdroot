@@ -235,10 +235,10 @@ def generate_dictionary(classes: str, headers: str) -> int:
     try:
         library = _generated(selected_names, headers)
     except CxxError as why:
-        message("Error", "TInterpreter::GenerateDictionary", str(why))
-        return 1
+        message("Error", "TInterpreter::TCling::GenerateDictionary", str(why))
+        return 0
     load_library(library)
-    return 0
+    return 1
 
 
 def _select_alias_targets(library: Library, text: str) -> None:

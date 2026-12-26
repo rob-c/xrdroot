@@ -5646,12 +5646,13 @@ writing the module and adding its name to that list.
 Use `gInterpreter.GenerateDictionary` to translate declarations in local headers. The
 interpreter looks in the working directory and directories added with `AddIncludePath`.
 It resolves template specialisations and records the class declaration for `TClass`.
+Like ROOT's, it answers 1 when the dictionary was generated and 0 when it could not be.
 
 ```python
 from xrdroot import pyroot as ROOT
 
 ROOT.gInterpreter.AddIncludePath("include")
-if ROOT.gInterpreter.GenerateDictionary("detector::Hit;detector::Box<double>", "hits.hpp"):
+if not ROOT.gInterpreter.GenerateDictionary("detector::Hit;detector::Box<double>", "hits.hpp"):
     raise RuntimeError("The detector dictionary could not be generated.")
 hit = ROOT.TClass.GetClass("detector::Hit")
 print(hit.GetDeclFileName(), hit.GetDeclFileLine(), hit.Size())

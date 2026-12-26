@@ -1272,15 +1272,20 @@ class TInterpreter:
         """Read the headers before registering the dictionary for the requested classes.
 
         Without a header the declarations are already in the session, as they are
-        for a container such as ``std::vector<int>``.
+        for a container such as ``std::vector<int>``. The answer is ROOT's: one
+        when a dictionary was generated and zero when it could not be.
         """
         from .reflection import note_generated_dictionary
 
+        if classes is None or str(classes) == "":
+            message("Error", "TInterpreter::TCling::GenerateDictionary",
+                    "Cannot generate dictionary without passing classes.")
+            return 0
         if headers:
             generate = plugins.require("interpreter.generate_dictionary")
             return int(generate(str(classes), str(headers)))
         note_generated_dictionary(classes)
-        return 0
+        return 1
 
     #: Whether a name nothing declared is looked for in the libraries a rootmap lists.
     autoloading = True
