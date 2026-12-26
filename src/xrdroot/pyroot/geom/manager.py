@@ -13,17 +13,19 @@ where a point is and where a ray goes (:mod:`.aligning`).
 
 from __future__ import annotations
 
+import threading
 import weakref
 from typing import Any
 
 from ...errors import UnsupportedFeatureError
 from ..core.collections import THashList, TObjArray
-from ..core.messages import Fatal, Info
+from ..core.messages import Fatal, Info, Warning
 from ..core.objects import TNamed
 from .aligning import Aligning
 from .changes import changed
 from .makers import Makers
 from .matrices import LISTED, TGeoHMatrix, gGeoIdentity
+from .navigation import TGeoNavigatorArray
 from .optical import OpticalTables
 from .painting import walk
 from .shapewrite import ROOM
@@ -111,9 +113,20 @@ class TGeoManager(Makers, OpticalTables, Aligning):
         #: ``GetTopNode``'s node, made the first time it is asked for.
         self._top_node: Any = None
         self._painter = TVirtualGeoPainter()
-        _CURRENT[:] = [self]
+        #: This thread's navigators, and the lock guarding the map every thread shares.
+        self._navigators: dict[int, TGeoNavigatorArray] = {}
+        self._navigator_lock = threading.Lock()
+        self._guide = None
+        self._multi_thread = False
+        self._max_threads = 0
         from ..core.troot import gROOT
 
+        previous = _CURRENT[0] if _CURRENT else None
+        if previous is not None:
+            gone = f"Deleting previous geometry: {previous.GetName()}/{previous.GetTitle()}"
+            Warning("TGeoManager::Init", gone)
+            gROOT.GetListOfGeometries().Remove(previous)
+        _CURRENT[:] = [self]
         gROOT.GetListOfGeometries().Add(self)
         if _hello:
             _said("TGeoManager::TGeoManager",
@@ -349,6 +362,14 @@ class TGeoManager(Makers, OpticalTables, Aligning):
 
     def IsClosed(self) -> bool:
         return self._closed
+
+    def _destruct(self) -> None:
+        """``~TGeoManager``: ``gGeoManager`` is null again, and the geometry is unlisted."""
+        if _CURRENT and _CURRENT[0] is self:
+            _CURRENT.clear()
+        from ..core.troot import gROOT
+
+        gROOT.GetListOfGeometries().Remove(self)
 
     # -- how it is drawn ----------------------------------------------------------
 

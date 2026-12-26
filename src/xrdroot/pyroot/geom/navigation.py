@@ -12,15 +12,17 @@ answers. ``TGeoManager`` has the same methods, which are its navigator's.
 
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 from ...cppstd import contraction
 from ...errors import UnsupportedFeatureError
 from ...geom.navigate import BIG, Frame, Navigator, Place, Priority, Track
+from ..core.collections import TObjArray
 from ..core.objects import TObject
 from .layout import Layout, frame_of, matrix_of, numbered
 
-__all__ = ["Navigating", "TGeoNavigator"]
+__all__ = ["Navigating", "TGeoNavigator", "TGeoNavigatorArray"]
 
 #: What a navigator keeps when the geometry it goes about is laid out again.
 KEPT = ("point", "direction", "last_point", "last_safety", "safe", "outside", "on_boundary",
@@ -249,6 +251,10 @@ class TGeoNavigator(TObject):
     def GetLevel(self) -> int:
         return self._way.level
 
+    def GetStackLevel(self) -> int:
+        """``GetStackLevel``: how many pushed paths are waiting to be popped."""
+        return len(self._way.stack)
+
     def GetCurrentNode(self) -> Any:
         return self._way.current.tag
 
@@ -288,23 +294,124 @@ class TGeoNavigator(TObject):
         master[:3] = self._way.frame.to_master_direction(_three((local,)))
 
 
+class TGeoNavigatorArray(TObjArray):
+    """``TGeoNavigatorArray``: one thread's navigators, and the one that thread is using."""
+
+    def __init__(self, manager: Any) -> None:
+        super().__init__()
+        self._manager = manager
+        self._current: TGeoNavigator | None = None
+
+    def AddNavigator(self) -> TGeoNavigator:
+        """``AddNavigator``: a navigator for this array's manager, made the thread's current."""
+        navigator = TGeoNavigator(self._manager)
+        self.Add(navigator)
+        self._current = navigator
+        return navigator
+
+    def GetCurrentNavigator(self) -> TGeoNavigator | None:
+        return self._current
+
+    def SetCurrentNavigator(self, index: int) -> TGeoNavigator | None:
+        found = self.At(int(index))
+        current = found if isinstance(found, TGeoNavigator) else None
+        self._current = current
+        return current
+
+
 class Navigating:
-    """What ``TGeoManager`` does by its navigator: each of these is that one's method."""
+    """What ``TGeoManager`` does by its navigator: each of these is that one's method.
+
+    ROOT keeps one array per thread, and each thread's current navigator inside it. A
+    single-threaded geometry keeps its one navigator in ``_guide``; once
+    ``SetMaxThreads`` has made the geometry multi-threaded, every thread that asks for
+    a navigator gets its own, so concurrent tracks do not share a stack or a place."""
+
+    #: Supplied by the ``TObject`` the manager composes this half into.
+    Error: Any
+    _closed: bool
 
     _guide: TGeoNavigator | None = None
+    _navigators: dict[int, TGeoNavigatorArray]
+    _navigator_lock: threading.Lock
+    _multi_thread: bool = False
+    _max_threads: int = 0
 
     def GetCurrentNavigator(self) -> TGeoNavigator:
-        """``GetCurrentNavigator``: the geometry's one navigator."""
-        if self._guide is None:
-            self._guide = TGeoNavigator(self)
-        return self._guide
+        """``GetCurrentNavigator``: the navigator this thread is using, made if it has none."""
+        ident = threading.get_ident()
+        with self._navigator_lock:
+            array = self._array(ident)
+            if not self._multi_thread:
+                if self._guide is None:
+                    self._guide = array.AddNavigator()
+                return self._guide
+            current = array.GetCurrentNavigator()
+            if current is None:
+                current = array.AddNavigator()
+            return current
 
-    def AddNavigator(self) -> Any:
-        raise UnsupportedFeatureError(
-            "TGeoManager::AddNavigator - a second navigator for another thread - is not "
-            "supported by xrdroot.pyroot, which follows one track at a time; use "
-            "GetCurrentNavigator() instead."
-        )
+    def AddNavigator(self) -> TGeoNavigator:
+        """``AddNavigator``: a new navigator for this thread, and that thread's current one.
+
+        The first navigator a single-threaded geometry makes is also its guide, so
+        ``GetCurrentNavigator`` and the array's current navigator stay the same unless a
+        caller asks for a second one explicitly."""
+        with self._navigator_lock:
+            array = self._array(threading.get_ident())
+            navigator = array.AddNavigator()
+            if not self._multi_thread and self._guide is None:
+                self._guide = navigator
+            return navigator
+
+    def _array(self, ident: int) -> TGeoNavigatorArray:
+        array = self._navigators.get(ident)
+        if array is None:
+            array = TGeoNavigatorArray(self)
+            self._navigators[ident] = array
+        return array
+
+    def GetListOfNavigators(self) -> TGeoNavigatorArray | None:
+        """``GetListOfNavigators``: this thread's navigators, or nothing before its first."""
+        with self._navigator_lock:
+            return self._navigators.get(threading.get_ident())
+
+    def SetCurrentNavigator(self, index: int) -> bool:
+        """``SetCurrentNavigator``: pick this thread's navigator by its place in its array."""
+        with self._navigator_lock:
+            array = self._navigators.get(threading.get_ident())
+            if array is None:
+                self.Error("SetCurrentNavigator", "No navigator defined for this thread")
+                return False
+            navigator = array.SetCurrentNavigator(index)
+            if navigator is None:
+                self.Error("SetCurrentNavigator",
+                           f"Navigator {index} not existing for this thread")  # fmt: skip
+                return False
+            if not self._multi_thread:
+                self._guide = navigator
+            return True
+
+    def SetMaxThreads(self, nthreads: int) -> None:
+        """``SetMaxThreads``: allow ``nthreads`` tracks, once the geometry is closed."""
+        if not self._closed:
+            self.Error(
+                "SetMaxThreads",
+                "Cannot set maximum number of threads before closing the geometry",
+            )
+            return
+        with self._navigator_lock:
+            self._max_threads = int(nthreads) + 1
+            if self._max_threads > 0:
+                self._multi_thread = True
+
+    def GetMaxThreads(self) -> int:
+        """``GetMaxThreads``: how many threads the geometry allows."""
+        return self._max_threads - 1
+
+    def IsMultiThread(self) -> bool:
+        """``IsMultiThread``: whether ``SetMaxThreads`` has made the geometry multi-threaded."""
+        return self._multi_thread
 
 
 def _forwarded(name: str) -> Any:

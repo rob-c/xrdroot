@@ -26,6 +26,7 @@ import numpy as np
 from ...geom.inside import depth as _depth
 from ...geom.inside import inside as _inside
 from ...geom.navigate import TOLERANCE
+from ...rdf.frame import GetThreadPoolSize, IsImplicitMTEnabled
 from ..core.messages import message
 from ..core.objects import TNamed, TObject
 from .matrices import TGeoHMatrix, gGeoIdentity
@@ -377,7 +378,16 @@ class TGeoChecker(TObject):
             "TGeoNode::CheckOverlaps",
             f"--- found {len(candidates)} candidates in {time.perf_counter() - started:g}",
         )
-        message("Info", "TGeoNode::CheckOverlaps", "--- checking candidates with 1 threads...")
+        nthreads = max(1, int(GetThreadPoolSize()))
+        if IsImplicitMTEnabled():
+            checking = f"--- checking candidates with {nthreads} threads..."
+        else:
+            checking = (f"--- checking candidates with {nthreads} threads "
+                        f"(use ROOT::EnableImplicitMT(N) to change)...")  # fmt: skip
+        message("Info", "TGeoNode::CheckOverlaps", checking)
+        if nthreads > 1:
+            self._manager.SetMaxThreads(nthreads)
+        self._manager.GetCurrentNavigator()
         started = time.perf_counter()
         for candidate in candidates:
             overlap = candidate.found()

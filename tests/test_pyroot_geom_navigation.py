@@ -97,8 +97,7 @@ def test_the_node_met_next_is_gone_to_without_moving_the_point() -> None:
 
 @pytest.mark.parametrize(
     ("call", "said"),
-    [(lambda g: g.AddNavigator(), "one track at a time"),
-     (lambda g: g.IsSameLocation(1, 2, 3), "compare what FindNode"),
+    [(lambda g: g.IsSameLocation(1, 2, 3), "compare what FindNode"),
      (lambda g: g.Step(), "call FindNextBoundaryAndStep"),
      (lambda g: g.FindNormal(), "gives the point it is met at"),
      (lambda g: g.FindNormalFast(), "TGeoManager::FindNormal"),

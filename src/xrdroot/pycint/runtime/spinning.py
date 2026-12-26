@@ -37,9 +37,9 @@ class atomic(_atomic):
         _shared()
         return bool(self._value)
 
-    def load(self) -> Any:
+    def load(self, order: Any = None) -> Any:
         _shared()
-        return super().load()
+        return super().load(order)
 
     def __eq__(self, other: object) -> bool:
         _shared()

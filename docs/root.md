@@ -1961,7 +1961,12 @@ the unit it states, and a placement both turned and mirrored is written with its
 `TGeoManager` has the same methods, which are its navigator's. Nodes declared to
 overlap (`AddNodeOverlap`) and assemblies are searched in ROOT's order, with its
 tolerances and its rounding, so every path, step and point is ROOT's to the last
-bit. `TGeoPhysicalNode::Align` moves one placed volume and no other like it, and a
+bit. A closed geometry made multi-threaded by `SetMaxThreads(n)` gives the calling
+thread an `AddNavigator()` of its own: `GetCurrentNavigator()` returns that
+thread's navigator (or the single shared guide before then), `GetListOfNavigators()`
+returns its `TGeoNavigatorArray` once it has asked for one, and `SetCurrentNavigator(i)`
+selects one of its navigators. `TGeoPhysicalNode::Align` moves one placed volume and no
+other like it, and a
 `TGeoParallelWorld` puts the nodes named to it before whatever they have been
 moved into:
 
@@ -1984,11 +1989,13 @@ but a point or a ray in it is refused rather than answered nearly right.
 locking (locking whichever system a construction first observed), and GDML
 `<material>` / `<element>` definitions are read wherever they appear in a GDML
 document. `TGeoManager::CheckOverlaps` and `TGeoChecker` / `TGeoOverlap` detect
-daughter overlaps and extrusions by sampling the surfaces shapes are drawn at.
+daughter overlaps and extrusions by sampling the surfaces shapes are drawn at, and
+report the thread count they use, following `GetThreadPoolSize()` and making the
+geometry multi-threaded when more than one worker is in the pool.
 
 **What is refused.** Points and rays in volumes that are not
 boxes, divided volumes or stretched placements, the normals of surfaces
-(`FindNormal`), a second navigator, a parallel world searched by a tree of boxes
+(`FindNormal`), a parallel world searched by a tree of boxes
 (`SetAccelerationMode(kBVH)`) and `TGeoVolume::Divide` are refused by name, as is
 writing a geometry with physical nodes or a parallel world to a ROOT file. The
 widgets that exist only to be clicked - `TControlBar`

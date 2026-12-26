@@ -39,7 +39,7 @@ from .matrices import (
     TGeoTranslation,
     gGeoIdentity,
 )
-from .navigation import TGeoNavigator
+from .navigation import TGeoNavigator, TGeoNavigatorArray
 from .nuclides import TGeoBatemanSol, TGeoDecayChannel, TGeoElementRN, TGeoElemIter
 from .optical import TGDMLMatrix, TGeoBorderSurface, TGeoOpticalSurface, TGeoSkinSurface
 from .parallelworld import TGeoParallelWorld
@@ -102,7 +102,8 @@ __all__ = [
     "TGeoBoolNode", "TGeoUnion", "TGeoIntersection", "TGeoSubtraction",
     "TGDMLMatrix", "TGeoOpticalSurface", "TGeoSkinSurface", "TGeoBorderSurface",
     "TGeoShapeAssembly", "TGeoVolume", "TGeoVolumeAssembly", "TGeoNode", "TGeoNodeMatrix",
-    "TGeoPatternFinder", "TGeoNavigator", "TGeoParallelWorld", "TGeoPhysicalNode",
+    "TGeoPatternFinder", "TGeoNavigator", "TGeoNavigatorArray", "TGeoParallelWorld",
+    "TGeoPhysicalNode",
     "TGeoChecker", "TGeoOverlap",
     "Geom", "TGeoColorScheme", "EGeoColorSet", "TGeoNodeOffset", "TGeoVolumeMulti", *PATTERNS,
 ]  # fmt: skip

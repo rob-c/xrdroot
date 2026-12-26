@@ -1,0 +1,5 @@
+ROOT's `TGeoManager` keeps a map from a thread id to that thread's `TGeoNavigatorArray`, so each worker has its own current navigator and path stack. `SetMaxThreads` refuses before `CloseGeometry` and stores `fMaxThreads = nthreads + 1`, so `GetMaxThreads()` returns one less; `IsMultiThread()` stays true even after a later negative call. Before the geometry is multi-threaded, `GetCurrentNavigator()` is one shared guide, and `GetListOfNavigators()` is null for a thread that has not asked for a navigator. Making a manager when one is current warns `Deleting previous geometry: <name>/<title>` and unlists the old one; `delete gGeoManager` clears it. `CheckOverlaps` reads `GetThreadPoolSize()` and calls `SetMaxThreads(n)` when `n > 1`, changing its message to `--- checking candidates with N threads...`.
+
+## What xrdroot keeps
+- `TGeoNavigatorArray` subclasses `TObjArray`; `Navigating` keeps one per `threading.get_ident()` under a lock once `SetMaxThreads` makes it multi-threaded.
+- `TGeoManager._destruct()` nulls `_CURRENT` when it still names this manager and unlists it.
