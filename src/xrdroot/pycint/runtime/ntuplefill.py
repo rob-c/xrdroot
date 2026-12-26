@@ -10,6 +10,7 @@ from __future__ import annotations
 import inspect
 import math
 import types
+from functools import partial
 from typing import Any, cast
 
 import numpy as np
@@ -18,6 +19,7 @@ from ...hist import Axis, Histogram, Traits
 from ...pyroot.core.hists import TH1D, TH1F
 from ...pyroot.core.rootns import TSeqI
 from ...pyroot.trees.batch import Batch
+from ...pyroot.trees.core import _batch_backing
 from ...pyroot.trees.ntuple import TNtuple, TNtupleD
 from ...pyroot.trees.reader import TTreeReader, TTreeReaderValue
 from ...roofit.fitting import hfnative
@@ -122,6 +124,9 @@ def _tree_backing(tree: Any) -> bool:
     if not hfnative.instance(tree._batch, (Batch,)):
         return False
     callback = tree._batch._source
+    if type(callback) is partial:
+        return (callback.func is _batch_backing and not callback.keywords
+                and len(callback.args) == 1 and callback.args[0]() is tree)
     return (type(callback) is types.MethodType and callback.__self__ is tree
             and callback.__func__ is cast(Any, type(tree))._backing)
 

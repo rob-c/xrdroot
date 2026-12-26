@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import weakref
 from collections.abc import Callable, MutableMapping
-from typing import Any, Generic, TypeVar, cast
+from typing import Any, Generic, TypeVar, cast, overload
 
 from ..core.objects import TAttFill, TAttLine, TAttMarker, TNamed, TObject
 
@@ -33,7 +33,7 @@ __all__ = ["_TObjectLike", "hooks", "ListOf"]
 _Ref = TypeVar("_Ref")
 
 
-class _BackRef(Generic[_Ref]):
+class _BackRef(property, Generic[_Ref]):
     """A back-reference to a parent that does not keep the parent alive.
 
     A branch, leaf or index points back at the tree that owns it, as ROOT's C++ classes point
@@ -42,30 +42,42 @@ class _BackRef(Generic[_Ref]):
     handle can be finalized before the source's own destructor runs - so the pointer is stored
     in a weakref wherever the target allows one.  Stand-ins without weak references keep a
     strong one, so test doubles still answer.
+
+    It is a ``property`` whose accessors are plain functions here, so the native-callback check
+    still sees a descriptor that reads no model callback and keeps the batch paths available.
     """
 
     def __init__(self, name: str) -> None:
-        self._ref = f"_{name}_ref"
-        self._strong = f"_{name}_strong"
+        ref = f"_{name}_ref"
+        strong = f"_{name}_strong"
 
-    def __get__(self, obj: Any, owner: type[Any] | None = None) -> _Ref:
-        if obj is None:
-            return cast(_Ref, self)
-        ref = obj.__dict__.get(self._ref)
-        return cast(_Ref, obj.__dict__.get(self._strong) if ref is None else ref())
+        def get(obj: Any) -> _Ref:
+            held = obj.__dict__.get(ref)
+            return cast(_Ref, obj.__dict__.get(strong) if held is None else held())
 
-    def __set__(self, obj: Any, value: Any) -> None:
-        if value is None:
-            obj.__dict__[self._ref] = None
-            obj.__dict__.pop(self._strong, None)
-            return
-        try:
-            obj.__dict__[self._ref] = weakref.ref(value)
-        except TypeError:
-            obj.__dict__[self._ref] = None
-            obj.__dict__[self._strong] = value
-        else:
-            obj.__dict__.pop(self._strong, None)
+        def put(obj: Any, value: Any) -> None:
+            if value is None:
+                obj.__dict__[ref] = None
+                obj.__dict__.pop(strong, None)
+                return
+            try:
+                obj.__dict__[ref] = weakref.ref(value)
+            except TypeError:
+                obj.__dict__[ref] = None
+                obj.__dict__[strong] = value
+            else:
+                obj.__dict__.pop(strong, None)
+
+        super().__init__(get, put)
+
+    @overload
+    def __get__(self, obj: None, owner: type[Any]) -> _BackRef[_Ref]: ...
+
+    @overload
+    def __get__(self, obj: Any, owner: type[Any] | None = None) -> _Ref: ...
+
+    def __get__(self, obj: Any, owner: type[Any] | None = None) -> Any:
+        return super().__get__(obj, owner)
 
 
 class _Hooks:

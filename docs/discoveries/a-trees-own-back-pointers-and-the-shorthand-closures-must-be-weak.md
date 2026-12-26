@@ -19,6 +19,13 @@ graph LR
   Graph --> Result --> Error --> Traceback --> Graph
 ```
 
+`_BackRef` is a `property` subclass whose `fget`/`fset` are plain functions. The native-callback
+check (`hfnative._attribute`) accepts only a `property` over plain `FunctionType` accessors, and a
+custom descriptor instance is treated as an ordinary class attribute; making it a property keeps the
+batched `TNtuple::Fill` path enabled. `ntuplefill._tree_backing` accepts both the
+`partial(_batch_backing, weakref.ref(tree))` callback and the legacy bound `_batch_backing` method, so
+the tests that inject a plain `Source` double still work.
+
 `tests/test_pyroot_trees_read.py`, `tests/test_pyroot_trees_friends.py` and
 `tests/test_cint_declared_classes.py` assert the source is dead immediately after the owning object
 is dropped, and `tests/test_pyroot_rdf_sources.py` asserts it for a frame whose loop failed.
