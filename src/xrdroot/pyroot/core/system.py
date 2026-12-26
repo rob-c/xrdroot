@@ -294,6 +294,10 @@ class _Internal:
             from ..rdf import treeutils
 
             return getattr(treeutils, name)
+        if name == "VecOps":
+            from ..rdf.rvec import InternalVecOps
+
+            return InternalVecOps
         raise AttributeError(f"ROOT has Internal.{name}; xrdroot.pyroot does not yet")
 
 

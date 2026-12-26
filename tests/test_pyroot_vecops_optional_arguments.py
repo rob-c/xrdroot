@@ -64,6 +64,113 @@ def test_vecops_reads_a_std_vector_and_plain_values_as_they_are() -> None:
     assert ROOT.VecOps.Mean(ROOT.RVecD([2.0, 4.0]), 0.0) == 3.0
 
 
+def test_an_integer_rvec_divides_as_c_does() -> None:
+    numbers = ROOT.RVecI([1, 2, 3])
+    other = ROOT.RVecI([3, 4, 5])
+    assert list(numbers / other) == [0, 0, 0]
+    assert list(numbers / 2) == [0, 1, 1]
+    assert list(-numbers / 2) == [0, -1, -1]
+    assert list(2 / numbers) == [2, 1, 0]
+    assert (numbers / other).dtype == numbers.dtype
+    assert list(ROOT.RVecD([1.5, 2.5]) / 2) == [0.75, 1.25]
+
+
+def test_an_rvec_swap_exchanges_two_small_vectors() -> None:
+    first = ROOT.RVecI([1, 2, 3])
+    second = ROOT.RVecI([4, 5])
+    ROOT.VecOps.swap(first, second)
+    assert (list(first), list(second)) == ([4, 5], [1, 2, 3])
+    assert first.isSmall()
+    assert second.isSmall()
+    words = ROOT.RVec["std::string"](["a"])
+    others = ROOT.RVec["std::string"](["b", "c"])
+    words.swap(others)
+    assert (list(words), list(others)) == (["b", "c"], ["a"])
+    first.swap(first)
+    assert list(first) == [4, 5]
+
+
+def test_an_rvec_swap_exchanges_regular_and_adopting_storage() -> None:
+    backing = ROOT.RVecI([7, 8, 9])
+    adopting = ROOT.RVecI(backing.data(), backing.size())
+    regular = ROOT.RVecI(list(range(20)))
+    ROOT.VecOps.swap(adopting, regular)
+    assert list(adopting) == list(range(20))
+    assert adopting.isSmall() is False
+    assert adopting.Owns()
+    assert list(regular) == [7, 8, 9]
+    assert regular.isSmall() is False
+    assert regular.Owns() is False
+
+
+def test_a_small_rvec_swap_with_an_adopting_one_keeps_both_allocated() -> None:
+    small = ROOT.RVecI([1, 2, 3])
+    adopted_backing = ROOT.RVecI([4, 5, 6])
+    adopted = ROOT.RVecI(adopted_backing.data(), adopted_backing.size())
+    ROOT.VecOps.swap(small, adopted)
+    assert list(small) == [4, 5, 6]
+    assert small.Owns() is False
+    assert list(adopted) == [1, 2, 3]
+    assert adopted.Owns() is True
+
+
+def test_an_adopting_rvec_swap_with_a_small_one_keeps_both_allocated() -> None:
+    small = ROOT.RVecI([7, 8])
+    backing = ROOT.RVecI([9, 10, 11])
+    adopting = ROOT.RVecI(backing.data(), backing.size())
+    ROOT.VecOps.swap(adopting, small)
+    assert list(adopting) == [7, 8]
+    assert adopting.Owns() is True
+    assert list(small) == [9, 10, 11]
+    assert small.Owns() is False
+    assert adopting.isSmall() is False
+    assert small.isSmall() is False
+
+
+def test_an_rvec_swap_grows_vectors_that_cannot_hold_each_other() -> None:
+    grew = ROOT.RVecI()
+    for number in range(13):
+        grew.push_back(number)
+    assert grew.isSmall() is False
+    reserved = ROOT.RVecI()
+    reserved.reserve(20)
+    assert reserved.isSmall() is False
+    long_regular = ROOT.RVecI(list(range(20)))
+    small_long = ROOT.RVecI([1, 2, 3])
+    ROOT.VecOps.swap(small_long, long_regular)
+    assert small_long.isSmall() is False and long_regular.isSmall() is False
+    long_regular_again = ROOT.RVecI(list(range(20)))
+    small_long_again = ROOT.RVecI([1, 2, 3])
+    ROOT.VecOps.swap(long_regular_again, small_long_again)
+    assert long_regular_again.isSmall() is False and small_long_again.isSmall() is False
+    assigned = ROOT.RVecI()
+    assigned.assign(range(20))
+    assert assigned.isSmall() is False
+
+
+def test_root_internal_vecops_reports_the_inline_storage_size() -> None:
+    sizes = ROOT.Internal.VecOps.RVecInlineStorageSize
+    assert sizes.value["int"] == 12
+    assert sizes.value["double"] == 8
+    assert repr(ROOT.Internal.VecOps) == "<namespace ROOT::Internal::VecOps>"
+
+
+def test_root_vdt_exposes_the_fast_maths_functions() -> None:
+    import math
+
+    assert ROOT.vdt.fast_exp(1.0) == pytest.approx(math.exp(1.0), rel=1e-6)
+    assert ROOT.vdt.fast_log(1.0) == 0.0
+    assert ROOT.vdt.fast_sin(0.0) == 0.0
+    assert ROOT.vdt.fast_cos(0.0) == 1.0
+    assert repr(ROOT.vdt) == "<namespace vdt>"
+    with pytest.raises(AttributeError, match="vdt has no_such_function"):
+        _ = ROOT.vdt.no_such_function
+
+
+def test_root_vdt_is_the_same_namespace_each_time() -> None:
+    assert ROOT.vdt is ROOT.vdt
+
+
 def test_a_predicate_comparator_is_turned_into_root_s_three_way_order() -> None:
     def less(a: int, b: int) -> bool:
         return a < b

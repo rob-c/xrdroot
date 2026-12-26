@@ -207,6 +207,8 @@ def _session_member(name: str) -> _typing.Any:
         application = plugins.require("interpreter.application")
         globals()["gApplication"] = application
         return application
+    if name == "vdt":
+        return globals().setdefault("vdt", _Vdt())
     if name == "CPyCppyy":
         from .. import plugins
 
@@ -215,6 +217,35 @@ def _session_member(name: str) -> _typing.Any:
             return offered().gbl.CPyCppyy
         raise AttributeError("ROOT has CPyCppyy; xrdroot.pyroot does not yet")
     return _session_class(name)
+
+
+#: The fast maths ``ROOT.vdt`` offers when ROOT is built with VDT (it is).
+_VDT_NAMES = (
+    "fast_exp",
+    "fast_log",
+    "fast_sin",
+    "fast_cos",
+    "fast_tan",
+    "fast_asin",
+    "fast_acos",
+    "fast_atan",
+)
+
+
+class _Vdt:
+    """``vdt::``: ROOT's vectorised maths library, reached through ``ROOT.vdt``."""
+
+    def __getattr__(self, name: str) -> _typing.Any:
+        if name in _VDT_NAMES:
+            from ..cppstd import cmath
+
+            found = getattr(cmath, name)
+            setattr(self, name, found)
+            return found
+        raise AttributeError(f"vdt has {name}; xrdroot does not yet")
+
+    def __repr__(self) -> str:
+        return "<namespace vdt>"
 
 
 def __getattr__(name: str) -> _typing.Any:
@@ -226,7 +257,7 @@ def __getattr__(name: str) -> _typing.Any:
         return _VARIABLES[name].read()  # a macro's own, whatever ROOT has by that name
     if name in _LAZY:
         return _interpreter()
-    if name in ("TRint", "TApplication", "gApplication", "CPyCppyy"):
+    if name in ("TRint", "TApplication", "gApplication", "CPyCppyy", "vdt"):
         return _session_member(name)
     if name == "__all__":
         _gather_later()

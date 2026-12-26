@@ -24,7 +24,7 @@ from __future__ import annotations
 import copy
 from collections.abc import Callable, Iterable
 from functools import cmp_to_key
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 
@@ -49,14 +49,33 @@ __all__ = ["RVec", "RVecB", "RVecC", "RVecD", "RVecF", "RVecI", "RVecL", "RVecLL
 _NO_FALLBACK = object()
 
 
+def _integral_quotient(found: Any, given: list[Any]) -> Any:
+    """A true-divide result as C's integer quotient when every operand is integral."""
+    if not all(np.asarray(each).dtype.kind in "iu" for each in given):
+        return None
+    dtypes = [np.asarray(each).dtype for each in given if np.ndim(each)]
+    return np.trunc(found).astype(np.result_type(*dtypes))
+
+
+def _ufunc_result(ufunc: Any, found: Any, given: list[Any], first: Any) -> Any:
+    """The value a ufunc gives back: an ``RVec`` for an RVec's left side, C's quotient for ints."""
+    if ufunc is np.true_divide:
+        quotient = _integral_quotient(found, given)
+        if quotient is not None:
+            found = quotient
+    return found if isinstance(first, np.ndarray) else _made(found)
+
+
 class _RVec(np.lib.mixins.NDArrayOperatorsMixin, _Vector):  # type: ignore[misc]
     """An ``RVec`` of one element type: a vector that does NumPy's arithmetic."""
 
-    __slots__ = ("_lent",)
+    __slots__ = ("_lent", "_small")
 
     def __init__(self, *arguments: Any) -> None:
         #: Whether the elements were read through a pointer this vector was handed.
         self._lent = False
+        #: Whether the storage is still the vector's inline buffer, as ROOT's ``isSmall`` asks.
+        self._small = True
         super().__init__(*arguments)
 
     def _construct(self, first: Any, *rest: Any) -> None:
@@ -65,11 +84,31 @@ class _RVec(np.lib.mixins.NDArrayOperatorsMixin, _Vector):  # type: ignore[misc]
         memory = first.data() if isinstance(first, _Vector) else first
         if not (isinstance(memory, np.ndarray) and _is_count(rest)):
             super()._construct(first, *rest)
+            self._small = len(self._data) <= inline_capacity(self.dtype)
             return
         lent = np.asarray(memory).reshape(-1)[: rest[0]]
         self._data = lent if lent.dtype == self.dtype else lent.astype(self.dtype)
         self._size = len(self._data)
         self._lent = self._data.base is not None
+        self._small = False
+
+    def _room(self, size: int) -> None:
+        """Grow the storage - and once past the inline buffer, it stops being small."""
+        if self._small and int(size) > inline_capacity(self.dtype):
+            self._small = False
+        super()._room(size)
+
+    def push_back(self, value: Any) -> None:
+        """Append one element, leaving the inline buffer once there is no room for it."""
+        if self._small and self._size + 1 > inline_capacity(self.dtype):
+            self._small = False
+        super().push_back(value)
+
+    def assign(self, values: Any, *rest: Any) -> None:
+        """Replace the elements, keeping ROOT's inline-vs-allocated storage state."""
+        super().assign(values, *rest)
+        if self._small and len(self._data) > inline_capacity(self.dtype):
+            self._small = False
 
     def at(self, index: int, fallback: Any = _NO_FALLBACK) -> Any:
         """The element at ``index``, or ``fallback`` past the end, as ROOT's RVec overloads it."""
@@ -98,7 +137,7 @@ class _RVec(np.lib.mixins.NDArrayOperatorsMixin, _Vector):  # type: ignore[misc]
         if out is not None:
             returns = tuple(each if each is not None else found[i] for i, each in enumerate(out))
             return returns[0] if len(returns) == 1 else returns
-        return found if isinstance(inputs[0], np.ndarray) else _made(found)
+        return _ufunc_result(ufunc, found, given, inputs[0])
 
     def __getitem__(self, index: Any) -> Any:
         if type(index) is not int and isinstance(index, (list, np.ndarray, _Vector)):
@@ -121,7 +160,7 @@ class _RVec(np.lib.mixins.NDArrayOperatorsMixin, _Vector):  # type: ignore[misc]
         destroyed, so ``isSmall`` is false for good after the vector has grown - and false
         for a vector reading through memory it was handed, which is not its own buffer.
         """
-        return not self._lent and len(self._data) <= inline_capacity(self.dtype)
+        return self._small
 
     def Owns(self) -> bool:
         """ROOT's ``Owns()``: whether the memory is this vector's, and not one it adopted.
@@ -129,7 +168,35 @@ class _RVec(np.lib.mixins.NDArrayOperatorsMixin, _Vector):  # type: ignore[misc]
         The buffer a pointer and a count were read through is the caller's - until the
         vector grows, when it allocates memory of its own and the borrowed one is let go.
         """
-        return not (self._lent and self._data.base is not None)
+        return not self._lent
+
+    def swap(self, other: Any) -> None:
+        """Exchange this vector's contents with ``other``, as ``RVec::swap`` does.
+
+        Two allocated vectors exchange their buffers; two small ones exchange elements. A
+        small vector meeting an adopting one becomes adopting as well, and both allocated
+        vectors keep their storage classes.
+        """
+        if self is other:
+            return
+        if (not self._small and not other._small) or (self._small and other._lent) or (
+            other._small and self._lent
+        ):
+            data, size, lent = self._data, self._size, self._lent
+            self._data, self._size, self._lent = other._data, other._size, other._lent
+            other._data, other._size, other._lent = data, size, lent
+            self._small = other._small = False
+            return
+        mine = np.array(self._data[: self._size], copy=True)
+        theirs = np.array(other._data[: other._size], copy=True)
+        if len(theirs) > inline_capacity(self.dtype):
+            self._small = False
+        if len(mine) > inline_capacity(other.dtype):
+            other._small = False
+        self._data = theirs.astype(self.dtype, copy=True).reshape(-1)
+        self._size = len(theirs)
+        other._data = mine.astype(other.dtype, copy=True).reshape(-1)
+        other._size = len(mine)
 
     def __eq__(self, other: object) -> Any:
         return _made(np.equal(self._elements(), self._compared_with(other)))
@@ -189,6 +256,27 @@ def _is_count(rest: tuple[Any, ...]) -> bool:
     return len(rest) == 1 and isinstance(rest[0], (int, np.integer))
 
 
+class _RVecInlineStorageSize:
+    """ROOT's ``ROOT::Internal::VecOps::RVecInlineStorageSize<T>::value``."""
+
+    value: ClassVar[dict[str, int]] = {
+        spelled: inline_capacity(kind) for spelled, kind in DTYPES.items()
+    }
+
+
+class _InternalVecOps:
+    """``ROOT::Internal::VecOps``: ROOT's own storage queries for ``RVec``."""
+
+    RVecInlineStorageSize = _RVecInlineStorageSize
+
+    def __repr__(self) -> str:
+        return "<namespace ROOT::Internal::VecOps>"
+
+
+#: ``ROOT::Internal::VecOps``.
+InternalVecOps = _InternalVecOps()
+
+
 class _Elements(list[Any]):
     """The memory of an ``RVec`` of objects. ``data()`` points at it, and a pointer is shown
     as what it points at: the first of them."""
@@ -243,6 +331,12 @@ class _ObjectRVec(_ObjectVector):
     def resize(self, size: int, value: Any = None) -> None:
         self._own()
         super().resize(size, value)
+
+    def swap(self, other: Any) -> None:
+        """Exchange this vector's elements and lent state with ``other``."""
+        items, lent = self._items, self._lent
+        self._items, self._lent = other._items, other._lent
+        other._items, other._lent = items, lent
 
 
 def _rvec_class(kind: Any) -> type:
@@ -660,10 +754,16 @@ def _from_rvec(values: Any) -> Any:
     return values.data() if isinstance(values, _RVec) else np.asarray(values)
 
 
+def _swap_values(first: Any, second: Any) -> None:
+    """``ROOT::VecOps::swap(a, b)``: exchange two RVecs' contents in place."""
+    first.swap(second)
+
+
 class _VecOps:
     """``ROOT.VecOps``: ROOT's functions of one collection, and ``RVec`` itself."""
 
     RVec = RVec
+    swap = staticmethod(_swap_values)
     Map = staticmethod(_map)
     Filter = staticmethod(_filter)
     AsRVec = staticmethod(_as_rvec)

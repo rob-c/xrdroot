@@ -4031,7 +4031,10 @@ first or last `n`, padded with a default), `Nonzero`, `Where`, `Argsort`,
 `Range`, `Combinations`, `DeltaPhi`, `DeltaR2`, `DeltaR`, `InvariantMass` and
 `InvariantMasses`; so are `<cmath>` and `TMath`, element by element over
 collections, casts in all three spellings, and an `RVec`'s `size()`,
-`empty()`, `front()`, `back()` and `at(i)`. `rdfentry_` and `rdfslot_` are
+`empty()`, `front()`, `back()` and `at(i)`. `ROOT.VecOps.swap(a, b)` exchanges two
+`RVec`s, `ROOT.Internal.VecOps.RVecInlineStorageSize.value["int"]` is ROOT's inline
+capacity for a type, and `ROOT.vdt.fast_exp` and its siblings are the VDT fast maths
+functions. `rdfentry_` and `rdfslot_` are
 columns of every frame, and so, as in ROOT, are the names they had when its
 frame was `TDataFrame` - `tdfentry_` and `tdfslot_`, aliases that no list of
 columns shows. A C++ lambda is refused, naming a Python callable —
