@@ -157,6 +157,19 @@ def test_an_add_with_an_option_keeps_the_objects_name_and_its_option_on_its_link
     )
 
 
+def test_an_array_and_a_sorted_list_ignore_the_option_their_add_takes():
+    array = ROOT.TObjArray()
+    held = ROOT.TNamed("old", "Old")
+    array.Add(held, "ignored")
+    sorted_list = ROOT.TSortedList()
+    other = ROOT.TNamed("kept", "Kept")
+    sorted_list.Add(other, "also_ignored")
+    expect(
+        (held.GetName(), "old"),
+        (other.GetName(), "kept"),
+    )
+
+
 def test_links_walk_a_list():
     held = ROOT.TList()
     expect(

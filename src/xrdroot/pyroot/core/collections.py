@@ -181,12 +181,6 @@ def _kept_as_given(obj: Any) -> Any:
     return obj.__deref__() if hasattr(obj, "__deref__") else obj
 
 
-def _named_by(obj: Any, option: str) -> None:
-    """``Add(obj, option)``'s option, which names the object ROOT is about to add."""
-    if option and hasattr(obj, "SetName"):
-        obj.SetName(option)
-
-
 def __getattr__(name: str) -> Any:
     """``ROOT.list`` and its kin: the ``std::`` template of that name, of the element type
     asked for.
@@ -371,12 +365,11 @@ class TCollection(TObject):
         )
 
     def Add(self, obj: Any, opt: str = "") -> None:
-        """``Add(obj[, opt])``: at the end, ROOT's option naming the object when it names one."""
+        """``Add(obj[, opt])``: at the end; the option word names no object in ROOT here."""
         if obj is None and type(self) is TList:
             from .messages import message
 
             message("Error", "TList::AddLast", "argument is a null pointer")
-        _named_by(obj, opt)
         obj = _kept_as_given(obj)
         with MUTEX:
             self._items.append(obj)
@@ -750,7 +743,6 @@ class TSortedList(TList):
 
     def Add(self, obj: Any, opt: str = "") -> None:
         """``Add(obj[, opt])``: into its place, if the object knows how to be compared."""
-        _named_by(obj, opt)
         if not obj.IsSortable():
             self.Error("Add", "object must be sortable")
             return
@@ -793,7 +785,6 @@ class FunctionList(TList):
         return self._functions if isinstance(getattr(obj, "_xrd", None), Function) else self._extras
 
     def Add(self, obj: Any, opt: str = "") -> None:
-        _named_by(obj, opt)
         home = self._home(obj)
         home.append(obj._xrd if home is self._functions else obj)
 
