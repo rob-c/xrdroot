@@ -543,3 +543,21 @@ def test_a_kinematic_call_in_a_derived_method_asks_the_object_first() -> None:
         "t.C",
     )
     assert "inherited(self, 'DeltaPhi', ROOT)(float32(f32(0.0)), float32(f32(1.0)))" in python
+
+
+def test_a_default_capture_holds_a_loop_variables_value(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``[=]`` copies a loop variable when each lambda is made, as C++ does; without the
+    copy every lambda reads the loop's last value, and TBufferMerger's parallel tree fill
+    sums the wrong entries."""
+    source = """
+    #include <functional>
+    #include <vector>
+    void t() {
+        std::vector<std::function<int()>> fs;
+        for (int i = 0; i < 3; ++i) { fs.push_back([=]() { return i; }); }
+        printf("%d %d %d\\n", fs[0](), fs[1](), fs[2]());
+    }
+    """
+    assert printed(capsys, source) == "0 1 2\n"

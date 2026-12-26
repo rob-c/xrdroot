@@ -327,6 +327,7 @@ nav:
   - "An integral lists its observable before its function": discoveries/an-integral-lists-its-observable-before-its-function.md
   - "A qualified data member in a method is read on this": discoveries/a-qualified-data-member-in-a-method-is-read-on-this.md
   - "A matrix typedef matches its overload and a complex pair is a block": discoveries/a-matrix-typedef-matches-its-overload-and-a-complex-pair-is-a-block.md
+  - "A default capture copies the loop variable when the lambda is made": discoveries/a-default-capture-copies-the-loop-variable-when-the-lambda-is-made.md
 
 markdown_extensions:
   - admonition
