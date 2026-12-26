@@ -7,6 +7,8 @@ import sys as _sys
 
 from pyroofit.data.store import (
     RooAbsData,
+    RooAbsDataStore,
+    RooVectorDataStore,
     copies_of,
     is_arg,
     value_text,
@@ -14,6 +16,8 @@ from pyroofit.data.store import (
 
 __all__ = [
     "RooAbsData",
+    "RooAbsDataStore",
+    "RooVectorDataStore",
     "copies_of",
     "is_arg",
     "value_text",

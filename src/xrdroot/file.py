@@ -643,7 +643,7 @@ class Directory:
             return require("io.workspace", "RooWorkspace")(
                 key.buffer(self._source), self._source.streamers()
             )
-        if key.classname in ("RooArgSet", "RooArgList"):  # a collection with no workspace around it
+        if key.classname in ("RooArgSet", "RooArgList", "RooDataSet", "RooDataHist"):
             from .plugins import require
 
             return require("io.roofit_object", "default")(

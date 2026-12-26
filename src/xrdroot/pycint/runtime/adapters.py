@@ -36,6 +36,7 @@ from .root import ROOT
 __all__ = [
     "c_time",
     "delete",
+    "heap_object",
     "float32",
     "iterate",
     "fscanf",
@@ -72,6 +73,13 @@ def c_time(timer: Any = None) -> float:
 
     pinned = pinned_seed()
     return float(pinned) if pinned is not None else _unpinned_time(timer)
+
+
+def heap_object(value: Any) -> Any:
+    """``new T(...)``: mark the object as built on the heap, for ``RooAbsData::IsOnHeap``."""
+    if hasattr(value, "__dict__"):
+        value._cxx_on_heap = True
+    return value
 
 
 def delete(obj: Any) -> None:

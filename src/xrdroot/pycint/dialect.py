@@ -553,7 +553,7 @@ VIEWS = ("Row", "Column", "Diag", "Sub", "Flat", "Row_const", "Column_const", "D
 #: motion of GenVector, whose ``operator=`` converts: ``EulerAngles e; e = Rotation3D(a);`` is
 #: the angles of that rotation.
 ASSIGNED = re.compile(
-    rf"^(?:TRef|TMatrix.*(?:{'|'.join(VIEWS)})|TMatrix[DFS](?:Sym)?|RooRealVar|RooCategory"
+    rf"^(?:TRef|TMatrix.*(?:{'|'.join(VIEWS)})|TMatrix[DFS](?:Sym)?|RooRealVar|RooStringVar|RooCategory"
     r"|optional|variant"
     r"|Rotation(?:3D|X|Y|Z|ZYX)|EulerAngles|AxisAngle|Quaternion|LorentzRotation|Boost[XYZ]?"
     r"|(?:Transform|Translation|Plane)3D)$",
@@ -1014,6 +1014,7 @@ ROOT = Dialect(
         {"RResultPtr", "RDF::RResultPtr", "ROOT::RDF::RResultPtr", "RFieldObject"}
     ),
     assigned_pattern=ASSIGNED,
+    new_wrapper="heap_object",
     number_filled=NUMBER_FILLED,
     wrapped_values=re.compile(r"^ROOT::RResult$"),
     discarded=_discarded,
