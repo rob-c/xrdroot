@@ -396,6 +396,9 @@ def _bytes_into(target: Any, data: bytes) -> None:
             "TSocket::RecvRaw cannot fill a char array declared char name[n], which is text a "
             "macro's translation cannot change in place; pass it memory from new char[n]."
         )
+    if hasattr(target, "value"):
+        target.value = int.from_bytes(data, "little")
+        return
     memoryview(target).cast("B")[: len(data)] = data
 
 

@@ -83,11 +83,13 @@ from .processor import (
     RNTupleProcessorProvenance,
 )
 from .rawfile import (
+    EHTTPCredentialsType,
     RCurlConnection,
     RRawFileCurl,
     RRawFileDavix,
     RRawFileNetXNG,
     RRawFileUnix,
+    RS3Credentials,
 )
 from .reading import (
     ENTupleInfo,
@@ -261,6 +263,8 @@ INTERNAL: dict[str, Any] = {
     "RRawFileNetXNG": RRawFileNetXNG,
     "RRawFileUnix": RRawFileUnix,
     "RCurlConnection": RCurlConnection,
+    "EHTTPCredentialsType": EHTTPCredentialsType,
+    "RS3Credentials": RS3Credentials,
     "RNTupleCompressor": RNTupleCompressor,
     "RNTupleDecompressor": RNTupleDecompressor,
     "MakeUninitArray": MakeUninitArray,

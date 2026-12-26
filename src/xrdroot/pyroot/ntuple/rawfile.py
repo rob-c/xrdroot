@@ -9,21 +9,29 @@ and ``root://`` through :mod:`xrdclient`; local files are opened lazily with
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import http.client
 import os
+import urllib.request
+from datetime import datetime, timezone
 from enum import IntEnum
 from typing import Any
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 from ...errors import RException
 from ...remote import WebFile
 from .buffers import _buffer_filled
 
 __all__ = [
+    "EHTTPCredentialsType",
     "RCurlConnection",
     "RRawFile",
     "RRawFileCurl",
     "RRawFileDavix",
     "RRawFileNetXNG",
     "RRawFileUnix",
+    "RS3Credentials",
 ]
 
 #: ROOT's ``static constexpr std::size_t(-1)``: no limit, or the protocol's default block.
@@ -47,6 +55,64 @@ _NETXNG_MAX_SINGLE_SIZE = 2097136
 
 #: The system's own line ending, as ``ELineBreaks::kSystem`` picks it.
 _SYSTEM_BREAK = os.linesep.encode()
+
+#: What modern libcurl reports for AWS SigV4 support, past Ceph S3's 7.81 requirement.
+_CURL_VERSION = 0x080000
+
+
+class EHTTPCredentialsType(IntEnum):
+    """``ROOT::Internal::EHTTPCredentialsType``: how an HTTP connection authenticates."""
+
+    kNone = 0
+    kS3 = 1
+
+
+class RS3Credentials:
+    """``ROOT::Internal::RS3Credentials``: the access key, secret and region for S3."""
+
+    def __init__(self, access: Any = "", secret: Any = "", region: Any = "") -> None:
+        self.fAccessKey = str(access)
+        self.fSecretKey = str(secret)
+        self.fRegion = str(region)
+
+
+def _signing_key(secret: str, date: str, region: str) -> bytes:
+    """The AWS SigV4 signing key for one day, region and S3 request."""
+    key = ("AWS4" + secret).encode()
+    for value in (date, region, "s3", "aws4_request"):
+        key = hmac.new(key, value.encode(), hashlib.sha256).digest()
+    return key
+
+
+def _aws_sigv4(request: urllib.request.Request, credentials: RS3Credentials) -> None:
+    """Add AWS SigV4 headers to ``request``, as libcurl's ``CURLOPT_AWS_SIGV4`` does."""
+    parsed = urlsplit(request.full_url)
+    now = datetime.now(timezone.utc)
+    stamp = now.strftime("%Y%m%dT%H%M%SZ")
+    date = stamp[:8]
+    region = credentials.fRegion or "default"
+    payload = hashlib.sha256(b"").hexdigest()
+    headers = {"host": parsed.netloc, "x-amz-content-sha256": payload, "x-amz-date": stamp}
+    ordered = sorted(headers)
+    signed = ";".join(ordered)
+    canonical_headers = "".join(f"{name}:{headers[name]}\n" for name in ordered)
+    query = urlencode(sorted(parse_qsl(parsed.query, keep_blank_values=True)), quote_via=quote)
+    canonical = "\n".join(
+        [request.get_method(), parsed.path or "/", query, canonical_headers, signed, payload]
+    )
+    scope = f"{date}/{region}/s3/aws4_request"
+    digest = hashlib.sha256(canonical.encode()).hexdigest()
+    to_sign = "\n".join(["AWS4-HMAC-SHA256", stamp, scope, digest])
+    signature = hmac.new(
+        _signing_key(credentials.fSecretKey, date, region), to_sign.encode(), hashlib.sha256
+    ).hexdigest()
+    request.add_header("x-amz-date", stamp)
+    request.add_header("x-amz-content-sha256", payload)
+    request.add_header(
+        "Authorization",
+        f"AWS4-HMAC-SHA256 Credential={credentials.fAccessKey}/{scope}, "
+        f"SignedHeaders={signed}, Signature={signature}",
+    )
 
 
 def _split_url(url: Any) -> tuple[str, str]:
@@ -379,7 +445,7 @@ class _RemoteWebFile(RRawFile):
         try:
             return bytes(self._handle.read_at(int(offset), nbytes))
         except OSError as why:
-            raise RException(f"cannot read {self._url}: {why}") from why
+            raise RException(f"cannot read from {self._url}: {why}") from why
 
     def GetSizeImpl(self) -> int:
         """The size the HTTP server reported."""
@@ -393,6 +459,18 @@ class RCurlConnection:
         self._url = str(url)
         self._options = options
         self._max_n_ranges = 0
+        self._credentials: RS3Credentials | None = None
+        self._credentials_type = EHTTPCredentialsType.kNone
+
+    @staticmethod
+    def GetCurlVersion() -> int:
+        """The libcurl version whose AWS SigV4 behaviour this reader follows."""
+        return _CURL_VERSION
+
+    def _sign_request(self, request: urllib.request.Request) -> None:
+        """Add the connection's S3 authentication to one outgoing request, if any."""
+        if self._credentials is not None:
+            _aws_sigv4(request, self._credentials)
 
     def GetMaxNRangesPerRequest(self) -> int:
         """How many ranges the server is known to serve in one request, or zero while unknown."""
@@ -402,6 +480,52 @@ class RCurlConnection:
         """Remember the largest number of ranges to put in one request."""
         self._max_n_ranges = int(value)
 
+    def SetCredentials(self, credentials: Any) -> None:
+        """Use S3 credentials for every request this connection makes."""
+        self.ClearCredentials()
+        self._credentials = RS3Credentials(
+            credentials.fAccessKey, credentials.fSecretKey, credentials.fRegion
+        )
+        self._credentials_type = EHTTPCredentialsType.kS3
+
+    def ClearCredentials(self) -> None:
+        """Forget any credentials this connection carries."""
+        self._credentials = None
+        self._credentials_type = EHTTPCredentialsType.kNone
+
+    def GetCredentialsType(self) -> EHTTPCredentialsType:
+        """Which credentials this connection is using, or ``kNone``."""
+        return self._credentials_type
+
+    def SetCredentialsFromEnvironment(self) -> None:
+        """Read ``S3_ACCESS_KEY``, ``S3_SECRET_KEY`` and ``S3_REGION`` into this connection."""
+        from ..core.messages import message
+
+        self.ClearCredentials()
+        access = os.environ.get("S3_ACCESS_KEY", "")
+        if not access:
+            return
+        secret = os.environ.get("S3_SECRET_KEY", "")
+        if not secret:
+            message(
+                "Warning",
+                "[ROOT.HTTPClient]",
+                "found S3_ACCESS_KEY environment variable but S3_SECRET_KEY unset. "
+                "Ignoring S3 credentials.",
+            )
+            return
+        self.SetCredentials(RS3Credentials(access, secret, os.environ.get("S3_REGION", "")))
+
+    def SendHeadReq(self, remote_size: Any = None) -> bool:
+        """Send a HEAD request for the URL, signed where credentials are set."""
+        request = urllib.request.Request(self._url, method="HEAD")
+        self._sign_request(request)
+        try:
+            with urllib.request.urlopen(request, timeout=5) as response:
+                return 0 <= int(getattr(response, "status", 200)) < 400
+        except (OSError, http.client.HTTPException, ValueError):
+            return False
+
 
 class RRawFileCurl(_RemoteWebFile):
     """``ROOT::Internal::RRawFileCurl``: an HTTP(S) file read through :class:`WebFile`."""
@@ -410,11 +534,25 @@ class RRawFileCurl(_RemoteWebFile):
 
     def __init__(self, url: Any, options: Any = None) -> None:
         super().__init__(url, options)
-        self._connection = RCurlConnection(url, options)
+        self._connection: RCurlConnection | None = None
+
+    def OpenImpl(self) -> None:
+        """Open the URL and remember the S3 credentials its connection carries."""
+        connection = RCurlConnection(self._url, self._options)
+        connection.SetCredentialsFromEnvironment()
+        self._connection = connection
+        self._resolve_block_size(self.kDefaultBlockSize)
+        try:
+            self._handle = WebFile(self._url, signer=connection._sign_request)
+        except OSError as why:
+            raise RException(f"cannot determine file size of {self._url}: {why}") from why
 
     def GetConnection(self) -> RCurlConnection:
         """The connection state the reader learns this server's range limit in."""
-        return self._connection
+        self.EnsureOpen()
+        connection = self._connection
+        assert connection is not None
+        return connection
 
     def ReadVImpl(self, io_vec: Any, n_req: int) -> None:
         """Note how many ranges the request carries before reading each in turn."""

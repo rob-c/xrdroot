@@ -59,7 +59,15 @@ from .records import recorded
 from .references import file_process, release_processes, settle
 from .wrapping import from_members, wrap
 
-__all__ = ["TFile", "TFileOpenHandle", "TMemFile", "TDirectoryFile", "TKey", "TWebFile"]
+__all__ = [
+    "TFile",
+    "TFileOpenHandle",
+    "TMemFile",
+    "TDirectoryFile",
+    "TKey",
+    "TCurlFile",
+    "TWebFile",
+]
 
 #: ``TFile``'s modes, as ROOT reads the option: upper-cased, with its synonyms.
 MODES = {
@@ -3156,6 +3164,47 @@ class TWebFile(TFile):
     def GetProxy() -> str:
         """``GetProxy``: the proxy web files go through, or ``""`` when there is none."""
         return TWebFile._proxy
+
+
+class TCurlFile(TWebFile):
+    """``TCurlFile(url, option="")``: ROOT's libcurl-backed HTTP(S) ROOT file.
+
+    It reads through the same ``WebFile`` transport as :class:`TWebFile`, but reports
+    ROOT's ``TCurlFile`` diagnostics and copies itself through :meth:`TFile.Cp`.
+    """
+
+    def _open(self, name: str) -> None:
+        """Open the URL for reading, or leave a zombie with ROOT's ``TCurlFile`` errors."""
+        if not is_remote(name):
+            message(
+                "Error",
+                "TCurlFile::TCurlFile",
+                "%s is not a URL a curl file reads: it needs http or https",
+                name,
+            )
+            self._zombie = True
+            return
+        proxy = "" if self._noproxy else (TWebFile._proxy or None)
+        from ...file import open_root
+
+        try:
+            self._transport = WebFile(name, proxy=proxy)
+            self._reading = open_root(self._transport)
+        except (OSError, ValueError, ROOTError) as why:
+            if self._transport is not None:
+                self._transport.close()
+                self._transport = None
+            message("Error", "TCurlFile::TCurlFile", "can not read data: %s", why)
+            message("Error", "TCurlFile::Init", "failed to read the file")
+            self._zombie = True
+            return
+        self.SetTitle(_file_title(self._reading))
+        self._keys_from(self._reading)
+        _note_layouts(self._reading)
+
+    def Cp(self, dst: Any, progressbar: Any = True, buffersize: Any = 1000000) -> bool:
+        """``Cp(dst)``: copy this URL to a local file, as :meth:`TFile.Cp` does."""
+        return TFile.Cp(self.GetName(), dst, progressbar, buffersize)
 
 
 #: Marker prefix inside a ``TNamed`` title encoding a serialised ``RCutFlowReport``.

@@ -55,6 +55,8 @@ class Served:
     length: bool = True
     #: The ``Range`` headers it was sent, in the order they came, ``""`` for a request without one.
     asked: list[str] = field(default_factory=list)
+    #: The ``Authorization`` headers it was sent, in the order they came, ``""`` for none.
+    authorizations: list[str] = field(default_factory=list)
     port: int = 0
     #: For each answer to come, how many bytes of its body are sent before the connection ends.
     cut: list[int] = field(default_factory=list)
@@ -79,6 +81,7 @@ class _Handler(http.server.SimpleHTTPRequestHandler):
         """Say nothing: a test's requests are not the test's output."""
 
     def do_HEAD(self) -> None:
+        self.served.authorizations.append(self.headers.get("Authorization", ""))
         if self.served.mode == BROKEN:
             self.send_error(500)
             return
@@ -96,6 +99,7 @@ class _Handler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self) -> None:
+        self.served.authorizations.append(self.headers.get("Authorization", ""))
         if self.served.mode == BROKEN:
             self.send_error(500)
             return

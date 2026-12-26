@@ -19,7 +19,7 @@ import websupport
 import xrdroot.pyroot as ROOT
 from xrdroot import remote
 from xrdroot.errors import UnsupportedFeatureError
-from xrdroot.pyroot.core.files import TWebFile
+from xrdroot.pyroot.core.files import TCurlFile, TWebFile
 
 #: The values the file's histogram is filled with, and its tree's branch too.
 VALUES = [0.5, 1.5, 2.5, 3.5, 1.5]
@@ -100,6 +100,51 @@ def test_a_web_file_reads_the_histogram_and_the_tree_the_local_file_holds(writte
     assert _bins(web.Get("hpx")) == bins == [1.0, 2.0, 1.0, 1.0]
     assert _values(web.Get("tree")) == values == VALUES
     web.Close()
+
+
+def test_a_curl_file_reads_the_histogram_and_tree_and_says_it_is_a_curl_file(written, served):
+    bins, values = _local(written)
+    curl = ROOT.TCurlFile(served.url("remote.root"))
+    assert isinstance(curl, TCurlFile)
+    assert curl.ClassName() == "TCurlFile"
+    assert curl.IsOpen() and not curl.IsZombie()
+    assert curl.GetSize() == (written / "remote.root").stat().st_size
+    assert _bins(curl.Get("hpx")) == bins
+    assert _values(curl.Get("tree")) == values
+    curl.Close()
+
+
+def test_a_curl_file_refuses_a_name_that_is_not_a_url(tmp_path, capfd):
+    curl = ROOT.TCurlFile(str(tmp_path / "local.root"))
+    assert curl.IsZombie() and not curl.IsOpen()
+    err = capfd.readouterr().err
+    assert "TCurlFile::TCurlFile" in err
+    assert "is not a URL a curl file reads" in err
+
+
+def test_a_curl_file_reports_root_diagnostics_when_the_url_is_missing(served, capfd):
+    curl = ROOT.TCurlFile(served.url("gone.root"))
+    assert curl.IsZombie()
+    err = capfd.readouterr().err
+    assert "Error in <TCurlFile::TCurlFile>: can not read data" in err
+    assert "Error in <TCurlFile::Init>: failed to read the file" in err
+
+
+def test_a_curl_file_reports_root_diagnostics_when_the_bytes_are_not_a_root_file(served, capfd):
+    curl = ROOT.TCurlFile(served.url("data.bin"))
+    assert curl.IsZombie()
+    assert curl._transport is None
+    err = capfd.readouterr().err
+    assert "Error in <TCurlFile::TCurlFile>: can not read data" in err
+    assert "Error in <TCurlFile::Init>: failed to read the file" in err
+
+
+def test_a_curl_file_copies_its_url_to_a_local_file(written, served, tmp_path):
+    curl = ROOT.TCurlFile(served.url("remote.root"))
+    destination = tmp_path / "copy.root"
+    assert curl.Cp(str(destination), False) is True
+    assert destination.read_bytes() == (written / "remote.root").read_bytes()
+    curl.Close()
 
 
 def test_tfile_open_hands_back_a_web_file_for_an_http_url(written, served):

@@ -143,10 +143,19 @@ class WebFile:
     ``NOPROXY`` - and a URL names the proxy.
     """
 
-    def __init__(self, url: str, *, proxy: str | None = None, timeout: int = FETCH_TIMEOUT) -> None:
+    def __init__(
+        self,
+        url: str,
+        *,
+        proxy: str | None = None,
+        timeout: int = FETCH_TIMEOUT,
+        signer: Any = None,
+    ) -> None:
         self.name = str(url)
         self._proxy = proxy
         self._timeout = timeout
+        #: What adds a request's authentication headers, if any, before it is sent.
+        self._signer = signer
         self._offset = 0
         #: The whole file, sent by a server that would not give ranges of it.
         self._cache: bytes | None = None
@@ -214,11 +223,18 @@ class WebFile:
         if length is not None and str(length).isdigit():
             self._size = int(length)
 
+    def _request(
+        self, method: str = "GET", headers: dict[str, str] | None = None
+    ) -> urllib.request.Request:
+        """A request for this file, signed first where a signer was given."""
+        request = urllib.request.Request(self.name, headers=headers or {}, method=method)
+        if self._signer is not None:
+            self._signer(request)
+        return request
+
     def _probe(self) -> None:
         """Find the file's size, and whether the server gives ranges of it."""
-        _status, headers, _body = self._ask(
-            urllib.request.Request(self.name, method="HEAD"), 0, head=True
-        )
+        _status, headers, _body = self._ask(self._request("HEAD"), 0, head=True)
         if headers is not None:
             self._take_size(headers.get("Content-Length"))
             if "bytes" in str(headers.get("Accept-Ranges", "")).lower():
@@ -228,7 +244,7 @@ class WebFile:
 
     def _probe_range(self) -> None:
         """Ask for the first byte: that answer says whether ranges work, and how big the file is."""
-        request = urllib.request.Request(self.name, headers={"Range": "bytes=0-0"})
+        request = self._request("GET", {"Range": "bytes=0-0"})
         status, headers, body = self._ask(request, FULL_CACHE_LIMIT + 1)
         if status == 206:
             self._ranges = True
@@ -283,7 +299,7 @@ class WebFile:
     def _answered(self, offset: int, size: int) -> bytes:
         """What one range request for ``size`` bytes from ``offset`` brings."""
         last = offset + size - 1
-        request = urllib.request.Request(self.name, headers={"Range": f"bytes={offset}-{last}"})
+        request = self._request("GET", {"Range": f"bytes={offset}-{last}"})
         status, headers, body = self._ask(request, FULL_CACHE_LIMIT + 1)
         if status == 200:  # the server sent the whole file instead: keep it
             return self._keep_whole(body)[offset : offset + size]
@@ -302,7 +318,7 @@ class WebFile:
             return self._one_by_one(spans)
         header = "bytes=" + ",".join(f"{o}-{o + n - 1}" for o, n in spans)
         status, headers, body = self._ask(
-            urllib.request.Request(self.name, headers={"Range": header}), FULL_CACHE_LIMIT + 1
+            self._request("GET", {"Range": header}), FULL_CACHE_LIMIT + 1
         )
         boundary = _boundary(str(headers.get("Content-Type", "")))
         if status != 206 or boundary is None:  # not answered in parts: the single ranges will do

@@ -439,12 +439,108 @@ def test_a_curl_connection_remembers_its_range_limit() -> None:
     expect((connection.GetMaxNRangesPerRequest(), 7))
 
 
+def test_a_curl_connection_reports_and_changes_its_s3_credentials() -> None:
+    """The credentials type starts none, becomes S3, and goes back to none when cleared."""
+    connection = rawfile.RCurlConnection("http://example.org/")
+    credentials = rawfile.RS3Credentials("a", "b", "eu-west-1")
+    expect(
+        (connection.GetCredentialsType(), rawfile.EHTTPCredentialsType.kNone),
+        (connection.GetCurlVersion() > 0x078100, True),
+        (credentials.fAccessKey, "a"),
+        (credentials.fSecretKey, "b"),
+        (credentials.fRegion, "eu-west-1"),
+        (connection.SendHeadReq(), False),
+    )
+    connection.SetCredentials(credentials)
+    expect((connection.GetCredentialsType(), rawfile.EHTTPCredentialsType.kS3))
+    connection.ClearCredentials()
+    expect((connection.GetCredentialsType(), rawfile.EHTTPCredentialsType.kNone))
+
+
+def test_s3_credentials_are_read_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """ROOT's three S3 variables fill a connection, with its warning on a half set pair."""
+    for name in ("S3_ACCESS_KEY", "S3_SECRET_KEY", "S3_REGION"):
+        monkeypatch.delenv(name, raising=False)
+    connection = rawfile.RCurlConnection("http://example.org/")
+    connection.SetCredentialsFromEnvironment()
+    expect((connection.GetCredentialsType(), rawfile.EHTTPCredentialsType.kNone))
+
+    monkeypatch.setenv("S3_ACCESS_KEY", "x")
+    connection.SetCredentialsFromEnvironment()
+    expect((connection.GetCredentialsType(), rawfile.EHTTPCredentialsType.kNone))
+    warning = "found S3_ACCESS_KEY environment variable but S3_SECRET_KEY unset"
+    assert warning in capfd.readouterr().err
+
+    monkeypatch.setenv("S3_SECRET_KEY", "")
+    connection.SetCredentialsFromEnvironment()
+    expect((connection.GetCredentialsType(), rawfile.EHTTPCredentialsType.kNone))
+    warning = "found S3_ACCESS_KEY environment variable but S3_SECRET_KEY unset"
+    assert warning in capfd.readouterr().err
+
+    monkeypatch.setenv("S3_SECRET_KEY", "y")
+    connection.SetCredentialsFromEnvironment()
+    expect((connection.GetCredentialsType(), rawfile.EHTTPCredentialsType.kS3))
+
+    monkeypatch.setenv("S3_ACCESS_KEY", "")
+    connection.SetCredentialsFromEnvironment()
+    expect((connection.GetCredentialsType(), rawfile.EHTTPCredentialsType.kNone))
+
+
+def test_a_head_request_carries_the_credentials_only_while_they_are_set(
+    tmp_path: Path,
+) -> None:
+    """Signed HEAD requests get an AWS SigV4 header; clearing credentials removes it."""
+    (tmp_path / "d.txt").write_bytes(DATA)
+    with websupport.serving(tmp_path) as served:
+        connection = rawfile.RCurlConnection(served.url("d.txt"))
+        expect((connection.SendHeadReq(), True))
+        assert served.authorizations[-1] == ""
+        connection.SetCredentials(rawfile.RS3Credentials("a", "b", "eu-west-1"))
+        expect((connection.SendHeadReq(), True))
+        authorization = served.authorizations[-1]
+        assert authorization.startswith("AWS4-HMAC-SHA256 Credential=a/")
+        assert "/eu-west-1/s3/aws4_request" in authorization
+        connection.ClearCredentials()
+        expect((connection.SendHeadReq(), True))
+        assert served.authorizations[-1] == ""
+
+
+def test_a_head_request_to_a_broken_server_answers_false(tmp_path: Path) -> None:
+    """An HTTP answer that is not success is a false ``SendHeadReq``, not an exception."""
+    (tmp_path / "d.txt").write_bytes(DATA)
+    with websupport.serving(tmp_path, mode=websupport.BROKEN) as served:
+        connection = rawfile.RCurlConnection(served.url("d.txt"))
+        expect((connection.SendHeadReq(), False))
+
+
+def test_an_http_raw_file_signs_requests_from_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A raw HTTP reader with S3 credentials signs every request its ``WebFile`` makes."""
+    (tmp_path / "d.txt").write_bytes(DATA)
+    monkeypatch.setenv("S3_ACCESS_KEY", "key")
+    monkeypatch.setenv("S3_SECRET_KEY", "secret")
+    monkeypatch.delenv("S3_REGION", raising=False)
+    with websupport.serving(tmp_path) as served:
+        reader = rawfile.RRawFileCurl(served.url("d.txt"))
+        into = bytearray(3)
+        expect((reader.ReadAt(into, 3, 0), 3), (bytes(into), b"one"))
+        assert served.authorizations
+        assert all(
+            value.startswith("AWS4-HMAC-SHA256 Credential=key/") and "/default/s3/" in value
+            for value in served.authorizations
+        )
+        reader.Close()
+
+
 def test_an_http_reader_reports_a_server_that_will_not_open(tmp_path: Path) -> None:
-    """An HTTP error while opening becomes ROOT's ``cannot open`` ``RException``."""
+    """An HTTP error while opening becomes ROOT's ``cannot determine file size`` ``RException``."""
     (tmp_path / "d.txt").write_bytes(DATA)
     with websupport.serving(tmp_path, mode=websupport.BROKEN) as served:
         reader = rawfile.RRawFileCurl(served.url("d.txt"))
-        with pytest.raises(RException, match="cannot open "):
+        with pytest.raises(RException, match="cannot determine file size "):
             reader.GetSize()
 
 
@@ -464,6 +560,15 @@ def test_an_http_reader_reports_a_read_that_fails(
         with pytest.raises(RException, match=r"cannot read .*offline"):
             reader.ReadAt(bytearray(2), 2, 0)
         reader.Close()
+
+
+def test_a_davix_reader_reports_a_server_that_will_not_open(tmp_path: Path) -> None:
+    """A broken server while a Davix reader opens becomes ROOT's ``cannot open`` ``RException``."""
+    (tmp_path / "d.txt").write_bytes(DATA)
+    with websupport.serving(tmp_path, mode=websupport.BROKEN) as served:
+        reader = rawfile.RRawFileDavix(served.url("d.txt"))
+        with pytest.raises(RException, match="cannot open "):
+            reader.GetSize()
 
 
 def test_a_davix_reader_is_the_same_web_reader_under_davixs_name(tmp_path: Path) -> None:

@@ -168,6 +168,14 @@ def test_raw_bytes_go_out_and_come_back_with_no_framing_at_all(connected):
     expect((server.RecvRaw(into, 3), 3), (bytes(into), b"xyz"))  # the count, as ROOT answers
 
 
+def test_recv_raw_fills_a_character_cell_a_translated_macro_hands_it(connected):
+    """A macro's ``char c`` is a cell passed by address; one raw byte lands in its value."""
+    client, server = connected
+    client.SendRaw(b"A", 1)
+    c = Cell(0, "char")
+    expect((server.RecvRaw(c, 1), 1), (c.value, ord("A")))
+
+
 def test_a_number_is_the_kind_of_an_empty_message_or_the_status_inside_one(connected):
     client, server = connected
     expect((client.Send(kMESS_STRING), 4), (server.Recv().What(), kMESS_STRING))

@@ -16,4 +16,8 @@ flowchart LR
     B --> G[open rb]
 ```
 
+## Curl, S3 and the socket's character cell
+
+`TCurlFile` is a `TWebFile` subclass that reads through the same transport, reports `TCurlFile::TCurlFile` and `TCurlFile::Init` errors when the URL cannot be read, and copies through `TFile::Cp`. `ROOT::Internal::RRawFileCurl` owns an `RCurlConnection`; `SetCredentialsFromEnvironment()` reads `S3_ACCESS_KEY`, `S3_SECRET_KEY` and `S3_REGION` (warning at `[ROOT.HTTPClient]` when the secret is missing), and `WebFile` asks the connection to sign every HEAD and GET request with AWS SigV4. A translated macro's `char c` reaches `TSocket::RecvRaw` as a `Cell`, so `_bytes_into` writes through its `.value` rather than asking for a memoryview.
+
 The inv7 `rawfile_curl`, `RRawFileDavix` and `RRawFileNetXNG` gtests pass against real servers, and the local and loopback tests in `tests/test_pyroot_ntuple_rawfile.py` cover every branch of the readers and the shared C-buffer helpers.
