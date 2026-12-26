@@ -541,7 +541,7 @@ def test_a_column_name_that_is_not_text_is_refused():
 def test_a_column_name_too_long_for_a_key_is_refused():
     with create(io.BytesIO()) as out:
         with pytest.raises(ValueError, match="too long"):
-            out.tree("events", {"x" * 255: float})
+            out.tree("events", {"x" * 20000: float})
 
 
 def test_an_entry_missing_a_column_is_refused_and_nothing_is_kept():
@@ -637,7 +637,7 @@ def test_a_tree_cannot_be_made_in_a_file_that_is_closed():
 def test_a_tree_title_too_long_for_a_key_is_refused():
     with create(io.BytesIO()) as out:
         with pytest.raises(ValueError, match=r"title.*too long"):
-            out.tree("events", {"x": float}, title="t" * 300)
+            out.tree("events", {"x": float}, title="t" * 20000)
 
 
 # -- the objects themselves ------------------------------------------------

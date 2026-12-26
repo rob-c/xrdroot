@@ -194,7 +194,7 @@ def test_a_file_title_is_written_wherever_root_writes_it():
 
 def test_a_file_title_a_key_cannot_carry_is_refused():
     with pytest.raises(ValueError, match="the file title"):
-        create(io.BytesIO(), title="x" * 255)
+        create(io.BytesIO(), title="x" * 20000)
 
 
 def test_a_file_title_lands_on_a_file_made_by_its_path(tmp_path):
@@ -516,15 +516,30 @@ def test_names_a_reader_could_never_ask_for_are_refused():
         with pytest.raises(ValueError, match="the name must be a str"):
             out.write(7, "x")
         with pytest.raises(ValueError, match="too long for a key"):
-            out["n" * 255] = "x"
+            out["n" * 20000] = "x"
         with pytest.raises(ValueError, match="the title must be a str"):
             out.write("a", "x", title=7)
         with pytest.raises(ValueError, match="too long for a key"):
-            out.write("a", "x", title="t" * 255)
+            out.write("a", "x", title="t" * 20000)
+
+
+def test_a_name_or_title_longer_than_255_bytes_is_stored_with_its_four_byte_length():
+    """ROOT's ``TString`` writes 255 then four bytes past 254 characters, and ``TKey`` uses
+    it for names and titles alike: the record's ``keylen`` and offsets count those five bytes."""
+    name = "A" * 300
+    title = "B" * 300
+    buf = io.BytesIO()
+    with create(buf) as out:
+        out.write(name, "hello", title=title)
+    with read_back(buf.getvalue()) as back:
+        key = back._key(name)
+        assert (key.name, key.title) == (name, title)
+        assert key.keylen == 26 + 7 + 5 + len(name) + 5 + len(title)
+        assert back[name] == "hello"
 
 
 def test_a_long_title_lives_in_the_object_when_the_key_cannot_carry_it():
-    hist = Histogram.new("h", [0, 1], [1], title="t" * 300)
+    hist = Histogram.new("h", [0, 1], [1], title="t" * 20000)
     buf = io.BytesIO()
     with create(buf) as out:
         with pytest.raises(ValueError, match="too long for a key"):
@@ -532,7 +547,7 @@ def test_a_long_title_lives_in_the_object_when_the_key_cannot_carry_it():
         out.write("h", hist, title="")  # the key stays short; the object keeps it
     with read_back(buf.getvalue()) as back:
         assert back._key("h").title == ""
-        assert back["h"].title == "t" * 300
+        assert back["h"].title == "t" * 20000
 
 
 def test_a_title_given_at_write_time_overrides_the_object_and_lands_on_the_key():

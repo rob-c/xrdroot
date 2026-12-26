@@ -215,7 +215,7 @@ def test_a_path_a_reader_could_never_ask_for_makes_no_directory_on_the_way():
         with pytest.raises(ValueError, match="could never be asked for"):
             out["/a"] = "x"
         with pytest.raises(ValueError, match="too long for a key"):
-            out.mkdir("a/" + "n" * 255)
+            out.mkdir("a/" + "n" * 20000)
         with pytest.raises(ValueError, match="the name must be a str"):
             out.mkdir(7)
     with open_root(io.BytesIO(buf.getvalue())) as back:

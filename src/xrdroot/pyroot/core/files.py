@@ -1132,7 +1132,7 @@ def _key_strings(chunk: bytes, at: int) -> list[str]:
         length = chunk[at]
         at += 1
         if length == 0xFF:
-            length = int.from_bytes(chunk[at : at + 4], "little")
+            length = int.from_bytes(chunk[at : at + 4], "big")
             at += 4
         length = max(0, min(length, len(chunk) - at))
         found.append(chunk[at : at + length].decode("utf-8", "surrogateescape"))
@@ -1242,6 +1242,44 @@ class _TKeyWalk:
         return names
 
 
+class _TKeyMapIter:
+    """An iterator over a ``WalkTKeys`` result: ``++``, ``*it`` and ``it->field`` as C++
+    spells them, and ordinary Python iteration for a script."""
+
+    __slots__ = ("_nodes", "_at")
+
+    def __init__(self, nodes: list[Any], at: int) -> None:
+        self._nodes, self._at = nodes, at
+
+    def __iter__(self) -> _TKeyMapIter:
+        return self
+
+    def __next__(self) -> Any:
+        if self._at >= len(self._nodes):
+            raise StopIteration
+        self._at += 1
+        return self._nodes[self._at - 1]
+
+    def __iadd__(self, step: int) -> _TKeyMapIter:
+        self._at += int(step)
+        return self
+
+    def __deref__(self) -> Any:
+        return self._nodes[self._at]
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._nodes[self._at], name)
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, _TKeyMapIter):
+            return NotImplemented
+        return self._nodes is other._nodes and self._at == other._at
+
+    def __ne__(self, other: object) -> bool:
+        same = self.__eq__(other)
+        return NotImplemented if same is NotImplemented else not same
+
+
 class _TKeyMap:
     """What ``TFile::WalkTKeys`` answers: the nodes a walk found, in the order it found them.
 
@@ -1262,15 +1300,12 @@ class _TKeyMap:
         return self._nodes[index]
 
     def begin(self) -> Any:
-        """``begin``: the walk's first node, as an iterator over all of them."""
-        return iter(self._nodes)
+        """``begin``: an iterator at the walk's first node."""
+        return _TKeyMapIter(self._nodes, 0)
 
     def end(self) -> Any:
-        """``end``: the iterator just past the last node, as C++'s end iterator is."""
-        spent = iter(self._nodes)
-        for _ in spent:
-            continue
-        return spent
+        """``end``: an iterator just past the last node, as C++'s end iterator is."""
+        return _TKeyMapIter(self._nodes, len(self._nodes))
 
     def __repr__(self) -> str:
         return f"<ROOT::Detail::TKeyMapIterable of {len(self._nodes)}>"
@@ -2114,6 +2149,8 @@ def _made_name(obj: Any) -> str:
 
 def _declared_name(obj: Any) -> str:
     """The C++ class ``obj`` is written as: the name its Python class carries, or its own."""
+    if type(obj) is str:
+        return "string"
     return str(getattr(type(obj), "__cpp_name__", "")) or type(obj).__name__
 
 

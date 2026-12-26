@@ -2460,16 +2460,18 @@ def record_payload(classname: str, row: dict[str, Any]) -> tuple[bytes, tuple[st
     return bytes(buf.data), tuple(used)
 
 
+def _text_size(text: str) -> int:
+    """A ``TString``'s byte count: its bytes and a length prefix five bytes long past 254."""
+    length = len(text.encode("utf-8", "surrogateescape"))
+    return length + (5 if length >= 255 else 1)
+
+
 def _keylen(classname: str, name: str, title: str, extra: int = 0) -> int:
     """How long the small form of the key in front of a record is: 26 fixed
     bytes, then three strings - and whatever else the class writes into its
     own key, which only a ``TBasket`` does. The wide form is :data:`WIDER`
     bytes longer."""
-    return (
-        26
-        + extra
-        + sum(1 + len(text.encode("utf-8", "surrogateescape")) for text in (classname, name, title))
-    )
+    return 26 + extra + sum(_text_size(text) for text in (classname, name, title))
 
 
 def _wide(*seeks: int) -> bool:
@@ -2547,11 +2549,16 @@ def _merged(segments: list[tuple[int, int]]) -> list[tuple[int, int]]:
     return joined
 
 
+#: The most bytes one key's name or title may take: two of them with the fixed part still fit in
+#: ``TKey``'s signed 16-bit ``fKeylen``.
+_KEY_TEXT_LIMIT = 16000
+
+
 def _checked(text: str, what: str) -> str:
-    """A name or title a key can carry: short enough for its one length byte."""
+    """A name or title a key can carry: a TString, short enough for ``fKeylen`` to count."""
     if not isinstance(text, str):
         raise ValueError(f"the {what} must be a str, not {type(text).__name__}")
-    if len(text.encode("utf-8", "surrogateescape")) > 254:
+    if len(text.encode("utf-8", "surrogateescape")) > _KEY_TEXT_LIMIT:
         raise ValueError(f"the {what} {text[:40]!r}... is too long for a key to carry")
     return text
 
@@ -3105,8 +3112,7 @@ class WritableFile(WritableDirectory):
         # The key in front of the file's own record: the fixed part, then
         # "TFile", the name, the title; the name and title again.
         keylen = _keylen("TFile", label, titled)
-        nname = keylen + 2 + len(label.encode("utf-8", "surrogateescape"))
-        nname += len(titled.encode("utf-8", "surrogateescape"))
+        nname = keylen + _text_size(label) + _text_size(titled)
         #: The header, then the room the file's own record takes; both are
         #: filled in at close, when everything they point at has a place.
         self._out = _Output(handle, BEGIN + nname + DIRECTORY_BYTES)

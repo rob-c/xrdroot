@@ -490,15 +490,18 @@ def test_writeobject_of_a_value_writes_the_class_that_value_is():
     out = ROOT.TFile("values.root", "RECREATE")
     expect(
         (out.WriteObject(Cell(ROOT.std.string("foo")), "foo"), 1),
+        (out.WriteObject(Cell("bar"), "plain"), 1),
         (out.WriteObject(ROOT.std.vector["int"]([10, 20]), "vecint"), 1),
         (out.GetKey("foo").GetClassName(), "string"),
         (out.GetKey("foo").GetTitle(), ""),
+        (out.GetKey("plain").GetClassName(), "string"),
         (out.GetKey("vecint").GetClassName(), "vector<int>"),
     )
     out.Close()
     held = ROOT.TFile("values.root")
     expect(
         (str(held.Get("foo")), "foo"),
+        (str(held.Get("plain")), "bar"),
         (list(held.Get("vecint")), [10, 20]),
     )
     held.Close()

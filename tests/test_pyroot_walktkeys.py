@@ -9,6 +9,7 @@ with ROOT's field by field.
 from __future__ import annotations
 
 import os
+import pathlib
 import struct
 
 import pytest
@@ -121,11 +122,25 @@ def test_a_record_of_no_length_ends_the_walk_as_an_error() -> None:
     assert tail[0].fLen == 0
 
 
+def test_a_key_name_past_254_bytes_is_walked_back_whole() -> None:
+    name = "A" * 300
+    out = ROOT.TFile("long.root", "RECREATE")
+    out.WriteObject("hello", name)
+    out.Close()
+    nodes = ROOT.TFile.Open("long.root").WalkTKeys()
+    node = next(node for node in nodes if node.fKeyName == name)
+    assert (node.fClassName, node.fKeyName) == ("string", name)
+
+
 def test_what_a_walk_answers_is_iterated_and_named_like_a_cpp_range() -> None:
     _an_ntuple_with_attributes()
     found = ROOT.TFile.Open("walked.root").WalkTKeys()
     assert len(found) == len(list(found))
     assert [node.fAddr for node in found.begin()] == [node.fAddr for node in found]
+    it = found.begin()
+    assert it.fAddr == found[0].fAddr and it.__deref__().fAddr == found[0].fAddr
+    it += 1
+    assert it.fAddr == found[1].fAddr and it != found.begin() and it != 0
     assert found[0].fAddr == next(iter(found)).fAddr
     assert list(found.end()) == []
     assert repr(found).startswith("<ROOT::Detail::TKeyMapIterable of ")
@@ -192,27 +207,18 @@ def test_a_file_that_is_not_a_root_file_has_no_records_to_walk() -> None:
 
 
 def test_a_title_stated_with_roots_five_byte_length_is_read_whole() -> None:
-    """ROOT states a title of 255 bytes or more as ``0xFF`` and a four-byte length.
-
-    No file written here needs that - a key's title is refused past 254 bytes, as ROOT's own
-    short form is - so a title is restated in the long form where it lies, which is what a
-    file ROOT wrote holds and this has to read.
-    """
-    title = "a-histogram-of-a-title-long-enough-for-the-long-form" * 4
+    """ROOT states a title of 255 bytes or more as ``0xFF`` and a big-endian four-byte length."""
+    title = "a-title-long-enough-for-the-five-byte-form-" * 8
+    assert len(title) > 254
     histogram = ROOT.TH1F("long", title, 4, 0.0, 1.0)
     file = ROOT.TFile("long-title.root", "RECREATE")
     histogram.Write()
     file.Close()
-    with open("long-title.root", "r+b") as handle:
-        raw = bytearray(handle.read())
-    at = raw.index(title.encode())
-    assert raw[at - 1] == len(title) % 256
-    escaped = b"\xff" + (len(title) - 4).to_bytes(4, "little") + title.encode()[4:]
-    assert len(escaped) == len(title) + 1
-    _patched("long-title.root", at - 1, escaped)
+    raw = pathlib.Path("long-title.root").read_bytes()
+    assert b"\xff" + len(title).to_bytes(4, "big") + title.encode() in raw
     walked = [node for node in _walked("long-title.root") if node.fKeyName == "long"]
     assert len(walked) == 1
-    assert walked[0].fKeyTitle == title[4:]
+    assert walked[0].fKeyTitle == title
 
 
 def test_a_record_cut_short_by_the_end_of_the_file_is_read_as_far_as_it_goes() -> None:
