@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import pytest
-import xrdroot.pyroot as ROOT
 
+import xrdroot.pyroot as ROOT
 from cintfake import fake
 from xrdroot.pycint import Refusal, translate
 from xrdroot.pycint.execute import run_source
