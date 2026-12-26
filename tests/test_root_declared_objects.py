@@ -30,6 +30,7 @@ from xrdroot.errors import UnsupportedFeatureError
 from xrdroot.file import open_root
 from xrdroot.interp import flat_reader
 from xrdroot.pycint.execute import run_source
+from xrdroot.pycint.runtime import Cell
 from xrdroot.pycxx.runtime.namespace import DECLARED
 from xrdroot.pyroot.core import schemarules
 from xrdroot.pyroot.core.declared import (
@@ -235,6 +236,77 @@ def test_a_record_no_wrapper_covers_and_nothing_converts_is_handed_back_as_it_wa
     ``GetObject`` sets the pointer to what it found."""
     held = TOther("NoSuchClass", None)
     assert requested_object(held, "AlsoNotDeclared *") is held
+
+
+def test_a_std_array_is_written_as_roots_own_array_class_and_read_back(tmp_path):
+    """``TFileTests.cxx``'s ROOT-10581: a ``std::array<TObject*,2>`` key is ROOT's own
+    ``array<TObject*,2>`` record, byte for byte, and ``GetObject`` reads it back as the array
+    of objects the pointer named."""
+    path = tmp_path / "array.root"
+    arr = ROOT.std.array["TObject*", 2]()
+    arr[0] = ROOT.TObject()
+    arr[0].SetUniqueID(123)
+    arr[1] = ROOT.TObject()
+    arr[1].SetUniqueID(456)
+    f = ROOT.TFile(str(path), "RECREATE")
+    assert f.WriteObject(arr, "array") == 1
+    f.Close()
+    with open_root(path) as found:
+        key = found._keys[0]
+        assert (key.classname, key.name, key.title) == ("array<TObject*,2>", "array", "")
+        assert key.payload(found._source).hex() == (
+            "400000320000171c877a40000016ffffffff544f626a6563740000010000007b0000000040"
+            "00000e800000430001000001c800000000"
+        )
+        infos = dict(read_infos(found._source))
+        assert infos["array<TObject*,2>"][0] == 0x171C877A
+        assert infos["array<TObject*,2>"][2][0][0] == "TStreamerObjectPointer"
+    ff = ROOT.TFile(str(path), "READ")
+    cell = Cell(None, "array<TObject,2>")
+    ff.GetObject("array", cell)
+    assert [one.GetUniqueID() for one in cell.value] == [123, 456]
+    ff.Close()
+
+
+def test_a_std_array_of_numbers_round_trips_through_a_file(tmp_path):
+    """The same ``array<T,N>`` declaration writes numbers exactly as ROOT's does and reads
+    them back into the number array the pointer named."""
+    path = tmp_path / "numbers.root"
+    f = ROOT.TFile(str(path), "RECREATE")
+    assert f.WriteObject(ROOT.std.array["int", 3]([1, 2, 3]), "num") == 1
+    f.Close()
+    with open_root(path) as found:
+        assert found._keys[0].classname == "array<int,3>"
+        assert found._keys[0].payload(found._source).hex() == (
+            "40000012000066437186000000010000000200000003"
+        )
+    ff = ROOT.TFile(str(path), "READ")
+    cell = Cell(None, "array<int,3>")
+    ff.GetObject("num", cell)
+    assert list(cell.value) == [1, 2, 3]
+    ff.Close()
+
+
+def test_a_std_array_asked_for_as_the_wrong_class_still_reads_its_elements():
+    """``GetObject``'s requested class may differ from the key's own, and an array record
+    whose class is not an array at all is read with the type the pointer asked for."""
+    held = requested_object({"__elems_": [1, 2, 3]}, "array<int,3>")
+    assert list(held) == [1, 2, 3]
+    other = TOther("NotArray", {"__elems_": [1, 2]})
+    again = requested_object(other, "array<int,2>")
+    assert list(again) == [1, 2]
+    missing = TOther("array<int,3>", None)
+    assert requested_object(missing, "array<int,3>") is missing
+
+
+def test_a_std_array_payload_can_name_the_file_it_is_written_into():
+    """A ``std::array`` payload uses the writer it is handed when one is given, as a
+    declared class's does for the references among its members."""
+    arr = ROOT.std.array["TObject*", 1]()
+    arr[0] = ROOT.TObject()
+    arr[0].SetUniqueID(7)
+    assert payload_of(arr, object()) is not None
+    assert payload_of(arr) is not None
 
 
 def test_a_member_that_is_one_number_is_made_as_its_types_reading_makes_one():

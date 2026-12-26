@@ -2845,10 +2845,8 @@ def _key_container(name: str, source: Source | None = None) -> Callable[[Buffer]
     read - a container of a class the file does not describe - which the caller then refuses as
     the class it is.
     """
-    from .cppstd import containers
-
-    found = containers.class_for(name)
-    if found is None or not _a_container(found):
+    found = _key_container_type(name)
+    if found is None:
         return None
     listed = _kinds_of(found)
     steps = [_key_item(one, source) for one in listed]
@@ -2863,6 +2861,20 @@ def _key_container(name: str, source: Source | None = None) -> Callable[[Buffer]
         return found([tuple(step(buf) for step in reads) for _ in range(count)])
 
     return read
+
+
+def _key_container_type(name: str) -> type | None:
+    """The container class a key's class name names, or ``None`` for a ``std::array``, whose
+    record ROOT writes with its own byte count and checksum rather than a container count."""
+    from .cppstd import containers
+    from .wdeclared import ARRAY_TEMPLATES, parse_type
+
+    if parse_type(name).name in ARRAY_TEMPLATES:
+        return None
+    found = containers.class_for(name)
+    if found is None or not _a_container(found):
+        return None
+    return found
 
 
 def _a_container(found: type) -> bool:

@@ -472,6 +472,8 @@ def payload_of(obj: Any, writer: Any = None) -> DeclaredObject | None:
         name = str(obj.__cpp_name__)
         catalogue = catalogue_for(name)
         return DeclaredObject(plain_value(obj, name, catalogue), catalogue)
+    if getattr(cls, "_is_std_array", False):
+        return _array_object(obj, cls, writer)
     if not declared_class(cls):
         return None
     catalogue = catalogue_of(cls)
@@ -482,6 +484,23 @@ def payload_of(obj: Any, writer: Any = None) -> DeclaredObject | None:
         return DeclaredObject(instance_of(obj, name, catalogue), catalogue, str(title))
     finally:
         WRITER.reset(token)
+
+
+def _array_object(obj: Any, cls: type, writer: Any = None) -> DeclaredObject:
+    """A ``std::array<T,N>`` written as ROOT's own array class: one member ``__elems_`` of
+    N elements, described as ROOT describes the template instance."""
+    name = str(cls.__name__)
+    found = parse_type(name)
+    element, count = found.args
+    declaration = Declaration(name, 1, True, (), (Field("__elems_", element.text(), "",
+                                                        (int(count.text()),)),))
+    catalogue = Catalogue({name: declaration})
+    token = WRITER.set(writer if writer is not None else current_writer())
+    try:
+        members = {"__elems_": [_plain(item, element, catalogue) for item in obj]}
+    finally:
+        WRITER.reset(token)
+    return DeclaredObject(Instance(name, members), catalogue)
 
 
 #: The file an object is being written into, for the references among its members.
@@ -964,6 +983,9 @@ def requested_object(found: Any, spelled: str) -> Any:
     name = spelled.replace("*", "").strip()
     if not name or found is None:
         return found
+    asked = parse_type(name)
+    if asked.name in ARRAY_TEMPLATES and len(asked.args) == 2:
+        return _asked_std_array(found, asked)
     cls = find_class(name)
     if cls is not None:
         return _asked_class(found, cls, name)
@@ -1015,6 +1037,23 @@ def _asked_collection(found: Any, name: str, element: str) -> Any:
     if kind is None or isinstance(found, Mapping) or not hasattr(found, "__iter__"):
         return found
     return kind([requested_object(one, element) for one in found])
+
+
+def _asked_std_array(found: Any, asked: Spelled) -> Any:
+    """A ``std::array<T,N>`` read back as the array the pointer asked for, each element
+    converted to what its type holds. The pointer's cell carries the template arguments but
+    not the element pointer's star, so the record's own class name restores it."""
+    actual_name = str(getattr(found, "_classname", "") or "")
+    actual = parse_type(actual_name) if actual_name else asked
+    if actual.name not in ARRAY_TEMPLATES or len(actual.args) != 2:
+        actual = asked
+    element, count = actual.args
+    row = found if isinstance(found, Mapping) else getattr(found, "_xrd", None)
+    items = row.get("__elems_") if isinstance(row, Mapping) else None
+    if items is None:
+        return found
+    target = std.array[element.text(), int(count.text())]()
+    return converted(items, actual, target)
 
 
 def _new(cls: type) -> Any:
