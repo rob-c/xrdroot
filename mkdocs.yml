@@ -329,6 +329,7 @@ nav:
   - "A matrix typedef matches its overload and a complex pair is a block": discoveries/a-matrix-typedef-matches-its-overload-and-a-complex-pair-is-a-block.md
   - "A default capture copies the loop variable when the lambda is made": discoveries/a-default-capture-copies-the-loop-variable-when-the-lambda-is-made.md
   - "A tessellated solid answers volume, normals and ray distances": discoveries/a-tessellated-solid-answers-volume-normals-and-ray-distances.md
+  - "A matrix Randomize draws Drand and packs a symmetric lower triangle": discoveries/a-matrix-randomize-draws-drand-and-fills-a-symmetric-packed-lower-triangle.md
 
 markdown_extensions:
   - admonition

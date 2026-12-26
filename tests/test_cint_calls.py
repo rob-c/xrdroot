@@ -545,6 +545,30 @@ def test_a_kinematic_call_in_a_derived_method_asks_the_object_first() -> None:
     assert "inherited(self, 'DeltaPhi', ROOT)(float32(f32(0.0)), float32(f32(1.0)))" in python
 
 
+def test_randomize_writes_the_seed_back_through_its_reference(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``Randomize(alpha, beta, seed)`` takes the seed by reference: the translated local is a
+    cell so the Park-Miller state advances in the macro's own variable, as ROOT's does."""
+    source = """
+    #include <TMatrixD.h>
+    #include <TVectorD.h>
+    void t() {
+        double seed = 12345;
+        TMatrixD A(2, 2);
+        A.Randomize(-100., 100., seed);
+        TVectorD v(3);
+        v.Randomize(-3.14159, 3.14159, seed);
+        printf("%.17g %.17g %.17g %.17g %.17g\\n", A(0,0), A(1,1), v[0], v[2], seed);
+    }
+    """
+    run_source(source, "t.C", root=ROOT)
+    assert capsys.readouterr().out == (
+        "-80.676694299498138 -92.824281004088789 -3.0690453259122643 "
+        "1.669988616919819 1644515420\n"
+    )
+
+
 def test_a_default_capture_holds_a_loop_variables_value(
     capsys: pytest.CaptureFixture[str],
 ) -> None:

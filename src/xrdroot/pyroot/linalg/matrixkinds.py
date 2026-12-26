@@ -142,13 +142,6 @@ class TMatrixTBase(TMatrixT):
         self.values = np.zeros_like(self.values)
         return self
 
-    def Randomize(self, density: Any = None, min: float = 0.0, max: float = 1.0) -> Any:
-        """``Randomize()``: every element drawn from ``[min, max)`` with ROOT's generator."""
-        from ...random import gRandom
-
-        self.values = np.array([[gRandom.uniform(min, max) for _ in row] for row in self.values])
-        return self
-
     def GetNoElements(self) -> int:
         """``GetNoElements()``: rows times columns."""
         return int(self.values.size)

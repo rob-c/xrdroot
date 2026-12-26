@@ -27,6 +27,41 @@ __all__ = [
 ]
 
 
+def _drand(seed: float) -> tuple[float, float]:
+    """``Drand(seed)``: ROOT's Park-Miller draw and the seed after it."""
+    a = 16807.0
+    b15 = 32768.0
+    b16 = 65536.0
+    p = 2147483647.0
+    xhi = float(int(seed / b16))
+    xalo = (seed - xhi * b16) * a
+    leftlo = float(int(xalo / b16))
+    fhi = xhi * a + leftlo
+    k = float(int(fhi / b15))
+    fresh = (((xalo - leftlo * b16) - p) + (fhi - k * b15) * b16) + k
+    fresh += p * (fresh < 0.0)
+    return fresh * 4.656612875e-10, fresh
+
+
+def _drawn(count: int, dtype: Any, alpha: float, beta: float, seed: Any) -> np.ndarray[Any, Any]:
+    """``Randomize``'s ``count`` elements in ROOT's storage order, and the new seed."""
+    from .core.refs import load, store
+
+    element = dtype.type
+    alpha = element(alpha)
+    beta = element(beta)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        scale = element(beta - alpha)
+        shift = element(alpha / scale)
+    current = float(load(seed))
+    values = []
+    for _ in range(int(count)):
+        value, current = _drand(current)
+        values.append(element(float(scale) * (value + float(shift))))
+    store(seed, current)
+    return np.asarray(values, dtype=dtype)
+
+
 def _values(args: tuple[Any, ...]) -> tuple[int, np.ndarray[Any, Any]]:
     """A vector's lower bound and values from ``TVectorD``'s constructors' arguments."""
     if not args:
@@ -138,6 +173,10 @@ class TVectorD(TObject):
         grown[:kept] = self._v[:kept]
         self._v = grown
         return self
+
+    def Randomize(self, alpha: float, beta: float, seed: Any) -> None:
+        """``Randomize(alpha, beta, seed)``: ROOT's ``Drand`` draws in storage order."""
+        self._v = _drawn(len(self._v), np.dtype(np.float64), alpha, beta, seed)
 
     def Zero(self) -> TVectorD:
         self._v[:] = 0.0

@@ -34,6 +34,7 @@ from ..core.messages import message
 from ..core.objects import TObject
 from ..core.wrapping import register_members
 from ..products import multiplied
+from ..vectors import _drawn
 
 __all__ = ["TMatrix", "TMatrixT", "TMatrixTSym", "TMatrixD", "TMatrixF", "TMatrixDSym",
            "TMatrixFSym", "TMatrixTLazy", "TMatrixTSymLazy", "THilbertMatrixD",
@@ -293,6 +294,23 @@ class TMatrixT(TObject):
 
     def __len__(self) -> int:
         return self.GetNrows()
+
+    def Randomize(self, alpha: float, beta: float, seed: Any) -> TMatrixT:
+        """``Randomize(alpha, beta, seed)``: ROOT's ``Drand`` draws in storage order."""
+        if self.SYMMETRIC:
+            rows = self.GetNrows()
+            flat = _drawn(rows * (rows + 1) // 2, self.values.dtype, alpha, beta, seed)
+            packed = np.zeros_like(self.values)
+            at = 0
+            for row in range(rows):
+                for col in range(row + 1):
+                    packed[row, col] = flat[at]
+                    at += 1
+            self.values = packed + np.tril(packed, -1).T
+        else:
+            flat = _drawn(self.values.size, self.values.dtype, alpha, beta, seed)
+            self.values = flat.reshape(self.values.shape)
+        return self
 
     def ResizeTo(self, nrows: Any, ncols: Any = None) -> TMatrixT:
         """``ResizeTo(n, m)``, or to another matrix's shape: what fits kept, the rest zero."""

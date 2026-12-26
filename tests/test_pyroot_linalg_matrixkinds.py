@@ -3,10 +3,13 @@ decompositions, member by member."""
 
 from __future__ import annotations
 
+import ctypes
+
 import numpy as np
 import pytest
 
 import xrdroot.pyroot as ROOT
+from pyrootsupport import expect
 
 
 def test_the_base_class_answers_the_norms_and_the_element_actions():
@@ -38,8 +41,12 @@ def test_the_base_class_rewrites_its_elements_in_place():
     assert matrix.values.tolist() == [[1.0, 0.0], [0.0, 1.0]]
     matrix.Zero()
     assert matrix.NonZeros() == 0
-    matrix.Randomize()
-    assert matrix.values.min() >= 0.0 and matrix.values.max() < 1.0
+    seed = ctypes.c_double(12345)
+    assert matrix.Randomize(-100.0, 100.0, seed) is matrix
+    expect = [[-80.67669429949814, 66.7989254686477],
+              [89.54049952703313, -92.82428100408879]]
+    assert matrix.values.tolist() == expect
+    assert seed.value == 77048696.0
 
 
 def test_the_base_class_reads_and_writes_the_array_it_hands_out():
@@ -69,6 +76,57 @@ def test_the_base_class_reads_and_writes_a_window_of_itself():
     assert matrix.ResizeTo(3, 3).values.shape == (3, 3)
     assert matrix.MakeValid() is matrix and matrix.IsValid() is True
     assert matrix.Invalidate() is matrix and matrix.IsOwner() is True
+
+
+def test_randomize_draws_roots_drand_in_storage_order():
+    matrix = ROOT.TMatrixD(2, 2)
+    seed = ctypes.c_double(12345)
+    assert matrix.Randomize(-100.0, 100.0, seed) is matrix
+    expect(
+        (matrix.values.tolist(), [[-80.67669429949814, 66.7989254686477],
+                                  [89.54049952703313, -92.82428100408879]]),
+        (seed.value, 77048696.0),
+    )
+    single = ROOT.TMatrixF(2, 2)
+    fseed = ctypes.c_double(12345)
+    single.Randomize(-100.0, 100.0, fseed)
+    expect(
+        (single.values.tolist(), [[-80.67669677734375, 66.798927307128906],
+                                  [89.540496826171875, -92.82427978515625]]),
+        (fseed.value, 77048696.0),
+    )
+    zero = ROOT.TMatrixD(1, 1)
+    zseed = ctypes.c_double(0)
+    zero.Randomize(-100.0, 100.0, zseed)
+    negative = ROOT.TMatrixD(1, 1)
+    nseed = ctypes.c_double(-12345)
+    negative.Randomize(-100.0, 100.0, nseed)
+    expect((zero.values.tolist(), [[-100.0]]), (zseed.value, 0.0),
+           (negative.values.tolist(), [[-119.32330570050186]]),
+           (nseed.value, -207482415.0))
+
+
+def test_a_symmetric_matrix_randomize_fills_only_its_packed_lower_triangle():
+    matrix = ROOT.TMatrixDSym(3)
+    seed = ctypes.c_double(12345)
+    matrix.Randomize(-100.0, 100.0, seed)
+    expect(
+        (matrix.values.tolist(), [
+            [-80.67669429949814, 66.7989254686477, -92.82428100408879],
+            [66.7989254686477, 89.54049952703313, -97.69082935431626],
+            [-92.82428100408879, -97.69082935431626, -89.76895594546976],
+        ]),
+        (seed.value, 109854999.0),
+    )
+
+
+def test_a_vector_randomize_draws_in_storage_order_and_answers_nothing():
+    vector = ROOT.TVectorD(3)
+    seed = ctypes.c_double(12345)
+    assert vector.Randomize(-3.14159, 3.14159, seed) is None
+    expect((vector.GetMatrixArray().tolist(),
+            [-2.534530960443603, 2.0985483626304893, 2.81299537909132]),
+           (seed.value, 2035175616.0))
 
 
 def test_a_flat_view_reads_and_writes_the_matrix_it_belongs_to():
