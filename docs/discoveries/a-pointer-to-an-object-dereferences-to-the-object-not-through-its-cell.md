@@ -1,0 +1,5 @@
+`pycxx`'s `_pointee` had one branch for both a plain pointer to an object and a class template parameter. The template-parameter case needs `deref(...)` because an iterator class's `operator*` is its `__deref__`; the plain object-pointer case must use `self.expr(operand)` unchanged. Wrapping `TTreeReaderValue<Int_t>* p` in `deref(p)` calls `held()` on the reader object, whose `_cint_cell` value attribute returns the scalar, so `**p` became `int.__deref__()` and `typeid(*b2)` emitted `typeid_dynamic(deref(b2), 'B')` instead of the reader/object itself.
+
+## Keep object pointers outside `deref`
+
+`deref()` is for values whose read-through is ambiguous (an iterator's position, an array's first element, a cell's value); a pointer to an object is the object. The fix split the branch in pycxx `v2.11.49` and synced xrdroot's own copies of the `pycxx` random tests to libc++'s `minstd_rand` (`48271`) and its engine-span `generate_canonical`. `tests/test_ttree_reader_mutation.py` and `tests/test_cint_typeid.py` fail against `v2.11.48` and pass without assertion changes against `v2.11.49`.

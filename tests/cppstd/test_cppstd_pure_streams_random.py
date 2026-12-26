@@ -56,9 +56,9 @@ def test_normal_distribution_reuses_its_pair_then_reset_uses_the_current_engine_
     assert distribution(engine) == fresh(clone)
 
 
-def test_the_default_engine_is_libcxxs_minstd_rand0_and_spans_its_modulus() -> None:
+def test_the_default_engine_is_libcxxs_minstd_rand_and_spans_its_modulus() -> None:
     engine = random.default_random_engine()
-    assert engine() == 16807
+    assert engine() == 48271
     assert random.default_random_engine(0)() == 0
     reseeded = random.default_random_engine(7)
     reseeded.discard(2)
@@ -124,6 +124,14 @@ def test_a_float_uniform_is_one_word_rounded_to_a_float() -> None:
 
         def __call__(self) -> int:
             self.drawn += 1
+            return 0xFFFFFFFF
+
+        @staticmethod
+        def min() -> int:
+            return 0
+
+        @staticmethod
+        def max() -> int:
             return 0xFFFFFFFF
 
     engine = Top()
