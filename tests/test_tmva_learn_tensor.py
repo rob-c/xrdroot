@@ -124,3 +124,21 @@ def test_a_tensor_indexed_by_slices_drops_the_dimensions_left_one_long():
     assert list(column.GetShape()) == [2] and (column[0], column[1]) == (1.0, 3.0)
     assert list(tensor[1:2, :].GetShape()) == [2]
     assert list(tensor.ExpandDims(-1).GetShape()) == [2, 2, 1]
+
+
+def test_an_internal_index_helper_follows_the_tensors_memory_layout():
+    row = ROOT.Internal.ComputeIndicesFromGlobalIndex([2, 3], 1, 4)
+    column = ROOT.Internal.ComputeIndicesFromGlobalIndex([2, 3], 2, 4)
+    assert row == [1, 1] and column == [4, 0]
+    assert ROOT.Internal.ComputeIndicesFromGlobalIndex([], 1, 0) == []
+
+
+def test_a_tensor_repeats_its_indexes_by_physical_order_and_keeps_an_empty_shape():
+    made = RTensor["float"](np.arange(4, dtype=np.float32), [2, 2])
+    sliced = made.Slice([[0, 2], [0, 1]])
+    assert list(sliced) == [0.0, 2.0] and len(sliced) == 2
+    sliced[0] = 5
+    assert made(0, 0) == 5.0
+    empty = RTensor["int"]([])
+    assert empty.GetSize() == 0 and list(empty.Squeeze().GetShape()) == []
+    assert int(made.begin() + 1) == 1.0

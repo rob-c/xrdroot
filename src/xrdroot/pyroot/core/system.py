@@ -253,6 +253,24 @@ class _Internal:
         BrowseRNTuple(ntuple, browser)
 
     @staticmethod
+    def ComputeIndicesFromGlobalIndex(shape: Any, layout: Any, idx: Any) -> list[int]:
+        """``TMVA::Experimental::Internal::ComputeIndicesFromGlobalIndex``: the logical
+        indices of the ``idx``th element in a tensor of ``shape`` and memory ``layout``."""
+        sizes = [int(n) for n in shape]
+        row = [1] * len(sizes)
+        for i in range(len(sizes) - 2, -1, -1):
+            row[i] = row[i + 1] * sizes[i + 1]
+        column = [1] * len(sizes)
+        for i in range(1, len(sizes)):
+            column[i] = column[i - 1] * sizes[i - 1]
+        strides = row if int(layout) == 1 else column
+        value, indices = int(idx), []
+        for stride in strides:
+            indices.append(value // stride)
+            value %= stride
+        return indices
+
+    @staticmethod
     def GetCryptoRandom(buffer: Any, length: Any) -> int:
         """``GetCryptoRandom(buf, len)``: ``len`` bytes from the system's secure source written
         into ``buf``; how many, as ROOT returns it."""
