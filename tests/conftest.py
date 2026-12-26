@@ -79,6 +79,17 @@ def _restore_directory(directories, here, before: set[int]) -> None:
             here.Remove(obj)
 
 
+def _leave_file_directory(directories):
+    """Start a test in gROOT when a module fixture left gDirectory inside a file."""
+    import sys
+
+    troot = sys.modules.get("xrdroot.pyroot.core.troot")
+    here = troot.gROOT if troot is not None else directories.current_directory()
+    directories.set_current(here)
+    directories.forget_file(directories.current_file())
+    return here
+
+
 @pytest.fixture(autouse=True)
 def _no_directory_objects():
     """Each test starts with the memory directory ROOT's own tests would find empty.
@@ -92,6 +103,8 @@ def _no_directory_objects():
 
     directories = sys.modules.get("xrdroot.pyroot.core.directories")
     here = directories.current_directory() if directories is not None else None
+    if here is not None and getattr(here, "GetFile", lambda: None)() is not None:
+        here = _leave_file_directory(directories)
     before = {id(obj) for obj in here.GetList()} if here is not None else set()
     try:
         yield

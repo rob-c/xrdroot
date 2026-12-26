@@ -333,6 +333,7 @@ nav:
   - "A tensor iterator walks physical memory with unchecked strides": discoveries/a-tensor-iterator-walks-physical-memory-with-unchecked-strides.md
   - "TSystem's build node is the configure-time uname line": discoveries/a-build-node-is-the-configure-time-uname-line.md
   - "KahanSum's range sum uses AddIndexed and libc++'s minstd_rand": discoveries/a-kahansum-range-sum-uses-addindexed-and-libcxxs-minstd-rand.md
+  - "A macro's using-alias does not outlive its test": discoveries/a-macros-using-alias-does-not-outlive-its-test.md
 
 markdown_extensions:
   - admonition
