@@ -511,3 +511,64 @@ def test_one_point_s_value_is_taken_from_a_one_element_array_and_only_from_one()
     assert funcs.scalar(np.float64(2.5)) == 2.5
     with pytest.raises(ValueError, match="gave 2 values for one point, not one"):
         funcs.scalar(np.array([1.0, 2.0]))
+
+
+def test_a_moment_takes_the_parameters_it_is_handed_and_keeps_them():
+    f = ROOT.TF1("gaus_moments", "gaus", -10, 10)
+    par = [1.0, 1.5, 1.2]
+    assert f.Mean(-10, 10, par, 1e-6) == pytest.approx(1.5, abs=1e-4)
+    assert f.GetParameter(1) == 1.5
+    assert f.Variance(-10, 10, par, 1e-6) == pytest.approx(1.44, abs=1e-4)
+    assert f.CentralMoment(2, -10, 10, par, 1e-6) == pytest.approx(1.44, abs=1e-4)
+    assert f.Moment(2, -10, 10, par, 1e-6) == pytest.approx(3.69, abs=1e-4)
+
+
+
+def test_a_two_dimensional_function_has_roots_moments():
+    f2 = ROOT.TF2("moments2", "x*y", 0, 1, 0, 1)
+    f2.SetNpx(10)
+    f2.SetNpy(10)
+    args2 = (0, 1, 0, 1)
+    assert f2.Mean2X(*args2, 1e-6) == pytest.approx(2 / 3, abs=1e-4)
+    assert f2.Mean2Y(*args2, 1e-6) == pytest.approx(2 / 3, abs=1e-4)
+    assert f2.Moment2(2, 0, 1, 0, 0, 1, 1e-6) == pytest.approx(1 / 2, abs=1e-4)
+    assert f2.Moment2(0, 0, 1, 2, 0, 1, 1e-6) == pytest.approx(1 / 2, abs=1e-4)
+    assert f2.Variance2X(*args2, 1e-6) == pytest.approx(1 / 18, abs=1e-4)
+    assert f2.Variance2Y(*args2, 1e-6) == pytest.approx(1 / 18, abs=1e-4)
+    assert f2.Covariance2XY(*args2, 1e-6) == pytest.approx(0, abs=1e-4)
+
+
+def test_a_three_dimensional_function_has_roots_moments():
+    f3 = ROOT.TF3("moments3", "x*y*z", 0, 1, 0, 1, 0, 1)
+    f3.SetNpx(10)
+    f3.SetNpy(10)
+    f3.SetNpz(10)
+    args3 = (0, 1, 0, 1, 0, 1)
+    assert f3.Mean3X(*args3, 1e-6) == pytest.approx(2 / 3, abs=1e-4)
+    assert f3.Mean3Y(*args3, 1e-6) == pytest.approx(2 / 3, abs=1e-4)
+    assert f3.Mean3Z(*args3, 1e-6) == pytest.approx(2 / 3, abs=1e-4)
+    assert f3.Moment3(2, 0, 1, 0, 0, 1, 0, 0, 1, 1e-6) == pytest.approx(1 / 2, abs=1e-4)
+    assert f3.Moment3(0, 0, 1, 2, 0, 1, 0, 0, 1, 1e-6) == pytest.approx(1 / 2, abs=1e-4)
+    assert f3.Moment3(0, 0, 1, 0, 0, 1, 2, 0, 1, 1e-6) == pytest.approx(1 / 2, abs=1e-4)
+
+
+def test_a_three_dimensional_function_has_roots_central_moments():
+    f3 = ROOT.TF3("central3", "x*y*z", 0, 1, 0, 1, 0, 1)
+    f3.SetNpx(10)
+    f3.SetNpy(10)
+    f3.SetNpz(10)
+    args3 = (0, 1, 0, 1, 0, 1)
+    assert f3.Variance3X(*args3, 1e-6) == pytest.approx(1 / 18, abs=1e-4)
+    assert f3.Variance3Y(*args3, 1e-6) == pytest.approx(1 / 18, abs=1e-4)
+    assert f3.Variance3Z(*args3, 1e-6) == pytest.approx(1 / 18, abs=1e-4)
+    assert f3.Covariance3XY(*args3, 1e-6) == pytest.approx(0, abs=1e-4)
+    assert f3.Covariance3XZ(*args3, 1e-6) == pytest.approx(0, abs=1e-4)
+    assert f3.Covariance3YZ(*args3, 1e-6) == pytest.approx(0, abs=1e-4)
+
+def test_a_zero_function_has_no_moments_to_give():
+    f2 = ROOT.TF2("zero2", "0*x", 0, 1, 0, 1)
+    f3 = ROOT.TF3("zero3", "0*x", 0, 1, 0, 1, 0, 1)
+    assert f2.Moment2(1, 0, 1, 0, 0, 1) == 0.0
+    assert f2.CentralMoment2(1, 0, 1, 0, 0, 1) == 0.0
+    assert f3.Moment3(1, 0, 1, 0, 0, 1, 0, 0, 1) == 0.0
+    assert f3.CentralMoment3(1, 0, 1, 0, 0, 1, 0, 0, 1) == 0.0

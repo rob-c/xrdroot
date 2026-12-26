@@ -338,6 +338,7 @@ nav:
   - "A pointer to an object dereferences to the object, not through its cell": discoveries/a-pointer-to-an-object-dereferences-to-the-object-not-through-its-cell.md
   - "A test's style, open file and added particle must be put back": discoveries/a-tests-style-open-file-and-added-particle-must-be-put-back.md
   - "A long histogram cell keeps its whole value and Sumw2 offers its array": discoveries/a-long-histogram-cell-keeps-its-whole-value-and-sumw2-offers-its-array.md
+  - "A moment takes its parameters and every axis has its own": discoveries/a-moment-takes-the-parameters-it-is-handed-and-every-axis-has-its-own-moment.md
 
 markdown_extensions:
   - admonition

@@ -847,34 +847,45 @@ class TF1(TFormula, TAttLine, TAttFill, TAttMarker):
         return int(n)
 
     def Moment(
-        self, n: float, a: float, b: float, params: Any = None, epsilon: float = 1e-12
+        self, n: float, a: float, b: float, params: Any = None, epsilon: float = 1e-6
     ) -> float:
-        """``Moment(n, a, b)``: the ``n``th moment of the function over ``[a, b]``, as a density."""
+        """``Moment(n, a, b)``: the absolute ``n``th moment of the function over ``[a, b]``."""
         from ...function.function import _numerically
 
-        weight = _numerically(self._xrd.evaluate, float(a), float(b), epsilon)
-        shifted = _numerically(
-            lambda x: np.power(x, n) * self._xrd.evaluate(x), float(a), float(b), epsilon
-        )
-        return float(shifted / weight) if weight else 0.0
+        if params is not None:
+            self.SetParameters(params)
+        weight = _numerically(_one_coordinate(self._xrd, 0.0, 0.0), float(a), float(b), epsilon)
+        if weight == 0:
+            message("Error", "TF1::Moment", "Integral zero over range")
+            return 0.0
+        shifted = _numerically(_one_coordinate(self._xrd, n, 0.0), float(a), float(b), epsilon)
+        return float(shifted / weight)
 
     def CentralMoment(
-        self, n: float, a: float, b: float, params: Any = None, epsilon: float = 1e-12
+        self, n: float, a: float, b: float, params: Any = None, epsilon: float = 1e-6
     ) -> float:
+        """``CentralMoment(n, a, b)``: the absolute ``n``th central moment of the function."""
         from ...function.function import _numerically
 
-        mean = self.Moment(1, a, b)
-        weight = _numerically(self._xrd.evaluate, float(a), float(b), epsilon)
+        if params is not None:
+            self.SetParameters(params)
+        weight = _numerically(_one_coordinate(self._xrd, 0.0, 0.0), float(a), float(b), epsilon)
+        if weight == 0:
+            message("Error", "TF1::Moment", "Integral zero over range")
+            return 0.0
+        mean = _numerically(
+            _one_coordinate(self._xrd, 1.0, 0.0), float(a), float(b), epsilon
+        ) / weight
         shifted = _numerically(
-            lambda x: np.power(x - mean, n) * self._xrd.evaluate(x), float(a), float(b), epsilon
+            _one_coordinate(self._xrd, n, mean), float(a), float(b), epsilon
         )
-        return float(shifted / weight) if weight else 0.0
+        return float(shifted / weight)
 
-    def Mean(self, a: float, b: float, params: Any = None, epsilon: float = 1e-12) -> float:
-        return self.Moment(1, a, b)
+    def Mean(self, a: float, b: float, params: Any = None, epsilon: float = 1e-6) -> float:
+        return self.Moment(1, a, b, params, epsilon)
 
-    def Variance(self, a: float, b: float, params: Any = None, epsilon: float = 1e-12) -> float:
-        return self.CentralMoment(2, a, b)
+    def Variance(self, a: float, b: float, params: Any = None, epsilon: float = 1e-6) -> float:
+        return self.CentralMoment(2, a, b, params, epsilon)
 
     # -- printing, copying, drawing ------------------------------------------------------------
 
@@ -1011,6 +1022,70 @@ def _solve_root_bracket(
 UNSET_LEVEL = -9999.0
 
 
+def _one_coordinate(
+    function: Any, power: float, origin: float
+) -> Callable[[Any], np.ndarray[Any, Any]]:
+    """``|f(x)| * (x - origin)^power`` as a vectorised function for an integrator."""
+    def value(x: Any) -> np.ndarray[Any, Any]:
+        points = np.atleast_1d(np.asarray(x, dtype=np.float64))
+        values = np.abs(np.asarray(function.evaluate(points), dtype=np.float64))
+        if power:
+            values = np.power(points - origin, power) * values
+        return values
+
+    return value
+
+
+class _BoxWeighted:
+    """A function over a box times powers of its coordinates, for ``box_integral``."""
+
+    def __init__(self, function: Any, terms: tuple[tuple[int, float, float], ...]) -> None:
+        self.function = function
+        self.terms = terms
+
+    def _xrd(self, *coords: Any) -> np.ndarray[Any, Any]:
+        arrays = [np.asarray(coord, dtype=np.float64) for coord in coords]
+        spread = np.broadcast_arrays(*arrays)
+        shape = spread[0].shape
+        points = np.stack([array.ravel() for array in spread], axis=1)
+        values = np.asarray(self.function._xrd.evaluate(points), dtype=np.float64).reshape(shape)
+        for axis, power, origin in self.terms:
+            values = np.power(spread[axis] - origin, power) * values
+        return values
+
+    def _counts(self) -> list[int]:
+        return [int(count) for count in self.function._counts()]
+
+    def GetNdim(self) -> int:
+        return int(self.function.GetNdim())
+
+    def ClassName(self) -> str:
+        return str(self.function.ClassName())
+
+    def GetName(self) -> str:
+        return str(self.function.GetName())
+
+
+def _box_norm(function: Any, limits: tuple[float, ...], epsilon: float, label: str) -> float:
+    """The integral of a 2-D or 3-D function over a box, reporting ROOT's zero error."""
+    norm = box_integral(function, limits, epsilon)
+    if norm == 0:
+        message("Error", label, "Integral zero over range")
+    return norm
+
+
+def _box_average(
+    function: Any,
+    limits: tuple[float, ...],
+    powers: tuple[float, ...],
+    origins: tuple[float, ...],
+    epsilon: float,
+) -> float:
+    """The box integral of a function times each coordinate's shifted power."""
+    terms = tuple((axis, powers[axis], origins[axis]) for axis in range(len(powers)))
+    return box_integral(_BoxWeighted(function, terms), limits, epsilon)
+
+
 class TF2(TF1):
     """``TF2``: a function of two variables."""
 
@@ -1053,6 +1128,75 @@ class TF2(TF1):
         kept.SetMinimum(self.GetMinimumStored())
         kept.SetMaximum(self.GetMaximumStored())
         return kept
+
+    def Moment2(
+        self,
+        nx: float,
+        ax: float,
+        bx: float,
+        ny: float,
+        ay: float,
+        by: float,
+        epsilon: float = 1e-6,
+    ) -> float:
+        """``Moment2(nx, ax, bx, ny, ay, by)``: a 2-D density's absolute moment over a box."""
+        limits = (float(ax), float(bx), float(ay), float(by))
+        eps = float(epsilon)
+        norm = _box_norm(self, limits, eps, "TF2::Moment2")
+        if norm == 0:
+            return 0.0
+        powers = (float(nx), float(ny))
+        return _box_average(self, limits, powers, (0.0, 0.0), eps) / norm
+
+    def CentralMoment2(
+        self,
+        nx: float,
+        ax: float,
+        bx: float,
+        ny: float,
+        ay: float,
+        by: float,
+        epsilon: float = 1e-6,
+    ) -> float:
+        """``CentralMoment2(...)``: a 2-D density's central moment over a box."""
+        limits = (float(ax), float(bx), float(ay), float(by))
+        eps = float(epsilon)
+        norm = _box_norm(self, limits, eps, "TF2::CentralMoment2")
+        if norm == 0:
+            return 0.0
+        xbar = 0.0
+        if nx != 0:
+            xbar = _box_average(self, limits, (1.0, 0.0), (0.0, 0.0), eps) / norm
+        ybar = 0.0
+        if ny != 0:
+            ybar = _box_average(self, limits, (0.0, 1.0), (0.0, 0.0), eps) / norm
+        powers = (float(nx), float(ny))
+        return _box_average(self, limits, powers, (xbar, ybar), eps) / norm
+
+    def Mean2X(
+        self, ax: float, bx: float, ay: float, by: float, epsilon: float = 1e-6
+    ) -> float:
+        return self.Moment2(1, ax, bx, 0, ay, by, epsilon)
+
+    def Mean2Y(
+        self, ax: float, bx: float, ay: float, by: float, epsilon: float = 1e-6
+    ) -> float:
+        return self.Moment2(0, ax, bx, 1, ay, by, epsilon)
+
+    def Variance2X(
+        self, ax: float, bx: float, ay: float, by: float, epsilon: float = 1e-6
+    ) -> float:
+        return self.CentralMoment2(2, ax, bx, 0, ay, by, epsilon)
+
+    def Variance2Y(
+        self, ax: float, bx: float, ay: float, by: float, epsilon: float = 1e-6
+    ) -> float:
+        return self.CentralMoment2(0, ax, bx, 2, ay, by, epsilon)
+
+    def Covariance2XY(
+        self, ax: float, bx: float, ay: float, by: float, epsilon: float = 1e-6
+    ) -> float:
+        return self.CentralMoment2(1, ax, bx, 1, ay, by, epsilon)
 
     def _counts(self) -> list[int]:
         return [self.GetNpx(), self.GetNpy()]
@@ -1142,6 +1286,167 @@ class TF3(TF2):
 
     def GetNpz(self) -> int:
         return int(self._xrd.members.get("fNpz") or 30)
+
+    def Moment3(
+        self,
+        nx: float,
+        ax: float,
+        bx: float,
+        ny: float,
+        ay: float,
+        by: float,
+        nz: float,
+        az: float,
+        bz: float,
+        epsilon: float = 1e-6,
+    ) -> float:
+        """``Moment3(nx, ax, bx, ny, ay, by, nz, az, bz)``: a 3-D density's moment over a box."""
+        limits = (float(ax), float(bx), float(ay), float(by), float(az), float(bz))
+        eps = float(epsilon)
+        norm = _box_norm(self, limits, eps, "TF3::Moment3")
+        if norm == 0:
+            return 0.0
+        powers = (float(nx), float(ny), float(nz))
+        return _box_average(self, limits, powers, (0.0, 0.0, 0.0), eps) / norm
+
+    def CentralMoment3(
+        self,
+        nx: float,
+        ax: float,
+        bx: float,
+        ny: float,
+        ay: float,
+        by: float,
+        nz: float,
+        az: float,
+        bz: float,
+        epsilon: float = 1e-6,
+    ) -> float:
+        """``CentralMoment3(...)``: a 3-D density's central moment over a box."""
+        limits = (float(ax), float(bx), float(ay), float(by), float(az), float(bz))
+        eps = float(epsilon)
+        norm = _box_norm(self, limits, eps, "TF3::CentralMoment3")
+        if norm == 0:
+            return 0.0
+        xbar = 0.0
+        if nx != 0:
+            xbar = _box_average(self, limits, (1.0, 0.0, 0.0), (0.0, 0.0, 0.0), eps) / norm
+        ybar = 0.0
+        if ny != 0:
+            ybar = _box_average(self, limits, (0.0, 1.0, 0.0), (0.0, 0.0, 0.0), eps) / norm
+        zbar = 0.0
+        if nz != 0:
+            zbar = _box_average(self, limits, (0.0, 0.0, 1.0), (0.0, 0.0, 0.0), eps) / norm
+        powers = (float(nx), float(ny), float(nz))
+        return _box_average(self, limits, powers, (xbar, ybar, zbar), eps) / norm
+
+    def Mean3X(
+        self,
+        ax: float,
+        bx: float,
+        ay: float,
+        by: float,
+        az: float,
+        bz: float,
+        epsilon: float = 1e-6,
+    ) -> float:
+        return self.Moment3(1, ax, bx, 0, ay, by, 0, az, bz, epsilon)
+
+    def Mean3Y(
+        self,
+        ax: float,
+        bx: float,
+        ay: float,
+        by: float,
+        az: float,
+        bz: float,
+        epsilon: float = 1e-6,
+    ) -> float:
+        return self.Moment3(0, ax, bx, 1, ay, by, 0, az, bz, epsilon)
+
+    def Mean3Z(
+        self,
+        ax: float,
+        bx: float,
+        ay: float,
+        by: float,
+        az: float,
+        bz: float,
+        epsilon: float = 1e-6,
+    ) -> float:
+        return self.Moment3(0, ax, bx, 0, ay, by, 1, az, bz, epsilon)
+
+    def Variance3X(
+        self,
+        ax: float,
+        bx: float,
+        ay: float,
+        by: float,
+        az: float,
+        bz: float,
+        epsilon: float = 1e-6,
+    ) -> float:
+        return self.CentralMoment3(2, ax, bx, 0, ay, by, 0, az, bz, epsilon)
+
+    def Variance3Y(
+        self,
+        ax: float,
+        bx: float,
+        ay: float,
+        by: float,
+        az: float,
+        bz: float,
+        epsilon: float = 1e-6,
+    ) -> float:
+        return self.CentralMoment3(0, ax, bx, 2, ay, by, 0, az, bz, epsilon)
+
+    def Variance3Z(
+        self,
+        ax: float,
+        bx: float,
+        ay: float,
+        by: float,
+        az: float,
+        bz: float,
+        epsilon: float = 1e-6,
+    ) -> float:
+        return self.CentralMoment3(0, ax, bx, 0, ay, by, 2, az, bz, epsilon)
+
+    def Covariance3XY(
+        self,
+        ax: float,
+        bx: float,
+        ay: float,
+        by: float,
+        az: float,
+        bz: float,
+        epsilon: float = 1e-6,
+    ) -> float:
+        return self.CentralMoment3(1, ax, bx, 1, ay, by, 0, az, bz, epsilon)
+
+    def Covariance3XZ(
+        self,
+        ax: float,
+        bx: float,
+        ay: float,
+        by: float,
+        az: float,
+        bz: float,
+        epsilon: float = 1e-6,
+    ) -> float:
+        return self.CentralMoment3(1, ax, bx, 0, ay, by, 1, az, bz, epsilon)
+
+    def Covariance3YZ(
+        self,
+        ax: float,
+        bx: float,
+        ay: float,
+        by: float,
+        az: float,
+        bz: float,
+        epsilon: float = 1e-6,
+    ) -> float:
+        return self.CentralMoment3(0, ax, bx, 1, ay, by, 1, az, bz, epsilon)
 
     def GetRandom3(
         self, x: Any = None, y: Any = None, z: Any = None, rng: Any = None
