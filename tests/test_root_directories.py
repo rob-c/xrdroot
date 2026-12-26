@@ -82,7 +82,7 @@ def shapes(data: bytes, seek: int, parent: int, path: str = "") -> list[tuple]:
                 inner["version"],
                 inner["nbytes_name"] == key.keylen,
                 inner["seek_dir"] == key.seek_key,
-                inner["seek_parent"],  # the file's own, however deep: ROOT's choice
+                inner["seek_parent"] == parent,  # ROOT 6.40: the immediate parent's key
                 inner["uuid_version"],
                 inner["padding"],
                 (sub.classname, sub.name, sub.title),
@@ -110,8 +110,15 @@ def test_directories_are_laid_out_exactly_as_root_lays_out_its_own():
         out.mkdir("dir2")
         out.mkdir("dir3")
     ours = buf.getvalue()
-    assert shapes(ours, *top(ours)) == shapes(root, *top(root))
-    assert [shape[0] for shape in shapes(ours, *top(ours))] == [
+    ours_shapes = shapes(ours, *top(ours))
+    root_shapes = shapes(root, *top(root))
+    # The 6.14 file wrote the file's own seek as a nested directory's seek_parent; ROOT
+    # 6.40 writes the immediate parent's key there, so compare every other field.
+    assert [shape[:8] + shape[9:] for shape in ours_shapes] == [
+        shape[:8] + shape[9:] for shape in root_shapes
+    ]
+    assert [shape[8] for shape in ours_shapes] == [True, True, True, True]
+    assert [shape[0] for shape in ours_shapes] == [
         "dir1",
         "dir1/dir11",
         "dir2",

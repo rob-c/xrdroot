@@ -362,6 +362,31 @@ class TDirectoryFile(TDirectory):
         above = self._mother._path()
         return f"{above}/{self.GetName()}" if above else self.GetName()
 
+    def _seeks(self) -> tuple[int, int] | None:
+        """Where this directory's key and its parent's record sit, while written or read."""
+        writer = self._writable()
+        if writer is not None:
+            return int(writer._seek), int(writer._parent_seek)
+        if self.GetFile() is self:
+            extent = getattr(self._reading, "_extent", (0, 0))
+            return int(extent[0]), 0
+        mother = self._mother
+        if isinstance(mother, TDirectoryFile):
+            for key in mother._keys:
+                if key.GetName() == self.GetName():
+                    return key.GetSeekKey(), key.GetSeekPdir()
+        return None
+
+    def GetSeekDir(self) -> int:
+        """``TDirectory::GetSeekDir()``: where this directory's key starts in its file."""
+        found = self._seeks()
+        return 0 if found is None else found[0]
+
+    def GetSeekParent(self) -> int:
+        """``TDirectory::GetSeekParent()``: where its parent directory's key starts."""
+        found = self._seeks()
+        return 0 if found is None else found[1]
+
     def GetFile(self) -> Any:
         return self._mother.GetFile() if isinstance(self._mother, TDirectoryFile) else None
 
@@ -2383,7 +2408,9 @@ class TMemFile(TFile):
         from ...writer import create
 
         algorithm, level = _compression(self._compress)
-        self._writing = self._writer = create(self._memory, compression=algorithm, level=level)
+        self._writing = self._writer = create(
+            self._memory, compression=algorithm, level=level, label=name, classname="TMemFile"
+        )
 
     def _read_file(self, name: str) -> None:
         from ...file import open_root

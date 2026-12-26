@@ -112,3 +112,70 @@ def test_the_address_of_a_member_is_a_place_a_tree_reads_it_from(tmp_path):
         back = read.Get("t")
         back.GetEntry(0)
         assert back.second == 9
+
+
+def test_a_memory_files_nested_directories_report_the_seek_positions_root_writes():
+    """Oracle ``TMemFile("subdirTest10352.root")``: the top directory is at 100, ``dir-1``
+    at 239 with parent 100, and ``dir-11`` at 348 with parent 239 - on the way out and on
+    the way back in."""
+    made = ROOT.TMemFile("subdirTest10352.root", "RECREATE")
+    first = made.mkdir("dir-1")
+    first.cd()
+    second = first.mkdir("dir-11")
+    second.cd()
+    made.Write()
+    assert (made.GetSeekDir(), made.GetSeekParent()) == (100, 0)
+    assert (first.GetSeekDir(), first.GetSeekParent()) == (239, 100)
+    assert (second.GetSeekDir(), second.GetSeekParent()) == (348, 239)
+    made.Close()
+    data = bytearray(made.GetSize())
+    assert made.CopyTo(data) == len(data)
+    again = ROOT.TMemFile("again.root", data, len(data))
+    assert (again.GetSeekDir(), again.GetSeekParent()) == (100, 0)
+    back_first = again.Get("dir-1")
+    back_second = back_first.Get("dir-11")
+    assert (back_first.GetSeekDir(), back_first.GetSeekParent()) == (239, 100)
+    assert (back_second.GetSeekDir(), back_second.GetSeekParent()) == (348, 239)
+    again.Close()
+
+
+def test_a_directory_missing_from_its_mothers_keys_reports_no_seek_position():
+    made = ROOT.TMemFile("two_dirs.root", "RECREATE")
+    made.mkdir("a")
+    made.mkdir("b")
+    made.Write()
+    made.Close()
+    data = bytearray(made.GetSize())
+    assert made.CopyTo(data) == len(data)
+    again = ROOT.TMemFile("again.root", data, len(data))
+    read = again.Get("b")
+    seeks = {key.GetName(): key.GetSeekKey() for key in again.GetListOfKeys()}
+    assert (read.GetSeekDir(), read.GetSeekParent()) == (seeks["b"], 100)
+    orphan = ROOT.TDirectoryFile("orphan", "orphan")
+    assert (orphan.GetSeekDir(), orphan.GetSeekParent()) == (0, 0)
+    ghost = ROOT.TDirectoryFile("ghost", "", "", again)
+    assert (ghost.GetSeekDir(), ghost.GetSeekParent()) == (0, 0)
+    again.Close()
+
+
+def test_a_memory_files_top_key_says_TMemFile_and_is_named_for_the_file():
+    """Oracle bytes of the same ``TMemFile``: its own key is class ``TMemFile`` with the
+    file's name and an empty title, where a disk ``TFile`` says ``TFile`` and ``<file>``."""
+    from xrdroot.buffer import Buffer
+    from xrdroot.file import Key
+    from xrdroot.writer import BEGIN
+
+    made = ROOT.TMemFile("subdirTest10352.root", "RECREATE")
+    first = made.mkdir("dir-1")
+    first.cd()
+    first.mkdir("dir-11")
+    made.Write()
+    made.Close()
+    data = bytearray(made.GetSize())
+    assert made.CopyTo(data) == len(data)
+    top = Key(Buffer(bytes(data[BEGIN:])))
+    assert (top.classname, top.name, top.title) == (
+        "TMemFile",
+        "subdirTest10352.root",
+        "",
+    )

@@ -2800,16 +2800,16 @@ class WritableDirectory:
     def _make_subdirectory(self, name: str) -> WritableDirectory:
         """A new directory: its key here, and its record, to be filled in at the close.
 
-        The record's parent is the file's top directory however deep this one
-        is, because that is what ROOT writes there; the key's own directory,
-        which is what a reader goes by, is the one it is really in.
+        The record's parent is this directory's key, immediate however deep this one
+        is: ROOT 6.40 writes the parent directory's key seek there, not the file's
+        top directory.
         """
         seek, nbytes = self._put(
             "TDirectory", name, name, bytes(DIRECTORY_BYTES), 1, listed=True, packed=False
         )
         path = f"{self.path}/{name}" if self.path else name
         file = self._file
-        made = WritableDirectory(file, path, name, seek, file._seek, nbytes - DIRECTORY_BYTES)
+        made = WritableDirectory(file, path, name, seek, self._seek, nbytes - DIRECTORY_BYTES)
         self._subdirs[name] = made
         return made
 
@@ -3097,6 +3097,7 @@ class WritableFile(WritableDirectory):
         level: int | None,
         title: str = "",
         label: str | None = None,
+        classname: str = "TFile",
     ) -> None:
         self._start(handle, owned, algorithm, level)
         # ROOT's file is called what it was opened as, directories and all; a file made here
@@ -3110,8 +3111,8 @@ class WritableFile(WritableDirectory):
         # four bytes longer per character than the same file without.
         titled = _checked(title, "file title")
         # The key in front of the file's own record: the fixed part, then
-        # "TFile", the name, the title; the name and title again.
-        keylen = _keylen("TFile", label, titled)
+        # the file's class, name and title; the name and title again.
+        keylen = _keylen(classname, label, titled)
         nname = keylen + _text_size(label) + _text_size(titled)
         #: The header, then the room the file's own record takes; both are
         #: filled in at close, when everything they point at has a place.
@@ -3119,13 +3120,13 @@ class WritableFile(WritableDirectory):
         super().__init__(self, "", titled, BEGIN, 0, nname)
         #: What the file calls itself: the last segment of where it is going.
         self.name = name
-        self._listed_as = ("TFile", label, titled)
+        self._listed_as = (classname, label, titled)
         #: The file's identity, which its top directory shares, as in ROOT.
         self._file_uuid = self._uuid
         head = WBuffer()  # the fBEGIN block: the file is a key like any other
         sizes = (nname + DIRECTORY_BYTES, nname - keylen + DIRECTORY_BYTES, keylen)
         _key_fields(head, BEGIN, 0, sizes, 1, self._datime)
-        for text in ("TFile", label, titled, label, titled):
+        for text in (classname, label, titled, label, titled):
             head.string(text)
         self._out.head[BEGIN : BEGIN + len(head.data)] = head.data
         # ROOT writes the header and the file's own record as it creates the file.
@@ -3385,6 +3386,7 @@ def create(
     level: int | None = None,
     config: Any = None,
     label: str | None = None,
+    classname: str = "TFile",
 ) -> WritableFile:
     """A new ROOT file at ``target``, ready to be given objects.
 
@@ -3409,7 +3411,7 @@ def create(
     _check_compression(compression)
     if hasattr(target, "write"):
         name = getattr(target, "name", "<file>")
-        return WritableFile(target, name, False, compression, level, title, label)
+        return WritableFile(target, name, False, compression, level, title, label, classname)
     url = parse(target)
     if url.is_local:
         handle: IO[bytes] = open(url.path, "wb")
@@ -3419,7 +3421,7 @@ def create(
         # Persist on successful close: a process that dies part way through
         # leaves the server nothing, where cutting back could not be done.
         handle = open_url(url, "wb", config=config, posc=True)
-    return WritableFile(handle, str(target), True, compression, level, title, label)
+    return WritableFile(handle, str(target), True, compression, level, title, label, classname)
 
 
 def _check_compression(compression: str | None) -> None:
