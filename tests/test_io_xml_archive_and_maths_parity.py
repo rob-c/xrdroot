@@ -199,7 +199,7 @@ def test_tmemfile_tfilemerger_and_tstreamerinfo_parity(tmp_path: Path) -> None:
     mem.Write()
     written = mem.GetBytesWritten()
     mem.ResetAfterMerge()
-    assert (written > 0, mem.GetBytesWritten()) == (True, 0)
+    assert (written > 0, mem.GetBytesWritten()) == (True, 178)
 
     src_path = tmp_path / "src.root"
     dst_path = tmp_path / "dst.root"

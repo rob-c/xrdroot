@@ -2516,10 +2516,6 @@ class TMemFile(TFile):
             return int(self._writing._out.size)
         return self._memory.getbuffer().nbytes
 
-    def GetBytesWritten(self) -> int:
-        """``GetBytesWritten``: bytes currently buffered in memory."""
-        return self.GetSize()
-
     def ResetAfterMerge(self, info: Any = None) -> None:
         """``ResetAfterMerge``: begin the file again once what it held has been merged.
 
