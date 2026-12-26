@@ -37,6 +37,10 @@ __all__ = [
     *BARE_TEMPLATES,
     "gCoreMutex",
     "gROOTMutex",
+    "gGlobalMutex",
+    "R__LOCKGUARD",
+    "R__READ_LOCKGUARD",
+    "R__WRITE_LOCKGUARD",
     "TCollection",
     "TSeqCollection",
     "TList",
@@ -87,6 +91,34 @@ class _CoreMutex:
 
 #: ROOT's global lock handles share the lock used by its collections.
 gCoreMutex = gROOTMutex = _CoreMutex()
+#: The pointer ROOT's lock macros fall back to, non-null after thread safety is on.
+gGlobalMutex = gCoreMutex
+
+
+class _LockGuard:
+    """``R__LOCKGUARD(mutex)``: locks the mutex on construction and unlocks when dropped."""
+
+    def __init__(self, mutex: Any, method: str) -> None:
+        self._mutex = mutex
+        getattr(mutex, method)()
+
+    def __del__(self) -> None:
+        self._mutex.UnLock()
+
+
+def R__LOCKGUARD(mutex: Any) -> _LockGuard:
+    """``R__LOCKGUARD(mutex)``: ROOT's scoped exclusive lock macro."""
+    return _LockGuard(mutex, "Lock")
+
+
+def R__READ_LOCKGUARD(mutex: Any) -> _LockGuard:
+    """``R__READ_LOCKGUARD(mutex)``: ROOT's scoped read lock macro."""
+    return _LockGuard(mutex, "ReadLock")
+
+
+def R__WRITE_LOCKGUARD(mutex: Any) -> _LockGuard:
+    """``R__WRITE_LOCKGUARD(mutex)``: ROOT's scoped write lock macro."""
+    return _LockGuard(mutex, "WriteLock")
 
 #: ``TObject::kSingleKey``: a collection written under one key, rather than a key an object.
 SINGLE_KEY = 1 << 0

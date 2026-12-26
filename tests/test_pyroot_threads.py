@@ -220,3 +220,32 @@ def test_a_pool_task_written_in_python_may_give_process_alone():
 
     assert Task().run(4) is True
     assert done == [4]
+
+
+def test_a_lock_guard_takes_its_mutex_and_releases_it_when_dropped():
+    calls: list[str] = []
+
+    class Held:
+        def Lock(self) -> None:
+            calls.append("Lock")
+
+        def ReadLock(self) -> None:
+            calls.append("ReadLock")
+
+        def WriteLock(self) -> None:
+            calls.append("WriteLock")
+
+        def UnLock(self) -> None:
+            calls.append("UnLock")
+
+    for macro, lock in (
+        (ROOT.R__LOCKGUARD, "Lock"),
+        (ROOT.R__READ_LOCKGUARD, "ReadLock"),
+        (ROOT.R__WRITE_LOCKGUARD, "WriteLock"),
+    ):
+        calls.clear()
+        guard = macro(Held())
+        assert calls == [lock]
+        del guard
+        assert calls == [lock, "UnLock"]
+    assert ROOT.gGlobalMutex is ROOT.gCoreMutex
