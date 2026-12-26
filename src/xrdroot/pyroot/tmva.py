@@ -129,6 +129,74 @@ class _LossGradients(_Losses):
     leading = 1
 
 
+#: ``kMaxUInt`` and the widths of the integer types ``RandomGenerator`` can be given.
+_MAX_UINT = 2**32 - 1
+_UINT_WIDTHS = {
+    "unsigned int": 32,
+    "UInt_t": 32,
+    "uint32_t": 32,
+    "unsigned long long": 64,
+    "ULong64_t": 64,
+    "uint64_t": 64,
+}
+
+
+class RandomGenerator:
+    """``TMVA::RandomGenerator<TRandomLike, UIntType, max_val>``: an STL random engine.
+
+    It adapts one of ROOT's ``TRandom`` classes to ``std::uniform_int_distribution``,
+    ``std::shuffle`` and the rest of the standard library's random algorithms.  The
+    template arguments name the generator, its result type and the top of its range;
+    the default is ``TRandom3``'s full ``kMaxUInt``.
+    """
+
+    _random_name: str = "TRandom3"
+    _max_val: int = _MAX_UINT
+
+    def __init__(self, seed: int = 0) -> None:
+        import xrdroot.pyroot as ROOT
+
+        self._random = getattr(ROOT, self._random_name)(int(seed))
+
+    def __class_getitem__(cls, arguments: Any) -> type[RandomGenerator]:
+        parts = arguments if isinstance(arguments, tuple) else (arguments,)
+        name = str(parts[0])
+        kind = str(parts[1]) if len(parts) > 1 else "unsigned int"
+        width = _UINT_WIDTHS.get(kind, 32)
+        stopping = _MAX_UINT if len(parts) < 3 else int(parts[2]) & ((1 << width) - 1)
+        return type(
+            f"RandomGenerator[{name}]",
+            (cls,),
+            {
+                "_random_name": name,
+                "_max_val": stopping,
+                "__doc__": RandomGenerator.__doc__,
+            },
+        )
+
+    @staticmethod
+    def min() -> int:
+        """``min``: the smallest result the engine returns."""
+        return 0
+
+    @classmethod
+    def max(cls) -> int:
+        """``max``: the largest result the engine returns, the template's ``max_val``."""
+        return cls._max_val
+
+    def seed(self, seed: int = 0) -> None:
+        """``seed``: restart the wrapped ROOT generator from ``seed``."""
+        self._random.SetSeed(int(seed))
+
+    def __call__(self) -> int:
+        return int(self._random.Integer(self.max()))
+
+    def discard(self, count: int) -> None:
+        """``discard``: advance the stream by ``count`` draws."""
+        for _ in range(int(count)):
+            self._random.Rndm()
+
+
 def _gui(*_: Any) -> None:
     """``TMVA::TMVAGui``: a window, which batch mode never opens."""
 
@@ -156,6 +224,7 @@ TMVA = _Namespace(
     {
         **{name: getattr(_tmva, name) for name in _tmva.__all__},
         "Python_Executable": _python,
+        "RandomGenerator": RandomGenerator,
         "ROCCurve": ROCCurve,
         "TMVAGui": _gui,
         "DNN": DNN,
