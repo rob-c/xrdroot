@@ -200,18 +200,17 @@ eff.method, eff.level  # ('clopper-pearson', 0.682689492137)
 ```
 
 The methods are ROOT's: `clopper-pearson` (the default, and exact), `normal`,
-`wilson`, `agresti-coull`, and the Bayesian `jeffreys`, `uniform` and
-`bayesian` — the last with the Beta prior the object was saved with, bin by bin
-when it was given priors per bin. For a Bayesian method `values()` is the
-posterior's mean, or its mode when the object says so. None of them can leave
-[0, 1], which is the point: dividing two histograms and propagating their
-errors gives an interval past one with no width at zero.
+`wilson`, `agresti-coull`, `feldman-cousins`, `mid-p`, and the Bayesian
+`jeffreys`, `uniform` and `bayesian` — including the shortest Beta interval and
+per-bin Beta priors and weight/posterior/interval bits stored in `TEfficiency`'s
+status word. For a Bayesian method `values()` is the posterior's mean, or its
+mode when the object says so. None of them can leave [0, 1], which is the
+point: dividing two histograms and propagating their errors gives an interval
+past one with no width at zero.
 
 The Beta quantile the exact and Bayesian intervals need is worked out here in
 plain Python, since SciPy is not a dependency; it agrees with gonum's to about
-one part in 10^13. Feldman-Cousins, mid-P, the shortest Bayesian interval and
-an efficiency filled with weights are refused by name rather than
-approximated.
+one part in 10^13.
 
 ### Sparse histograms
 
@@ -1981,7 +1980,13 @@ shows. Points and rays are followed in boxes (`TGeoBBox`) and assemblies; a
 geometry with any other shape can be gone about by path, and have nodes aligned,
 but a point or a ray in it is refused rather than answered nearly right.
 
-**What is refused.** `CheckOverlaps`, points and rays in volumes that are not
+**Units and overlap checking.** `TGeoUnit` and `TGeant4Unit` follow ROOT's unit
+locking (locking whichever system a construction first observed), and GDML
+`<material>` / `<element>` definitions are read wherever they appear in a GDML
+document. `TGeoManager::CheckOverlaps` and `TGeoChecker` / `TGeoOverlap` detect
+daughter overlaps and extrusions by sampling the surfaces shapes are drawn at.
+
+**What is refused.** Points and rays in volumes that are not
 boxes, divided volumes or stretched placements, the normals of surfaces
 (`FindNormal`), a second navigator, a parallel world searched by a tree of boxes
 (`SetAccelerationMode(kBVH)`) and `TGeoVolume::Divide` are refused by name, as is
@@ -2521,8 +2526,8 @@ Every tutorial's picture is ROOT's to a structural similarity above 0.97.
 | layout | `SetSplitFraction`, `SetInsetWidth`, `SetSeparationMargin`/`GetSeparationMargin`, `SetLeftMargin`, `SetRightMargin`, `SetUpTopMargin`, `SetUpBottomMargin`, `SetLowTopMargin`, `SetLowBottomMargin` |
 | the calculation | `SetGridlines(vector)` or `(array, n)`, `SetConfidenceLevels`, `SetConfidenceIntervalColors` (numbers or `"kBlue"`), `SetC1`, `SetC2`, `SetFitResult` |
 
-`Divide`'s Feldman-Cousins interval (`fc`) and its shortest Bayesian one
-(`sh`, or `mode` without `cen`) are refused by name.
+`Divide` shares the same interval implementations as `TEfficiency`, including
+Feldman-Cousins (`fc`) and shortest Bayesian (`sh`) intervals.
 
 ## Spectra
 

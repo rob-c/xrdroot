@@ -70,19 +70,21 @@ boundaries. Keep those boundaries clean (see "Components").
 | Linear algebra | — | `pyroot/linalg` |
 | Test harnesses (dev only) | `tools/rootsuite/` (all five kinds), `tools/tutorials/` (oracle comparison), `tools/cint_survey.py` | — |
 
-Fourteen standalone engines live in their own repositories under `rob-c`:
-`pyquaf`, `pyrandom`, `pyformula`, `pycppstd`, `pycxx`, `pymaths`,
-`pyspectrum`, `pygeom`, `pyrntuple`, `pyfoam`, `pyminuit2`, `pyminuit`,
-`pyfumili` and `pyrdf`. Each has its own `pyproject.toml`, `README.md`, tests
-and CI, and is pinned as a tagged dependency in `pyproject.toml`; the modules
-of the same name in `src/xrdroot/` (and `src/pyntuple/`) are wrappers that put
-ROOT's face back on them. They import nothing of xrdroot and name no ROOT
-class; what a ROOT-facing layer needs is installed through documented seams
-(refusal types, `functions.register`, `jagged.convert_with`, the `Whole`
-protocol, and the writer's `use_compression` and streamer-info registration).
-Adding to one of those areas means changing that project's repository and
-bumping its tag, not its wrapper. `pip install -e .` installs all fourteen
-tagged engine dependencies automatically.
+Eighteen standalone engines live in their own repositories under `rob-c`:
+`pyrandom`, `pygeom`, `pyfoam`, `pyformula`, `pymaths`, `pycxx`, `pyspectrum`,
+`pyminuit`, `pyrdf`, `pyrootfile`, `pyhist`, `pyfit`, `pymultiplot`, `pycanvas`,
+`pytmva`, `pyroofit`, `pydatabrowse` and `pyfitslite` (alongside the transport
+packages `xrdclient`, `xrdhttp`, `xrdsec`, `xrdcore`, and transitive engines
+`pycppstd`, `pyquaf`, `pyminuit2`, `pyfumili`, `pyrntuple`). Each has its own
+`pyproject.toml`, `README.md`, tests and CI, and is pinned as a tagged dependency
+in `pyproject.toml`; the modules of the same name in `src/xrdroot/` (and
+`src/pyntuple/`) are wrappers that put ROOT's face back on them. They import
+nothing of xrdroot and name no ROOT class; what a ROOT-facing layer needs is
+installed through documented seams (refusal types, `functions.register`,
+`jagged.convert_with`, the `Whole` protocol, and the writer's `use_compression`
+and streamer-info registration). Adding to one of those areas means changing
+that project's repository and bumping its tag, not its wrapper. `pip install -e .`
+installs all eighteen tagged engine dependencies automatically.
 
 New PyROOT modules must be added to `SUBMODULES` in
 `src/xrdroot/pyroot/__init__.py`. Follow how existing areas split an engine
@@ -288,49 +290,57 @@ Hard rules:
 Start from the latest `tools/rootsuite` and `tools/tutorials` results. Group
 every FAIL, DIFF and UNSUPPORTED by root cause (the missing name or method, the
 translator refusal, the failing feature) and count how many tests each cause
-blocks. Work from the top. Known items:
+blocks. Work from the top.
 
-1. **Cheap, wide wins across the suite.**
-   - Translator refusals that block many roottest and gtest files
-     (`tools/cint_survey.py --top 20` on `roottest/` and the module test dirs).
-   - The remaining top PyROOT unit-test failure causes.
-   - roottest `.ref` differences caused by output formatting rather than physics.
-2. **Speed.**
-   - RooStats toy studies (FeldmanCousins, HypoTestInverter,
-     StandardHypoTestDemo, One/TwoSidedFrequentistUpperLimitWithBands,
-     rs101, rs701, StandardBayesianNumericalDemo) and rf704.
-   - The NanoAOD analyses near the timeout (df103, df104, df107, hist103), df101,
-     ntpl016, the `mt_*`/`mp_*` ntuple fillers, fit2dHist, fitFraction, minuit2FitBench.
-   - Profile, then vectorise RooFit likelihood and toy generation. Keep ROOT's
-     numerics: same integration rules, same random streams.
-3. **RooFit configuration and persistence.**
-   - `RooWorkspace::writeToFile` and ascii I/O (an ungated start is on the
-     `wip/r2-workspace-write-20261112` branch).
-   - `RooLagrangianMorphFunc`; RooSimWSTool SIMCLONE/EDIT (rf513); rf401/rf402.
-   - The remaining DIFFs: rf211, rf316, rf608.py.
-4. **RDataFrame.** `Snapshot` of `vector<XYZTVector>` (df002); `Book` (rf408);
-   string-valued `TTree::Draw` and RDF expressions (hist006, tree501); df029, df030, df040.
-5. **Maths.** The remaining GenVector classes (rotations, Polar3DPoint, boosts);
-   GoFTest's Anderson–Darling test (hist017, goftest); TestBinomial;
-   mathmoreIntegration; pdf007; `TF1Convolution`; `TMinuit` on iminuit.
-6. **Missing classes**, each blocking a few tests: `TTask`,
-   `TMultiLayerPerceptron`, `THnSparseD`, `TSpider`, `fopen`, `TAnnotation`,
-   `gVirtualX` (batch no-ops), `ROOT.Numba`. Implement each, or refuse it in a
-   full sentence.
-7. **HistFactory and RooStats DIFFs.** hf001's written file; Zbi_Zgamma and
-   HybridInstructional (factory `PROJ`); writing a `HypoTestInverterResult`; SPlot (rs301).
-8. **Tree and ntuple output DIFFs.** tree107, tree121, tree123, tree201; ntpl007
-   and ntpl009 written files; RNTuple fields of records, nested collections and
-   low-precision floats; `RNTupleImporter`. A written `TFoam` lacks its cells,
-   monitor, histograms and generator, and one read back is not yet a foam to make
-   events from (foam_demo's file, foam_demopers).
-9. **Graphics fidelity.** Most image DIFFs are line widths, font metrics and
-   text placement in `canvas/`. Fix them against ROOT's PNGs, pixel by pixel
-   where a test already does, as in `test_canvas_draw.py`.
-10. **Preparing the split into separate projects.** Make the transport a
-    plug-in (local files in plain Python, `xrdclient` optional), give `core` its
-    own exception base instead of `xrdclient.errors.XRootDError`, and keep the
-    component graph acyclic.
+As of 26 December 2026 (`dc0a5d93`), the committed baselines stand at
+**1,952 / 2,820** suite passes (69%) and **803 / 1,145** tutorial passes (only
+8 DIFFs in the committed baseline, 6 of which are already fixed on `main`), with
+over 110 further commits landed since those baselines (including ROOT's 29-face
+font kit and FreeType `Press` rasteriser, `TEfficiency` interval formulas and
+shortest Beta interval, `TGeoUnit`/`TGeant4Unit` and `TGeoChecker` overlap
+checking, `TClassEdit`, `RResult`/`RError`, `RFile` Pythonisation, schema
+evolution, whole-object `hadd` merging, and `TXMLFile`/`TBufferXML`/`TBufferJSON`).
+
+Remaining priority queue:
+
+1. **Ratchet the baselines.**
+   - Run a fresh full `tools.rootsuite` and `tools.tutorials` pass on `main` and
+     commit the updated `tools/rootsuite/baseline.json` and
+     `tools/tutorials/baseline.json` to lock in all newly passing tests.
+2. **Schema evolution & advanced ROOT I/O (`roottest/root/io`).**
+   - Remaining schema-evolution read rules (`evolution`, `datamodelevolution`),
+     variable-length/fixed arrays of objects (`vararyobj`, `arrayobject`),
+     uncommon STL container layouts (`newstl`), `TFileMerger`/`hadd` edge cases,
+     and `newClassDef`.
+3. **Advanced `TTree`, `TTreeFormula` and `TTreeProxy` (`roottest/root/tree*`, `gtest/tree/tree*`).**
+   - Low-level C++ `SetBranchAddress` binding (`addresses`, `branches`),
+     `fastcloning`/`cloning`, `TTreeCache`/`TTreeChain`/`TTreeFriend` corner
+     cases, complex `TTreeFormula` expressions (nested STL indexing,
+     object-returning methods, references, `Scan` formatting), and `TTreeProxy`.
+4. **PyROOT / `cppyy` & reflection (`pyunittest/bindings/pyroot`, `roottest/root/meta`, `roottest/cling/dict`).**
+   - Remaining `pyunittest/bindings/pyroot/{cppyy,pythonizations}` failures,
+     `TClass` / `TDataMember` / `TMethod` alignment and autoloading,
+     `dictSelection` / `genreflex`, forward declarations, and cling unloading.
+5. **RNTuple & RDataFrame internals (`gtest/tree/ntuple`, `gtest/tree/dataframe`).**
+   - RNTuple schema-evolution shapes, bulk/raw column reading and casts,
+     emulated classes, checksums, cluster/endianness/attribute internals, and
+     remaining RDataFrame gtest edge cases.
+6. **C++ translator & compiled test programs (`other/*`, `test/*`).**
+   - Lift top `pycxx`/`pycint` refusals (`tools/cint_survey.py --top 25`)
+     blocking `other/math/{mathcore,mathmore,minuit2}`, `other/tmva/tmva`, and
+     `test/*` stress programs.
+7. **RooFit, TMVA, Hist gtests & timeouts.**
+   - Remaining `gtest/roofit/roofitcore`, `gtest/tmva`, `gtest/hist` and
+     `roottest/root/multicore` gaps; clean `UnsupportedFeatureError` refusals
+     for genuinely out-of-scope distributed workers (e.g. `roofitZMQ`); profile
+     and optimise all remaining `TIMEOUT` tests below 300 s.
+8. **Remaining graphics & interactive rendering fidelity.**
+   - Wireframe `surf` shading for `rs401d_FeldmanCousins.py`, RCanvas parity
+     for `df105.py`, and further 3-D / web-canvas rendering fidelity.
+9. **Packaging & transport separation.**
+   - Keep the 18 engine dependency pins mutually consistent across `rob-c/*`
+     repositories, keep the component graph acyclic (`tools/components.py`), and
+     make the remote transport plug-in optional for purely local installs.
 
 Still wanted from the parity instrumentation: a file round-trip matrix (write
 with xrdroot and read with ROOT, and the reverse, for every streamer layout),

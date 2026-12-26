@@ -4,21 +4,22 @@ kind: "architecture"
 summary: "xrdroot has eighteen internal components in one Python project."
 tags: [architecture, docs]
 created: "2026-11-23T14:08:15.000Z"
-updated: "2026-11-23T14:08:15.000Z"
+updated: "2026-12-26T00:30:00.000Z"
 ---
 # Internal components
 
-xrdroot has eighteen internal components in one Python project. They separate
-ownership and dependencies while keeping the `xrdroot` distribution, source
-root, command-line tools and public imports together.
+xrdroot has eighteen internal components in one Python project, backed by
+eighteen extracted standalone engine packages pinned by tag in `pyproject.toml`.
+The internal boundaries separate ownership and dependencies while keeping the
+`xrdroot` distribution, source root, command-line tools and public imports
+together.
 
-The refactor has landed as thirty-three gated commits on the branch
-`refactor/modularisation-commits-20261021` (head `2418664`, from accepted parent
-`8a008d88`). On that tree the component contract reports 857 source modules and
-9,788 import references with zero undeclared violations, every one of the
-fifteen components imports in a fresh process with higher imports blocked, and
-all six gates pass. The measured results and their exact scope are in
-[validation status](#validation-status) below. Main is not yet published.
+On `main`, `python tools/components.py check` enforces **1,530 source modules**
+and **21,517 import references** with **zero undeclared violations**; every
+component imports in a fresh process with higher imports blocked, and all CI
+gates pass across Linux (Python 3.10–3.13) and macOS (Python 3.12). The
+measured results and their exact scope are in
+[validation status](#validation-status) below.
 
 ## Install and work in one source tree
 

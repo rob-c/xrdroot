@@ -16,6 +16,7 @@ never installed.
 [xrdroot or ROOT?](#xrdroot-or-root) ·
 [What Python gains](#what-python-gains) ·
 [How much works](#how-much-of-root-works) ·
+[What comes next](#what-comes-next) ·
 [30 billion tokens](#what-30-billion-tokens-built) ·
 [Documentation](docs/root.md)
 
@@ -188,7 +189,7 @@ We measure this with ROOT's own test suite, and publish what fails.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/parity-dark.svg">
-  <img src="docs/assets/readme/parity-light.svg" alt="Share of ROOT 6.40's tests that pass on xrdroot: roottest 67%, gtest 31%, pyunittests 76%, module tests 43%, stress programs 17%, tutorials 54%.">
+  <img src="docs/assets/readme/parity-light.svg" alt="Share of ROOT 6.40's tests that pass on xrdroot: roottest 75%, gtest 43%, pyunittests 83%, module tests 46%, stress programs 24%, tutorials 70%.">
 </picture>
 
 <details>
@@ -196,21 +197,24 @@ We measure this with ROOT's own test suite, and publish what fails.
 
 | Kind | Passes | Fails, differs or times out | Refused as unsupported | Not run, or not comparable | Total |
 |---|---:|---:|---:|---:|---:|
-| roottest | 1,459 | 504 | 200 | 10 | 2,173 |
-| gtest | 110 | 179 | 61 | 0 | 350 |
-| pyunittests | 98 | 28 | 2 | 1 | 129 |
-| module tests | 47 | 3 | 59 | 0 | 109 |
-| `test/` | 10 | 6 | 43 | 0 | 59 |
-| tutorials | 626 | 163 | 41 | 334 | 1,164 |
+| roottest | 1,631 | 378 | 154 | 10 | 2,173 |
+| gtest | 150 | 141 | 59 | 0 | 350 |
+| pyunittests | 107 | 20 | 1 | 1 | 129 |
+| module tests | 50 | 2 | 57 | 0 | 109 |
+| `test/` | 14 | 6 | 39 | 0 | 59 |
+| tutorials | 803 | 8 | 0 | 334 | 1,145 |
 
-From the committed baselines of 10 December 2026:
+From the committed baselines of 23 December 2026:
 [`tools/rootsuite/baseline.json`](tools/rootsuite/baseline.json) and
-[`tools/tutorials/baseline.json`](tools/tutorials/baseline.json).
+[`tools/tutorials/baseline.json`](tools/tutorials/baseline.json)
+(over 110 further commits have landed on `main` since those baselines were recorded
+and will raise these counts at the next full ratchet).
 
 </details>
 
-- **1,724 of 2,820 suite tests pass, or 61%.** A pass that is later lost fails the
-  ratchet, so the number only moves deliberately.
+- **1,952 of 2,820 suite tests pass, or 69%** (plus **803 of 811 comparable tutorials, or 99%**;
+  six of the eight baseline tutorial DIFFs are already fixed on `main`). A pass that is later
+  lost fails the ratchet, so the number only moves deliberately.
 - **A tutorial passes when what it prints and the files it writes match ROOT's.**
   Most tutorials draw a canvas and never save it, and those pictures are not
   compared. Some, such as `earth.C`, pass and still draw wrongly.
@@ -222,16 +226,52 @@ From the committed baselines of 10 December 2026:
 
 | Area | What you get |
 |---|---|
-| Files | `TTree`, RNTuple, histograms, graphs and directories, read and written; ROOT's compression algorithms; `hadd`, `rootcp` and friends |
-| Histograms | `TH1`–`TH3`, profiles, efficiencies, sparse histograms, with ROOT's bookkeeping and comparison tests |
-| Fitting | `TH1::Fit` and `TGraph::Fit` with ROOT's options, Minuit, MINOS |
-| Statistics | RooFit, RooStats, HistFactory |
-| Analysis | RDataFrame with ROOT's C++ expressions, in one process or several |
+| Files & I/O | `TTree`, RNTuple, `RFile` (Pythonised), histograms, graphs, directories, `TXMLFile` / `TBufferXML` / `TBufferJSON`, schema-evolution rules and version-aware whole-object reading, ROOT's compression algorithms, whole-object `hadd` merging, `rootcp` and friends |
+| Histograms & Efficiencies | `TH1`–`TH3`, profiles, `THnSparse`, `TH2Poly`, `TKDTreeBinning`, and `TEfficiency` (all six frequentist & Bayesian interval formulas plus shortest Beta interval and bit-word settings), with ROOT's bookkeeping and comparison tests |
+| Fitting & Maths | `TH1::Fit` and `TGraph::Fit` with ROOT's options, Minuit & Minuit2 (`MIGRAD`, `HESSE`, `MINOS`), Fumili, `TMath` / `ROOT::Math` special functions, `KahanSum`, `TFoam`, `TSpectrum`, `TUnfold`, UNU.RAN |
+| Statistics | RooFit (including HS3 workspaces and fit-plan caching), RooStats, HistFactory |
+| Analysis | RDataFrame with ROOT's C++ expressions, progress bars and remote mirrors, in one process or several |
 | Learning | TMVA; trees into PyTorch and TensorFlow |
-| Drawing | ROOT's canvas and TLatex, or matplotlib, plotly and bokeh |
+| Geometry | `TGeo` solids, `TGeoUnit`/`TGeant4Unit`, GDML import/export, navigation, and `TGeoChecker` / `CheckOverlaps` surface-sampling overlap detection |
+| Reflection & C++ | `pycxx`/`pycint` C++ macro and program translator, `TClassEdit` C++ type-name parsing, `TClass` compiler-declared special members, `ROOT::Experimental::RResult`/`RError`, `Error`/`SysError` handler routing, `rootmap` loading |
+| Drawing | ROOT's canvas and TLatex with ROOT's 29-face font kit and FreeType `Press` 5-shade rasteriser (`latex5.C` / `tmathtext.C` parity), or matplotlib, plotly and bokeh |
 | Exploring | `xrdroot view`, a window for looking at trees that writes the macro for you (needs PySide6) |
 
 [`docs/root.md`](docs/root.md) covers each in detail, including what is refused.
+
+## What comes next
+
+The committed baselines and recent suite runs show the remaining major blocks of
+work, in rough order of leverage:
+
+1. **Baseline ratchet & housekeeping** — run a full `tools.rootsuite` and
+   `tools.tutorials` pass on `main` to lock in the ~111 commits landed since the
+   23 December baselines (schema evolution, `TClassEdit`, `TGeoChecker`,
+   `TEfficiency`, `TXMLFile`, `RResult`, `RFile`, FreeType `Press`, `pycxx`
+   v2.11.23, `pyroofit` v2.3.8, `pygeom` v1.3.0).
+2. **Schema evolution & `TTree` / `TTreeFormula` / `TTreeProxy` edge cases** —
+   remaining `roottest/root/io` (`evolution`, `datamodelevolution`, `newstl`,
+   `vararyobj`), `roottest/root/tree` (`addresses`, `branches`, `fastcloning`,
+   `cache`, `chain`, `friend`), `treeformula`, and `treeproxy` tests.
+3. **`cppyy` / PyROOT bindings & `roottest/root/meta`** — remaining
+   `pyunittest/bindings/pyroot` (`cppyy`, `pythonizations`) and `meta` /
+   `cling/dict` (`autoloading`, `alignment`, `dictSelection`, `genreflex`,
+   `fwdDecls`) failures.
+4. **RNTuple & RDataFrame internals** — remaining `gtest/tree/ntuple`
+   (evolution shapes, bulk reading, casts, emulated classes, checksums,
+   cluster/endianness internals) and `gtest/tree/dataframe` edge cases.
+5. **Standalone compiled C++ test suites (`pycxx` / `pycint`)** — lift the
+   remaining translator refusals blocking `other/math/*`, `other/tmva/*` and
+   `test/*` stress programs.
+6. **RooFit / TMVA / Hist gtests & timeouts** — close remaining
+   `gtest/roofit/roofitcore`, `gtest/tmva`, `gtest/hist` and
+   `roottest/root/multicore` gaps, and optimise the remaining `TIMEOUT` tests
+   below the 300 s limit.
+7. **Remaining graphics & interactive rendering parity** — wireframe `surf`
+   shading for `rs401d_FeldmanCousins.py`, RCanvas parity for `df105.py`, and
+   further 3-D / web-canvas fidelity.
+
+[`AGENTS.md`](AGENTS.md) keeps the live engineering queue and gate commands.
 
 ## What 30 billion tokens built
 
@@ -240,7 +280,7 @@ ROOT itself as the examiner.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/tokens-dark.svg">
-  <img src="docs/assets/readme/tokens-light.svg" alt="About 30 billion tokens left 2,859 commits, 192 thousand lines of library, 204 thousand in the engines and 230 thousand lines of tests. Of the 27.4 billion in surviving logs, 26.7 billion were context read again from cache, 654 million new input and 45 million written. Passing ROOT suite tests rose from 857 on 13 November to 1,724 on 10 December 2026.">
+  <img src="docs/assets/readme/tokens-light.svg" alt="About 30 billion tokens left 3,815 commits, 296 thousand lines of library, 204 thousand in the engines and 288 thousand lines of tests. Of the 27.4 billion in surviving logs, 26.7 billion were context read again from cache, 654 million new input and 45 million written. Passing ROOT suite tests rose from 857 on 13 November to 1,952 on 23 December 2026.">
 </picture>
 
 **What the number means.** Thirty billion is the author's estimate for the whole
@@ -254,7 +294,7 @@ it:
 
 - **ROOT is the oracle.** Output, files and saved images are compared with a real
   ROOT 6.40.04, and many tests read files that ROOT itself wrote.
-- **19,983 tests** run in CI on Linux, Python 3.10 to 3.13, and on macOS. Line and branch
+- **23,964 tests** run in CI on Linux, Python 3.10 to 3.13, and on macOS. Line and branch
   coverage must be 100%.
 - **Every function has a ceiling** on its complexity and size, the whole package
   passes `mypy --strict`, and each component's imports are checked against a

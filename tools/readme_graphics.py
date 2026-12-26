@@ -324,6 +324,25 @@ def parity(facts: dict[str, Any], t: Theme) -> str:
 # --- the tokens -------------------------------------------------------------
 
 
+def _day_label(iso: str, *, with_year: bool = False) -> str:
+    """Format an ISO date for the history axis without platform-specific strftime flags."""
+    when = date.fromisoformat(iso)
+    return f"{when.day} {when:%b %Y}" if with_year else f"{when.day} {when:%b}"
+
+
+def _history_axes(rows: Sequence[Sequence[Any]], box: Box, t: Theme) -> list[str]:
+    """Gridlines and date end-labels for the suite-pass history chart."""
+    x, y, w, h = box
+    out = []
+    for level in (0, 500, 1000, 1500, 2000):
+        up = y + h - h * level / 2000
+        out += [rule(x, up, x + w, up, t.line), text(x - 10, up + 5, f"{level:,}", 14, t.soft,
+                                                     anchor="end")]
+    return [*out, text(x, y + h + 24, _day_label(rows[0][0]), 14, t.soft),
+            text(x + w, y + h + 24, _day_label(rows[-1][0], with_year=True), 14, t.soft,
+                 anchor="end")]
+
+
 def _history(rows: Sequence[Sequence[Any]], box: Box,
              t: Theme) -> list[str]:
     """Passing tests against the day the baseline recorded them."""
@@ -332,11 +351,7 @@ def _history(rows: Sequence[Sequence[Any]], box: Box,
     span = days[-1] - days[0]
     at = [(x + w * (day - days[0]) / span, y + h - h * count / 2000)
           for day, (_, count) in zip(days, rows, strict=True)]
-    out = []
-    for level in (0, 500, 1000, 1500, 2000):
-        up = y + h - h * level / 2000
-        out += [rule(x, up, x + w, up, t.line), text(x - 10, up + 5, f"{level:,}", 14, t.soft,
-                                                     anchor="end")]
+    out = _history_axes(rows, box, t)
     line = " L".join(f"{a:.1f},{b:.1f}" for a, b in at)
     out.append(f'<path d="M{line}" fill="none" stroke="{t.blue}" stroke-width="2.5" '
                f'stroke-linejoin="round"/>')
@@ -345,8 +360,7 @@ def _history(rows: Sequence[Sequence[Any]], box: Box,
                 f'stroke-width="2"/>',
                 text(a + (10 if side == "start" else 0), b - 14 if side == "end" else b + 22,
                      f"{count:,}", 18, t.ink, anchor=side, weight="700")]
-    return [*out, text(x, y + h + 24, "13 Nov", 14, t.soft),
-            text(x + w, y + h + 24, "10 Dec 2026", 14, t.soft, anchor="end")]
+    return out
 
 
 def _token_bar(tokens: dict[str, float], t: Theme) -> list[str]:

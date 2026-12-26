@@ -24,11 +24,11 @@
 <text x="590.0" y="388.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="16" font-weight="400" text-anchor="start" fill="#9ba5b0">Dimuon mass [GeV], log scales, drawn from CMS Open Data:</text>
 <text x="590.0" y="410.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="16" font-weight="400" text-anchor="start" fill="#9ba5b0">5 million of 61.5 million events, streamed from CERN in 64 s</text>
 <rect x="56.0" y="432.0" width="260.0" height="112.0" rx="10" fill="#161b22" stroke="#30363d"/>
-<text x="76.0" y="476.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="34" font-weight="700" text-anchor="start" fill="#efefef">1,724</text>
+<text x="76.0" y="476.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="34" font-weight="700" text-anchor="start" fill="#efefef">1,952</text>
 <text x="76.0" y="504.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="16" font-weight="400" text-anchor="start" fill="#9ba5b0">of ROOT&#x27;s own tests pass,</text>
 <text x="76.0" y="525.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="16" font-weight="400" text-anchor="start" fill="#9ba5b0">with no ROOT installed</text>
 <rect x="334.0" y="432.0" width="260.0" height="112.0" rx="10" fill="#161b22" stroke="#30363d"/>
-<text x="354.0" y="476.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="34" font-weight="700" text-anchor="start" fill="#efefef">19,983</text>
+<text x="354.0" y="476.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="34" font-weight="700" text-anchor="start" fill="#efefef">23,964</text>
 <text x="354.0" y="504.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="16" font-weight="400" text-anchor="start" fill="#9ba5b0">tests of its own, at 100%</text>
 <text x="354.0" y="525.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="16" font-weight="400" text-anchor="start" fill="#9ba5b0">line and branch coverage</text>
 <rect x="612.0" y="432.0" width="260.0" height="112.0" rx="10" fill="#161b22" stroke="#30363d"/>

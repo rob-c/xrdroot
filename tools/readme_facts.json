@@ -1,5 +1,5 @@
 {
- "measured": "2026-12-13",
+ "measured": "2026-12-26",
  "dimuon": {
   "source": "CMS Open Data, Run2012BC_DoubleMuParked_Muons.root (NanoAOD outreach)",
   "entries_read": 5000000,
@@ -219,11 +219,11 @@
   "written": 45200000.0
  },
  "work": {
-  "commits": 2859,
+  "commits": 3815,
   "first_commit": "2026-08-01",
-  "library_lines": 192350,
-  "test_lines": 230526,
-  "tests": 19983,
+  "library_lines": 296245,
+  "test_lines": 288595,
+  "tests": 23964,
   "engine_lines": 204023
  },
  "install": {
@@ -299,6 +299,10 @@
   [
    "2026-12-10",
    1724
+  ],
+  [
+   "2026-12-23",
+   1952
   ]
  ],
  "engines": [
