@@ -65,6 +65,20 @@ def _no_fitted_standard_functions():
     yield
 
 
+def _restore_directory(directories, here, before: set[int]) -> None:
+    if here is None:
+        import sys
+
+        troot = sys.modules.get("xrdroot.pyroot.core.troot")
+        here = troot.gROOT if troot is not None else None
+    if here is None:
+        return
+    directories.set_current(here)
+    for obj in list(here.GetList()):
+        if id(obj) not in before:
+            here.Remove(obj)
+
+
 @pytest.fixture(autouse=True)
 def _no_directory_objects():
     """Each test starts with the memory directory ROOT's own tests would find empty.
@@ -77,16 +91,14 @@ def _no_directory_objects():
     import sys
 
     directories = sys.modules.get("xrdroot.pyroot.core.directories")
-    if directories is None:
+    here = directories.current_directory() if directories is not None else None
+    before = {id(obj) for obj in here.GetList()} if here is not None else set()
+    try:
         yield
-        return
-    here = directories.current_directory()
-    before = {id(obj) for obj in here.GetList()}
-    yield
-    directories.set_current(here)
-    for obj in list(here.GetList()):
-        if id(obj) not in before:
-            here.Remove(obj)
+    finally:
+        directories = sys.modules.get("xrdroot.pyroot.core.directories")
+        if directories is not None:
+            _restore_directory(directories, here, before)
 
 
 @pytest.fixture(autouse=True)
@@ -415,3 +427,26 @@ def _fresh_tmva_config():
         if after_mod is not None:
             cfg = after_mod.CONFIG
             cfg.use_color, cfg.silent, cfg.draw_progress_bar, cfg.workers = saved
+
+
+@pytest.fixture(autouse=True)
+def _fresh_reflection_typedefs():
+    """Keep one test's macro ``typedef`` from leaking into ``TClassEdit`` in the next."""
+    import sys
+
+    reflection = sys.modules.get("xrdroot.pyroot.core.reflection")
+    interpmeta = sys.modules.get("xrdroot.pyroot.core.interpmeta")
+    saved_td = dict(reflection.TYPEDEFS) if reflection is not None else None
+    saved_reg = dict(interpmeta.REGISTERED_TYPEDEFS) if interpmeta is not None else None
+    try:
+        yield
+    finally:
+        reflection = sys.modules.get("xrdroot.pyroot.core.reflection")
+        if reflection is not None:
+            _restore_mapping(
+                reflection.TYPEDEFS,
+                saved_td if saved_td is not None else dict(reflection.ROOT_TYPEDEFS),
+            )
+        interpmeta = sys.modules.get("xrdroot.pyroot.core.interpmeta")
+        if interpmeta is not None:
+            _restore_mapping(interpmeta.REGISTERED_TYPEDEFS, saved_reg or {})
