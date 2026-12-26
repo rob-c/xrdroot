@@ -379,7 +379,7 @@ class TASImage(ImageEditing, ImageDrawing, TAttImage, TNamed):
 
 #: What ``TASImage`` does in ROOT and not here, each refused by its name.
 LEFT_OUT = frozenset({
-    "Append", "Blur", "CopyArea", "CropPolygon", "CropSpans", "DrawCellArray", "DrawCircle",
+    "Append", "Blur", "CopyArea", "CropPolygon", "CropSpans", "DrawCellArray",
     "DrawCubeBezier", "DrawDashLine", "DrawEllips", "DrawEllips2", "DrawFillArea",
     "DrawPolyLine", "DrawSegments", "DrawStraightEllips", "FillPolygon", "FillSpans",
     "FloodFill", "FromGLBuffer", "FromWindow", "GetImageBuffer", "GetPixels",

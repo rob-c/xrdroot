@@ -106,6 +106,32 @@ class ImageDrawing:
         else:
             self.DrawRectangle(x, y, w, h, text, thick)
 
+    def DrawCircle(self, x: int, y: int, r: int, text: str = "#000000",
+                   thick: int = 1) -> None:  # fmt: skip
+        """A circle centred at ``(x, y)``: filled for a negative ``thick``, an outline of that
+        thickness otherwise, its colour laid over what is there."""
+        if self._none("DrawCircle", "no image"):
+            return
+        from ...canvas.picture import fill_rectangle
+
+        rgba = self.rgba.copy()
+        shade = colour(text, BLACK)
+        cx, cy, radius = int(x), int(y), abs(int(r))
+        tall, wide = rgba.shape[:2]
+        ys, xs = np.mgrid[0:tall, 0:wide]
+        distance = (xs - cx) ** 2 + (ys - cy) ** 2
+        if int(thick) < 0:
+            inside = distance <= radius * radius
+        else:
+            half = max(int(thick), 1) / 2
+            inside = (distance <= (radius + half) ** 2) & (distance > max(radius - half, 0) ** 2)
+        for row in np.nonzero(inside.any(axis=1))[0]:
+            runs = np.diff(np.concatenate(([0], inside[row].astype(np.int8), [0])))
+            starts, stops = np.nonzero(runs == 1)[0], np.nonzero(runs == -1)[0]
+            for start, stop in zip(starts, stops, strict=True):
+                fill_rectangle(rgba, shade, int(start), int(row), int(stop - start), 1, over=True)
+        self._touch(rgba)
+
     def DrawText(self, *args: Any) -> None:
         """``DrawText(x, y, text, size, colour, font, type, file, angle)``: text from a font's
         file, its top left corner at ``(x, y)``. ROOT draws a TrueType font's flat and in its

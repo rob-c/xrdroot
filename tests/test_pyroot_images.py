@@ -314,6 +314,30 @@ def test_drawing_on_nothing_is_complained_of_and_a_point_is_no_line(capsys: Any)
         f"Warning in <TASImage::{name}" for name in ("EndPaint", "PutPixel", "DrawLineInternal")]
 
 
+@pytest.mark.parametrize("shade", ["#FFFF0000", "#C0FF0000", "#7FFF0000"])
+def test_a_filled_circle_stays_inside_its_radius(shade: str) -> None:
+    made = ROOT.TASImage(64, 64)
+    before = made.rgba.copy()
+    made.DrawCircle(32, 32, 16, shade, -1)
+    corners = ((0, 0), (0, 63), (63, 0), (63, 63))
+    assert all((made.rgba[row, column] == before[row, column]).all() for row, column in corners)
+    assert (made.rgba[32, 32] != before[32, 32]).any()
+
+
+def test_an_outlined_circle_leaves_its_centre_and_corners_alone() -> None:
+    made = ROOT.TASImage(64, 64)
+    before = made.rgba.copy()
+    made.DrawCircle(32, 32, 16, "#00ff00", 0)
+    assert (made.rgba[32, 32] == before[32, 32]).all()
+    assert (made.rgba[32, 48] != before[32, 48]).any()
+    assert (made.rgba[0, 0] == before[0, 0]).all()
+
+
+def test_drawing_a_circle_on_nothing_complains_there_is_no_image(capsys: Any) -> None:
+    ROOT.TASImage().DrawCircle(2, 2, 1, "#000000", -1)
+    assert "Warning in <TASImage::DrawCircle>: no image" in capsys.readouterr().err
+
+
 def test_a_picture_read_from_a_file_is_one_to_work_on() -> None:
     from xrdroot.image import Image as Kept
 
