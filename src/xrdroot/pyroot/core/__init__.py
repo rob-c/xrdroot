@@ -76,6 +76,7 @@ FAMILIES = (
     "directories",
     "objecttable",
     "troot",
+    "tabcom",
     "clad",
     "randoms",
     "randomgen",

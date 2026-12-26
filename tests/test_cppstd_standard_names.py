@@ -18,8 +18,9 @@ from xrdroot.cppstd.containers import greater, priority_queue, queue, stack
 NAMESPACE_NAMES = """
 allocator auto_ptr bad_alloc basic_string binary_function bind char_traits cin ends
 experimental fstream hash hexfloat initializer_list ios_base iostream istream
-istreambuf_iterator iterator less less_equal max_align_t nano poisson_distribution priority_queue
-queue quoted random_access_iterator random_access_iterator_tag regex regex_match regex_replace
+istream_iterator istreambuf_iterator iterator less less_equal max_align_t nano
+poisson_distribution priority_queue queue quoted random_access_iterator
+random_access_iterator_tag regex regex_match regex_replace
 reverse_iterator stack streambuf streampos streamsize strerror terminate tuple underlying_type_t
 unary_function ws
 """.split()

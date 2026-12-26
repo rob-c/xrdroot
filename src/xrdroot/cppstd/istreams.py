@@ -32,6 +32,9 @@ from pycxx.std.istreams import (
     istream as istream,
 )
 from pycxx.std.istreams import (
+    istream_iterator as istream_iterator,
+)
+from pycxx.std.istreams import (
     istringstream as istringstream,
 )
 from pycxx.std.istreams import (
@@ -49,6 +52,7 @@ __all__ = [
     "find_if",
     "ifstream",
     "istream",
+    "istream_iterator",
     "istringstream",
     "stream_after",
     "stream_rest",
