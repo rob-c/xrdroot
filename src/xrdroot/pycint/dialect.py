@@ -910,6 +910,7 @@ ROOT = Dialect(
         "string": emit.text_from_pointer,
         "string_view": emit.text_from_pointer,
         "basic_string": emit.text_from_pointer,
+        **dict.fromkeys(emit.KINEMATIC_CALLS, emit.kinematic),
     },
     call_classes=frozenset({"TString"}),
     # ``gInterpreter->ToString(typeName, obj)`` prints a value, which the runtime does.
@@ -917,6 +918,14 @@ ROOT = Dialect(
     member_statement=emit.changing,
     out_parameters=OUT_PARAMETERS,
     returns={"Form": CType("char", pointer=1)},
+    common_type_calls={
+        "DeltaPhi": "auto",
+        "DeltaR2": "auto",
+        "DeltaR": "auto",
+        "InvariantMass": "scalar",
+        "InvariantMasses": "vector",
+        "InvariantMasses_PxPyPzM": "vector",
+    },
     numeric_namespaces={"TMath": (TMATH_INTEGERS, TMATH_OVERLOADED)},
     method_returns=RETURNED,
     template_results={"Take": "RResultPtr<std::vector<T>>", "GetView": "RNTupleView<T>"},

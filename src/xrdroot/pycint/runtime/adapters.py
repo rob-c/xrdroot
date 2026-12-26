@@ -36,6 +36,7 @@ from .root import ROOT
 __all__ = [
     "c_time",
     "delete",
+    "float32",
     "iterate",
     "fscanf",
     "construct_at",
@@ -92,6 +93,17 @@ def iterate(container: Any) -> Any:
     if isinstance(container, _TCollection):
         return elements_of(container, _TObject)
     return _objects.iterate(container)
+
+
+def float32(value: Any) -> Any:
+    """A C++ ``float`` at a runtime call: a NumPy single, which keeps its type known.
+
+    The translator's :func:`~xrdroot.pycxx.std.arith.f32` rounds to single and hands back a
+    Python float, which is a double to NumPy. Where an argument's C++ type decides a template's
+    common type - ``ROOT::VecOps::DeltaPhi`` folds with a float pi for two floats - handing the
+    runtime this scalar keeps the single-precision type C++ deduced.
+    """
+    return np.float32(value)
 
 
 def text_of(value: Any, length: Any) -> str:

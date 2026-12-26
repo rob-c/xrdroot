@@ -55,7 +55,7 @@ from .tree_loops import (
 
 __all__ = ["formatted", "class_version", "undeclared_address", "changing", "counted_loop",
             "range_loop", "while_loop", "do_loop", "text_from_pointer", "value_printed",
-            "LINES", "SEQUENCES", "CLASS_VERSION"]
+            "kinematic", "KINEMATIC_CALLS", "LINES", "SEQUENCES", "CLASS_VERSION"]
 
 #: The function ``RootClassVersion`` is written as: not one a program calls, so that the
 #: class it names keeps the version as a class of the translation rather than as a call.
@@ -66,6 +66,37 @@ LINES = frozenset({"<ProcessLine>", "ROOT_prompt"})
 
 #: ``ROOT::TSeq``'s names, whose ``for`` walks integers as ``range`` does.
 SEQUENCES = frozenset({"TSeq", "TSeqI", "TSeqU", "TSeqL", "TSeqUL"})
+
+
+#: ROOT's ``VecOps`` kinematics, whose scalar ``float`` arguments must stay single at runtime.
+KINEMATIC_CALLS = frozenset({
+    "DeltaPhi", "DeltaR2", "DeltaR", "InvariantMass", "InvariantMasses",
+    "InvariantMasses_PxPyPzM",
+})
+
+
+def kinematic(emitter: Any, func: Name, node: Call) -> Out | None:
+    """A ``VecOps`` kinematics call with a ``float`` argument, written with that type kept.
+
+    A template's ``Common_t`` is deduced from the C++ type of its arguments: two floats fold
+    against a float pi and return a float, but Python's floats are all doubles, so
+    :func:`~xrdroot.pycint.runtime.float32` marks the scalar arguments whose static type is
+    single before the runtime function sees them.
+    """
+    if len(func.parts) != 1 or func.targs:
+        return None
+    kinds = [emitter.typeof(arg) for arg in node.args]
+    if not any(kind is not None and kind.scalar and kind.name == "float" for kind in kinds):
+        return None
+    args: list[str] = []
+    for arg, kind in zip(node.args, kinds, strict=True):
+        value = emitter.value(arg)
+        if kind is not None and kind.scalar and kind.name == "float":
+            value = f"float32({value})"
+        args.append(value)
+    inherited = emitter.inherited_call(func)
+    target = inherited if inherited is not None else emitter.library(func)[0]
+    return f"{target}({', '.join(args)})", P.POSTFIX
 
 
 def formatted(emitter: Any, func: Name, node: Call) -> Out | None:

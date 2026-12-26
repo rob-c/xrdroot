@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+import xrdroot.pyroot as ROOT
 
 from cintfake import fake
 from xrdroot.pycint import Refusal, translate
@@ -505,3 +506,40 @@ def test_a_tstring_argument_is_dispatched_by_the_dialect_a_program_runs_in(
     """
     run_source(source, "t.C")
     assert "file=res.root\ncount=3" in capsys.readouterr().out
+
+
+def test_a_kinematic_call_marks_its_float_arguments_as_single_precision(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Two float arguments fold against a float pi, as ROOT's Common_t does, while a call
+    with no float argument keeps Python's doubles and its unmarked arguments."""
+    source = """
+    #include <cmath>
+    using namespace ROOT::VecOps;
+    void t() {
+        const float c = M_PI;
+        printf("%.17g %.17g %.17g\\n", (double)DeltaPhi(0.f, 2.f * c - 1.f),
+               (double)DeltaPhi(0.f, 2.0), DeltaPhi(0.0, 1.0));
+    }
+    """
+    run_source(source, "t.C", root=ROOT)
+    assert capsys.readouterr().out == "-1 2 1\n"
+
+
+def test_a_kinematic_call_hook_declines_qualified_and_explicit_template_calls() -> None:
+    """The dialect's hook is for an unqualified call with no explicit template arguments;
+    a qualified or explicit call is written as the library's own function is."""
+    qualified = body("double x = std::DeltaPhi(0.f, 1.f);")
+    assert "ROOT.std.DeltaPhi(f32(0.0), f32(1.0))" in qualified
+    templated = body("double x = DeltaPhi<float>(0.f, 1.f);")
+    assert "ROOT.DeltaPhi['float'](f32(0.0), f32(1.0))" in templated
+
+
+def test_a_kinematic_call_in_a_derived_method_asks_the_object_first() -> None:
+    """A method of a class deriving from a ROOT class looks the call up on the object through
+    ``inherited`` before the library's own namespace."""
+    python = translate(
+        "class Derived : public TObject { void m() { double x = DeltaPhi(0.f, 1.f); } };",
+        "t.C",
+    )
+    assert "inherited(self, 'DeltaPhi', ROOT)(float32(f32(0.0)), float32(f32(1.0)))" in python
