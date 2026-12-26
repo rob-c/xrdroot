@@ -61,6 +61,14 @@ class TPluginHandler:
         """The library ROOT would ``dlopen``; nothing is loaded here, so it is only remembered."""
         return self._lib
 
+    def LoadPlugin(self) -> int:
+        """``LoadPlugin``: -1, as ROOT answers when a plugin's library cannot be loaded.
+
+        No plugin library is loaded by this kit, so a caller asking whether a handler for a
+        remote transport could be loaded is told it could not and takes its own road.
+        """
+        return -1
+
 
 class TPluginManager:
     """ROOT's class-name-to-handler table, answered from what was added to it."""

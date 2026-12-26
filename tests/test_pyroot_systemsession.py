@@ -77,6 +77,7 @@ def test_a_plugin_handler_is_found_by_the_class_it_serves():
     manager.AddHandler("TFile", "libRIO")
     handler = manager.FindHandler("TFile")
     assert (handler.GetClass(), handler.GetPlugin()) == ("TFile", "libRIO")
+    assert handler.LoadPlugin() == -1
 
 
 def test_a_session_runs_lines_through_the_interpreter_it_was_given():
