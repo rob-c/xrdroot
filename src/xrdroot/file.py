@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any, cast
 
 from .buffer import Buffer, as_datetime
-from .compression import decompress
+from .compression import HEADER, decompress
 from .errors import FormatError, UnsupportedFeatureError
 from .streaming import Stream, vector_read
 from .transport import mirrored, parse
@@ -396,6 +396,50 @@ class Source:
                 self.handle.close()
 
 
+def _known_block(tag: bytes, method: int) -> bool:
+    """Whether ROOT knows this block tag with this method."""
+    return (
+        (tag in (b"ZL", b"CS") and method == 8)
+        or (tag == b"XZ" and method == 0)
+        or tag == b"L4"
+        or (tag == b"ZS" and method == 1)
+    )
+
+
+def _block_lengths(head: bytes) -> tuple[int, int]:
+    """The source and target lengths a nine-byte block header carries."""
+    source = HEADER + (head[3] | head[4] << 8 | head[5] << 16)
+    target = head[6] | head[7] << 8 | head[8] << 16
+    return source, target
+
+
+def _check_block_header(head: bytes, remaining: int, left: int) -> tuple[int, int]:
+    """One ROOT block header's ``(source length, target length)``, refused if it cannot fit."""
+    if len(head) < HEADER:
+        raise FormatError("a compressed key ends before its block header is whole")
+    tag = head[:2]
+    method = head[2]
+    if not _known_block(tag, method):
+        raise FormatError(f"the compressed key's block header names {tag!r} with method {method}")
+    source, target = _block_lengths(head)
+    if source > remaining or target > left:
+        raise FormatError("the compressed key's block header says more bytes than the key holds")
+    return source, target
+
+
+def _check_key_blocks(raw: bytes, objlen: int) -> None:
+    """Refuse a compressed key whose block headers cannot add up, as ``TKey::UnzipBuffer`` does."""
+    pos = 0
+    left = objlen
+    while len(raw) - pos >= HEADER:
+        source, target = _check_block_header(raw[pos : pos + HEADER], len(raw) - pos, left)
+        pos += source
+        left -= target
+        if left == 0:
+            return
+    raise FormatError("the compressed key's blocks end before the object is whole")
+
+
 class Key:
     """The label in front of every record in a ROOT file.
 
@@ -449,7 +493,10 @@ class Key:
     def payload(self, source: Source) -> bytes:
         """The object this key introduces, decompressed if it needs to be."""
         raw = source.read(self.seek_key + self.keylen, self.nbytes - self.keylen)
-        return decompress(raw, self.objlen) if self.compressed else raw
+        if not self.compressed:
+            return raw
+        _check_key_blocks(raw, self.objlen)
+        return decompress(raw, self.objlen)
 
     def buffer(self, source: Source) -> Buffer:
         """The payload as a cursor, counting from where ROOT counts from."""

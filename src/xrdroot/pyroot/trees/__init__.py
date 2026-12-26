@@ -23,7 +23,7 @@ from ._base import hooks as hooks
 from .basket import TBasket
 from .branches import TBranch, TBranchElement, TBranchObject, TLeaf
 from .bulkread import TBulkBranchRead, frombuf
-from .cache import TTreeCache, TTreePerfStats
+from .cache import TTreeCache, TTreeCacheUnzip, TTreePerfStats
 from .chain import TChain
 from .core import TClusterIterator
 from .entrylist import TEntryList, TEntryListArray, TEventList
@@ -90,6 +90,7 @@ __all__ = [
     "TTreeProcessorMT",
     "TTreeProcessorMP",
     "TTreeCache",
+    "TTreeCacheUnzip",
     "TTreePerfStats",
     "TTreeTableInterface",
     "ReadSpeed",

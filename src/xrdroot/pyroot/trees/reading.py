@@ -19,6 +19,8 @@ from typing import Any
 import numpy as np
 
 from ...buffer import Listed, Written
+from ...errors import FormatError
+from ...file import RECORD_FRONT, _check_block_header
 from ..core.references import read_from
 from ._base import ListOf
 from .addresses import address_of, members_of
@@ -417,7 +419,14 @@ class _Reading(_TreeCore):
         directory = self.GetCurrentFile()
         split_rows: dict[int, tuple[Any, dict[str, Any]]] = {}
         with read_from(None if directory is None else directory.GetFile()):
-            nbytes = sum(self._put(column, entry, split_rows) for column in active)
+            nbytes = 0
+            for column in active:
+                try:
+                    read = self._put(column, entry, split_rows)
+                except FormatError:
+                    self._basket_broken(column, entry)
+                    return -1
+                nbytes += read
         _apply_split_rules(split_rows)
         return nbytes
 
@@ -465,6 +474,7 @@ class _Reading(_TreeCore):
             held.reload(entry)
         address = self._addresses.get(column) or self._own_addresses.get(column)
         if address is None:
+            self._check_basket(column, entry)
             return 4
         value = self._batch.value(column, entry)
         plain = value.item() if isinstance(value, np.generic) else value
@@ -472,6 +482,62 @@ class _Reading(_TreeCore):
             address.put(plain)
         _record_split_field(split_rows, address, plain)
         return _value_nbytes(value)
+
+    def _check_basket(self, column: str, entry: int) -> None:
+        """Refuse a compressed basket whose first block header lies, without reading its data."""
+        record = self._reader_record(column)
+        if record is None:
+            return
+        index = _basket_at(record, entry)
+        if index is None:
+            return
+        if index < len(record.baskets) and record.baskets[index] is not None:
+            return  # an inline basket is already here
+        seek = int(record.basket_seek[index])
+        checked: set[tuple[int, int]] = self.__dict__.setdefault("_checked_baskets", set())
+        hold = (id(record), seek)
+        if hold in checked:
+            return
+        source: Any = getattr(self._backing(), "_source", None)
+        if not hasattr(source, "read"):
+            checked.add(hold)
+            return  # a chain reads through its current file's tree
+        nbytes, _version, objlen, _datime, keylen = RECORD_FRONT.unpack(source.read(seek, 16))
+        if objlen <= nbytes - keylen:
+            checked.add(hold)
+            return
+        _check_block_header(source.read(seek + keylen, 9), nbytes - keylen, objlen)
+        checked.add(hold)
+
+    def _basket_broken(self, column: str, entry: int) -> None:
+        """The two ``Error``s ROOT makes when a basket's compressed header will not unwind."""
+        from ..core.messages import Error
+
+        record = self._reader_record(column)
+        index = _basket_at(record, entry)
+        assert index is not None
+        Error(
+            "TBasket::ReadBasketBuffers",
+            "fNbytes = %d, fKeylen = %d, fObjlen = %d, noutot = %d, nout=%d, nin=%d, nbuf=%d",
+            int(record.basket_bytes[index]),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        )
+        branch = self.GetBranch(column)
+        assert branch is not None
+        Error(
+            "TBranch::GetBasket",
+            "File: %s at byte:%d, branch:%s, entry:%d, badread=1, nerrors=1, basketnumber=%d",
+            branch._reading_file_name(),
+            int(record.basket_seek[index]),
+            branch.GetName(),
+            entry,
+            index,
+        )
 
     def _load_friends(self, entry: int) -> None:
         """Read the same entry of every friend, or the entry its index matches."""

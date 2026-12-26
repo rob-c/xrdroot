@@ -182,7 +182,7 @@ class Basket:
     @classmethod
     def parsed(cls, raw: bytes, has_offsets: bool) -> Basket:
         """One basket, out of the bytes a read brought - which may hold others after it."""
-        from .file import Key
+        from .file import Key, _check_key_blocks
 
         head = Buffer(raw)
         key = Key(head)
@@ -198,8 +198,12 @@ class Basket:
         generated = flag >= _GENERATED
         kept = has_offsets and not generated and flag % 10 != 2
 
-        payload = raw[key.keylen :]
-        data = decompress(payload, key.objlen) if key.compressed else payload
+        payload = raw[key.keylen : key.nbytes]
+        if key.compressed:
+            _check_key_blocks(payload, key.objlen)
+            data = decompress(payload, key.objlen)
+        else:
+            data = payload
         offsets = np.zeros(0, dtype=np.int32)
         if kept:
             at = Buffer(data, key.keylen)

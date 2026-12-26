@@ -40,7 +40,7 @@ import numpy as _np
 from ...compression import spelled
 from ...cppstd.cells import Cell
 from ...cppstd.containers import std
-from ...errors import ROOTError, UnsupportedFeatureError
+from ...errors import FormatError, ROOTError, UnsupportedFeatureError
 from ...remote import WebFile, fetch, is_remote
 from ...wdeclared import COMPLEX_TEMPLATES, Catalogue, parse_type
 from ...wdobjects import write_value
@@ -525,7 +525,10 @@ class TDirectoryFile(TDirectory):
             return self._subdirectory(key.GetName(), key.GetTitle())
         label = f"{key.GetName()};{key.GetCycle()}"
         if label not in self._read:
-            self._read[label] = self._fetched(label, key)
+            try:
+                self._read[label] = self._fetched(label, key)
+            except FormatError:
+                return None
         return self._read[label]
 
     def _fetched(self, label: str, key: TKey) -> Any:
@@ -2327,6 +2330,33 @@ def _external_bytes(source: Any, size: int | None = None) -> bytes:
     return data if size is None else data[:size]
 
 
+class _LiveViewHandle:
+    """A seekable handle over a live external view: every read takes the bytes as they are now."""
+
+    def __init__(self, external: Any, size: int | None) -> None:
+        self._external = external
+        self._size = size
+        self._pos = 0
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        if whence == 1:
+            offset += self._pos
+        elif whence == 2:
+            offset += len(_external_bytes(self._external, self._size))
+        self._pos = offset
+        return self._pos
+
+    def read(self, size: int = -1) -> bytes:
+        data = _external_bytes(self._external, self._size)
+        if size < 0:
+            out = data[self._pos :]
+            self._pos = len(data)
+            return out
+        out = data[self._pos : self._pos + size]
+        self._pos += len(out)
+        return out
+
+
 def _copy_into_ref(container: Any, start: int, data: bytes, maxsize: Any) -> int:
     """Copy ``data`` into a C++ ``ItemRef`` target (e.g. ``&vec.front()`` or ``&vec[0]``)."""
     room = max(0, len(container) - start)
@@ -2415,7 +2445,10 @@ class TMemFile(TFile):
     def _read_file(self, name: str) -> None:
         from ...file import open_root
 
-        self._reading = open_root(self._memory)
+        handle: Any = self._memory
+        if self._external is not None:
+            handle = _LiveViewHandle(self._external, self._external_size)
+        self._reading = open_root(handle)
         self._keys_from(self._reading)
 
     def _update(self) -> None:
@@ -2432,6 +2465,17 @@ class TMemFile(TFile):
         if self._writing is not None and self._option == "UPDATE":
             self._writing.checkpoint()
         return self._memory.getvalue()
+
+    def _walk_handle(self) -> tuple[Any, bool]:
+        """What a walk reads: the bytes written so far, laid out for the walk first.
+
+        A memory file keeps its header and bookkeeping in the writer until a checkpoint
+        writes them, so a walk takes a checkpoint and reads the bytes it has laid out.
+        """
+        if self._writing is not None:
+            self._writing.checkpoint()
+            return io.BytesIO(self._memory.getvalue()), True
+        return super()._walk_handle()
 
     @templated
     def Get(self, namecycle: Any) -> Any:
@@ -2454,11 +2498,8 @@ class TMemFile(TFile):
 
     def _settled(self) -> None:
         """What has been written so far, read back as the file it is becoming."""
-        from ...file import open_root
-
         self._writing.checkpoint()
-        self._reading = open_root(self._memory)
-        self._keys_from(self._reading)
+        self._read_file(self._name)
 
     def IsOpen(self) -> bool:
         return self._raw_open or super().IsOpen()
@@ -2471,6 +2512,8 @@ class TMemFile(TFile):
         """``GetSize``: the bytes written into memory so far."""
         if self._external is not None:
             return len(self._current_bytes())
+        if self._writing is not None:
+            return int(self._writing._out.size)
         return self._memory.getbuffer().nbytes
 
     def GetBytesWritten(self) -> int:

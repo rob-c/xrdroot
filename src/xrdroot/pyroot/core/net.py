@@ -29,9 +29,12 @@ import sys
 import time
 from typing import Any
 
+import numpy as np
+
 from ...buffer import BYTE_COUNT_MASK, NEW_CLASS_TAG, Buffer
+from ...compression import HEADER as ZIP_HEADER
 from ...compression import compress, decompress, spelled
-from ...cppstd.buffers import text_into
+from ...cppstd.buffers import CharBuffer, text_into
 from ...errors import FormatError, UnsupportedFeatureError
 from ...interp import LISTS, OBJECT_ARRAYS
 from ...kinds import dress
@@ -39,6 +42,7 @@ from ...rdobjects import reader_for
 from ...wdeclared import Catalogue, parse_type
 from ...winfo import INFOS
 from ...writer import WBuffer, _payload
+from .compressions import _unzip_header_fields
 from .messages import message as report
 from .records import recorded
 from .refs import store
@@ -422,6 +426,94 @@ class _Characters(bytes):
         return super().__add__(other)
 
 
+class _CompressedPointer(CharBuffer):
+    """``CompBuffer()``'s ``char *``: a movable pointer into the message's packed bytes."""
+
+    _at: int
+
+    def __new__(cls, packed: bytearray) -> _CompressedPointer:
+        made: _CompressedPointer = np.frombuffer(packed, dtype=np.int8).view(cls)
+        made._at = 0
+        return made
+
+    def __getitem__(self, index: Any) -> Any:
+        return CharBuffer.__getitem__(self, self._at + int(index))
+
+    def __setitem__(self, index: Any, value: Any) -> None:
+        np.ndarray.__setitem__(self, self._at + int(index), value)
+
+    def _take_bytes(self, width: int) -> bytes:
+        """The next ``width`` bytes, moving the pointer past them, as ``frombuf`` does."""
+        raw = np.ndarray.__getitem__(self, slice(self._at, self._at + width))
+        self._at += width
+        return bytes(raw)
+
+
+def _message_header(raw: bytes) -> int | None:
+    """The uncompressed length word, or ``None`` after ROOT's error for a bad frame."""
+    if len(raw) < 3 * 4:
+        report("Error", "TMessage::Uncompress", f"Compressed buffer too short ({len(raw)})")
+        return None
+    buflen = int(struct.unpack_from(">I", raw, 8)[0])
+    if buflen < HEADER:
+        report(
+            "Error",
+            "TMessage::Uncompress",
+            f"Uncompressed buffer length too short ({buflen})",
+        )
+        return None
+    buf = raw[12:]
+    if len(buf) < ZIP_HEADER or _unzip_header_fields(buf[:ZIP_HEADER]) is None:
+        report("Error", "TMessage::Uncompress", "Inconsistency found in header (nin=0, nbuf=0)")
+        return None
+    return buflen
+
+
+def _message_chunk(
+    buf: bytes, at: int, nbytes_remain: int, objlen_remain: int
+) -> tuple[bytes | None, int, int]:
+    """One block's bytes, source length and target length, or ``None`` at a refusal."""
+    fields = _unzip_header_fields(buf[at : at + ZIP_HEADER])
+    if fields is None:
+        return None, 0, 0
+    nin, nbuf = fields
+    if nin > nbytes_remain or nbuf > objlen_remain:
+        return None, nin, nbuf
+    try:
+        chunk = decompress(buf[at : at + nin], nbuf)
+    except Exception:
+        return None, nin, nbuf
+    return chunk, nin, nbuf
+
+
+def _message_blocks(buf: bytes, buflen: int) -> tuple[bytearray, int, int, int, int, int]:
+    """Unpack the frame's blocks and report how far they got."""
+    out = bytearray()
+    at = 0
+    noutot = 0
+    nout = 0
+    nin = 0
+    nbuf = 0
+    objlen_remain = buflen - HEADER
+    nbytes_remain = len(buf)
+    while nbytes_remain >= ZIP_HEADER:
+        chunk, nin, nbuf = _message_chunk(buf, at, nbytes_remain, objlen_remain)
+        if chunk is None:
+            nout = 0
+            break
+        nout = len(chunk)
+        if not nout:
+            break
+        out += chunk
+        noutot += nout
+        if noutot >= buflen - HEADER:
+            break
+        at += nin
+        nbytes_remain -= nin
+        objlen_remain -= nout
+    return out, noutot, nout, nin, nbuf, objlen_remain
+
+
 class TMessage:
     """``TMessage``: one message, put together and taken apart the way ROOT does it.
 
@@ -448,7 +540,7 @@ class TMessage:
         #: How many bytes of it came over a connection.
         self._came = 0
         self._compress = 0
-        self._packed: bytes | None = None
+        self._packed: bytearray | None = None
         self._class: str | None = None
         self._saved: tuple[bytearray, str | None] | None = None
         #: Whether the descriptions of the classes written are to go along, as
@@ -520,6 +612,10 @@ class TMessage:
     def CompLength(self) -> int:
         """How long the compressed form is, or ``0`` when it has none."""
         return 0 if self._packed is None else len(self._packed)
+
+    def CompBuffer(self) -> _CompressedPointer | None:
+        """``CompBuffer``: a ``char *`` at the packed bytes, or ``None`` when not packed."""
+        return None if self._packed is None else _CompressedPointer(self._packed)
 
     def Buffer(self) -> bytes:
         """``Buffer``: the whole message as it goes uncompressed - its length, its kind, and
@@ -768,15 +864,48 @@ class TMessage:
         if len(blocks) >= len(self._data):
             self._packed = None
             return -1
-        self._packed = struct.pack(
-            ">III", HEADER + len(blocks), (self._what | kMESS_ZIP) & 0xFFFFFFFF, self._size()
-        ) + blocks
+        self._packed = bytearray(
+            struct.pack(
+                ">III", HEADER + len(blocks), (self._what | kMESS_ZIP) & 0xFFFFFFFF, self._size()
+            )
+            + blocks
+        )
+        return 0
+
+    def Uncompress(self) -> int:
+        """``Uncompress``: unzip the packed form back into the message's payload.
+
+        Answers ``0`` when the blocks unwrapped to the length the compressed header
+        promised, and ``-1`` when there is no packed form or they did not, reporting
+        ROOT's own numbers in the latter case.
+        """
+        if self._packed is None or not (self._what & kMESS_ZIP):
+            return -1
+        raw = bytes(self._packed)
+        buflen = _message_header(raw)
+        if buflen is None:
+            return -1
+        out, noutot, nout, nin, nbuf, objlen_remain = _message_blocks(raw[12:], buflen)
+        if noutot != buflen - HEADER:
+            report(
+                "Error",
+                "TMessage::Uncompress",
+                f"buflen = {buflen}, objlenRemain = {objlen_remain}, noutot = {noutot}, "
+                f"nout={nout}, nin={nin}, nbuf={nbuf}",
+            )
+            return -1
+        self._what &= ~kMESS_ZIP
+        self._compress = 1
+        self._data = bytearray(out)
+        self._pos = 0
+        self._reading = True
+        self._packed = None
         return 0
 
     def _wire(self) -> bytes:
         """The bytes a socket sends: the length of what follows, the kind, and the payload."""
         if self._packed is not None:
-            return self._packed
+            return bytes(self._packed)
         return self.Buffer()
 
     @classmethod

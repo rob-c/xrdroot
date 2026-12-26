@@ -27,15 +27,21 @@ read, which is what ROOT learns in its hundred entries.
 from __future__ import annotations
 
 import fnmatch
+import struct
 import time
 from bisect import bisect_right
 from typing import Any, TypeAlias
 
+import numpy as np
+
+from ....compression import decompress
+from ....cppstd.buffers import CharBuffer
 from ....objects import DEFAULT_CACHE
-from ...core.messages import message
+from ...core.compressions import _unzip_header_fields
+from ...core.messages import Error, message
 from .._base import ListOf, _TObjectLike
 
-__all__ = ["TTreeCache", "TTreePerfStats"]
+__all__ = ["TTreeCache", "TTreeCacheUnzip", "TTreePerfStats"]
 
 #: ``TTreeCache::fgLearnEntries``: the entries a cache watches before it decides which of its
 #: branches are worth prefetching, unless ``SetLearnEntries`` says otherwise.
@@ -787,6 +793,86 @@ class TTreeCache(_TObjectLike):
             print("Cached branches....................:")
             for branch in self.GetCachedBranches():
                 print(f"Branch name........................: {branch.GetName()}")
+
+
+class TTreeCacheUnzip(TTreeCache):
+    """``TTreeCacheUnzip``: a basket's blocks inflated into a fresh buffer."""
+
+    _classname = "TTreeCacheUnzip"
+
+    def __init__(self, tree: Any = None, bufsize: int = 0) -> None:
+        super().__init__(tree, bufsize)
+
+    def UnzipBuffer(self, dest: Any, src: Any) -> int:
+        """``UnzipBuffer``: inflate the record ``src`` points at into ``*dest``, or -1.
+
+        ``dest`` is a pointer variable (a ``Cell``), and unzipping a compressed record
+        allocates the buffer it writes the key header and the uncompressed object into.
+        """
+        raw = _slice_bytes(src, 16)
+        front = struct.unpack(">ihiih", raw)
+        nbytes, objlen, keylen = int(front[0]), int(front[2]), int(front[4])
+        if not objlen:
+            objlen = nbytes - keylen
+        remain = nbytes - keylen
+        alloc = not dest.value
+        if alloc and objlen > remain:
+            header = _unzip_header_fields(_slice_bytes(src[keylen:], 9))
+            if header is None:
+                self._failed(nbytes, keylen, objlen, 0, 0, 0, 0)
+                return -1
+            dest.value = CharBuffer(keylen + objlen)
+        if objlen > remain:
+            payload = _slice_bytes(src[keylen:], remain)
+            data, nin, nbuf = _inflate(payload, remain, objlen)
+            if data is None:
+                self._failed(nbytes, keylen, objlen, 0, 0, nin, nbuf)
+                if alloc:
+                    dest.value = None
+                return -1
+            dest.value[:keylen] = np.frombuffer(_slice_bytes(src, keylen), dtype=np.int8)
+            dest.value[keylen : keylen + objlen] = np.frombuffer(data, dtype=np.int8)
+            return keylen + objlen
+        raw_all = _slice_bytes(src, keylen + objlen)
+        if alloc:
+            dest.value = CharBuffer(keylen + objlen)
+        dest.value[: keylen + objlen] = np.frombuffer(raw_all, dtype=np.int8)
+        return keylen + objlen
+
+    def _failed(self, nbytes: int, keylen: int, objlen: int, noutot: int, nout: int,
+                nin: int, nbuf: int) -> None:  # fmt: skip
+        Error(
+            "TTreeCacheUnzip::UnzipBuffer",
+            "nbytes = %d, keylen = %d, objlen = %d, noutot = %d, nout=%d, nin=%d, nbuf=%d",
+            nbytes,
+            keylen,
+            objlen,
+            noutot,
+            nout,
+            nin,
+            nbuf,
+        )
+
+
+def _slice_bytes(src: Any, length: int) -> bytes:
+    """``length`` bytes from a char pointer, a ``CharBuffer`` slice or an ``ItemRef``."""
+    return bytes(np.asarray(src[:length], dtype=np.uint8).tobytes())
+
+
+def _inflate(payload: bytes, remain: int, objlen: int) -> tuple[bytes | None, int, int]:
+    """The uncompressed object, the source size and the target size the first header says."""
+    if len(payload) < 9:
+        return None, 0, 0
+    header = _unzip_header_fields(payload[:9])
+    if header is None:
+        return None, 0, 0
+    nin, nbuf = header
+    if nin > remain or nbuf > objlen:
+        return None, nin, nbuf
+    try:
+        return decompress(payload, objlen), nin, nbuf
+    except Exception:
+        return None, nin, nbuf
 
 
 class TTreePerfStats(_TObjectLike):

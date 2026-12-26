@@ -364,3 +364,190 @@ def test_roots_core_objects_and_a_list_of_them_go_in_a_message_and_come_back():
         ([each.GetName() for each in back[2]], ["a", "text"]),
         ([each.GetTitle() for each in back[3]], ["d"]),
     )
+
+
+def _block_header(tag: bytes, method: int, packed: int, target: int) -> bytes:
+    return (
+        tag
+        + bytes([method])
+        + int(packed).to_bytes(3, "little")
+        + int(target).to_bytes(3, "little")
+    )
+
+
+def _compressed_named() -> TMessage:
+    sent = TMessage(kMESS_OBJECT | kMESS_ZIP)
+    sent.SetCompressionSettings(101)
+    sent.WriteObject(ROOT.TNamed("n" * 1000, ""))
+    assert sent.Compress() == 0
+    return sent
+
+
+def test_a_compressed_message_unpacks_through_a_pointer_a_macro_walks(capfd) -> None:
+    from xrdroot.cppstd.cells import Cell
+    from xrdroot.pyroot.trees.bulkread import frombuf
+
+    sent = _compressed_named()
+    pointer = sent.CompBuffer()
+    ziplen, what, length = Cell(0, "int"), Cell(0, "int"), Cell(0, "int")
+    frombuf(pointer, ziplen)
+    frombuf(pointer, what)
+    frombuf(pointer, length)
+    expect(
+        (ziplen.value, sent.CompLength() - 4),
+        (what.value, kMESS_OBJECT | kMESS_ZIP),
+        (length.value, sent.Length()),
+    )
+    pointer[3] += 1
+    assert sent.Uncompress() == -1
+    pointer[3] -= 1
+    pointer[6] += 1
+    assert sent.Uncompress() == -1
+    pointer[6] -= 1
+    assert "objlenRemain" in capfd.readouterr().err
+    expect((sent.Uncompress(), 0), (sent.What(), kMESS_OBJECT), (sent.IsReading(), True))
+
+
+def test_uncompress_refuses_a_message_with_no_packed_form_or_no_zip_kind() -> None:
+    plain = TMessage(kMESS_OBJECT)
+    expect((plain.CompBuffer(), None), (plain.Uncompress(), -1))
+    sent = TMessage(kMESS_OBJECT)
+    sent.SetCompressionSettings(101)
+    sent.WriteObject(ROOT.TNamed("n" * 1000, ""))
+    assert sent.Compress() == 0
+    assert sent.Uncompress() == -1  # the sender's kind never carries the zip bit
+
+
+def test_uncompress_reports_a_buffer_too_short_for_its_three_words(capfd) -> None:
+    sent = TMessage(kMESS_OBJECT | kMESS_ZIP)
+    sent._packed = bytearray(b"short")
+    assert sent.Uncompress() == -1
+    assert "Compressed buffer too short (5)" in capfd.readouterr().err
+
+
+def test_uncompress_reports_a_buflen_below_the_message_header(capfd) -> None:
+    sent = TMessage(kMESS_OBJECT | kMESS_ZIP)
+    sent._packed = bytearray(struct.pack(">III", 12, kMESS_OBJECT | kMESS_ZIP, 4))
+    assert sent.Uncompress() == -1
+    assert "Uncompressed buffer length too short (4)" in capfd.readouterr().err
+
+
+def test_uncompress_reports_an_inconsistent_header_when_the_first_block_is_missing(capfd) -> None:
+    what = kMESS_OBJECT | kMESS_ZIP
+    sent = TMessage(what)
+    sent._packed = bytearray(struct.pack(">III", 12, what, 20) + b"ZL\x08")
+    assert sent.Uncompress() == -1
+    assert "Inconsistency found in header (nin=0, nbuf=0)" in capfd.readouterr().err
+    sent._packed = bytearray(struct.pack(">III", 12, what, 20) + b"ZZ\x08" + b"\x00" * 6)
+    assert sent.Uncompress() == -1
+    assert "Inconsistency found in header (nin=0, nbuf=0)" in capfd.readouterr().err
+
+
+def test_uncompress_stops_at_a_second_invalid_block_and_reports_the_remainder(capfd) -> None:
+    from xrdroot.compression import compress
+
+    what = kMESS_OBJECT | kMESS_ZIP
+    first = compress(b"x" * 100, "zlib", 1)
+    second = b"ZZ\x08" + b"\x00" * 6
+    buflen = 8 + 101
+    packed = struct.pack(">III", 8 + len(first) + len(second), what, buflen) + first + second
+    sent = TMessage(what)
+    sent._packed = bytearray(packed)
+    assert sent.Uncompress() == -1
+    err = capfd.readouterr().err
+    assert "objlenRemain = 1" in err and "noutot = 100" in err
+
+
+def test_uncompress_stops_when_the_next_block_runs_past_the_buffer_or_the_object(capfd) -> None:
+    from xrdroot.compression import compress
+
+    what = kMESS_OBJECT | kMESS_ZIP
+    first = compress(b"x" * 100, "zlib", 1)
+    buflen = 8 + 101
+    for second in (
+        _block_header(b"ZL", 8, 100, 1),
+        _block_header(b"ZL", 8, 0, 100),
+    ):
+        packed = struct.pack(">III", 8 + len(first) + len(second), what, buflen) + first + second
+        sent = TMessage(what)
+        sent._packed = bytearray(packed)
+        assert sent.Uncompress() == -1
+        err = capfd.readouterr().err
+        assert f"buflen = {buflen}, objlenRemain = 1" in err
+
+
+def test_uncompress_stops_when_a_block_body_will_not_decompress(capfd) -> None:
+    what = kMESS_OBJECT | kMESS_ZIP
+    packed = struct.pack(">III", 8 + 14, what, 9) + _block_header(b"ZL", 8, 5, 1) + b"x" * 5
+    sent = TMessage(what)
+    sent._packed = bytearray(packed)
+    assert sent.Uncompress() == -1
+    assert "objlenRemain = 1, noutot = 0, nout=0" in capfd.readouterr().err
+
+
+def test_uncompress_accepts_a_block_that_decompresses_to_nothing() -> None:
+    what = kMESS_OBJECT | kMESS_ZIP
+    packed = struct.pack(">III", 8 + 14, what, 8) + _block_header(b"ZL", 8, 5, 0) + b"x" * 5
+    sent = TMessage(what)
+    sent._packed = bytearray(packed)
+    expect(
+        (sent.Uncompress(), 0),
+        (bytes(sent._data), b""),
+        (sent.What(), kMESS_OBJECT),
+        (sent.IsReading(), True),
+    )
+
+
+def test_uncompress_unpacks_two_blocks_back_to_back() -> None:
+    from xrdroot.compression import compress
+
+    what = kMESS_OBJECT | kMESS_ZIP
+    first = compress(b"x" * 100, "zlib", 1)
+    second = compress(b"y", "zlib", 1)
+    buflen = 8 + 101
+    packed = struct.pack(">III", 8 + len(first) + len(second), what, buflen) + first + second
+    sent = TMessage(what)
+    sent._packed = bytearray(packed)
+    expect(
+        (sent.Uncompress(), 0),
+        (bytes(sent._data), b"x" * 100 + b"y"),
+        (sent.CompLength(), 0),
+        (sent.What(), kMESS_OBJECT),
+    )
+
+
+def test_uncompress_fails_when_a_short_block_run_leaves_the_object_short(capfd) -> None:
+    from xrdroot.compression import compress
+
+    what = kMESS_OBJECT | kMESS_ZIP
+    first = compress(b"x" * 100, "zlib", 1)
+    buflen = 8 + 102
+    sent = TMessage(what)
+    sent._packed = bytearray(struct.pack(">III", 8 + len(first), what, buflen) + first)
+    assert sent.Uncompress() == -1
+    err = capfd.readouterr().err
+    assert "objlenRemain = 2" in err and "noutot = 100" in err
+
+
+def test_frombuf_reads_a_moving_pointer_as_big_endian_words_and_refuses_other_types() -> None:
+    from xrdroot.cppstd.cells import Cell
+    from xrdroot.pyroot.trees.bulkread import frombuf
+
+    sent = _compressed_named()
+    pointer = sent.CompBuffer()
+    word = Cell(0, "int")
+    frombuf(pointer, word)
+    assert word.value == struct.unpack_from(">i", sent._wire())[0]
+    with pytest.raises(TypeError, match="frombuf cannot read a value of the type 'weird'"):
+        frombuf(pointer, Cell(0, "weird"))
+    with pytest.raises(TypeError, match="frombuf cannot read a value of the type ''"):
+        frombuf(pointer, Cell(0, ""))
+
+
+def test_a_message_whose_blocks_do_not_shrink_says_so_and_keeps_no_packed_form() -> None:
+    import hashlib
+
+    sent = TMessage(kMESS_STRING)
+    sent.WriteBuf(b"".join(hashlib.sha256(bytes([i])).digest() for i in range(20)))
+    sent.SetCompressionLevel(1)
+    expect((sent.Compress(), -1), (sent.CompLength(), 0), (sent.CompBuffer(), None))

@@ -27,6 +27,7 @@ from typing import Any
 
 import numpy as np
 
+from ...cppstd.objects import DTYPES as CPP_DTYPES
 from ..core.buffers import TBuffer
 from .reading import _basket_at
 
@@ -195,7 +196,22 @@ def frombuf(target: Any, element: Any) -> None:
     byte order, so the number an element of it reads as is the number the file wrote and
     there is nothing to convert: a caller deserialising a basket entry by entry made a
     numpy call for every one of them - four, to read one float - where it now makes none.
+
+    A pointer that moves - a message's compressed buffer, which a macro walks from header
+    to blocks - takes the bytes from where it stands and advances itself. The element it
+    writes is a cell whose ``ctype`` the translator declared the variable with.
     """
+    take = getattr(target, "_take_bytes", None)
+    if take is not None:
+        ctype = str(getattr(element, "ctype", "") or "")
+        dtype = CPP_DTYPES.get(ctype)
+        if dtype is None:
+            raise TypeError(f"frombuf cannot read a value of the type {ctype!r}")
+        kind = np.dtype(dtype)
+        raw = take(kind.itemsize)
+        value = np.frombuffer(raw, dtype=kind.newbyteorder(">"), count=1)[0]
+        element.value = value.item()
+        return
     del target  # the cursor C++ advances; nothing here moves through a slice
     dtype = getattr(element, "dtype", None)
     if dtype is not None and (dtype.itemsize == 1 or not dtype.isnative):

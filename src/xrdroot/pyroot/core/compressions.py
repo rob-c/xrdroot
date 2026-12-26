@@ -17,6 +17,7 @@ __all__ = [
     "CompressionSettings",
     "R__zipMultipleAlgorithm",
     "R__getCompressionAlgorithm",
+    "R__unzip_header",
 ]
 
 #: What ``AlgorithmToString`` calls each algorithm; any other is undefined.
@@ -99,6 +100,8 @@ HDRSIZE = 9
 Z_DEFLATED = 8
 #: The two letters each algorithm writes, and the method byte after them.
 SIGNATURES = {"zlib": b"ZL", "old": b"CS", "lzma": b"XZ", "lz4": b"L4", "zstd": b"ZS"}
+#: The method byte each tagged block has; LZ4 accepts any byte, so it is checked apart.
+_HEADER_METHODS = {b"ZL": Z_DEFLATED, b"CS": Z_DEFLATED, b"XZ": 0, b"ZS": 1}
 #: The small set ``R__zipMultipleAlgorithm`` names, by the number ``EAlgorithm`` gives it.
 ALGORITHMS = {
     RCompressionSetting.EAlgorithm.kZLIB: "zlib",
@@ -189,6 +192,37 @@ def _raw_bytes(buf: Any, size: int) -> bytes:
     if hasattr(buf, "value"):
         return bytes(np.array(buf.value, dtype=np.int8).tobytes())[:size]
     return _bytes_of(buf, size)
+
+
+def R__unzip_header(srcsize: Any, source: Any, tgtsize: Any) -> int:
+    """``R__unzip_header(&srcsize, header, &tgtsize)``: read one ROOT block header.
+
+    ``srcsize`` becomes the header's nine bytes plus the packed body's length, and
+    ``tgtsize`` the length the block held before compressing. A signature or method
+    that is not one of ROOT's five algorithms prints ROOT's error and answers ``1``,
+    with both sizes set to zero; a good header answers ``0``.
+    """
+    fields = _unzip_header_fields(_raw_bytes(source, HDRSIZE))
+    if fields is None:
+        srcsize.value = 0
+        tgtsize.value = 0
+        raw = _raw_bytes(source, 2) + b"\0\0"
+        import sys
+
+        sys.stderr.write(f"Error R__unzip_header: error in header.  Values: {raw[0]:x}{raw[1]:x}\n")
+        return 1
+    srcsize.value, tgtsize.value = fields
+    return 0
+
+
+def _unzip_header_fields(header: bytes) -> tuple[int, int] | None:
+    """``(source length, target length)`` of a ROOT block header, or ``None`` if invalid."""
+    padded = header + b"\0" * 3
+    if not (padded[:2] == SIGNATURES["lz4"] or padded[2] == _HEADER_METHODS.get(padded[:2], -1)):
+        return None
+    source = HDRSIZE + (padded[3] | padded[4] << 8 | padded[5] << 16)
+    target = padded[6] | padded[7] << 8 | padded[8] << 16
+    return source, target
 
 
 def R__getCompressionAlgorithm(buf: Any, size: Any) -> int:

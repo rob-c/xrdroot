@@ -15,6 +15,7 @@ lengths being three-byte header fields.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import numpy as np
@@ -23,7 +24,9 @@ from pycxx.std.objects import DTYPES
 from pycxx.std.objects import array as _array
 
 from ...compression import BLOCK, HEADER, METHODS, NUMBERED, TAGS, _packed, decompress
+from ...errors import UnsupportedFeatureError
 from ..core.compressions import R__getCompressionAlgorithm as R__getCompressionAlgorithm
+from ..core.compressions import _unzip_header_fields
 from .model import RException
 
 __all__ = [
@@ -166,25 +169,30 @@ class RNTupleDecompressor:
 def _block_lengths(raw: bytes, at: int, remaining: int, wanted: int) -> tuple[int, int]:
     """``(packed, unpacked)`` from the block header at ``at``, refusing one that lies.
 
-    ROOT checks the four things a header can be wrong about - the tag, a body of no
-    bytes, a body no longer than what it stands for, and lengths that would run past
-    either buffer - before it unzips a single block.
+    ROOT checks the tag and method, that the packed body is not empty, that the block
+    grows when unzipped, and that neither length runs past the buffers it came from
+    before it unzips a single byte.
     """
     if remaining < HEADER:
         raise RException("zip buffer too short")
-    header = raw[at : at + HEADER]
-    packed = int.from_bytes(header[3:6], "little")
-    unpacked = int.from_bytes(header[6:9], "little")
+    fields = _unzip_header_fields(raw[at : at + HEADER])
+    if fields is None:
+        raise RException("failed to unzip buffer header")
+    source, unpacked = fields
+    packed = source - HEADER
     holds = (
-        header[:2] in TAGS.values()
-        and 0 < packed
-        and packed < unpacked
-        and packed <= remaining - HEADER
+        0 < packed
+        and source < unpacked
+        and source <= remaining
         and unpacked <= wanted
     )
     if not holds:
         raise RException("failed to unzip buffer header")
     return packed, unpacked
+
+
+#: How the engine words its decompression refusals: a short block and an over-long one.
+_LENGTH_GOT = re.compile(r"(?:after |gave )(\d+)")
 
 
 def _unzip_block(raw: bytes, at: int, remaining: int, wanted: int) -> tuple[bytes, int]:
@@ -193,11 +201,17 @@ def _unzip_block(raw: bytes, at: int, remaining: int, wanted: int) -> tuple[byte
     frame = raw[at : at + HEADER + packed]
     try:
         unzipped = decompress(frame, unpacked)  # the block's bytes, or a refusal
-    except Exception as exc:
-        # ROOT reports every block it cannot unzip - a body its algorithm refuses, an
-        # algorithm this kit has no codec for - as an ``RException``, and a page nothing
-        # can be read out of is exactly that.
+    except UnsupportedFeatureError as exc:
         raise RException(str(exc)) from None
+    except Exception as exc:
+        # ROOT reports every block it cannot unzip - a body its algorithm refuses or an
+        # algorithm with no codec - as a wrong length after unzipping, ``got`` being the
+        # bytes the codec did manage, or zero when it refused the body outright.
+        found = _LENGTH_GOT.search(str(exc))
+        got = found.group(1) if found else "0"
+        raise RException(
+            f"unexpected length after unzipping the buffer (wanted: {unpacked}, got: {got})"
+        ) from None
     return unzipped, HEADER + packed
 
 
