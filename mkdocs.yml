@@ -81,6 +81,7 @@ nav:
       - "A threaded object starts with 64 slots and maps Python thread objects": discoveries/a-threaded-object-starts-with-64-slots-and-maps-python-thread-objects.md
       - "TMVA's RandomGenerator wraps a ROOT TRandom with a capped result range": discoveries/tmvas-randomgenerator-wraps-a-root-trandom-with-a-capped-result-range.md
       - "TTabCom completes the namespace and the loaded libraries' classes": discoveries/ttabcom-completes-the-namespace-and-the-loaded-libraries-classes.md
+      - "A histogram made without a file stays in gDirectory for the next test": discoveries/a-histogram-made-without-a-file-stays-in-gdirectory-for-the-next-test.md
       - "A container's value_type is the argument of its instantiation": discoveries/a-containers-value-type-is-the-argument-of-its-instantiation.md
       - "A null pointer keeps the class its cast named": discoveries/a-null-pointer-keeps-the-class-its-cast-named.md
       - "A dialect reader's element is the storage itself": discoveries/a-dialect-readers-element-is-the-storage-itself.md

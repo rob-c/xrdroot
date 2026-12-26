@@ -66,6 +66,30 @@ def _no_fitted_standard_functions():
 
 
 @pytest.fixture(autouse=True)
+def _no_directory_objects():
+    """Each test starts with the memory directory ROOT's own tests would find empty.
+
+    A histogram made without a file is booked in ``gDirectory`` and stays there;
+    a test that made ``TH1F("h", ...)`` would then hand that stale histogram to
+    the next one, as ``TTree::Draw("x>>h")`` looks the name up in the directory.
+    Put the directory back where it was and take out what the test added.
+    """
+    import sys
+
+    directories = sys.modules.get("xrdroot.pyroot.core.directories")
+    if directories is None:
+        yield
+        return
+    here = directories.current_directory()
+    before = {id(obj) for obj in here.GetList()}
+    yield
+    directories.set_current(here)
+    for obj in list(here.GetList()):
+        if id(obj) not in before:
+            here.Remove(obj)
+
+
+@pytest.fixture(autouse=True)
 def _no_streamer_infos():
     """Never let one test's ``TStreamerInfo::GetNumber`` entries leak into the next.
 
