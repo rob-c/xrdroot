@@ -90,6 +90,23 @@ def test_an_rvec_swap_exchanges_two_small_vectors() -> None:
     assert list(first) == [4, 5]
 
 
+def test_std_swap_keeps_two_small_rvecs_small() -> None:
+    first = ROOT.RVecI([1, 2, 3])
+    second = ROOT.RVecI([4])
+    first.std_swap(second)
+    assert (list(first), list(second)) == ([4], [1, 2, 3])
+    assert first.isSmall() and second.isSmall()
+
+
+def test_std_swap_leaves_both_rvecs_regular_when_their_storage_classes_differ() -> None:
+    small = ROOT.RVecI([1, 2])
+    regular = ROOT.RVecI(list(range(20)))
+    small.std_swap(regular)
+    assert list(small) == list(range(20))
+    assert list(regular) == [1, 2]
+    assert small.isSmall() is False and regular.isSmall() is False
+
+
 def test_an_rvec_swap_exchanges_regular_and_adopting_storage() -> None:
     backing = ROOT.RVecI([7, 8, 9])
     adopting = ROOT.RVecI(backing.data(), backing.size())

@@ -1012,6 +1012,7 @@ ROOT = Dialect(
     typed_containers=TYPED_VECTORS,
     logical_objects=frozenset({"TCut"}),
     vector="RVec",
+    vector_swap="std_swap",
     vector_aliases=VECTOR_ALIASES,
     vector_bool="ROOT::RVecB",
     vector_namespaces=frozenset({"ROOT", "ROOT::VecOps", "VecOps"}),

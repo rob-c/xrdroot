@@ -162,6 +162,14 @@ class _RVec(np.lib.mixins.NDArrayOperatorsMixin, _Vector):  # type: ignore[misc]
         """
         return self._small
 
+    def std_swap(self, other: _RVec) -> None:
+        """``std::swap`` of two RVecs, whose move assignment leaves a regular side regular."""
+        one_small, other_small = self._small, other._small
+        self.swap(other)
+        if one_small != other_small:
+            self._small = False
+            other._small = False
+
     def Owns(self) -> bool:
         """ROOT's ``Owns()``: whether the memory is this vector's, and not one it adopted.
 

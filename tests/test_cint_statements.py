@@ -124,6 +124,11 @@ def test_statements_without_python_that_does_the_same_are_refused(body: str, why
         translate(source, "t.C")
 
 
+def test_std_swap_of_rvecs_uses_their_own_in_place_swap() -> None:
+    source = "void t() { ROOT::VecOps::RVec<double> a, b; std::swap(a, b); }"
+    assert "a.std_swap(b)" in translate(source, "t.C")
+
+
 def test_max_element_returns_a_position_over_the_container_range() -> None:
     source = "void t() { std::vector<int> v; auto x = std::max_element(v.begin(), v.end()); }"
     assert "x = extreme_range(v, 0, None, 'max')" in translate(source, "t.C")
