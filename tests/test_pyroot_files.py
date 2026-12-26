@@ -1056,6 +1056,8 @@ def test_a_source_in_a_cycle_closes_before_its_handle_finalises(tmp_path: Any) -
     path = tmp_path / "ring.root"
     made = ROOT.TFile(str(path), "RECREATE")
     made.Close()
+    # an earlier test's cyclic garbage must not be collected under this test's hook
+    gc.collect()
     seen: list[Any] = []
     previous = sys.unraisablehook
     sys.unraisablehook = seen.append
