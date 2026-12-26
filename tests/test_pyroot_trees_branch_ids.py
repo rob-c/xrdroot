@@ -342,6 +342,32 @@ def test_a_leaf_of_a_member_branch_answers_the_whole_path_to_it(split_tree) -> N
     )
 
 
+def test_a_reader_of_a_dotted_name_reads_a_top_branch_before_a_split_members_path() -> None:
+    """A tree with branch ``v`` and leaf ``a`` beside a split ``w`` whose member is also
+    ``v.a`` reads ``v.a`` from branch ``v``, as ROOT's composite-name search does before
+    the whole name is tried as a path."""
+    run_source(
+        "struct Inner { int a; Inner() : a(0) {} };\n"
+        "struct Outer { int b; Inner v; Outer() : b(0), v() {} };\n"
+        "void dotted() {}",
+        "dotted.C",
+    )
+    tree = TTree("t", "dotted")
+    inner = DECLARED["Inner"]()
+    inner.a = 64
+    tree.Branch("v", inner, "a/I")
+    outer = DECLARED["Outer"]()
+    outer.v.a = 132
+    tree.Branch("w", outer)
+    tree.Fill()
+    from xrdroot.pyroot.trees.reader import TTreeReader, TTreeReaderValue
+
+    reader = TTreeReader(tree)
+    value = TTreeReaderValue(reader, "v.a")
+    reader.Next()
+    expect((int(value.Get().value), 64))
+
+
 def test_a_reader_of_a_dotted_name_binds_the_branch_the_path_names(split_tree) -> None:
     """``TTreeReaderValue<int> rix(r, "i.x")`` reads the member and ``rxx(r, "x.x")`` the branch
     at the top of the tree, which is the pair ``execGetBranch`` sets up: a member's short name

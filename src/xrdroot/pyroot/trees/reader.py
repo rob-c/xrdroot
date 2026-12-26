@@ -154,14 +154,12 @@ def _of_a_branch(where: Any, name: str) -> Any:
     ``TTreeReaderValueBase::SearchBranchWithCompositeName`` splits the name at its last dot
     and asks the tree for the branch, then the branch for the leaf; while no branch has that
     name it takes one more part into the leaf's name and asks again - which is how ``v.a``
-    of a leaf list and ``w.v.a`` of a split class are both found. A name that is a branch's
-    own whole path - ``i.x`` under a split object - is that branch, whose leaf it names.
+    of a leaf list and ``w.v.a`` of a split class are both found. That split comes before the
+    whole name is tried as a branch path: a tree with branch ``v`` holding leaf ``a`` beside
+    a split ``w`` whose member is also ``v.a`` reads the leaf of ``v``, as ROOT does. A name
+    that is not a splittable branch path - ``i.x`` under a split object - is later tried as
+    a branch, whose leaf it names.
     """
-    own = where._branch_at(name)
-    if own is not None and own.leaves:
-        piece = name.rpartition(".")[2]
-        found = next((one for one in own.leaves if piece in _spellings(one)), None)
-        return found if found is not None else own.leaves[0]
     head, dot, tail = name.rpartition(".")
     while dot:
         found = _leaf_of_branch(where, head, tail)
@@ -169,6 +167,11 @@ def _of_a_branch(where: Any, name: str) -> Any:
             return found
         head, dot, piece = head.rpartition(".")
         tail = f"{piece}.{tail}"
+    own = where._branch_at(name)
+    if own is not None and own.leaves:
+        piece = name.rpartition(".")[2]
+        found = next((one for one in own.leaves if piece in _spellings(one)), None)
+        return found if found is not None else own.leaves[0]
     return None
 
 
