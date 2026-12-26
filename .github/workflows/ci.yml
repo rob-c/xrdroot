@@ -197,7 +197,7 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ["3.12"]
-        shard: [0, 1, 2]
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-python@v7.1.0
@@ -233,14 +233,14 @@ jobs:
           uv venv --python "$(which python)" .venv
           uv pip install --python .venv/bin/python -e ".[dev,zstd]"
           echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
-      - name: pytest (shard ${{ matrix.shard }}/3)
+      - name: pytest (shard ${{ matrix.shard }}/4)
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
           files=()
           while IFS= read -r line; do
             files+=("$line")
-          done < <(python tools/ci_shard.py --shards 3 --index ${{ matrix.shard }})
+          done < <(python tools/ci_shard.py --shards 4 --index ${{ matrix.shard }})
           pytest -q -p no:cacheprovider -n auto --dist=worksteal --no-cov "${files[@]}"
       - name: prune uv cache
         if: matrix.shard == 0 && steps.uv-cache.outputs.cache-hit != 'true'
@@ -287,14 +287,14 @@ jobs:
           uv venv --python "$(which python)" .venv
           uv pip install --python .venv/bin/python -e ".[dev,zstd]"
           echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
-      - name: pytest (shard ${{ matrix.shard }}/3)
+      - name: pytest (shard ${{ matrix.shard }}/4)
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
           files=()
           while IFS= read -r line; do
             files+=("$line")
-          done < <(python tools/ci_shard.py --shards 3 --index ${{ matrix.shard }})
+          done < <(python tools/ci_shard.py --shards 4 --index ${{ matrix.shard }})
           pytest -q -p no:cacheprovider -n auto --dist=worksteal --no-cov "${files[@]}"
       - name: prune uv cache
         if: matrix.shard == 0 && steps.uv-cache.outputs.cache-hit != 'true'
