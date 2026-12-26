@@ -53,6 +53,44 @@ def test_an_rvec_of_a_programs_own_class_adopts_until_it_grows() -> None:
     assert len(owner) == 2
 
 
+def test_an_rvec_of_objects_reports_and_keeps_its_inline_storage() -> None:
+    kind = ROOT.RVec(ROOT.RVecHeld)
+    small = kind([ROOT.RVecHeld(1)])
+    assert (small.isSmall(), small.Owns()) == (True, True)
+    grown = kind([ROOT.RVecHeld(number) for number in range(13)])
+    assert grown.isSmall() is False
+    assert ROOT.RVec("std::string")(["a"]).isSmall()
+    assert ROOT.RVec("std::string")(["a"] * 49).isSmall() is False
+
+
+def test_clearing_an_adopted_object_rvec_gives_the_memory_back() -> None:
+    owner, lent = _pair()
+    lent[0].x = 8
+    lent.clear()
+    assert (owner[0].x, len(owner)) == (8, 2)
+    assert (len(lent), lent.Owns(), lent.isSmall()) == (0, True, True)
+    owner.clear()
+    assert len(owner) == 0
+    grown = ROOT.RVec(ROOT.RVecHeld)([ROOT.RVecHeld(number) for number in range(13)])
+    grown.clear()
+    assert (len(grown), grown.isSmall()) == (0, False)
+
+
+def test_std_swap_of_object_rvecs_moves_a_small_side_and_keeps_a_regular_one() -> None:
+    kind = ROOT.RVec(ROOT.RVecHeld)
+    one = kind([ROOT.RVecHeld(1)])
+    other = kind([ROOT.RVecHeld(2), ROOT.RVecHeld(3)])
+    one.std_swap(one)
+    assert [item.x for item in one] == [1]
+    one.std_swap(other)
+    assert ([item.x for item in one], [item.x for item in other]) == ([2, 3], [1])
+    assert one.isSmall() and other.isSmall()
+    grown = kind([ROOT.RVecHeld(number) for number in range(13)])
+    grown.std_swap(other)
+    assert (grown.isSmall(), other.isSmall()) == (False, False)
+    assert ([item.x for item in grown], len(other)) == ([1], 13)
+
+
 @pytest.mark.parametrize(
     "grow",
     [lambda v: v.push_back(ROOT.RVecHeld(5)), lambda v: v.emplace_back(5),

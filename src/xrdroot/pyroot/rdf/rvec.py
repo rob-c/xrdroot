@@ -264,6 +264,15 @@ def _is_count(rest: tuple[Any, ...]) -> bool:
     return len(rest) == 1 and isinstance(rest[0], (int, np.integer))
 
 
+def _object_capacity(kind: Any) -> int:
+    """How many objects of ``kind`` an ``RVec`` keeps inline, from the class's own size."""
+    from ..core.declared import find_class
+
+    name = str(getattr(kind, "__cpp_name__", kind.__name__))
+    size = getattr(find_class(name), "_cxx_size_", 1)
+    return inline_capacity(np.dtype(f"V{max(1, int(size))}"))
+
+
 class _RVecInlineStorageSize:
     """ROOT's ``ROOT::Internal::VecOps::RVecInlineStorageSize<T>::value``."""
 
@@ -293,26 +302,41 @@ class _Elements(list[Any]):
         return repr(self[0]) if self else "nullptr"
 
 
+def _moved_objects(vector: _ObjectRVec) -> list[Any]:
+    """The objects a small RVec moves: copies of its elements, or its own storage."""
+    if not vector._small:
+        return vector._items
+    return _Elements(copy.deepcopy(item) for item in vector._items)
+
+
 class _ObjectRVec(_ObjectVector):
     """An ``RVec`` of objects - strings, collections, a program's own class. Made from a
     pointer and a count it is that memory until it grows, as ROOT's adopts it."""
 
-    __slots__ = ("_lent",)
+    __slots__ = ("_lent", "_small")
 
     def __init__(self, *arguments: Any) -> None:
         #: Whether the elements are another's memory, which must not grow with this one.
         self._lent = False
+        #: Whether the elements are still the vector's inline buffer, as ROOT's ``isSmall`` asks.
+        self._small = True
         super().__init__()
         self._items = _Elements()
         if arguments:
             self._construct(*arguments)
 
     def _construct(self, first: Any, *rest: Any) -> None:
-        if isinstance(first, _Elements) and _is_count(rest):
+        if isinstance(first, list) and _is_count(rest):
             self._lent = True
+            self._small = False
             self._items = first if rest[0] == len(first) else _Elements(first[: rest[0]])
         else:
             super()._construct(first, *rest)
+
+    def _note_size(self) -> None:
+        """Leave the inline buffer once the vector holds more objects than fit in it."""
+        if self._small and len(self._items) > _object_capacity(self.element):
+            self._small = False
 
     def _own(self) -> None:
         """Before growing: each element moved out of the memory that was lent."""
@@ -323,28 +347,66 @@ class _ObjectRVec(_ObjectVector):
     def assign(self, values: Iterable[Any]) -> None:
         self._lent = False
         self._items = _Elements(self._stored(value) for value in values)
+        self._note_size()
 
     def push_back(self, value: Any) -> None:
         self._own()
         super().push_back(value)
+        self._note_size()
 
     def emplace_back(self, *args: Any) -> None:
         self._own()
         super().emplace_back(*args)
+        self._note_size()
 
     def insert(self, *where: Any) -> Any:
         self._own()
-        return super().insert(*where)
+        inserted = super().insert(*where)
+        self._note_size()
+        return inserted
 
     def resize(self, size: int, value: Any = None) -> None:
         self._own()
         super().resize(size, value)
+        self._note_size()
+
+    def clear(self) -> None:
+        """``RVec::clear``: an owned vector destroys its objects and stays grown; an adopted
+        one gives the borrowed memory back and becomes inline again, as ROOT's does."""
+        if self._lent:
+            self._lent = False
+            self._small = True
+            self._items = _Elements()
+        else:
+            self._items.clear()
+
+    def isSmall(self) -> bool:
+        """ROOT's ``isSmall()``: whether the objects are still the vector's inline buffer."""
+        return self._small
+
+    def Owns(self) -> bool:
+        """ROOT's ``Owns()``: whether the memory is this vector's, not one it adopted."""
+        return not self._lent
 
     def swap(self, other: Any) -> None:
-        """Exchange this vector's elements and lent state with ``other``."""
-        items, lent = self._items, self._lent
-        self._items, self._lent = other._items, other._lent
-        other._items, other._lent = items, lent
+        """Exchange this vector's elements, lent and storage state with ``other``."""
+        items, lent, small = self._items, self._lent, self._small
+        self._items, self._lent, self._small = other._items, other._lent, other._small
+        other._items, other._lent, other._small = items, lent, small
+
+    def std_swap(self, other: Any) -> None:
+        """``std::swap`` of two object RVecs: a small side moves its elements one by one."""
+        if self is other:
+            return
+        one_small, other_small = self._small, other._small
+        mine = _moved_objects(self)
+        theirs = _moved_objects(other)
+        self_lent, self_small = self._lent, self._small
+        other_lent, other_small = other._lent, other._small
+        self._items, self._lent, self._small = theirs, other_lent, other_small
+        other._items, other._lent, other._small = mine, self_lent, self_small
+        if one_small != other_small:
+            self._small = other._small = False
 
 
 def _rvec_class(kind: Any) -> type:
