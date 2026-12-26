@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 import xrdroot.pyroot as ROOT
+from xrdroot.pycint import translate
 
 
 def test_a_summed_range_keeps_the_bits_a_plain_sum_drops():
@@ -99,3 +100,19 @@ def test_the_template_subscript_is_the_one_class_of_a_compensated_sum():
     assert ROOT.Math.KahanSum["double", 4] is ROOT.Math.KahanSum
     numbers = ROOT.std.vector["int"]([1, 2, 3])
     assert ROOT.Math.KahanSum.Accumulate(numbers.begin(), numbers.end(), 4.0).Sum() == 10.0
+
+
+def test_add_indexed_accumulates_by_the_roots_vectorisable_entry_point():
+    made = ROOT.Math.KahanSum["double", 4]()
+    made.AddIndexed(1.5, 0)
+    made.AddIndexed(2.5, 7)
+    assert (made.Sum(), made.Carry()) == (4.0, 0.0)
+
+
+def test_a_template_class_member_is_reached_through_its_subscript_in_a_translated_call():
+    """``KahanSum<double, 4>::Accumulate``: the template arguments belong on the class's
+    subscript, as they do on a constructor, not after the static member's name."""
+    python = translate(
+        "void t() { auto x = ROOT::Math::KahanSum<double, 4>::Accumulate(a, b); }", "t.C"
+    )
+    assert "ROOT.Math.KahanSum['double', 4].Accumulate(ROOT.a, ROOT.b)" in python

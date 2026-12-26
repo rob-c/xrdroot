@@ -49,7 +49,7 @@ TEMPLATES = frozenset(
     TElementActionT TElementPosActionT
     TTreeReaderArray RResultPtr RNode TArrayT RVecOps TNDArrayT THnT THnSparseT RHist RTensor
     TMatrixTRow TMatrixTColumn TMatrixTDiag dynamic_range_cast static_range_cast
-    TIterCategory
+    TIterCategory KahanSum
     TCpu TCuda TReference TCpuMatrix TCpuTensor TCpuBuffer TDeepNet TNet ATensor
     TGeneralLayer VGeneralLayer TDenseLayer TBatchNormLayer TConvLayer TMaxPoolLayer
     TReshapeLayer TTensorDataLoader TDataLoader TSGD TAdam TAdagrad TRMSProp TAdadelta

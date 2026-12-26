@@ -66,19 +66,27 @@ class KahanSum:
         """
         if end is not None:
             at = x
+            index = 0
             while at != end:
-                self.Add(_deref(at))
+                self.AddIndexed(_deref(at), index)
                 at += 1
+                index += 1
             return self
         if _is_container(x):
             for index in range(x.size()):
-                self.Add(x[index])
+                self.AddIndexed(x[index], index)
             return self
         corrected = x - self.fCarry
         total = self.fSum + corrected
         self.fCarry = (total - self.fSum) - corrected
         self.fSum = total
         return self
+
+    def AddIndexed(self, input: Any, index: Any) -> None:
+        """``AddIndexed(input, index)``: ROOT's vectorisable form, which chooses an
+        accumulator by ``index % N``. The one accumulator here keeps the same arithmetic
+        as ``Add``, as the class docstring records for every width."""
+        self.Add(input)
 
     def Sum(self) -> Any:
         return self.fSum

@@ -332,6 +332,7 @@ nav:
   - "A matrix Randomize draws Drand and packs a symmetric lower triangle": discoveries/a-matrix-randomize-draws-drand-and-fills-a-symmetric-packed-lower-triangle.md
   - "A tensor iterator walks physical memory with unchecked strides": discoveries/a-tensor-iterator-walks-physical-memory-with-unchecked-strides.md
   - "TSystem's build node is the configure-time uname line": discoveries/a-build-node-is-the-configure-time-uname-line.md
+  - "KahanSum's range sum uses AddIndexed and libc++'s minstd_rand": discoveries/a-kahansum-range-sum-uses-addindexed-and-libcxxs-minstd-rand.md
 
 markdown_extensions:
   - admonition
