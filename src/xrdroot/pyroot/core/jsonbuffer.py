@@ -1786,11 +1786,27 @@ def _converted_texts(member: _Member, value: Any) -> Any:
             for each in items]
 
 
+#: ROOT's ``kStoreInfNaN`` spelling of the floats JSON cannot hold, as the numbers they name.
+JSON_SPECIAL_NUMBERS = {
+    "inf": math.inf, "-inf": -math.inf, "nan": math.nan,
+    "inff": math.inf, "-inff": -math.inf, "nanf": math.nan,
+}  # fmt: skip
+
+
+def _number_value(value: Any) -> Any:
+    """A JSON number - or the string ROOT writes for an infinity or NaN - as that number."""
+    if isinstance(value, str):
+        return JSON_SPECIAL_NUMBERS.get(value.lower(), value)
+    return value
+
+
 def _converted_number(member: _Member, value: Any) -> Any:
     """What a member of a number type holds: one number, or the array its lengths shape."""
     if not member.array:
-        return member.kind(0 if value is None else value).item()
-    numbers = np.asarray(_flat_numbers(value), dtype=member.kind).view(CArray)
+        return member.kind(_number_value(0 if value is None else value)).item()
+    numbers = np.asarray(
+        [_number_value(each) for each in _flat_numbers(value)], dtype=member.kind
+    ).view(CArray)
     if _nested_dimensions(member.dims) and numbers.size == int(np.prod(member.dims)):
         return numbers.reshape(member.dims)
     return numbers

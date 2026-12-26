@@ -614,6 +614,22 @@ def test_the_numbers_a_drawn_object_keeps_are_written_as_the_array_they_are():
     )
 
 
+def test_a_stored_infinity_or_nan_reads_back_as_the_float_it_names(monkeypatch):
+    """``kStoreInfNaN`` writes ``"inff"`` for a Float_t infinity; the reader takes it back."""
+    content = _reading_class(monkeypatch, "ContentF", (("v", "float", "", ()),))
+    for text, check in (
+        ("inff", lambda value: math.isinf(value) and value > 0),
+        ("-inff", lambda value: math.isinf(value) and value < 0),
+        ("nanf", math.isnan),
+    ):
+        read = ROOT.TBufferJSON.ConvertFromJSON('{"_typename":"ContentF","v":"' + text + '"}')
+        assert check(read.v)
+    assert content.__name__ == "ContentF"
+    assert str(ROOT.TBufferJSON.ToJSON(read, 1000)) == (
+        '{\n  "_typename" : "ContentF",\n  "v" : "nanf"\n}'
+    )
+
+
 def _declared_class(name, members, bases=(), base=None):
     """A class the way the translation declares one: ``_cxx_layout_`` holding its name, the
     names of its bases, and a ``(name, type, qualifiers, dims)`` per member."""
