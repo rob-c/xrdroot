@@ -278,6 +278,20 @@ def test_the_arrays_behind_the_bins():
     )
 
 
+def test_a_long_cell_keeps_its_whole_value_and_sumw2_offers_its_array():
+    h = ROOT.TH1L("h", "", 2, 0, 2)
+    large = (1 << 60) - 1
+    h.SetBinContent(2, large)
+    h.Sumw2()
+    squares = h.GetSumw2().GetArray()
+    assert h.At(2) == large
+    assert squares is not None and len(squares) == 4
+    squares[2] = 3.0
+    assert h.GetSumw2()[2] == 3.0
+    h.Sumw2(False)
+    assert h.GetSumw2().GetArray() is None
+
+
 def test_reset_stats_works_the_entries_out_from_the_bins():
     h = ROOT.TH1D("h", "", 2, 0, 2)
     h.SetBinContent(1, 4.0)

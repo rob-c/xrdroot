@@ -27,6 +27,18 @@ SCALARS = frozenset({int, float, np.float64, np.float32, np.int64, np.int32})
 __all__: list[str] = []
 
 
+class _WeightArray(np.ndarray):  # type: ignore[misc]
+    """The squared weights as ROOT's ``TH1::GetSumw2()`` hands them over: a ``TArrayD``.
+
+    A NumPy view keeps the arithmetic every caller here already does working, while
+    ``GetArray`` answers the pointer a C++ macro asks of the array ROOT returns.
+    """
+
+    def GetArray(self) -> np.ndarray[Any, Any] | None:
+        """``TArrayD::GetArray``: the values themselves, or NULL for no values."""
+        return self if len(self) else None
+
+
 class Bins:
     """``Fill``, ``GetBinContent``, ``SetBinContent`` and the rest of a ``TH1``'s bins."""
 
@@ -427,14 +439,15 @@ class Bins:
         cells: np.ndarray[Any, Any] = self._xrd._cells()
         return cells
 
-    def GetAt(self, index: Any) -> float:
-        """``GetAt(index)``: one cell by its place in the array of them, as ``TArrayD::At``.
+    def GetAt(self, index: Any) -> Any:
+        """``GetAt(index)``: one cell by its place in the array of them, as ``TArray*::At``.
 
         A histogram is an array of its cells - ``TH1`` derives from ``TArrayD`` - so this is
         the same number ``GetBinContent(index)`` gives, underflow and overflow included, and
-        the way a macro reads the cells straight out of ROOT's ``fArray``.
+        the way a macro reads the cells straight out of ROOT's ``fArray``. The cell keeps its
+        storage type: a ``TH1L``'s is a long long, which a double cannot hold whole.
         """
-        return float(self._xrd._cells()[int(index)])
+        return self._xrd._cells()[int(index)].item()
 
     At = GetAt
 
@@ -452,7 +465,9 @@ class Bins:
     def GetSumw2(self) -> np.ndarray[Any, Any]:
         """``GetSumw2``: the squared weights, empty for a histogram not keeping them."""
         squares = self._xrd._sumw2()
-        return np.zeros(0) if squares is None else squares
+        if squares is None:
+            squares = np.zeros(0)
+        return squares.view(_WeightArray)
 
     def GetSumw2N(self) -> int:
         return len(self.GetSumw2())
