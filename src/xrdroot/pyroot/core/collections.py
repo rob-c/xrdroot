@@ -59,6 +59,7 @@ __all__ = [
     "THashTableIter",
     "TObjString",
     "TObjLink",
+    "TObjOptLink",
     "THashTable",
     "TPair",
     "TMap",
@@ -666,6 +667,10 @@ class TSeqCollection(TCollection):
         return False
 
 
+#: Marks an ``Add`` called without an option, which ROOT links as a plain ``TObjLink``.
+_NO_ADD_OPTION = object()
+
+
 class TList(TSeqCollection):
     """``TList``: a doubly linked list, which is a Python list here."""
 
@@ -685,28 +690,46 @@ class TList(TSeqCollection):
         del checkObjValidity
         self._capacity = max(int(newCapacity), len(self._items))
 
-    def Add(self, obj: Any, opt: str = "") -> None:
-        """Keep the link option for streaming, including when it names the object."""
-        super().Add(obj, opt if type(obj) is TNamed else "")
-        if opt:
-            self.__dict__.setdefault("_options", {})[id(obj)] = opt
+    def Add(self, obj: Any, opt: Any = _NO_ADD_OPTION) -> None:
+        """Add ``obj`` at the end, its link keeping ``opt`` when one was given.
+
+        ROOT links an object added without an option as a plain ``TObjLink`` and one added
+        with an option - even the empty string - as a ``TObjOptLink``; the option is not a
+        name, so the object keeps its own.
+        """
+        super().Add(obj)
+        self._option_table()[id(obj)] = None if opt is _NO_ADD_OPTION or opt is None else str(opt)
+
+    def _option_table(self) -> dict[int, str | None]:
+        """The link option each object was added with, by object identity."""
+        options: dict[int, str | None] = self.__dict__.setdefault("_options", {})
+        return options
 
     def link(self, obj: Any, option: str) -> None:
         """``obj`` at the end, its link keeping ``option`` - what ROOT's ``TObjOptLink`` keeps
         for whatever draws the list, as a pad's primitives are each drawn with one."""
         self.AddLast(obj)
-        if option:
-            self.__dict__.setdefault("_options", {})[id(obj)] = option
+        self._option_table()[id(obj)] = str(option)
+
+    def add_option_of(self, obj: Any) -> str | None:
+        """The option this object's link keeps, or ``None`` for a plain ``TObjLink``."""
+        return self._option_table().get(id(obj))
 
     def option_of(self, obj: Any) -> str:
         """The option ``obj`` was linked with, or none."""
-        return str(self.__dict__.get("_options", {}).get(id(obj), ""))
+        return self.add_option_of(obj) or ""
+
+    def _link(self, at: int) -> TObjLink:
+        """The link at one place: a ``TObjOptLink`` when it carries an option."""
+        if self.add_option_of(self._items[at]) is None:
+            return TObjLink(self, at)
+        return TObjOptLink(self, at)
 
     def FirstLink(self) -> TObjLink | None:
-        return TObjLink(self, 0) if self._items else None
+        return self._link(0) if self._items else None
 
     def LastLink(self) -> TObjLink | None:
-        return TObjLink(self, len(self._items) - 1) if self._items else None
+        return self._link(len(self._items) - 1) if self._items else None
 
 
 class TSortedList(TList):
@@ -1122,10 +1145,16 @@ class TObjLink:
         return self._held.At(self._at)
 
     def Next(self) -> TObjLink | None:
-        return TObjLink(self._held, self._at + 1) if self._at + 1 < len(self._held) else None
+        at = self._at + 1
+        if at >= len(self._held):
+            return None
+        return self._held._link(at) if isinstance(self._held, TList) else TObjLink(self._held, at)
 
     def Prev(self) -> TObjLink | None:
-        return TObjLink(self._held, self._at - 1) if self._at > 0 else None
+        at = self._at - 1
+        if at < 0:
+            return None
+        return self._held._link(at) if isinstance(self._held, TList) else TObjLink(self._held, at)
 
     def GetOption(self) -> str:
         """The option the object was added to its list with, or none."""
@@ -1133,6 +1162,10 @@ class TObjLink:
         return held.option_of(self.GetObject()) if isinstance(held, TList) else ""
 
     GetAddOption = GetOption
+
+
+class TObjOptLink(TObjLink):
+    """``TObjOptLink``: a link made with an option, even an empty one."""
 
 
 class TIterator(TObject):

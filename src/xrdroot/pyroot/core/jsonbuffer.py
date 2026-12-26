@@ -44,7 +44,7 @@ import math
 import re
 from collections.abc import Callable, Container
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 
@@ -907,17 +907,18 @@ class _Writer:
         reader makes the collection for.
 
         A ``TList`` keeps its objects in links, and ROOT writes one ``opt`` entry per link
-        beside the objects - ``null`` for a link added without an option. The objects here
-        are the ones added, and a collection of this kit keeps no option to write, so every
-        entry is ``null``: a list whose links carry an option is what the object cannot hold
-        and :func:`_rebuilt_collection` refuses to read one of."""
+        beside the objects - ``null`` for a link added without an option, and the option
+        string for one added with an option, the empty string included."""
         held = [self._value(each, depth + 1) for each in obj]
         colon = self._layout.colon
         comma = self._layout.item_comma
         members = [_quoted("name") + colon + _quoted(str(obj.GetName())),
                    _quoted("arr") + colon + "[" + comma.join(held) + "]"]
         if isinstance(obj, TList):
-            options = ["null"] * len(held)
+            options = [
+                "null" if (option := obj.add_option_of(each)) is None else _quoted(option)
+                for each in obj
+            ]
             members.append(_quoted("opt") + colon + "[" + comma.join(options) + "]")
         return self._braced(self._typed(members, _classname(obj), colon), depth)
 
@@ -1532,22 +1533,20 @@ def _rebuilt_collection(made: TSeqCollection, data: dict[str, Any]) -> None:
     """Fill a collection with the objects of the ``arr`` ROOT writes for one, under the name it
     had, which is how ``RootClasses`` reads a ``TList`` back and writes it the same again.
 
-    A link's option is refused rather than dropped: ROOT writes a list whose links carry one
-    as an ``opt`` array beside the objects, and a collection here keeps no option to give
-    them back to, so reading one would say the list holds less than the JSON does.
+    A ``TList``'s ``opt`` array goes back on its links: ``null`` is a plain ``Add``, while
+    a string - the empty string included - is a ``link`` with that option, as ROOT restores
+    a ``TObjOptLink``.
     """
-    if "opt" in data and any(option is not None for option in data["opt"]):
-        raise UnsupportedFeatureError(
-            "TBufferJSON::FromJSON does not yet read back a collection whose links carry an "
-            'option, which ROOT writes as an entry of the "opt" array beside the objects, '
-            "since a collection here keeps no option to give them back to. Read a "
-            f"{_classname(made)} whose links have none, or make the collection again and "
-            "Add each object with the option it had"
-        )
     if data.get("name"):
         made.SetName(str(data["name"]))
-    for each in data.get("arr", []):
-        made.Add(_rebuilt_named(each, ""))
+    options = data.get("opt", [])
+    for at, each in enumerate(data.get("arr", [])):
+        item = _rebuilt_named(each, "")
+        option = options[at] if at < len(options) else None
+        if option is None:
+            made.Add(item)
+        else:
+            cast(TList, made).link(item, str(option))
 
 
 def _rebuilt_map_pairs(made: TMap, data: dict[str, Any]) -> None:

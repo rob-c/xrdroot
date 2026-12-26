@@ -1187,13 +1187,34 @@ def test_a_collection_reads_back_as_the_collection_it_names_with_its_objects():
     assert _json(ROOT.TBufferJSON.ConvertFromJSON(LIST_JSON), 3) == LIST_JSON
 
 
-def test_a_collection_whose_links_carry_an_option_is_refused_rather_than_read_short():
-    """A collection here keeps no option per link, so reading one back would lose them."""
-    text = '{"_typename":"TList","name":"TList","arr":[{"_typename":"TNamed","fUniqueID":0,' \
-           '"fBits":0,"fName":"name0","fTitle":"title0"}],"opt":["option0"]}'
-    with pytest.raises(UnsupportedFeatureError) as refused:
-        ROOT.TBufferJSON.FromJSON["TList"](text)
-    assert "whose links carry an option" in str(refused.value)
+def test_a_collection_reads_each_links_option_back_from_the_opt_array():
+    """ROOT writes ``opt`` beside the objects; reading it restores each link's option and kind."""
+    text = '{"_typename":"TList","name":"TList","arr":[' \
+           '{"_typename":"TNamed","fUniqueID":0,"fBits":0,"fName":"name0","fTitle":"title0"},' \
+           '{"_typename":"TNamed","fUniqueID":0,"fBits":0,"fName":"name1","fTitle":"title1"},' \
+           '{"_typename":"TNamed","fUniqueID":0,"fBits":0,"fName":"name2","fTitle":"title2"}],' \
+           '"opt":[null,"","option2"]}'
+    read = ROOT.TBufferJSON.FromJSON["TList"](text)
+    links = [read.FirstLink()]
+    while links[-1].Next() is not None:
+        links.append(links[-1].Next())
+    expect = (
+        ([each.GetName() for each in read], ["name0", "name1", "name2"]),
+        ([link.GetAddOption() for link in links], ["", "", "option2"]),
+        ([isinstance(link, ROOT.TObjOptLink) for link in links], [False, True, True]),
+        (_json(read, 3), text),
+    )
+    failed = [f"{found!r} != {wanted!r}" for found, wanted in expect if found != wanted]
+    assert not failed, "; ".join(failed)
+
+
+def test_a_collection_json_without_options_reads_its_items_as_plain_links():
+    """A list JSON with no ``opt`` array is what an old ROOT or a hand-written JSON holds."""
+    read = ROOT.TBufferJSON.FromJSON["TList"](
+        '{"_typename":"TList","arr":[{"_typename":"TNamed","fUniqueID":0,"fBits":0,'
+        '"fName":"name0","fTitle":"title0"}]}')
+    assert not isinstance(read.FirstLink(), ROOT.TObjOptLink)
+    assert read.FirstLink().GetAddOption() == ""
 
 
 def test_from_json_of_a_template_reads_into_the_pointer_it_is_handed():

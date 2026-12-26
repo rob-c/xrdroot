@@ -130,16 +130,30 @@ def test_a_sequence_is_indexed_and_walked_both_ways():
     assert not held.IsSorted()
 
 
-def test_an_add_with_a_name_option_renames_the_object_it_adds():
+def test_an_add_with_an_option_keeps_the_objects_name_and_its_option_on_its_link():
     held = ROOT.TList()
     held.Add(ROOT.TNamed("old", "Old"), "option_0_option")
     nameless = object()
     held.Add(nameless, "ignored")
+    held.Add(ROOT.TNamed("empty", "Empty"), "")
+    held.Add(ROOT.TNamed("null", "Null"), None)
+    held.Add(ROOT.TNamed("plain", "Plain"))
+    links = [held.FirstLink()]
+    while links[-1].Next() is not None:
+        links.append(links[-1].Next())
     expect(
-        (held.GetSize(), 2),
-        (held[0].GetName(), "option_0_option"),
+        (held.GetSize(), 5),
+        (held[0].GetName(), "old"),
         (held[0].GetTitle(), "Old"),
         (bool(held[1] is nameless), True),
+        (links[0].GetAddOption(), "option_0_option"),
+        (isinstance(links[0], ROOT.TObjOptLink), True),
+        (isinstance(links[1], ROOT.TObjOptLink), True),
+        (links[2].GetAddOption(), ""),
+        (isinstance(links[2], ROOT.TObjOptLink), True),
+        (isinstance(links[3], ROOT.TObjOptLink), False),
+        (links[3].GetAddOption(), ""),
+        (isinstance(links[4], ROOT.TObjOptLink), False),
     )
 
 
