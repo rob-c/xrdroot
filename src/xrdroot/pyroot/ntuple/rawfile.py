@@ -557,8 +557,9 @@ class RRawFileCurl(_RemoteWebFile):
     def ReadVImpl(self, io_vec: Any, n_req: int) -> None:
         """Note how many ranges the request carries before reading each in turn."""
         count = int(n_req)
-        if count and self._connection.GetMaxNRangesPerRequest() == 0:
-            self._connection.SetMaxNRangesPerRequest(min(count, _DEFAULT_MAX_RANGES))
+        connection = self.GetConnection() if count else None
+        if connection is not None and connection.GetMaxNRangesPerRequest() == 0:
+            connection.SetMaxNRangesPerRequest(min(count, _DEFAULT_MAX_RANGES))
         super().ReadVImpl(io_vec, count)
 
     def Clone(self) -> RRawFileCurl:

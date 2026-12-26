@@ -3202,7 +3202,9 @@ class TCurlFile(TWebFile):
         self._keys_from(self._reading)
         _note_layouts(self._reading)
 
-    def Cp(self, dst: Any, progressbar: Any = True, buffersize: Any = 1000000) -> bool:
+    def Cp(  # type: ignore[override]
+        self, dst: Any, progressbar: Any = True, buffersize: Any = 1000000
+    ) -> bool:
         """``Cp(dst)``: copy this URL to a local file, as :meth:`TFile.Cp` does."""
         return TFile.Cp(self.GetName(), dst, progressbar, buffersize)
 
