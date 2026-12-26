@@ -165,6 +165,28 @@ def _no_macro_variables():
 
 
 @pytest.fixture(autouse=True)
+def _no_session_unit():
+    """Never let one test's C++ lines become the next test's session unit.
+
+    ``gROOT->ProcessLine`` keeps every line it runs in the process's session unit, with
+    the variables those lines declared: a test that ran ``double twice = 2 * 21.5;
+    &twice;`` left a ``Cell`` named ``twice`` for a later macro's line that calls
+    ``twice(2)``.
+    """
+    import sys
+
+    def clear() -> None:
+        lines = sys.modules.get("xrdroot.pycint.interactive.lines")
+        if lines is not None:
+            lines._UNITS.clear()
+
+    try:
+        yield
+    finally:
+        clear()
+
+
+@pytest.fixture(autouse=True)
 def _no_installed_line_processor():
     """Never let one test's installed C++ line processor run another test's line.
 

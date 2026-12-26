@@ -110,3 +110,27 @@ def test_a_particle_a_test_adds_is_taken_out_of_the_one_table() -> None:
     fresh = TDatabasePDG.Instance()
     assert fresh.GetParticle(9000123) is None
     assert len(fresh.ParticleList()) == 523
+
+
+def test_a_session_unit_a_test_used_is_emptied_for_the_next() -> None:
+    from xrdroot.pycint.interactive import lines
+
+    lines._UNITS[:] = [object()]
+    try:
+        restored = _conftest("_no_session_unit")()
+        next(restored)
+        _finish(restored)
+        assert lines._UNITS == []
+    finally:
+        lines._UNITS.clear()
+
+
+def test_the_session_unit_fixture_ignores_a_process_without_the_prompt_module(
+    monkeypatch: Any,
+) -> None:
+    import sys
+
+    monkeypatch.setitem(sys.modules, "xrdroot.pycint.interactive.lines", None)
+    restored = _conftest("_no_session_unit")()
+    next(restored)
+    _finish(restored)

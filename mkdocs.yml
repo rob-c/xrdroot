@@ -343,6 +343,7 @@ nav:
   - "A filled circle is a mask laid row by row": discoveries/a-filled-circle-is-a-mask-laid-row-by-row.md
   - "A cached line processor outlives the module a test replaces": discoveries/a-cached-line-processor-outlives-the-module-a-test-replaces.md
   - "A raw file reads through its transports and closes with its scope": discoveries/a-raw-file-reads-through-its-transports-and-closes-with-its-scope.md
+  - "A ProcessLine variable outlives the test that declared it": discoveries/a-processline-variable-outlives-the-test-that-declared-it.md
 
 markdown_extensions:
   - admonition
