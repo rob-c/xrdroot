@@ -235,11 +235,25 @@ class _StdArrayTemplate(_ArrayTemplate):
         return super().__getitem__((_generic.deduced(values), len(values)))(values)
 
 
+class _RVecTemplate(_Template):
+    """The ``RVec`` template, left to :mod:`xrdroot.pyroot.rdf.rvec` to build each class.
+
+    ``RVec<char>`` and an ``RVec`` of ``int8`` are different classes - the first shows its
+    data as text - so a name resolved from a spelling such as ``ROOT::VecOps::RVec<char>``
+    has to keep whether a character or a number was asked for.
+    """
+
+    def __getitem__(self, arguments: Any) -> Any:
+        return _rvec_of(arguments)
+
+
 _generic.set_type_resolver(_resolve_root_type)
 TEMPLATES.update({
-    name: _Template("RVec", 1, _rvec_of)
+    name: _RVecTemplate("RVec", 1, _rvec_of)
     for name in ("RVec", "ROOT::RVec", "ROOT::VecOps::RVec", "VecOps::RVec")
 })
+
+
 def _move(value: Any) -> Any:
     """``std::move``: transfer ownership for movable wrappers, else return ``value``."""
     mover = getattr(value, "_cint_move", None)

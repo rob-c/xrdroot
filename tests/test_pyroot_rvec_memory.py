@@ -7,6 +7,7 @@ import pytest
 
 import xrdroot.pyroot as ROOT
 from xrdroot.pycint.runtime import Cell
+from xrdroot.pyroot import stl
 
 ROOT.gInterpreter.Declare("""
 struct RVecHeld { int x = 3; RVecHeld() = default; RVecHeld(int a) : x(a) {}
@@ -116,6 +117,15 @@ def test_a_vector_of_characters_is_written_as_the_numbers_it_holds(tmp_path) -> 
         assert others.value.data() == "\x04\x05\x06"
         assert ROOT.VecOps.Sum(chars.value) == 6
         assert ROOT.VecOps.Sum(others.value) == 15
+
+
+def test_a_character_rvec_name_does_not_turn_the_number_class_into_text() -> None:
+    numeric = ROOT.RVec[np.dtype("int8")]
+    characters = stl.class_for("ROOT::VecOps::RVec<char>")
+    assert characters is ROOT.RVec["char"]
+    assert characters is not numeric
+    assert getattr(numeric, "chars", False) is False
+    assert isinstance(numeric([1, 2]).data(), np.ndarray)
 
 
 def test_a_vector_of_characters_is_shown_as_the_numbers_it_holds() -> None:
