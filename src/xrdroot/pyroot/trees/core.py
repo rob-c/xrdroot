@@ -10,7 +10,9 @@ filled.
 
 from __future__ import annotations
 
-from typing import Any
+import weakref
+from functools import partial
+from typing import Any, cast
 
 import numpy as np
 
@@ -96,6 +98,15 @@ def array_dims(title: str) -> tuple[int, ...]:
     return tuple(found)
 
 
+def _batch_backing(reference: weakref.ReferenceType[Any]) -> Any:
+    """The backing of the tree a batch belongs to, through a weak reference.
+
+    A bound method of the tree would hold it strongly, putting the tree in a reference cycle
+    with its own batch and keeping its file open until cyclic collection.
+    """
+    return cast(Any, reference())._backing()
+
+
 def as_root_reads(tree: Any) -> Any:
     """``tree``, reading a bare name that several of its friends have as ROOT does: it is the
     first friend's, in the order they were added."""
@@ -143,7 +154,7 @@ class _TreeCore(_TObjectLike):
         #: Who is told when a chain goes on to another file: ``SetNotify``'s.
         self._notify: Any = None
         self._reader_buffers: dict[str, Any] = {}
-        self._batch = Batch(self._backing)
+        self._batch = Batch(partial(_batch_backing, weakref.ref(self)))
         self._friends: list[tuple[str, Any]] = []
         self._entry_list: Any = None
         self._aliases: dict[str, str] = {}

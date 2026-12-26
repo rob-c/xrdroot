@@ -5,6 +5,8 @@ C strings and ``TString`` characters such macros walk.
 
 from __future__ import annotations
 
+import weakref
+
 import pytest
 
 from pyrootsupport import fresh
@@ -341,4 +343,8 @@ def test_a_clones_array_and_a_vector_of_roots_own_objects_are_branched_and_fille
     from xrdroot.file import open_root
 
     written = open_root("names.root")
+    source = written._source
+    reference = weakref.ref(source)
     assert written.tree("t").num_entries == 1
+    del source, written
+    assert reference() is None

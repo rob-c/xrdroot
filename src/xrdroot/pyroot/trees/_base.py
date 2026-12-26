@@ -21,12 +21,51 @@ is written by ``Write`` to whatever ``SetDirectory`` gave it.
 
 from __future__ import annotations
 
+import weakref
 from collections.abc import Callable, MutableMapping
-from typing import Any
+from typing import Any, Generic, TypeVar, cast
 
 from ..core.objects import TAttFill, TAttLine, TAttMarker, TNamed, TObject
 
 __all__ = ["_TObjectLike", "hooks", "ListOf"]
+
+#: What a :class:`_BackRef` answers as, while the object it names is alive.
+_Ref = TypeVar("_Ref")
+
+
+class _BackRef(Generic[_Ref]):
+    """A back-reference to a parent that does not keep the parent alive.
+
+    A branch, leaf or index points back at the tree that owns it, as ROOT's C++ classes point
+    at theirs without owning it.  A strong Python attribute would close a reference cycle
+    around the tree and delay closing its file until cyclic collection, where the source's raw
+    handle can be finalized before the source's own destructor runs - so the pointer is stored
+    in a weakref wherever the target allows one.  Stand-ins without weak references keep a
+    strong one, so test doubles still answer.
+    """
+
+    def __init__(self, name: str) -> None:
+        self._ref = f"_{name}_ref"
+        self._strong = f"_{name}_strong"
+
+    def __get__(self, obj: Any, owner: type[Any] | None = None) -> _Ref:
+        if obj is None:
+            return cast(_Ref, self)
+        ref = obj.__dict__.get(self._ref)
+        return cast(_Ref, obj.__dict__.get(self._strong) if ref is None else ref())
+
+    def __set__(self, obj: Any, value: Any) -> None:
+        if value is None:
+            obj.__dict__[self._ref] = None
+            obj.__dict__.pop(self._strong, None)
+            return
+        try:
+            obj.__dict__[self._ref] = weakref.ref(value)
+        except TypeError:
+            obj.__dict__[self._ref] = None
+            obj.__dict__[self._strong] = value
+        else:
+            obj.__dict__.pop(self._strong, None)
 
 
 class _Hooks:

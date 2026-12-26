@@ -1042,6 +1042,17 @@ def _display_columns(frame: Any, given: list[Any]) -> None:
     given.append(names)
 
 
+def _sized_of(value: Any, rewrite: Callable[[str], str]) -> Any:
+    """Rewrite the names of one argument of a method, including inside lists and tuples."""
+    if isinstance(value, str):
+        return rewrite(value)
+    if isinstance(value, list):
+        return [_sized_of(each, rewrite) for each in value]
+    if isinstance(value, tuple):
+        return tuple(_sized_of(each, rewrite) for each in value)
+    return value
+
+
 def _sized(given: list[Any], frame: Any) -> list[Any]:
     """``#var`` as ROOT reads it: the ``R_rdf_sizeof_var`` column, in a column name as well as
     in the text of a jitted expression (``Filter("#var > 3")``).
@@ -1058,16 +1069,7 @@ def _sized(given: list[Any], frame: Any) -> list[Any]:
 
         return SIZE_SHORTHAND.sub(sized, text)
 
-    def of(value: Any) -> Any:
-        if isinstance(value, str):
-            return rewritten(value)
-        if isinstance(value, list):
-            return [of(each) for each in value]
-        if isinstance(value, tuple):
-            return tuple(of(each) for each in value)
-        return value
-
-    return [of(value) for value in given]
+    return [_sized_of(value, rewritten) for value in given]
 
 
 def _refuse_size_columns(given: list[Any]) -> None:

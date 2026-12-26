@@ -21,7 +21,7 @@ from ..core.hooks import update_pad
 from ..core.messages import Error
 from ..core.references import IS_REFERENCED, NUMBER_MASK
 from ..core.strings import TString
-from ._base import ListOf, _TObjectLike
+from ._base import ListOf, _BackRef, _TObjectLike
 from .layout import BranchInfo, LeafInfo
 from .store import OBJECT
 
@@ -53,6 +53,8 @@ class TLeaf(_TObjectLike):
     """``TLeaf``: one leaf of a branch, and its value in the entry last read."""
 
     _classname = "TLeaf"
+    _tree: _BackRef[TTree] = _BackRef("tree")
+    _branch: _BackRef[TBranch | None] = _BackRef("branch")
 
     def __init__(self, tree: TTree, info: LeafInfo, branch: TBranch | None = None) -> None:
         super().__init__(info.name, info.title)
@@ -264,6 +266,7 @@ class TBranch(_TObjectLike):
     """``TBranch``: a column of a tree, its leaves, and what its baskets hold."""
 
     _classname = "TBranch"
+    _tree: _BackRef[TTree] = _BackRef("tree")
 
     def __new__(cls, tree: Any = None, info: Any = None) -> Any:
         """A branch of a class is the ``TBranchElement`` ROOT makes of it, which is what

@@ -8,6 +8,7 @@ plain PyROOT that a local frame uses too.
 from __future__ import annotations
 
 import warnings
+import weakref
 from array import array
 
 import numpy as np
@@ -129,6 +130,18 @@ def test_a_dataset_spec_is_read_as_a_chain_of_its_samples(tmp_path):
     assert list(ROOT.RDataFrame(spec).Take["int"]("x").GetValue()) == [2, 3, 4, 5, 6]
     spec.WithGlobalRange((8, None))
     assert ROOT.RDataFrame(spec).Count().GetValue() == 2
+
+
+def test_a_specs_frame_is_not_kept_alive_by_a_shorthand_argument(tmp_path):
+    """Rewriting ``#var`` must not leave a closure cycle holding the frame and its files."""
+    path = _write(tmp_path / "a.root", "t", range(5))
+    frame = ROOT.RDataFrame(RDatasetSpec().AddSample(("", "t", path)))
+    source = frame._inner._graph.source
+    reference = weakref.ref(source)
+    del source
+    assert frame.Sum("x").GetValue() == 10
+    del frame
+    assert reference() is None
 
 
 def test_a_spec_is_given_roots_range_of_entries_made_as_its_constructors_make_it(tmp_path):

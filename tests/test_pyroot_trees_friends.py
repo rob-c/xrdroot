@@ -695,6 +695,30 @@ def test_a_friend_that_is_a_tree_is_described_by_its_file_alone(tmp_path):
     opened.Close()
 
 
+def test_dropping_a_chain_and_its_friend_closes_the_files_it_opened(tmp_path):
+    """``~TChain`` closes the files a chain read, including those of its friend chain."""
+    import gc
+    import warnings
+
+    main = _write(tmp_path, _parent(), "main")
+    friend = _write(tmp_path, _parent_of_friend(3), "friend")
+
+    def build() -> None:
+        chain, other = TChain("T"), TChain("T")
+        chain.Add(main)
+        other.Add(friend)
+        assert other.BuildIndex("Run", "Event") > 0
+        chain.AddFriend(other)
+        opened = [link for each in (chain, other) for link in each._source._links]
+        assert sum(link.file is not None for link in opened) == 2
+
+    build()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", ResourceWarning)
+        gc.collect()
+    assert not [w for w in caught if issubclass(w.category, ResourceWarning)]
+
+
 def test_the_chains_a_friend_description_makes_answer_its_files_and_entries(tmp_path):
     """``MakeFriends``: each friend becomes the chain reading its own files, in order."""
     chain, names = _friends_of(tmp_path, 3, counted=True)

@@ -170,6 +170,9 @@ def test_branch_expected_type_and_find_leaf() -> None:
     br = tree.Branch("b", buf, "b/I")
     assert br.GetExpectedType() == 0
     assert br.FindLeaf("b") is not None
+    from xrdroot.pyroot.trees._base import _BackRef
+
+    assert isinstance(type(br)._tree, _BackRef)
 
     empty_info = br._info._replace(leaves=())
     stub = ROOT.TBranch(tree, empty_info)

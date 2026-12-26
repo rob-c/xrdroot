@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ctypes
 import pathlib
+import weakref
 from types import SimpleNamespace
 from typing import Any
 
@@ -539,6 +540,16 @@ def test_a_write_through_a_value_reader_s_pointer_is_part_of_its_entry(tmp_path)
         assert ik.__deref__() == 7
         assert reader.Next()
         assert ik.__deref__() == 4
+
+
+def test_dropping_a_file_with_a_split_object_closes_its_source() -> None:
+    """A split object's branches point back at its group, so no cycle may keep the file."""
+    opened = xrdroot.open_root(str(SPLIT))
+    source = opened._source
+    reference = weakref.ref(source)
+    assert opened.tree("tree").num_entries == 100
+    del source, opened
+    assert reference() is None
 
 
 def test_a_whole_objects_member_types_are_the_files_streamer_information() -> None:

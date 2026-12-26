@@ -17,7 +17,7 @@ from typing import Any, NamedTuple
 import numpy as np
 
 from ...objects import IndexRecord
-from ._base import ListOf, null_list
+from ._base import ListOf, _BackRef, null_list
 from .core import as_root_reads
 from .reading import _Reading
 
@@ -35,6 +35,9 @@ __all__ = [
 
 class TTreeIndex:
     """``TTreeIndex``: the entry for each pair of major and minor values."""
+
+    _tree: _BackRef[Any] = _BackRef("tree")
+    _parent: _BackRef[Any] = _BackRef("parent")
 
     def __init__(
         self,
@@ -55,7 +58,7 @@ class TTreeIndex:
         self.keys = list(keys) if keys is not None else _index_keys(tree, self.major, self.minor)
         self._order: np.ndarray[Any, Any] | None = None
         #: The parent tree this index was last measured against, and the names it cannot read.
-        self._parent: Any = None
+        self._parent = None
         self._unreadable: list[str] = []
         self._rebuild()
         self._report_duplicates()

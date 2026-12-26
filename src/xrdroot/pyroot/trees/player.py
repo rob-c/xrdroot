@@ -30,7 +30,7 @@ from ...stdio import executed, unflushed, unflushed_call
 from ..binding import handlers
 from ..core.references import session_identifiers
 from ..core.reflection import _undictionaried
-from ._base import hooks
+from ._base import _BackRef, hooks
 from .batch import Batch
 from .core import as_root_reads
 from .friends import _Friends
@@ -119,6 +119,8 @@ def _scan_sink(player: TTreePlayer | None) -> Iterator[Any]:
 
 class TTreePlayer:
     """``TTreePlayer``: player facade holding scan redirection settings for a tree."""
+
+    _tree: _BackRef[Any] = _BackRef("tree")
 
     def __init__(self, tree: Any = None) -> None:
         self._tree = tree

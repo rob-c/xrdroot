@@ -12,6 +12,7 @@ from typing import Any
 
 import numpy as np
 
+from ._base import _BackRef
 from .leaflist import TYPE_NAMES
 
 __all__ = ["ReaderBuffer", "ReaderPointer", "buffer_for"]
@@ -72,6 +73,8 @@ class ReaderBuffer:
     reader's own block rather than the fill's address: ROOT's reader writes into the block the
     entry is loaded in, which is this one, and the entries a file saved are never touched.
     """
+
+    tree: _BackRef[Any] = _BackRef("tree")
 
     def __init__(self, tree: Any, leaf: Any, dtype: np.dtype[Any]) -> None:
         self.tree = tree

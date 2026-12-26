@@ -13,7 +13,8 @@ import os
 import re
 import weakref
 from collections.abc import Iterator
-from typing import Any
+from functools import partial
+from typing import Any, cast
 
 import numpy as np
 
@@ -26,6 +27,11 @@ from .entrylist import file_name
 from .tree import TTree
 
 __all__ = ["TChain"]
+
+def _current_file_of(reference: weakref.ReferenceType[Any]) -> Any:
+    """The file a chain is reading, through a weak reference, without owning the chain."""
+    return cast(Any, reference()).GetCurrentFile()
+
 
 _URL_RE = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*://[^/]+)(/?)(.*)$")
 _MULTI_SLASH = re.compile(r"/{2,}")
@@ -686,6 +692,10 @@ class TChain(TTree):
         self._index = None
         self._changed()
 
+    def __del__(self) -> None:
+        """Close the files the chain opened when Python drops it, as ROOT's destructor does."""
+        self._destruct()
+
     def _destruct(self) -> None:
         """``~TChain``: the file the chain opened is closed, as ROOT's destructor closes it."""
         self._let_go()
@@ -724,7 +734,7 @@ class TChain(TTree):
             cached = wrap(self._backing().tree(number))
             # ROOT's tree of a chain is the tree the chain opened, and its ``GetCurrentFile``
             # is the file the chain is reading, which moves on with the entries.
-            cached._current_file = self.GetCurrentFile
+            cached._current_file = partial(_current_file_of, weakref.ref(self))
             cached.SetImplicitMT(self._implicit_mt)
             self._loaded_trees[number] = cached
         return cached

@@ -24,6 +24,7 @@ from ...objects import DEFAULT_CACHE
 from ...wtree import Friendship
 from ..core.messages import message
 from ..core.records import recorded
+from ._base import _BackRef
 from .addresses import (
     Address,
     Collection,
@@ -365,7 +366,9 @@ class TTree(_Player):
 
     #: ``GetParentTree``: the tree this one was added to as a friend, and ``None`` if it was
     #: added to none - ROOT keeps that back-pointer in the ``TFriendElement`` that holds it.
-    _parent_tree: Any = None
+    #: Weakly, as a tree's friend list points back here and a strong one would form a cycle
+    #: keeping both trees and the file the friend reads open until cyclic collection.
+    _parent_tree: _BackRef[Any] = _BackRef("parent_tree")
 
     @staticmethod
     def GetMaxTreeSize() -> int:

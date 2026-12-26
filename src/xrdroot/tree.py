@@ -767,12 +767,13 @@ class Group(Branch):
         record: BranchRecord,
         leaf: LeafRecord,
         source: Source,
-        branches: dict[str, Branch],
     ) -> None:
         super().__init__(name, record, leaf, Members(), source)
         #: The member's own name, against the branch name it is kept under.
         self.members: dict[str, str] = {}
-        self._branches = branches
+        #: The branches of its own members only: the tree's full map would point back at
+        #: this group, keeping the tree and its file alive in a reference cycle.
+        self._branches: dict[str, Branch] = {}
 
     def __repr__(self) -> str:
         return f"<Group {self.name!r} of {len(self.members)} members>"
@@ -925,7 +926,11 @@ class TTree(Drawable):
         the file writes inside each member is the same object the counter's branch holds, so the
         two are matched up here by that identity.
         """
-        counters = {id(branch.leaf): branch for branch in self.branches.values()}
+        counters = {
+            id(branch.leaf): branch
+            for branch in self.branches.values()
+            if not isinstance(branch, Group)
+        }
         for branch in self.branches.values():
             counted = branch.leaf.count
             if counted is not None:
@@ -965,7 +970,7 @@ class TTree(Drawable):
             return labels
         leaf = record.leaves[0] if record.leaves else LeafRecord("TLeafElement")
         name = labels[0] if labels and not many else self._label(record.name, top)
-        group = Group(name, record, leaf, source, self.branches)
+        group = Group(name, record, leaf, source)
         self.branches[name] = group  # in place, where its own leaf was
         self.unreadable.pop(name, None)
         self._add_group_children(record, source, group, below)
@@ -1014,6 +1019,7 @@ class TTree(Drawable):
                 if member == record.name:  # a base named for the object: the class's own name
                     member = element_named(child, source) or member
                 group.members[member] = label
+                group._branches[label] = self.branches[label]
                 self._qualify(top, label)
 
     def _qualify(self, top: str, label: str) -> None:
