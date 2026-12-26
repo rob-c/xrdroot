@@ -79,6 +79,7 @@ FAMILIES = (
     "tabcom",
     "clad",
     "randoms",
+    "ranluxpp",
     "randomgen",
     "mulmod",
     "vectors",

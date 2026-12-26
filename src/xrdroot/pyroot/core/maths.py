@@ -67,6 +67,8 @@ from .randoms import (  # noqa: F401 - ROOT::Math's generators, by name
     QuasiRandomSobol,
     RandomMT,
 )
+from .ranluxpp import *  # noqa: F403 - ROOT::Math's RANLUX++ engines
+from .ranluxpp import __all__ as _ranluxpp
 from .rotations import *  # noqa: F403 - GenVector's rotations, boosts and translations
 from .rotations import __all__ as _rotations
 
@@ -620,6 +622,7 @@ __all__ = sorted(
     + list(_interfaces)
     + list(_integrators)
     + list(_linear)
+    + list(_ranluxpp)
     + [
         "DistSampler",
         "DistSamplerOptions",

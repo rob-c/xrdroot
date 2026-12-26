@@ -346,6 +346,7 @@ nav:
   - "A ProcessLine variable outlives the test that declared it": discoveries/a-processline-variable-outlives-the-test-that-declared-it.md
   - "A finished fit's fitter refuses the next fit's commands": discoveries/a-finished-fits-fitter-refuses-the-next-fits-commands.md
   - "A declaration binds its name without searching the namespace": discoveries/a-declaration-binds-its-name-without-searching-the-namespace.md
+  - "A RANLUX++ draw is a residue converted back to limbs": discoveries/a-ranluxpp-draw-is-a-residue-converted-back-to-limbs.md
 
 markdown_extensions:
   - admonition
