@@ -46,7 +46,7 @@ dependencies = [
   "pyfoam @ git+https://github.com/rob-c/pyfoam@v1.2.0",
   "pyformula @ git+https://github.com/rob-c/pyformula@v1.1.2",
   "pymaths @ git+https://github.com/rob-c/pymaths@v2.2.1",
-  "pycxx @ git+https://github.com/rob-c/pycxx@v2.11.33",
+  "pycxx @ git+https://github.com/rob-c/pycxx@v2.11.34",
   "pyspectrum @ git+https://github.com/rob-c/pyspectrum@v1.0.2",
   "pyminuit @ git+https://github.com/rob-c/pyminuit@v2.2.1",
   "pyrdf @ git+https://github.com/rob-c/pyrdf@v2.9.10",
