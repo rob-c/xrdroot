@@ -344,6 +344,7 @@ nav:
   - "A cached line processor outlives the module a test replaces": discoveries/a-cached-line-processor-outlives-the-module-a-test-replaces.md
   - "A raw file reads through its transports and closes with its scope": discoveries/a-raw-file-reads-through-its-transports-and-closes-with-its-scope.md
   - "A ProcessLine variable outlives the test that declared it": discoveries/a-processline-variable-outlives-the-test-that-declared-it.md
+  - "A finished fit's fitter refuses the next fit's commands": discoveries/a-finished-fits-fitter-refuses-the-next-fits-commands.md
 
 markdown_extensions:
   - admonition

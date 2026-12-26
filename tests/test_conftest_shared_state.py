@@ -134,3 +134,37 @@ def test_the_session_unit_fixture_ignores_a_process_without_the_prompt_module(
     restored = _conftest("_no_session_unit")()
     next(restored)
     _finish(restored)
+
+
+def test_a_fitter_a_test_left_is_forgotten_for_the_next() -> None:
+    """The latest fit and the minimiser named are a fresh session's for the next test."""
+    from xrdroot.pyroot.core import fitters
+
+    saved, saved_default = dict(fitters.LATEST), fitters.TVirtualFitter._default
+    try:
+        fitters.LATEST.update(result=object(), fitter=fitters.TBackCompFitter(object()), room=25)
+        fitters.TVirtualFitter._default = "Minuit2"
+        restored = _conftest("_fresh_fitter_state")()
+        next(restored)
+        assert fitters.LATEST == {"result": None, "fitter": None, "room": 0}
+        assert fitters.TVirtualFitter._default == ""
+        assert fitters.TVirtualFitter.GetFitter() is None
+        fitters.LATEST.update(result=object(), fitter=object(), room=4)
+        fitters.TVirtualFitter._default = "Minuit"
+        _finish(restored)
+        assert fitters.LATEST == {"result": None, "fitter": None, "room": 0}
+        assert fitters.TVirtualFitter._default == ""
+        assert isinstance(fitters.TVirtualFitter.Fitter(None, 3), fitters.TFitter)
+    finally:
+        fitters.LATEST.clear()
+        fitters.LATEST.update(saved)
+        fitters.TVirtualFitter._default = saved_default
+
+
+def test_the_fitter_fixture_ignores_a_process_without_the_fitting_module(monkeypatch: Any) -> None:
+    import sys
+
+    monkeypatch.setitem(sys.modules, "xrdroot.pyroot.core.fitters", None)
+    restored = _conftest("_fresh_fitter_state")()
+    next(restored)
+    _finish(restored)

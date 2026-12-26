@@ -341,6 +341,32 @@ def _fresh_statistics_defaults():
         _reset_statistics_state()
 
 
+def _reset_fitter_state() -> None:
+    import sys
+
+    fitters = sys.modules.get("xrdroot.pyroot.core.fitters")
+    if fitters is not None:
+        fitters.LATEST.update(result=None, fitter=None, room=0)
+        fitters.TVirtualFitter._default = ""
+
+
+@pytest.fixture(autouse=True)
+def _fresh_fitter_state():
+    """Keep one test's latest fit and chosen minimiser out of the next.
+
+    ``TVirtualFitter`` keeps the fitter of the most recent fit - a ``TBackCompFitter``
+    that refuses the commands a fresh ``TFitter`` is given - and the minimiser a test
+    named. A later ``TMultiDimFit.Fit`` asking ``TVirtualFitter::Fitter`` for a small
+    enough fitter would be handed that finished fit's fitter, so each test starts
+    with none and the default minimiser, as a fresh ROOT session does.
+    """
+    _reset_fitter_state()
+    try:
+        yield
+    finally:
+        _reset_fitter_state()
+
+
 @pytest.fixture(autouse=True)
 def _fresh_roofit_message_service():
     """Each test starts with fresh reporting streams and no preceding progress dots.
