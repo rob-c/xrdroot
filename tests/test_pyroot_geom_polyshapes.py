@@ -43,16 +43,51 @@ def test_a_tessellated_solid_is_given_facets_by_index_or_by_point(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     solid = ROOT.TGeoTessellated("solid", 4)
-    solid.AddFacet((0, 0, 0), (1, 0, 0), (0, 1, 0))
+    assert ROOT.TGeoTessellated.Vertex_t is ROOT.Geom.Vertex_t
+    corner = ROOT.TGeoTessellated.Vertex_t(0, 0, 0)
+    solid.AddFacet(corner, (1, 0, 0), (0, 1, 0))
     solid.AddFacet(0, 1, 2)
     solid.CloseShape()
     solid.Print()
     from_points = ROOT.TGeoTessellated("again", [(0, 0, 0), (4, 0, 0), (0, 4, 0)])
     from_points.AddFacet(0, 1, 2)
     from_points.ResizeCenter(1.0)
+    unchecked = ROOT.TGeoTessellated("unchecked", 4)
+    assert unchecked.IsDefined() is False
+    unchecked.CloseShape(False)
     expect((solid.GetNvertices(), 3), (solid.GetNfacets(), 2), (from_points.GetDX(), 1.0),
+           (unchecked.IsDefined(), True), (unchecked.IsClosedBody(), False),
            (capsys.readouterr().out,
             "=== Tessellated shape solid having 3 vertices and 2 facets\n"))  # fmt: skip
+
+
+def test_a_tessellated_solid_answers_its_volume_normals_and_ray_distances() -> None:
+    vtx = ROOT.TGeoTessellated.Vertex_t
+    solid = ROOT.TGeoTessellated("tetra")
+    for one, two, three in ((vtx(0, 0, 0), vtx(5, 10, 0), vtx(10, 0, 0)),
+                            (vtx(0, 0, 0), vtx(10, 0, 0), vtx(5, 5, 10)),
+                            (vtx(10, 0, 0), vtx(5, 10, 0), vtx(5, 5, 10)),
+                            (vtx(0, 0, 0), vtx(5, 5, 10), vtx(5, 10, 0))):  # fmt: skip
+        solid.AddFacet(one, two, three)
+    norm = np.zeros(3)
+    solid.ComputeNormal(np.array([5.0, 2.0, 0.0]), np.array([0.0, 0.0, -1.0]), norm)
+    downward = norm.tolist()
+    solid.ComputeNormal(np.array([5.0, 2.0, 0.0]), np.array([0.0, 0.0, 1.0]), norm)
+    expect((solid.Capacity(), pytest.approx(500.0 / 3.0)),
+           (solid.DistFromInside([5.0, 3.0, 3.0], [1.0, 0.0, 0.0]), pytest.approx(2.75)),
+           (solid.DistFromOutside([100.0, 3.0, 3.0], [-1.0, 0.0, 0.0]), pytest.approx(92.25)),
+           (solid.DistFromOutside([100.0, 3.0, 3.0], [1.0, 0.0, 0.0]), ROOT.TGeoShape.Big()),
+           (downward, [0.0, 0.0, -1.0]), (norm.tolist(), [0.0, 0.0, 1.0]))
+
+    empty = ROOT.TGeoTessellated("empty")
+    empty.ComputeNormal([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], norm)
+    degenerate = ROOT.TGeoTessellated("flat")
+    degenerate.AddFacet((0.0, 0.0, 0.0), (0.0, 0.0, 0.0), (1.0, 0.0, 0.0))
+    expect((empty.Capacity(), 0.0), (degenerate.Capacity(), 0.0),
+           (empty.DistFromInside([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]), ROOT.TGeoShape.Big()),
+           (degenerate.DistFromOutside([10.0, 0.0, 0.0], [-1.0, 0.0, 0.0]),
+            ROOT.TGeoShape.Big()),
+           (norm.tolist(), [1.0, 0.0, 0.0]))
 
 
 def test_an_obj_file_is_imported_and_said_as_root_says_it(

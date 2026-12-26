@@ -19,11 +19,13 @@ from ...geom import shapes as build
 from ...geom.boxes import boxed, sector
 from ...geom.composite import parse
 from ...geom.mesh import Mesh, merged
+from ...geom.navigate import BIG
 from ...geom.wavefront import ObjError, read_obj
 from ..core.messages import Error
 from ..core.objects import TObject
 from .matrices import REGISTERED, gGeoIdentity
 from .shapes import Box, TGeoShape, _belief, _place
+from .vertex import Vertex_t
 
 __all__ = [
     "TGeoBoolNode", "TGeoUnion", "TGeoIntersection", "TGeoSubtraction",
@@ -34,6 +36,87 @@ __all__ = [
 def _point(given: Any) -> tuple[float, float, float]:
     """A vertex - three numbers, or a ``Vertex_t`` - as three floats."""
     return float(given[0]), float(given[1]), float(given[2])
+
+
+def _facet_triangles(vertices: list[tuple[float, float, float]],
+                     facets: list[tuple[int, ...]]) -> np.ndarray[Any, Any]:  # fmt: skip
+    """A tessellated solid's facets as a fan of non-degenerate triangles."""
+    points = np.asarray(vertices, dtype=float)
+    corners = []
+    for facet in facets:
+        for at in range(1, len(facet) - 1):
+            corners.append(points[[facet[0], facet[at], facet[at + 1]]])
+    if not corners:
+        return np.empty((0, 3, 3))
+    every = np.asarray(corners, dtype=float)
+    areas = np.linalg.norm(np.cross(every[:, 1] - every[:, 0],
+                                    every[:, 2] - every[:, 0]), axis=1)  # fmt: skip
+    return every[areas > 1e-15]
+
+
+def _segment_d2(point: np.ndarray[Any, Any], start: np.ndarray[Any, Any],
+                end: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:  # fmt: skip
+    """How far each segment's nearest point is from ``point``, squared."""
+    along = end - start
+    length = np.einsum("ij,ij->i", along, along)
+    at = np.clip(np.einsum("ij,ij->i", along, point - start)
+                 / np.where(length == 0.0, 1.0, length), 0.0, 1.0)  # fmt: skip
+    nearest = start + at[:, None] * along
+    apart = point - nearest
+    return np.einsum("ij,ij->i", apart, apart)
+
+
+def _triangle_d2(point: np.ndarray[Any, Any], tris: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:
+    """How far each triangle's nearest point is from ``point``, squared."""
+    a, b, c = tris[:, 0], tris[:, 1], tris[:, 2]
+    ab, ac = b - a, c - a
+    normal = np.cross(ab, ac)
+    denom = np.einsum("ij,ij->i", normal, normal)
+    offset = point - a
+    height = np.einsum("ij,ij->i", offset, normal) / denom
+    flat = point - height[:, None] * normal
+    rel = flat - a
+    d00 = np.einsum("ij,ij->i", ab, ab)
+    d01 = np.einsum("ij,ij->i", ab, ac)
+    d11 = np.einsum("ij,ij->i", ac, ac)
+    d20 = np.einsum("ij,ij->i", rel, ab)
+    d21 = np.einsum("ij,ij->i", rel, ac)
+    v = (d11 * d20 - d01 * d21) / denom
+    w = (d00 * d21 - d01 * d20) / denom
+    within = (v >= 0.0) & (w >= 0.0) & (v + w <= 1.0)
+    sides = [_segment_d2(point, start, end) for start, end in ((a, b), (b, c), (c, a))]
+    outside = np.minimum(np.minimum(sides[0], sides[1]), sides[2])
+    return np.where(within, height * height * denom, outside)
+
+
+def _ray_hits(point: np.ndarray[Any, Any], direction: np.ndarray[Any, Any],
+              tris: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:  # fmt: skip
+    """The distances along ``direction`` at which a ray meets each triangle."""
+    if not len(tris):
+        return np.empty(0)
+    first = tris[:, 1] - tris[:, 0]
+    second = tris[:, 2] - tris[:, 0]
+    across = np.cross(np.broadcast_to(direction, first.shape), second)
+    det = np.einsum("ij,ij->i", first, across)
+    valid = np.abs(det) > 1e-18
+    inv = 1.0 / np.where(valid, det, 1.0)
+    offset = point - tris[:, 0]
+    u = inv * np.einsum("ij,ij->i", offset, across)
+    q = np.cross(offset, first)
+    v = inv * np.einsum("ij,j->i", q, direction)
+    t = inv * np.einsum("ij,ij->i", second, q)
+    hit = valid & (u >= -1e-12) & (v >= -1e-12) & (u + v <= 1.0 + 1e-12)
+    return t[hit]
+
+
+def _closest_normal(point: np.ndarray[Any, Any],
+                    tris: np.ndarray[Any, Any]) -> np.ndarray[Any, Any] | None:  # fmt: skip
+    """The outward normal of the facet nearest ``point``, or ``None`` with no facets."""
+    if not len(tris):
+        return None
+    nearest = tris[int(np.argmin(_triangle_d2(point, tris)))]
+    normal = np.cross(nearest[1] - nearest[0], nearest[2] - nearest[0])
+    return normal / float(np.linalg.norm(normal))
 
 
 class TGeoPcon(TGeoShape):
@@ -129,6 +212,9 @@ class TGeoXtru(TGeoShape):
 class TGeoTessellated(TGeoShape):
     """``TGeoTessellated(name, nfacets)`` or ``(name, vertices)``: a solid of flat facets."""
 
+    #: The vertex type ``AddFacet`` takes, which ROOT also names at its own scope.
+    Vertex_t = Vertex_t
+
     def __init__(self, name: Any = "", given: Any = 0) -> None:
         super().__init__(str(name))
         self._vertices: list[tuple[float, float, float]] = []
@@ -136,6 +222,7 @@ class TGeoTessellated(TGeoShape):
             self._vertices = [_point(vertex) for vertex in given]
         self._facets: list[tuple[int, ...]] = []
         self._closed_body = False
+        self._defined = False
 
     def AddFacet(self, *corners: Any) -> bool:
         """``AddFacet`` by three or four vertex indices, or by three or four points."""
@@ -154,8 +241,13 @@ class TGeoTessellated(TGeoShape):
                    verbose: bool = True) -> None:  # fmt: skip
         """``CloseShape``: whether the facets shut something in is found out, if ``check`` says
         so; the box is found from them whenever it is asked for."""
+        self._defined = True
         if check:
             self._closed_body = not self._open_edges()
+
+    def IsDefined(self) -> bool:
+        """``IsDefined``: whether ``CloseShape`` has finished describing the solid."""
+        return self._defined
 
     def _open_edges(self) -> set[tuple[int, int]]:
         """The edges gone along one way by a facet, and back by none."""
@@ -171,6 +263,42 @@ class TGeoTessellated(TGeoShape):
 
     def GetNfacets(self) -> int:
         return len(self._facets)
+
+    def Capacity(self) -> float:
+        """``Capacity``: the solid's signed volume, from its facets' triangle fan."""
+        tris = _facet_triangles(self._vertices, self._facets)
+        a, b, c = tris[:, 0], tris[:, 1], tris[:, 2]
+        return float(np.einsum("ij,ij->i", a, np.cross(b, c)).sum() / 6.0)
+
+    def DistFromInside(self, point: Any, direction: Any, iact: int = 1,
+                       step: float = BIG, safe: Any = None) -> float:  # fmt: skip
+        """``DistFromInside``: how far along ``direction`` the surface is, from within."""
+        del iact, step, safe
+        hits = _ray_hits(np.asarray(point, dtype=float)[:3],
+                         np.asarray(direction, dtype=float)[:3],
+                         _facet_triangles(self._vertices, self._facets))  # fmt: skip
+        ahead = hits[hits > 1e-12]
+        return float(ahead.min()) if len(ahead) else BIG
+
+    def DistFromOutside(self, point: Any, direction: Any, iact: int = 1,
+                        stepmax: float = BIG, safe: Any = None) -> float:  # fmt: skip
+        """``DistFromOutside``: how far along ``direction`` the surface is, from outside."""
+        del iact, stepmax, safe
+        hits = _ray_hits(np.asarray(point, dtype=float)[:3],
+                         np.asarray(direction, dtype=float)[:3],
+                         _facet_triangles(self._vertices, self._facets))  # fmt: skip
+        near = hits[hits >= -1e-9]
+        return max(0.0, float(near.min())) if len(near) else BIG
+
+    def ComputeNormal(self, point: Any, direction: Any, norm: Any) -> None:
+        """``ComputeNormal``: the nearest facet's outward normal, turned toward ``direction``."""
+        normal = _closest_normal(np.asarray(point, dtype=float)[:3],
+                                 _facet_triangles(self._vertices, self._facets))  # fmt: skip
+        if normal is None:
+            normal = np.array([1.0, 0.0, 0.0])
+        elif float(np.dot(normal, np.asarray(direction, dtype=float)[:3])) < 0.0:
+            normal = -normal
+        norm[:3] = normal
 
     def ResizeCenter(self, maxsize: float) -> None:
         """``ResizeCenter``: centred on the origin, the longest side of its box ``2 maxsize``."""
