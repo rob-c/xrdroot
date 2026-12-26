@@ -953,6 +953,21 @@ def test_std_array_leaf_list_and_io_features_generate_offset_map(tmp_path: Path)
         f2.Close()
 
 
+def test_a_tree_s_branch_list_is_roots_to_objarray() -> None:
+    """``GetListOfBranches`` and its kin answer ``TObjArray``'s collection surface."""
+    tree = ROOT.TTree("t", "t")
+    tree.Branch("x", array.array("i", [0]), "x/I")
+    listed = tree.GetListOfBranches()
+    assert listed.ClassName() == "TObjArray"
+    assert listed.GetName() == "TObjArray"
+    assert listed.IsFolder() is True
+    seen: list[tuple[str, str]] = []
+    browser = SimpleNamespace(Add=lambda item, name: seen.append((item.GetName(), name)))
+    listed.Browse(browser)
+    assert seen == [("x", "x")]
+    assert listed.Browse() is None
+
+
 def test_basket_io_bits_contains_non_string_and_writer_helpers(tmp_path: Path) -> None:
     with pytest.raises(BasketIOFeatures) as exc_info:
         _checked_bits(0b10, 128)
