@@ -10,6 +10,7 @@ import json
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import FrameType
 from typing import Any
@@ -191,6 +192,18 @@ def _load_source(policy: Policy, name: str, source: Path) -> None:
         verify_origin(module, source, name, policy.root, hard)
 
 
+def _run_component(
+    policy: Policy, bootstrap: str, env: dict[str, str], component: str, tests: list[str]
+) -> int:
+    argv = [sys.executable, "-I", "-c", bootstrap, str(policy.root), component, *tests]
+    try:
+        result = subprocess.run(argv, cwd=policy.root, env=env, check=False, timeout=120)
+        return int(result.returncode != 0)
+    except subprocess.TimeoutExpired:
+        print(f"Component isolation of {component} exceeded 120 seconds.")
+        return 1
+
+
 def isolate(policy: Policy, components: list[str], tests: list[str]) -> int:
     tool_root = Path(__file__).resolve().parents[2]
     bootstrap = (
@@ -198,16 +211,19 @@ def isolate(policy: Policy, components: list[str], tests: list[str]) -> int:
         "from tools.component_contract.isolation import child_main; "
         "raise SystemExit(child_main(sys.argv[1], sys.argv[2], sys.argv[3:]))"
     )
-    status = 0
     for component in components:
         policy.closure(component)
         select(policy, component, tests)
-        argv = [sys.executable, "-I", "-c", bootstrap, str(policy.root), component, *tests]
-        env = {k: v for k, v in os.environ.items() if k not in {"PYTHONPATH", "PYTHONHOME"}}
-        try:
-            result = subprocess.run(argv, cwd=policy.root, env=env, check=False, timeout=120)
-            status = max(status, int(result.returncode != 0))
-        except subprocess.TimeoutExpired:
-            print(f"Component isolation of {component} exceeded 120 seconds.")
-            status = 1
-    return status
+    env = {k: v for k, v in os.environ.items() if k not in {"PYTHONPATH", "PYTHONHOME"}}
+    if len(components) <= 1:
+        return (
+            _run_component(policy, bootstrap, env, components[0], tests)
+            if components
+            else 0
+        )
+    workers = min(len(components), os.cpu_count() or 4)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        codes = list(
+            pool.map(lambda c: _run_component(policy, bootstrap, env, c, tests), components)
+        )
+    return max(codes, default=0)

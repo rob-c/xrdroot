@@ -16,8 +16,10 @@ import csv
 import fnmatch
 import io
 import json
+import os
 import sys
 from collections.abc import Iterable, Iterator, Mapping, Sequence
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -299,6 +301,16 @@ class _NestedDefinitionStripper(ast.NodeTransformer):
         return self._replace(node)
 
 
+_NESTED_DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+
+
+def _has_nested_definition(node: ast.AST) -> bool:
+    return any(
+        child is not node and isinstance(child, _NESTED_DEFS)
+        for child in ast.walk(node)
+    )
+
+
 def _isolated_module(node: ast.AST) -> ast.Module:
     root = copy.deepcopy(node)
     stripper = _NestedDefinitionStripper()
@@ -307,14 +319,37 @@ def _isolated_module(node: ast.AST) -> ast.Module:
     return ast.fix_missing_locations(module)
 
 
-def _library_metrics(node: ast.AST) -> tuple[int, int, float]:
-    module = _isolated_module(node)
-    cyclomatic_blocks = cc_visit_ast(module)
-    ccn = cyclomatic_blocks[0].complexity
+def _cognitive_lookup(source: str) -> tuple[dict[tuple[str, int], int], dict[tuple[str, int], int]]:
+    by_start: dict[tuple[str, int], int] = {}
+    by_end: dict[tuple[str, int], int] = {}
+    for item in code_complexity(source).functions:
+        qualified = item.name.replace("::", ".")
+        by_start[(qualified, item.line_start)] = int(item.complexity)
+        by_end[(qualified, item.line_end)] = int(item.complexity)
+    return by_start, by_end
 
-    cognitive_report = code_complexity(ast.unparse(module))
-    cognitive = cognitive_report.functions[0].complexity
 
+def _cached_cognitive(
+    function: FunctionNode,
+    by_start: Mapping[tuple[str, int], int],
+    by_end: Mapping[tuple[str, int], int],
+) -> int | None:
+    node = function.node
+    decorators = getattr(node, "decorator_list", ())
+    first_line = min((dec.lineno for dec in decorators), default=node.lineno)
+    hit = by_start.get((function.name, first_line))
+    if hit is not None:
+        return hit
+    end_line = getattr(node, "end_lineno", None)
+    return by_end.get((function.name, end_line)) if end_line is not None else None
+
+
+def _library_metrics(node: ast.AST, cognitive: int | None = None) -> tuple[int, int, float]:
+    has_nested = _has_nested_definition(node)
+    module = _isolated_module(node) if has_nested else ast.Module(body=[node], type_ignores=[])
+    ccn = cc_visit_ast(module)[0].complexity
+    if cognitive is None or has_nested:
+        cognitive = code_complexity(ast.unparse(module)).functions[0].complexity
     halstead_report = h_visit_ast(module)
     volume = halstead_report.functions[0][1].volume if halstead_report.functions else 0.0
     return int(ccn), int(cognitive), round(float(volume), 3)
@@ -333,10 +368,13 @@ def analyze_source(source: str, path: str = "<memory>") -> tuple[FunctionMetrics
     collector = _FunctionCollector()
     collector.visit(tree)
     functions = collector.functions
+    by_start, by_end = _cognitive_lookup(source) if functions else ({}, {})
     result = []
     for key, function in zip(_function_keys(path, functions), functions, strict=False):
         node = function.node
-        ccn, cognitive, volume = _library_metrics(node)
+        ccn, cognitive, volume = _library_metrics(
+            node, _cached_cognitive(function, by_start, by_end)
+        )
         result.append(
             FunctionMetrics(
                 key=key,
@@ -412,16 +450,29 @@ def iter_python_files(policy: Policy, requested: Sequence[str] = ()) -> Iterator
                 yield candidate
 
 
+def _analyze_file(entry: tuple[str, str]) -> tuple[FileMetrics, tuple[FunctionMetrics, ...]]:
+    raw_path, relative = entry
+    source = Path(raw_path).read_text(encoding="utf-8")
+    measured = analyze_source(source, relative)
+    return _file_rollup(relative, source, measured), measured
+
+
+def _use_process_pool(count: int) -> bool:
+    return count >= 32 and not os.environ.get("PYTEST_XDIST_WORKER") and (os.cpu_count() or 1) > 1
+
+
 def analyze(policy: Policy, requested: Sequence[str] = ()) -> Report:
-    files = []
-    functions = []
-    for path in sorted(iter_python_files(policy, requested), key=lambda item: item.as_posix()):
-        relative = path.resolve().relative_to(policy.root).as_posix()
-        source = path.read_text(encoding="utf-8")
-        measured = analyze_source(source, relative)
-        files.append(_file_rollup(relative, source, measured))
-        functions.extend(measured)
-    return Report(tuple(files), tuple(functions))
+    ordered = sorted(iter_python_files(policy, requested), key=lambda item: item.as_posix())
+    entries = [(str(path), path.resolve().relative_to(policy.root).as_posix()) for path in ordered]
+    if _use_process_pool(len(entries)):
+        workers = min(os.cpu_count() or 1, 8)
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(_analyze_file, entries, chunksize=16))
+    else:
+        results = [_analyze_file(entry) for entry in entries]
+    files = tuple(item[0] for item in results)
+    functions = tuple(fn for _, batch in results for fn in batch)
+    return Report(files, functions)
 
 
 def violations(

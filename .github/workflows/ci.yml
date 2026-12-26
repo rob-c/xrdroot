@@ -12,16 +12,34 @@ concurrency:
 
 env:
   FORCE_COLOR: "1"
+  UV_CACHE_DIR: ${{ runner.temp }}/uv-cache
 
 jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.12"
-      - run: pip install -e ".[dev]"
+      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: actions/cache/restore@v6.1.0
+        with:
+          path: ${{ env.UV_CACHE_DIR }}
+          key: uv-Linux-3.12-${{ hashFiles('pyproject.toml') }}
+          restore-keys: |
+            uv-Linux-3.12-
+      - uses: actions/cache@v6.1.0
+        with:
+          path: .mypy_cache
+          key: mypy-Linux-3.12-${{ hashFiles('src/**/*.py', 'pyproject.toml') }}
+          restore-keys: |
+            mypy-Linux-3.12-
+      - name: install dev tools
+        run: |
+          uv venv --python "$(which python)" .venv
+          uv pip install --python .venv/bin/python -e ".[dev]"
+          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
       - name: ruff
         run: ruff check src tests tools
       - name: mypy --strict
@@ -29,38 +47,30 @@ jobs:
       - name: maintainability burn-down (must reach zero)
         run: python tools/maintainability.py check
 
-  test:
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest]
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
-        include:
-          - os: macos-latest
-            python-version: "3.12"
+  components:
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
         with:
-          python-version: ${{ matrix.python-version }}
-      # The package needs no ROOT and nothing compiled of its own, only NumPy;
-      # the dev extra brings the libraries it hands data to and learns with, and
-      # the zstd extra is installed so that the accelerated path is the one under
-      # test on every interpreter, not only on the 3.14s that carry
-      # `compression.zstd` in the standard library.
-      # XGBoost's macOS wheels load libomp at import and do not bring it; the
-      # runner has no OpenMP of its own, so TMVA's RBDT tests would not import.
-      - if: runner.os == 'macOS'
-        run: brew install libomp
-      # Qt draws the browser window offscreen in the suite; on Linux its offscreen
-      # platform still loads EGL, the keyboard map and fontconfig, which the runner lacks.
-      - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libegl1 libxkbcommon0 libfontconfig1 libdbus-1-3
-      - run: pip install -e ".[dev,zstd]"
-      # The installed single project is checked statically, then each component
-      # is imported in its own -I child with higher imports blocked. This uses
-      # the same NumPy/client/dev installation on Linux and macOS.
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: actions/cache/restore@v6.1.0
+        with:
+          path: ${{ env.UV_CACHE_DIR }}
+          key: uv-Linux-3.12-${{ hashFiles('pyproject.toml') }}
+          restore-keys: |
+            uv-Linux-3.12-
+      - name: install system libraries
+        run: >-
+          sudo apt-get update &&
+          sudo apt-get install -y --no-install-recommends
+          libegl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+      - name: install package
+        run: |
+          uv venv --python "$(which python)" .venv
+          uv pip install --python .venv/bin/python -e ".[dev,zstd]"
+          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
       - name: component contract
         run: python tools/components.py check
       - name: fresh component imports
@@ -68,40 +78,265 @@ jobs:
           python tools/components.py isolate
           cppstd core hist spectrum fits io rdf geom graphics roofit roostats
           histfactory tmva pycxx pyroot pycint cppyy app
-      # Each declared scope runs in its own child with every import above its
-      # component blocked, and the root fixtures in play: a lower component's
-      # tests must not be pulled up by what the suite shares. Ordinary pytest
-      # below still runs the complete fixture tree.
-      - name: pure C++ component tests
-        run: python tools/components.py isolate cppstd --tests cppstd
-      - name: C++ translator component tests
-        run: python tools/components.py isolate pycxx --tests pycxx
-      - name: core component tests
-        run: python tools/components.py isolate core --tests core
-      - name: histogram component tests
-        run: python tools/components.py isolate hist --tests hist
-      # pytest-cov rather than `coverage run`, because the workers xdist
-      # spawns are separate processes and only pytest-cov collects them all.
-      # `fail_under = 100` comes from pyproject.toml, so the gate lives with
-      # the configuration.
-      - name: pytest
+      # Each declared scope runs in its own -I child with every higher import
+      # blocked; running the four independent scopes together keeps them off
+      # the critical path.
+      - name: isolated component test scopes
         env:
           QT_QPA_PLATFORM: offscreen
+        run: |
+          set -euo pipefail
+          pids=()
+          for scope in cppstd pycxx core hist; do
+            python tools/components.py isolate "$scope" --tests "$scope" &
+            pids+=($!)
+          done
+          status=0
+          for pid in "${pids[@]}"; do
+            wait "$pid" || status=1
+          done
+          exit "$status"
+
+  test-linux-cov:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Python 3.11 has the lowest CTracer overhead for branch coverage;
+        # Linux 3.10, 3.12 and 3.13 run the full suite in test-linux-compat.
+        python-version: ["3.11"]
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: actions/cache@v6.1.0
+        id: uv-cache
+        if: matrix.shard == 0
+        with:
+          path: ${{ env.UV_CACHE_DIR }}
+          key: uv-Linux-${{ matrix.python-version }}-${{ hashFiles('pyproject.toml') }}
+          restore-keys: |
+            uv-Linux-${{ matrix.python-version }}-
+      - uses: actions/cache/restore@v6.1.0
+        if: matrix.shard != 0
+        with:
+          path: ${{ env.UV_CACHE_DIR }}
+          key: uv-Linux-${{ matrix.python-version }}-${{ hashFiles('pyproject.toml') }}
+          restore-keys: |
+            uv-Linux-${{ matrix.python-version }}-
+      - name: install system libraries
         run: >-
-          pytest -q -p no:cacheprovider -n auto
-          --cov=xrdroot --cov-report=term-missing
+          sudo apt-get update &&
+          sudo apt-get install -y --no-install-recommends
+          libegl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+      - name: install package
+        run: |
+          uv venv --python "$(which python)" .venv
+          uv pip install --python .venv/bin/python -e ".[dev,zstd]"
+          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+      - name: pytest (shard ${{ matrix.shard }}/4, coverage)
+        env:
+          QT_QPA_PLATFORM: offscreen
+          COVERAGE_FILE: coverage.linux-${{ matrix.shard }}
+        run: |
+          files=()
+          while IFS= read -r line; do
+            files+=("$line")
+          done < <(python tools/ci_shard.py --shards 4 --index ${{ matrix.shard }})
+          pytest -q -p no:cacheprovider -n auto --dist=worksteal \
+            --cov=xrdroot --cov-report= --cov-fail-under=0 "${files[@]}"
+      - name: prune uv cache
+        if: matrix.shard == 0 && steps.uv-cache.outputs.cache-hit != 'true'
+        run: uv cache prune --ci
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: coverage-linux-${{ matrix.shard }}
+          path: coverage.linux-${{ matrix.shard }}
+          retention-days: 1
+
+  coverage-linux:
+    runs-on: ubuntu-latest
+    needs: test-linux-cov
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.11"
+      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: coverage-linux-*
+          path: coverage-shards
+          merge-multiple: true
+      - name: combine and gate 100% coverage
+        run: |
+          uv venv --python "$(which python)" .venv
+          uv pip install --python .venv/bin/python "coverage[toml]"
+          uv pip install --python .venv/bin/python --no-deps -e .
+          .venv/bin/coverage combine coverage-shards/coverage.linux-*
+          .venv/bin/coverage report --fail-under=100
+
+  test-macos-cov:
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12"]
+        shard: [0, 1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: actions/cache@v6.1.0
+        id: uv-cache
+        if: matrix.shard == 0
+        with:
+          path: ${{ env.UV_CACHE_DIR }}
+          key: uv-macOS-${{ matrix.python-version }}-${{ hashFiles('pyproject.toml') }}
+          restore-keys: |
+            uv-macOS-${{ matrix.python-version }}-
+      - uses: actions/cache/restore@v6.1.0
+        if: matrix.shard != 0
+        with:
+          path: ${{ env.UV_CACHE_DIR }}
+          key: uv-macOS-${{ matrix.python-version }}-${{ hashFiles('pyproject.toml') }}
+          restore-keys: |
+            uv-macOS-${{ matrix.python-version }}-
+      # XGBoost's macOS wheels load libomp at import and do not bring it.
+      - name: install libomp
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: brew install libomp
+      - name: install package
+        run: |
+          uv venv --python "$(which python)" .venv
+          uv pip install --python .venv/bin/python -e ".[dev,zstd]"
+          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+      - name: pytest (shard ${{ matrix.shard }}/5, coverage)
+        env:
+          QT_QPA_PLATFORM: offscreen
+          COVERAGE_FILE: coverage.macos-${{ matrix.shard }}
+        run: |
+          files=()
+          while IFS= read -r line; do
+            files+=("$line")
+          done < <(python tools/ci_shard.py --shards 5 --index ${{ matrix.shard }})
+          pytest -q -p no:cacheprovider -n auto --dist=worksteal \
+            --cov=xrdroot --cov-report= --cov-fail-under=0 "${files[@]}"
+      - name: prune uv cache
+        if: matrix.shard == 0 && steps.uv-cache.outputs.cache-hit != 'true'
+        run: uv cache prune --ci
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: coverage-macos-${{ matrix.shard }}
+          path: coverage.macos-${{ matrix.shard }}
+          retention-days: 1
+
+  coverage-macos:
+    runs-on: macos-latest
+    needs: test-macos-cov
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: coverage-macos-*
+          path: coverage-shards
+          merge-multiple: true
+      - name: combine and gate 100% coverage
+        run: |
+          uv venv --python "$(which python)" .venv
+          uv pip install --python .venv/bin/python "coverage[toml]"
+          uv pip install --python .venv/bin/python --no-deps -e .
+          .venv/bin/coverage combine coverage-shards/coverage.macos-*
+          .venv/bin/coverage report --fail-under=100
+
+  test-linux-compat:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12", "3.13"]
+        shard: [0, 1]
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: actions/cache@v6.1.0
+        id: uv-cache
+        if: matrix.shard == 0
+        with:
+          path: ${{ env.UV_CACHE_DIR }}
+          key: uv-Linux-${{ matrix.python-version }}-${{ hashFiles('pyproject.toml') }}
+          restore-keys: |
+            uv-Linux-${{ matrix.python-version }}-
+      - uses: actions/cache/restore@v6.1.0
+        if: matrix.shard != 0
+        with:
+          path: ${{ env.UV_CACHE_DIR }}
+          key: uv-Linux-${{ matrix.python-version }}-${{ hashFiles('pyproject.toml') }}
+          restore-keys: |
+            uv-Linux-${{ matrix.python-version }}-
+      - name: install system libraries
+        run: >-
+          sudo apt-get update &&
+          sudo apt-get install -y --no-install-recommends
+          libegl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+      - name: install package
+        run: |
+          uv venv --python "$(which python)" .venv
+          uv pip install --python .venv/bin/python -e ".[dev,zstd]"
+          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+      - name: pytest (shard ${{ matrix.shard }}/2)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          files=()
+          while IFS= read -r line; do
+            files+=("$line")
+          done < <(python tools/ci_shard.py --shards 2 --index ${{ matrix.shard }})
+          pytest -q -p no:cacheprovider -n auto --dist=worksteal --no-cov "${files[@]}"
+      - name: prune uv cache
+        if: matrix.shard == 0 && steps.uv-cache.outputs.cache-hit != 'true'
+        run: uv cache prune --ci
 
   docs:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.12"
-      - run: pip install -e ".[docs]"
+      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: actions/cache@v6.1.0
+        id: uv-cache
+        with:
+          path: ${{ env.UV_CACHE_DIR }}
+          key: uv-docs-Linux-3.12-${{ hashFiles('pyproject.toml') }}
+          restore-keys: |
+            uv-docs-Linux-3.12-
+      - name: install docs dependencies
+        run: |
+          uv venv --python "$(which python)" .venv
+          uv pip install --python .venv/bin/python -e ".[docs]"
       # --strict turns a broken link or a page missing from the nav into a
       # failure, which is the only way documentation stays true.
-      - run: mkdocs build --strict
+      - name: build docs
+        run: .venv/bin/mkdocs build --strict
+      - name: prune uv cache
+        if: steps.uv-cache.outputs.cache-hit != 'true'
+        run: uv cache prune --ci
 
   # The root build and installation smoke check the refactor must keep: the
   # project is one installable distribution, so what the built artifact puts on
@@ -111,17 +346,23 @@ jobs:
   distribution:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.12"
-      - run: pip install build
+      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: actions/cache/restore@v6.1.0
+        with:
+          path: ${{ env.UV_CACHE_DIR }}
+          key: uv-Linux-3.12-${{ hashFiles('pyproject.toml') }}
+          restore-keys: |
+            uv-Linux-3.12-
       - name: build the sdist and the wheel
-        run: python -m build
+        run: uv build
       - name: install the wheel into a clean environment and use it
         run: |
-          python -m venv /tmp/wheel-check
-          /tmp/wheel-check/bin/pip install --quiet dist/*.whl
+          uv venv --python "$(which python)" /tmp/wheel-check
+          uv pip install --python /tmp/wheel-check/bin/python --quiet dist/*.whl
           cd /tmp
           /tmp/wheel-check/bin/python - <<'PY'
           import numpy as np
