@@ -27,6 +27,7 @@ from collections.abc import Callable, Sequence
 from functools import partial
 from typing import Any, ClassVar
 
+from ...cppstd.cells import Cell
 from .directories import enable_thread_local_directories
 from .messages import message
 from .refs import store
@@ -37,6 +38,7 @@ __all__ = [
     "TSequentialExecutor",
     "TThreadExecutor",
     "TProcessExecutor",
+    "TNumSlots",
     "TThreadedObject",
     "TSemaphore",
     "TThread",
@@ -436,6 +438,12 @@ class ExecutorUtils:
         return _Reducer("vector")
 
 
+def _make_scalar_cell(owner: Any, ctype: str) -> Cell:
+    """A slot's cell for an arithmetic ``T``, seeded with the model's value."""
+    value = owner._arguments[0] if owner._arguments else 0
+    return Cell(value, ctype)
+
+
 def _root_class(name: str) -> Any:
     """The ROOT class called ``name``, looked up when a threaded object is first used."""
     import xrdroot.pyroot as ROOT
@@ -449,29 +457,101 @@ def _root_class(name: str) -> Any:
         ) from why
 
 
+#: The C++ arithmetic type names a ``TThreadedObject`` can hold as a cell.
+_SCALAR_CTYPES = frozenset(
+    {
+        "bool",
+        "char",
+        "double",
+        "float",
+        "int",
+        "long",
+        "long long",
+        "short",
+        "signed char",
+        "size_t",
+        "std::size_t",
+        "uint",
+        "unsigned char",
+        "unsigned int",
+        "unsigned long",
+        "unsigned long long",
+        "unsigned short",
+    }
+)
+
+
+class TNumSlots:
+    """``ROOT::TNumSlots``: the number of slots a threaded object starts with."""
+
+    def __init__(self, fVal: int = 0) -> None:
+        self.fVal = int(fVal)
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, TNumSlots):
+            return NotImplemented
+        return self.fVal == other.fVal
+
+    def __repr__(self) -> str:
+        return f"TNumSlots({self.fVal})"
+
+
+class _MaxSlots:
+    """``TThreadedObject<T>::fgMaxSlots``: ROOT's default number of slots."""
+
+    def __init__(self, value: int) -> None:
+        self._value = value
+
+    @property
+    def fVal(self) -> int:
+        return self._value
+
+    def __getitem__(self, type_name: Any) -> TNumSlots:
+        """``fgMaxSlots`` reached through a template argument."""
+        return TNumSlots(self._value)
+
+
 class TThreadedObject:
     """``TThreadedObject<T>``: one ``T`` per thread, made when that thread first asks.
 
     ``Get()`` gives this thread's own instance - the tutorials copy it onto the
     stack and fill it in a tight loop, which is why ROOT makes the instance
-    per thread rather than handing out a shared one. ``SnapshotMerge()`` sums
-    what every thread has so far into a fresh object, leaving the copies in
-    place, and ``Merge()`` sums them into the first one and returns it. What
-    sum means is the class's own: histograms ``Add``, and a class without
-    ``Add`` is added with ``+``.
+    per thread rather than handing out a shared one. ``GetAtSlot`` and
+    ``SetAtSlot`` name a slot explicitly, ``GetNSlots`` counts the slots and
+    ``GetAtSlotUnchecked`` and ``GetAtSlotRaw`` read one without making it.
+    ``SnapshotMerge()`` sums what every thread has so far into a fresh object,
+    leaving the copies in place, and ``Merge()`` sums them into the first one
+    and returns it. What sum means is the class's own: histograms ``Add``, and
+    a class without ``Add`` is added with ``+``.
     """
 
+    #: ``TThreadedObject<T>::fgMaxSlots``: ROOT starts every object with 64 slots.
+    fgMaxSlots = _MaxSlots(64)
+
     def __init__(self, *arguments: Any) -> None:
-        self._arguments = arguments
-        self._per_thread: dict[int, Any] = {}
+        self._slots: list[Any] = []
+        self._thread_slots: dict[Any, int] = {}
         self._merged: Any = None
-        if len(arguments) == 1:
-            target = getattr(type(self), "_target_cls", None)
-            arg = arguments[0]
-            if target is not None and isinstance(arg, target):
-                self._arguments = (target(arg),)
-            elif hasattr(type(arg), "_cxx_methods_"):
-                self._arguments = (type(arg)(arg),)
+        self._lock = _threading.RLock()
+        model = arguments
+        if model and isinstance(model[0], TNumSlots):
+            self._slots = [None] * int(model[0].fVal)
+            model = model[1:]
+        else:
+            self._slots = [None] * self.fgMaxSlots.fVal
+        self._arguments = self._copy_arguments(model)
+
+    def _copy_arguments(self, arguments: tuple[Any, ...]) -> tuple[Any, ...]:
+        """Copy a single model object passed to the constructor, as ROOT's copy does."""
+        if len(arguments) != 1:
+            return arguments
+        target = getattr(type(self), "_target_cls", None)
+        arg = arguments[0]
+        if target is not None and isinstance(arg, target):
+            return (target(arg),)
+        if hasattr(type(arg), "_cxx_methods_"):
+            return (type(arg)(arg),)
+        return arguments
 
     def __getattr__(self, name: str) -> Any:
         """``operator->()``: forward attribute access to this thread's instance."""
@@ -485,48 +565,107 @@ class TThreadedObject:
             "made without one there is no object to give each thread."
         )
 
-    def Get(self) -> Any:
-        """``Get``: this thread's instance, made on first use."""
-        import threading
-
-        ident = threading.get_ident()
-        found = self._per_thread.get(ident)
+    def _fill_slot(self, slot: int) -> Any:
+        found = self._slots[slot]
         if found is None:
             found = self._make()
-            self._per_thread[ident] = found
+            self._slots[slot] = found
         return found
 
-    def _sum(self) -> Any:
-        """One object holding every thread's contribution, made fresh.
+    def GetAtSlot(self, slot: int) -> Any:
+        """``GetAtSlot``: one slot's object, made from the model if it is empty."""
+        index = int(slot)
+        with self._lock:
+            if index < 0 or index >= len(self._slots):
+                message("Warning", "TThreadedObject::GetAtSlot", "This slot does not exist.")
+                return None
+            return self._fill_slot(index)
 
-        With no thread having asked yet ROOT still answers with an object - an
-        empty one, which is what a monitoring thread prints before any worker
-        has filled anything.
+    def GetAtSlotUnchecked(self, slot: int) -> Any:
+        """``GetAtSlotUnchecked``: a slot's object without making it."""
+        return self._slots[int(slot)]
+
+    def GetAtSlotRaw(self, slot: int) -> Any:
+        """``GetAtSlotRaw``: the raw pointer a slot holds."""
+        return self._slots[int(slot)]
+
+    def SetAtSlot(self, slot: int, value: Any) -> None:
+        """``SetAtSlot``: replace one slot's object, ignoring a missing slot."""
+        index = int(slot)
+        if index < 0 or index >= len(self._slots):
+            message(
+                "Warning",
+                "TThreadedObject::SetAtSlot",
+                "This slot does not exist, doing nothing.",
+            )
+            return
+        with self._lock:
+            self._slots[index] = value
+
+    def GetNSlots(self) -> int:
+        """``GetNSlots``: the number of slots the object currently has."""
+        with self._lock:
+            return len(self._slots)
+
+    def Get(self) -> Any:
+        """``Get``: this thread's instance, made on first use."""
+        ident = _threading.current_thread()
+        with self._lock:
+            slot = self._thread_slots.get(ident)
+            if slot is None:
+                slot = len(self._thread_slots)
+                self._thread_slots[ident] = slot
+                if slot == len(self._slots):
+                    self._slots.append(None)
+            return self._fill_slot(slot)
+
+    def _sum(self) -> Any:
+        """One object holding every used slot's contribution, made fresh.
+
+        With no slot used ROOT still answers with an object - an empty one,
+        which is what a monitoring thread prints before any worker has filled
+        anything.
         """
-        total: Any = None
-        for instance in list(self._per_thread.values()):
-            if total is None:
-                copyable = hasattr(instance, "Clone")
-                total = instance.Clone(instance.GetName()) if copyable else instance
-            else:
-                total = _Reducer()(total, instance)
-        if total is None:
-            total = self._make()
-            self._per_thread[0] = total
+        instances = [slot for slot in self._slots if slot is not None]
+        if not instances:
+            return self._make()
+        first = instances[0]
+        copyable = hasattr(first, "Clone")
+        total = first.Clone(first.GetName()) if copyable else first
+        for instance in instances[1:]:
+            total = _Reducer()(total, instance)
         return total
 
-    def SnapshotMerge(self) -> Any:
+    def _merge_custom(self, merge_function: Callable[..., Any]) -> Any:
+        """``Merge`` with a caller's merge function: the first slot, folded with all slots."""
+        with self._lock:
+            first = self._slots[0] if self._slots else None
+            slots = list(self._slots)
+        merge_function(first, slots)
+        return first
+
+    def SnapshotMerge(self, merge_function: Any = None) -> Any:
         """``SnapshotMerge``: the sum so far, in a new object, the copies untouched."""
+        if merge_function is not None:
+            target = self._make()
+            with self._lock:
+                slots = list(self._slots)
+            merge_function(target, slots)
+            self._merged = target
+            return target
         self._merged = self._sum()
         return self._merged
 
-    def Merge(self) -> Any:
+    def Merge(self, merge_function: Any = None) -> Any:
         """``Merge``: the sum so far, returned; a second call sums again from the copies."""
+        if merge_function is not None:
+            return self._merge_custom(merge_function)
         self._merged = self._sum()
         return self._merged
 
     def __repr__(self) -> str:
-        return f"<TThreadedObject of {len(self._per_thread)} thread(s)>"
+        used = sum(1 for slot in self._slots if slot is not None)
+        return f"<TThreadedObject of {used} thread(s)>"
 
     @classmethod
     def __class_getitem__(cls, type_name: Any) -> Any:
@@ -543,6 +682,16 @@ class TThreadedObject:
             )
         if not isinstance(type_name, str):
             return cls
+        if type_name in _SCALAR_CTYPES:
+            return type(
+                f"TThreadedObject[{type_name}]",
+                (cls,),
+                {
+                    "_scalar_ctype": type_name,
+                    "_make": lambda self: _make_scalar_cell(self, type_name),
+                    "__doc__": TThreadedObject.__doc__,
+                },
+            )
         return type(
             f"TThreadedObject[{type_name}]",
             (cls,),

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import threading
+from typing import Any
+
 import pytest
 
 import xrdroot.pyroot as ROOT
@@ -97,6 +100,65 @@ def test_a_threaded_object_gives_each_thread_its_own_and_merges_them():
     assert "1 thread" in repr(threaded)
 
 
+def test_tnum_slots_is_the_slot_count_root_constructs():
+    slots = ROOT.TNumSlots(3)
+    assert slots.fVal == 3
+    assert slots == ROOT.TNumSlots(3)
+    assert slots != ROOT.TNumSlots(2)
+    assert slots != 3
+    assert repr(slots) == "TNumSlots(3)"
+    assert ROOT.TThreadedObject.fgMaxSlots["int"].fVal == 64
+    assert ROOT.TThreadedObject["int"].fgMaxSlots.fVal == 64
+
+
+def test_a_threaded_object_hands_out_and_replaces_named_slots():
+    threaded = ROOT.TThreadedObject["TH1F"]("h", "t", 4, 0, 1)
+    assert threaded.GetAtSlotUnchecked(0) is None
+    filled = threaded.GetAtSlot(0)
+    assert isinstance(filled, ROOT.TH1F)
+    assert threaded.GetAtSlot(0) is filled
+    assert threaded.GetAtSlotRaw(0) is filled
+    replacement = ROOT.TH1F("r", "r", 4, 0, 1)
+    threaded.SetAtSlot(1, replacement)
+    assert threaded.GetAtSlotUnchecked(1) is replacement
+    assert threaded.GetAtSlotRaw(1) is replacement
+    assert threaded.GetAtSlot(99) is None
+    assert threaded.GetAtSlot(-1) is None
+    threaded.SetAtSlot(-1, replacement)
+    threaded.SetAtSlot(99, replacement)
+    assert threaded.GetNSlots() == 64
+
+
+def test_a_threaded_object_grows_slots_for_new_threads():
+    threaded = ROOT.TThreadedObject["int"](ROOT.TNumSlots(1), 42)
+    mine = threaded.Get()
+    other: list[Any] = []
+    worker = threading.Thread(target=lambda: other.append(threaded.Get()))
+    worker.start()
+    worker.join()
+    assert mine.value == 42
+    assert other[0] is not threaded.Get()
+    assert other[0].value == 42
+    assert threaded.GetNSlots() == 2
+
+
+def test_a_threaded_object_holds_an_arithmetic_value_in_a_cell():
+    empty = ROOT.TThreadedObject["int"](ROOT.TNumSlots(0))
+    assert empty.Merge(lambda first, all_slots: None) is None
+    assert empty.Get().value == 0
+    threaded = ROOT.TThreadedObject["int"](ROOT.TNumSlots(2), 5)
+    first = threaded.GetAtSlot(0)
+    second = threaded.GetAtSlot(1)
+    total = threaded.Merge(
+        lambda first, all_slots: setattr(first, "value", sum(one.value for one in all_slots))
+    )
+    assert total is first
+    assert total.value == 10
+    assert second.value == 5
+    snapshot = threaded.SnapshotMerge(lambda out, all_slots: setattr(out, "value", 7))
+    assert snapshot.value == 7
+
+
 def test_a_threaded_object_of_nothing_says_what_it_needs():
     with pytest.raises(AttributeError, match="TThreadedObject needs the class it holds"):
         ROOT.TThreadedObject().Get()
@@ -106,9 +168,10 @@ def test_a_threaded_object_of_nothing_says_what_it_needs():
 
 def test_a_threaded_object_without_a_clone_merges_with_plus():
     threaded = ROOT.TThreadedObject["TH1F"]("h", "t", 10, 0, 1)
-    threaded._per_thread = {1: 2, 2: 3}
+    threaded._slots[0] = 2
+    threaded._slots[1] = 3
     assert threaded.Merge() == 5
-    threaded._per_thread = {}
+    threaded._slots = [None] * len(threaded._slots)
     # nothing filled yet: ROOT still answers with an object, and it is empty
     assert threaded.Merge().GetEntries() == 0.0
 
