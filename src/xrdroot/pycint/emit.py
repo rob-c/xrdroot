@@ -75,6 +75,27 @@ KINEMATIC_CALLS = frozenset({
 })
 
 
+def _is_scalar_float(kind: Any) -> bool:
+    """Whether a C++ type is the scalar ``float`` whose precision a fold must keep."""
+    return kind is not None and kind.scalar and kind.name == "float"
+
+
+def _kinematic_argument(emitter: Any, arg: Expr, kind: Any) -> str:
+    """One argument written with the ``float32`` marker when its C++ type is a float."""
+    value = str(emitter.value(arg))
+    if _is_scalar_float(kind):
+        return f"float32({value})"
+    return value
+
+
+def _kinematic_target(emitter: Any, func: Name) -> str:
+    """What a kinematics call calls: the object's inherited member first, else the library."""
+    inherited = emitter.inherited_call(func)
+    if inherited is not None:
+        return str(inherited)
+    return str(emitter.library(func)[0])
+
+
 def kinematic(emitter: Any, func: Name, node: Call) -> Out | None:
     """A ``VecOps`` kinematics call with a ``float`` argument, written with that type kept.
 
@@ -86,16 +107,13 @@ def kinematic(emitter: Any, func: Name, node: Call) -> Out | None:
     if len(func.parts) != 1 or func.targs:
         return None
     kinds = [emitter.typeof(arg) for arg in node.args]
-    if not any(kind is not None and kind.scalar and kind.name == "float" for kind in kinds):
+    if not any(_is_scalar_float(kind) for kind in kinds):
         return None
-    args: list[str] = []
-    for arg, kind in zip(node.args, kinds, strict=True):
-        value = emitter.value(arg)
-        if kind is not None and kind.scalar and kind.name == "float":
-            value = f"float32({value})"
-        args.append(value)
-    inherited = emitter.inherited_call(func)
-    target = inherited if inherited is not None else emitter.library(func)[0]
+    args = [
+        _kinematic_argument(emitter, arg, kind)
+        for arg, kind in zip(node.args, kinds, strict=True)
+    ]
+    target = _kinematic_target(emitter, func)
     return f"{target}({', '.join(args)})", P.POSTFIX
 
 
