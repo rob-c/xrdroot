@@ -582,6 +582,7 @@ class TROOT(TDirectory):
         }  # fmt: skip
         self._lists["Cleanups"] = _Cleanups()
         self._def_canvas = "c1"
+        self._must_clean = True
 
     def _destruct(self) -> None:
         """What ``~TROOT()`` does: the session comes down, and its own handler answers again.
@@ -719,6 +720,18 @@ class TROOT(TDirectory):
         from typing import cast
 
         return cast(_Cleanups, self._listed("Cleanups"))
+
+    def MustClean(self) -> bool:
+        """``MustClean``: is the cleanup list kept up to date on each object's deletion?"""
+        return self._must_clean
+
+    def SetMustClean(self, must_clean: bool) -> None:
+        """``SetMustClean``: whether deleted objects are removed from the cleanups."""
+        self._must_clean = bool(must_clean)
+
+    def RecursiveRemove(self, obj: Any) -> None:
+        """``RecursiveRemove``: tell the cleanup list that ``obj`` is being deleted."""
+        self._lists["Cleanups"].RecursiveRemove(obj)
 
     def GetListOfClosedObjects(self) -> TList:
         return self._listed("ClosedObjects")

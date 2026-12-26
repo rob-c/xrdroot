@@ -76,6 +76,7 @@ __all__ = [
     "AddressOf",
     "AsCObject",
     "BindObject",
+    "CallRecursiveRemoveIfNeeded",
     "nullptr",
 ]
 
@@ -323,6 +324,8 @@ class TObject(TObjectBase):
     kInconsistent = 0x08000000
     kBitMask = 0x00FFFFFF
 
+    _unique_id = 0
+
     def __init__(self, *args: Any) -> None:
         self._unique_id = 0
         if args and isinstance(args[0], TObject):
@@ -411,6 +414,28 @@ class TObject(TObjectBase):
 
     def Hash(self) -> int:
         return hash(self.GetName())
+
+    def _destruct(self) -> None:
+        """What ``~TObject()`` does: a cleanup-marked object leaves its containers."""
+        if self.TestBit(TObject.kMustCleanup):
+            _remove_if_needed(self, TObject.Hash(self))
+
+    def CheckedHash(self) -> int:
+        """``CheckedHash``: note whether this class has a consistent Hash/RecursiveRemove setup."""
+        if not self.CheckTObjectHashConsistency():
+            self.SetBit(TObject.kInconsistent)
+        return self.Hash()
+
+    def HasInconsistentHash(self) -> bool:
+        """``HasInconsistentHash``: did a ``CheckedHash`` find the setup inconsistent?"""
+        return bool(self._bitword() & TObject.kInconsistent)
+
+    def CheckTObjectHashConsistency(self) -> bool:
+        """Check this class's ``Hash`` and destructor, as ``ClassDef``'s method does."""
+        from .reflection import TClass
+
+        found = TClass.GetClass(self.ClassName())
+        return True if found is None else found.HasConsistentHashMember()
 
     # -- comparing, as PyROOT's operators do through IsEqual and Compare ----------
 
@@ -714,8 +739,48 @@ for _bit, _value in BITS.items():
     setattr(TObject, _bit, _value)
 
 
+def _requires_cleanup(obj: Any) -> bool:
+    """``ROOT::Internal::RequiresCleanup``: marked as needing cleanup and unnumbered."""
+    return bool(obj.TestBit(TObject.kIsReferenced) and obj.GetUniqueID() == 0)
+
+
+def SetRequireCleanup(obj: Any) -> None:
+    """``ROOT::Internal::SetRequireCleanup``: mark an object as needing cleanup."""
+    obj.SetBit(TObject.kIsReferenced)
+    obj.SetUniqueID(0)
+
+
+def RequiresCleanup(obj: Any) -> bool:
+    """``ROOT::Internal::RequiresCleanup``: the mark :func:`SetRequireCleanup` leaves."""
+    return _requires_cleanup(obj)
+
+
+def _remove_if_needed(obj: Any, hash_value: int | None) -> None:
+    """``ROOT::CallRecursiveRemoveIfNeeded``'s body, the hash fixed for a destructor's vtable."""
+    if not obj.TestBit(TObject.kMustCleanup):
+        return
+    from .troot import gROOT
+
+    if gROOT is obj or not (gROOT.MustClean() or _requires_cleanup(obj)):
+        return
+    if hash_value is None:
+        writer = obj.__dict__.get("_destruct_hash_class")
+        hash_value = obj.Hash() if writer is None else writer.Hash(obj)
+    obj.__dict__["_cleanup_hash"] = hash_value
+    gROOT.RecursiveRemove(obj)
+    obj.ResetBit(TObject.kMustCleanup)
+
+
+def CallRecursiveRemoveIfNeeded(obj: Any) -> None:
+    """``ROOT::CallRecursiveRemoveIfNeeded``: let the cleanups remove a dying object."""
+    _remove_if_needed(obj, None)
+
+
 class TNamed(TObject):
     """``TNamed``: an object with a name and a title."""
+
+    _name = ""
+    _title = ""
 
     def __init__(self, name: Any = "", title: Any = "") -> None:
         super().__init__()
@@ -734,6 +799,11 @@ class TNamed(TObject):
     def Hash(self) -> int:
         """``Hash``: the name's, so that a table finds the object by it."""
         return TString(self.GetName()).Hash()
+
+    def _destruct(self) -> None:
+        """What ``~TNamed()`` does: a cleanup-marked object leaves its containers."""
+        if self.TestBit(TObject.kMustCleanup):
+            _remove_if_needed(self, TNamed.Hash(self))
 
     @property
     def fName(self) -> TString:

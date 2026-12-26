@@ -1,0 +1,5 @@
+# A hash-consistency check probes by deleting a class's own object
+
+ROOT's `ClassDef` macros give a class `CheckTObjectHashConsistency()`, which asks `TClass::HasConsistentHashMember()` whether every class in the hierarchy that overrides `TObject::Hash` also calls `ROOT::CallRecursiveRemoveIfNeeded` from its destructor. The check records a fresh object's hash, marks it `kMustCleanup`, adds a checker to the cleanup list, deletes the probe, and sees whether the cleanup saw the same hash. It returns false without probing when the class is abstract or has no default constructor, and caches its answer on the `TClass`.
+
+In xrdroot a generated destructor runs on the derived Python object, so the probe tells `CallRecursiveRemoveIfNeeded` which class declared the `_destruct` being run: the hash recorded for cleanup is that class's `Hash`, as C++'s destructor vtable gives it. `ClassDefInline` classes answer from the dictionary table only when they carry `Class_Version` and a layout; a plain declaration does not.

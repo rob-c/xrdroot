@@ -287,6 +287,27 @@ class _Internal:
 
         return InternalExecutor(*args)
 
+    @staticmethod
+    def CallRecursiveRemoveIfNeeded(obj: Any) -> None:
+        """``ROOT::CallRecursiveRemoveIfNeeded``: let the cleanups remove a dying object."""
+        from .objects import CallRecursiveRemoveIfNeeded as call
+
+        call(obj)
+
+    @staticmethod
+    def SetRequireCleanup(obj: Any) -> None:
+        """``ROOT::Internal::SetRequireCleanup``: mark an object as needing cleanup."""
+        from .objects import SetRequireCleanup as mark
+
+        mark(obj)
+
+    @staticmethod
+    def RequiresCleanup(obj: Any) -> bool:
+        """``ROOT::Internal::RequiresCleanup``: the mark :meth:`SetRequireCleanup` leaves."""
+        from .objects import RequiresCleanup as check
+
+        return check(obj)
+
     @property
     def gROOTLocal(self) -> Any:
         """``gROOTLocal``: the ``TROOT`` this session has, which is ``gROOT``.

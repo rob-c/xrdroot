@@ -46,6 +46,11 @@ TRUTHS = {"yes": 1, "on": 1, "true": 1, "no": 0, "off": 0, "false": 0}
 class TEnvRec(TObject):
     """``TEnvRec``: one resource - its name, its value as written, and where it was set."""
 
+    fName = ""
+    fValue = ""
+    fLevel = 0
+    fModified = False
+
     def __init__(self, name: str, value: str, level: int) -> None:
         super().__init__()
         self.fName, self.fValue, self.fLevel = name, value, level

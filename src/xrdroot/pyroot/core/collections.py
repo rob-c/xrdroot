@@ -26,7 +26,8 @@ from ...cppstd.containers import string as StdString
 from ...errors import UnsupportedFeatureError
 from ...stdio import printf
 from . import objects
-from .objects import Indent, TNamed, TObject
+from .objects import Indent, TNamed, TObject, _remove_if_needed
+from .rangecast import TypedElement
 from .strings import TString
 
 #: The ``std::`` templates cppyy gives by a bare C++ name too - a macro's ``list<Track>`` is
@@ -167,6 +168,17 @@ def _looked_up(name: Any) -> str | None:
     return str(name) if isinstance(name, (StdString, TString)) else None
 
 
+def _held_object(obj: Any) -> Any:
+    """The object a typed range element stands for, or ``obj`` itself."""
+    return obj._object if isinstance(obj, TypedElement) else obj
+
+
+def _recurses(obj: Any) -> bool:
+    """Does ``obj`` act on a recursive removal itself, rather than inherit the no-op?"""
+    method = getattr(type(obj), "RecursiveRemove", None)
+    return method is not None and method is not TObject.RecursiveRemove
+
+
 def _kept_as_given(obj: Any) -> Any:
     """``Add``'s argument as the object ROOT would keep.
 
@@ -195,6 +207,15 @@ def __getattr__(name: str) -> Any:
     if made is not None:
         return made
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _absent_by_name(collection: TCollection, target: Any) -> bool:
+    """Is ``target`` certainly not held, judged by the collection's name index?"""
+    name = _name_of(target)
+    if name is None:
+        return False
+    bucket = collection._indexed().get(name)
+    return bucket is None or not any(item is target for item in bucket)
 
 
 class TCollection(TObject):
@@ -234,11 +255,14 @@ class TCollection(TObject):
         #: Objects added before they could say their name - a histogram is appended to its
         #: directory while it is still being made - which are indexed as soon as they can.
         self._unnamed: list[Any] = []
+        self._nested = 0
+        self._nested_known = True
 
     def _changed(self) -> None:
         """Note that this collection has changed in a way its index by name cannot follow one
         object at a time - an object moved, or the order changed: the index is built again."""
         self._stale = True
+        self._nested_known = False
 
     def _included(self, obj: Any) -> None:
         """One object added at the end: into the index, unless it is stale already."""
@@ -247,6 +271,8 @@ class TCollection(TObject):
             self._unnamed.append(obj)  # still being made: indexed as soon as it can be
         elif not self._stale:
             self._by_name.setdefault(name, []).append(obj)
+        if self._nested_known and _recurses(obj):
+            self._nested += 1
         self._stamp += 1
 
     def _excluded(self, obj: Any) -> None:
@@ -260,6 +286,8 @@ class TCollection(TObject):
                 bucket.remove(obj)
                 if not bucket:
                     self._by_name.pop(str(name), None)
+        if self._nested_known and _recurses(obj):
+            self._nested -= 1
         self._stamp += 1
 
     def _settle(self) -> None:
@@ -418,31 +446,68 @@ class TCollection(TObject):
             return next((item for item in self._items if item is name), None)
 
     def IndexOf(self, obj: Any) -> int:
-        return next((at for at, item in enumerate(self._items) if item is obj), -1)
+        bare = _held_object(obj)
+        items = self._items
+        if not items:
+            return -1
+        if items[0] is bare:
+            return 0
+        if items[-1] is bare:
+            return len(items) - 1
+        if _absent_by_name(self, bare):
+            return -1
+        return next((at for at, item in enumerate(items) if item is bare), -1)
 
     def Remove(self, obj: Any) -> Any:
         """``Remove``: take ``obj`` out and hand it back, or ``None`` if it is not held."""
         with MUTEX:
-            at = self.IndexOf(obj)
+            bare = _held_object(obj)
+            at = self.IndexOf(bare)
             if at < 0:
                 return None
-            self._excluded(obj)
+            self._excluded(self._items[at])
             return self._items.pop(at)
+
+    def RecursiveRemove(self, obj: Any) -> None:
+        """``RecursiveRemove``: take a deleted object out, and recurse into what holds it."""
+        target = _held_object(obj)
+        if target is None:
+            return
+        while self.Remove(target) is not None:
+            pass
+        if not self._nested_count():
+            return
+        for item in list(self._items):
+            if _recurses(item):
+                item.RecursiveRemove(target)
+
+    def _nested_count(self) -> int:
+        """How many held objects recurse on a deletion, counted once after a bulk change."""
+        if not self._nested_known:
+            self._nested = sum(1 for item in self._items if _recurses(item))
+            self._nested_known = True
+        return self._nested
 
     def Clear(self, option: str = "") -> None:
         with MUTEX:
             self._items.clear()
             self._by_name.clear()
+            self._unnamed.clear()
+            self._nested = 0
+            self._nested_known = True
             self._stamp += 1
 
     def Delete(self, option: str = "") -> None:
         from ...pycxx.runtime.objects import delete
 
-        for item in self._items:
+        for item in list(self._items):
             if self._owner and item is not None:
                 delete(item)
         self._items.clear()
         self._by_name.clear()
+        self._unnamed.clear()
+        self._nested = 0
+        self._nested_known = True
         self._stamp += 1
 
     def _destruct(self) -> None:
@@ -450,6 +515,8 @@ class TCollection(TObject):
         that owns them, as ``~TList`` deletes them, and are left by one that does not."""
         if self._owner:
             self.Delete()
+        if self.TestBit(TObject.kMustCleanup):
+            _remove_if_needed(self, TObject.Hash(self))
 
     def SetOwner(self, enable: bool = True) -> None:
         self._owner = bool(enable)
@@ -1609,6 +1676,8 @@ class TMap(THashTable):
         """``delete map``: what the map owns goes with it, whether or not the collection
         itself was made an owner - ROOT's two flags are its own, not ``fOwner``'s."""
         self.Delete()
+        if self.TestBit(TObject.kMustCleanup):
+            _remove_if_needed(self, TObject.Hash(self))
 
     def __getitem__(self, key: Any) -> Any:
         return self.GetValue(key)

@@ -1984,8 +1984,15 @@ def _last(name: str) -> str:
 
 
 def _with_dictionary() -> list[str]:
-    """The classes a dictionary here describes: ROOT's own the kit carries, and a library's."""
-    return sorted({*INFOS, *GENERATED, *NATIVE_CLASSES, *PCM_CLASSES})
+    """The classes a dictionary here describes: ROOT's own, a library's, and a macro's ClassDef."""
+    declared = (
+        name
+        for name, value in DECLARED.items()
+        if isinstance(value, type)
+        and "Class_Version" in value.__dict__
+        and "_cxx_layout_" in value.__dict__
+    )
+    return sorted({*INFOS, *GENERATED, *NATIVE_CLASSES, *PCM_CLASSES, *declared})
 
 
 #: ROOT's global table of the classes that have a dictionary - ``gClassTable``.
@@ -2104,6 +2111,67 @@ def _vector_dictionary(name: str) -> bool:
 #: ``TVirtualStreamerInfo`` per rule and answers that same one every time it is asked, so
 #: the key is the target class, the source class and the source's version.
 _CONVERSIONS: dict[tuple[str, str, int], Any] = {}
+
+
+#: The three answers of ROOT's ``TCheckHashRecursiveRemoveConsistency``.
+_HASH_INCONSISTENT = 0
+_HASH_INCONCLUSIVE = 1
+_HASH_CONSISTENT = 2
+
+
+def _has_local_hash(cls: type | None) -> bool:
+    """Does ``cls`` itself override ``TObject::Hash``?"""
+    return cls is not None and "Hash" in cls.__dict__
+
+
+def _has_default_constructor(cls: type | None) -> bool:
+    """Can ``cls`` be made with no arguments, as ``TClass::HasDefaultConstructor`` asks?"""
+    if cls is None:
+        return False
+    rows = cls.__dict__.get("_cxx_methods_")
+    if rows is None:
+        return True
+    constructors = [row for row in rows if row[8] == "constructor"]
+    return not constructors or any(not row[2] for row in constructors)
+
+
+def _is_abstract(cls: type | None) -> bool:
+    """Does ``cls`` still leave a pure virtual member inherited or declared by it?"""
+    if cls is None:
+        return False
+    pure: set[str] = set()
+    for klass in reversed(cls.__mro__):
+        own = set(klass.__dict__.get("_cxx_pure_", ()))
+        pure |= own
+        for row in klass.__dict__.get("_cxx_methods_", ()):
+            if row[0] not in own:
+                pure.discard(row[0])
+    return bool(pure)
+
+
+def _cannot_probe(cls: type | None) -> bool:
+    """Is ``cls`` a class ROOT's checker cannot make and delete an object of?"""
+    return not _has_default_constructor(cls) or _is_abstract(cls)
+
+
+class _HashConsistency:
+    """ROOT's ``TCheckHashRecursiveRemoveConsistency``, watching one probe object."""
+
+    def __init__(self, obj: Any, recorded: int) -> None:
+        self._probe = obj
+        self._recorded = recorded
+        self.removed = False
+
+    def RecursiveRemove(self, obj: Any) -> None:
+        """The probe left the cleanups only if its destructor gave back its recorded hash."""
+        if obj is not self._probe:
+            return
+        current = obj.__dict__.get("_cleanup_hash")
+        if current is None:
+            current = obj.Hash()
+        if current == self._recorded:
+            self.removed = True
+        self._probe = None
 
 
 class TClass(TNamed):
@@ -2283,6 +2351,110 @@ class TClass(TNamed):
         cls = self._class()
         return isinstance(cls, type) and issubclass(cls, TObject)
 
+    def IsAbstract(self) -> bool:
+        """``TClass::Property() & kIsAbstract``: a pure virtual member is still unfulfilled."""
+        return _is_abstract(self._class())
+
+    def HasDefaultConstructor(self, testio: bool = False) -> bool:
+        """``HasDefaultConstructor``: can the class be made with no arguments?"""
+        del testio
+        return _has_default_constructor(self._class())
+
+    def HasLocalHashMember(self) -> bool:
+        """``HasLocalHashMember``: does the class itself override ``TObject::Hash``?"""
+        return _has_local_hash(self._class())
+
+    def HasConsistentHashMember(self) -> bool:
+        """``HasConsistentHashMember``: do the class's ``Hash`` overloads clean up on deletion?"""
+        if "_hash_consistent" in self.__dict__:
+            return bool(self.__dict__["_hash_consistent"])
+        result = self._verify_hash_consistency()
+        self.__dict__["_hash_consistent"] = result
+        return result
+
+    def _verify_hash_consistency(self) -> bool:
+        cls = self._class()
+        if cls is None or not issubclass(cls, TObject):
+            return True
+        if _has_local_hash(cls) and _cannot_probe(cls):
+            return False
+        if self._hash_state() == _HASH_CONSISTENT:
+            return True
+        failing = self._find_missing_hash_remove()
+        func_name = "ROOT::Internal::TCheckHashRecursiveRemoveConsistency::CheckRecursiveRemove"
+        if failing is not None:
+            message(
+                "Error",
+                func_name,
+                "The class %s overrides TObject::Hash but does not call TROOT::RecursiveRemove "
+                "in its destructor (seen while checking %s).",
+                failing,
+                self._name,
+            )
+        else:
+            message(
+                "Error",
+                func_name,
+                "The class %s or one of its base classes override TObject::Hash but does not "
+                "call TROOT::CallRecursiveRemoveIfNeeded in its destructor.\n",
+                self._name,
+            )
+        return False
+
+    def _hash_state(self) -> int:
+        cls = self._class()
+        if cls is None or not issubclass(cls, TObject):
+            return _HASH_CONSISTENT
+        if _has_local_hash(cls):
+            return self._check_recursive_remove()
+        result = _HASH_CONSISTENT
+        for base in self._base_classes():
+            base_cls = base._class()
+            if _has_local_hash(base_cls) and _cannot_probe(base_cls):
+                return self._check_recursive_remove()
+            state = base._hash_state()
+            if state == _HASH_INCONSISTENT:
+                result = _HASH_INCONSISTENT
+            elif state == _HASH_INCONCLUSIVE:
+                return self._check_recursive_remove()
+        return result
+
+    def _check_recursive_remove(self) -> int:
+        cls = self._class()
+        if _cannot_probe(cls):
+            return _HASH_INCONCLUSIVE
+        from ...pycxx.runtime.objects import delete
+        from .objects import SetRequireCleanup
+        from .troot import gROOT
+
+        probe = _construct_for_io(cast(type, cls))
+        SetRequireCleanup(probe)
+        probe.SetBit(TObject.kMustCleanup)
+        checker = _HashConsistency(probe, int(probe.Hash()))
+        cleanups = gROOT.GetListOfCleanups()
+        cleanups.Add(checker)
+        writer = next(
+            (klass for klass in type(probe).__mro__ if "_destruct" in klass.__dict__),
+            None,
+        )
+        probe.__dict__["_destruct_hash_class"] = writer
+        try:
+            delete(probe)
+        finally:
+            probe.__dict__.pop("_destruct_hash_class", None)
+            cleanups.Remove(checker)
+        return _HASH_CONSISTENT if checker.removed else _HASH_INCONSISTENT
+
+    def _find_missing_hash_remove(self) -> str | None:
+        cls = self._class()
+        if _has_local_hash(cls) and self._check_recursive_remove() != _HASH_CONSISTENT:
+            return self._name
+        for base in self._base_classes():
+            found = base._find_missing_hash_remove()
+            if found is not None:
+                return found
+        return None
+
     def Browse(self, obj: Any = None, b: Any = None) -> None:
         """``TClass::Browse(obj, b)``: an object of this class browsed into ``b``.
 
@@ -2294,7 +2466,8 @@ class TClass(TNamed):
             obj.Browse(b)
 
     def Property(self) -> int:
-        return K_IS_TOBJECT if self.IsTObject() else 0
+        value = K_IS_TOBJECT if self.IsTObject() else 0
+        return value | (kIsAbstract if self.IsAbstract() else 0)
 
     def GetResetAfterMerge(self) -> Any:
         """``GetResetAfterMerge``: what empties an object of the class once it has been merged
