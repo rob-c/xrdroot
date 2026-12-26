@@ -321,3 +321,70 @@ def _a_session_in_batch():
         yield
     finally:
         troot.gROOT.SetBatch(before)
+
+
+def _restore_mapping(target: dict, saved: dict) -> None:
+    target.clear()
+    target.update(saved)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_colour_table():
+    """Put back ``TColor``'s session table so one test's ``SetRGB`` never tints the next.
+
+    ``TColor(2, ...)`` and ``SetRGB`` overwrite the standard palette entries in place, as ROOT
+    does. Snapshotting the five module dictionaries only when the colour module is loaded keeps
+    non-graphics tests from importing it, while still cleaning up when a test is the first to.
+    """
+    import sys
+
+    def snapshot(mod):
+        return (
+            dict(mod.MADE),
+            dict(mod.ALPHA),
+            dict(mod.OBJECTS),
+            {key: list(val) for key, val in mod.LAID.items()},
+            dict(mod.DEFINED),
+        )
+
+    before_mod = sys.modules.get("xrdroot.pyroot.graphics.colors")
+    saved = snapshot(before_mod) if before_mod is not None else None
+    try:
+        yield
+    finally:
+        after_mod = sys.modules.get("xrdroot.pyroot.graphics.colors")
+        if after_mod is not None:
+            made, alpha, objects, laid, defined = saved or ({}, {}, {}, {}, dict(after_mod.STARTED))
+            _restore_mapping(after_mod.MADE, made)
+            _restore_mapping(after_mod.ALPHA, alpha)
+            _restore_mapping(after_mod.OBJECTS, objects)
+            _restore_mapping(after_mod.LAID, laid)
+            _restore_mapping(after_mod.DEFINED, defined)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_tmva_config():
+    """Keep one test's ``Silent`` TMVA factory from silencing logger output in the next."""
+    import sys
+
+    def module():
+        return sys.modules.get("pytmva.log") or sys.modules.get("xrdroot.tmva.log")
+
+    before_mod = module()
+    saved = (
+        (
+            before_mod.CONFIG.use_color,
+            before_mod.CONFIG.silent,
+            before_mod.CONFIG.draw_progress_bar,
+            before_mod.CONFIG.workers,
+        )
+        if before_mod is not None
+        else (True, False, False, 1)
+    )
+    try:
+        yield
+    finally:
+        after_mod = module()
+        if after_mod is not None:
+            cfg = after_mod.CONFIG
+            cfg.use_color, cfg.silent, cfg.draw_progress_bar, cfg.workers = saved

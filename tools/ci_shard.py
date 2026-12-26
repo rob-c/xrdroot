@@ -19,9 +19,12 @@ _FLOOR_WEIGHTS: dict[str, int] = {
 
 #: Prefix multipliers for test families that launch Qt, Dask, numba or long fits.
 _PREFIX_MULTIPLIERS: tuple[tuple[str, int], ...] = (
-    ("tests/test_gui_qtbench_", 3),
+    ("tests/test_gui_", 3),
+    ("tests/test_pyroot_rootbrowser", 3),
+    ("tests/test_treeview_", 2),
     ("tests/test_roofit_", 2),
     ("tests/test_roostats_", 2),
+    ("tests/test_histfactory_", 2),
     ("tests/test_tmva_", 2),
     ("tests/test_pyroot_dask", 3),
     ("tests/test_pyroot_numba", 3),
