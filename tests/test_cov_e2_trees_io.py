@@ -357,11 +357,14 @@ def test_tree_get_current_file_returns_none_for_untracked_file(tmp_path: Path) -
         wrapped = wrap(raw_file["t"])
         assert wrapped.GetCurrentFile() is None
 
+    first = ROOT.TFile(str(path))
     f = ROOT.TFile(str(path))
     try:
         assert _file_read_from(f._reading) is f
+        assert _file_read_from(first._reading) is first
     finally:
         f.Close()
+        first.Close()
 
 
 # ---------------------------------------------------------------------------
