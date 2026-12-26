@@ -8,12 +8,14 @@ import sys as _sys
 from pyroofit.cerf import (
     eval_cerf,
     eval_cerf_approx,
+    faddeeva,
     faddeeva_fast,
 )
 
 __all__ = [
     "eval_cerf",
     "eval_cerf_approx",
+    "faddeeva",
     "faddeeva_fast",
 ]
 

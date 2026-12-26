@@ -18,7 +18,7 @@ import pytest
 
 from refmachine import ROOTS_MACHINE
 from xrdroot.roofit.categories import RooCategory
-from xrdroot.roofit.cerf import eval_cerf, eval_cerf_approx, faddeeva_fast
+from xrdroot.roofit.cerf import eval_cerf, eval_cerf_approx, faddeeva, faddeeva_fast
 from xrdroot.roofit.cmdargs import RooCmdArg
 from xrdroot.roofit.functions import RooFormulaVar
 from xrdroot.roofit.pdfs.addmodel import RooAddModel
@@ -54,6 +54,15 @@ FADDEEVA = [
     ((0.5, 1e-3), (0.7781517156462114, 0.4781471774701084)),
     ((6.2832, -0.001), (-1.4871852741276413e-05, 0.0909767948734399)),
 ]
+
+
+def test_the_default_faddeeva_is_roots_slower_approximation() -> None:
+    assert faddeeva(complex(12.0, 0.0)) == pytest.approx(
+        complex(-5.0359027656267237e-18, 0.047180778707018825), rel=1e-13, abs=1e-16
+    )
+    assert faddeeva(complex(0.1, 0.0)) == pytest.approx(
+        complex(0.99004983374916811, 0.11208866436449529), rel=1e-13
+    )
 
 
 def test_the_faddeeva_function_is_roots_to_the_last_bit() -> None:
