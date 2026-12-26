@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import sqlite3
 import urllib.request
+import weakref
 from contextlib import closing
 from pathlib import Path
 from typing import Any
@@ -247,6 +248,18 @@ def test_a_frame_of_a_file_that_is_not_there_is_refused_in_roots_words(tmp_path,
         chained.Count().GetValue()
     said = capsys.readouterr()
     assert "There was an issue opening the last file associated to the TChain" in said.err
+
+
+def test_a_failed_loop_does_not_keep_a_chain_s_file_open(tmp_path):
+    """The loop's error must not leave a traceback cycle around the frame's chain."""
+    good = tmp_path / "here.root"
+    ROOT.RDataFrame(2).Define("x", "1.").Snapshot("t", str(good), ["x"])
+    chained = ROOT.RDataFrame("t", [str(good), str(tmp_path / "gone.root")])
+    source = weakref.ref(chained._inner._graph.source)
+    with pytest.raises(RuntimeError, match="TTreeReader status code is: 5"):
+        chained.Count().GetValue()
+    del chained
+    assert source() is None
 
 
 def test_a_files_query_is_read_as_root_reads_one(tmp_path):

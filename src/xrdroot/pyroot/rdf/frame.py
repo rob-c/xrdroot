@@ -680,6 +680,10 @@ class RResultPtr:
             try:
                 value = result.GetValue()
             except Exception as why:
+                # The engine keeps the error on the result so a second read raises it
+                # again; its traceback would hold this frame, the result and the
+                # frame's source in a cycle that only cyclic collection breaks.
+                why.__traceback__ = None
                 if isinstance(why, FileNotFoundError):
                     graph = getattr(result, "_graph", None)
                     raise _unread(why, getattr(graph, "source", None)) from why
