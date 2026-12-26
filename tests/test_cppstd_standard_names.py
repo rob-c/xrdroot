@@ -201,7 +201,9 @@ def test_hash_char_traits_and_the_string_aliases() -> None:
     assert traits.find("abc", ord("b")) == 1
     assert traits.find("abc", ord("z")) > 2  # npos: past the end
     assert traits.to_char_type(65) == "A"
-    assert ROOT.std.initializer_list["int"] is list
+    initializer = ROOT.std.initializer_list["int"]
+    assert issubclass(initializer, list)
+    assert list(initializer(["2", 3.5])) == [2, 3]
     assert ROOT.std.basic_string["char"] is str
 
 
