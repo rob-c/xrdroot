@@ -20,6 +20,7 @@ from typing import Any
 
 import numpy as np
 
+from ...cppstd.containers import std
 from ...function import Function
 from ...function.members import UNSET
 from ...stdio import unflushed_call
@@ -235,6 +236,7 @@ class TFormula(TNamed):
 
     CLASS_TITLE = "The Formula class"
     DIM = 1
+    CladStorage = std.vector["double"]
 
     def __init__(self, name: Any = "", formula: Any = "", *rest: Any) -> None:
         super().__init__()
@@ -387,6 +389,91 @@ class TFormula(TNamed):
         column = point[:, 0] if self.GetNdim() == 1 else point
         given = None if params is None else np.asarray(params, dtype=np.float64)[: self.GetNpar()]
         return float(self._xrd.evaluate(column, given)[0])
+
+    def _formula_point(self, x: Any) -> np.ndarray[Any, Any]:
+        """The point ``GradientPar``/``HessianPar`` is given, as the engine takes it."""
+        dims = max(1, int(self.GetNdim()))
+        coords = [float(value) for value in list(x)[:dims]]
+        coords.extend([0.0] * (dims - len(coords)))
+        column = np.array(coords, dtype=np.float64)
+        return column if dims == 1 else column.reshape(1, dims)
+
+    @staticmethod
+    def _write_par_result(result: Any, values: list[float], what: str) -> None:
+        """Put each derivative in ``result``, resizing it with ROOT's warning when short."""
+        wanted = len(values)
+        size_attr = getattr(result, "size", None)
+        size = int(size_attr()) if callable(size_attr) else len(result)
+        if size < wanted:
+            message(
+                "Warning",
+                f"TFormula::{what.capitalize()}Par",
+                f"The size of {what} result is {size} but {wanted} is required. Resizing.",
+            )
+            resized = getattr(result, "resize", None)
+            if callable(resized):
+                resized(wanted)
+            else:
+                result.extend([0.0] * (wanted - size))
+        for at, value in enumerate(values):
+            result[at] = float(value)
+
+    def _gradient_values(self, x: Any) -> list[float]:
+        """The derivative by every parameter; clad's exact zero replaces rounding noise."""
+        point = self._formula_point(x)
+        found = np.ravel(self._xrd.gradient(point))[: self.GetNpar()]
+        return [0.0 if abs(float(value)) < 1e-12 else float(value) for value in found]
+
+    def _numerical_hessian(self, point: np.ndarray[Any, Any]) -> list[float]:
+        """Second derivatives from two-sided differences of the first derivatives."""
+        count = int(self.GetNpar())
+        base = self._xrd.parameters.copy()
+        rows = []
+        for k in range(count):
+            step = 1e-5 * max(1.0, abs(float(base[k])))
+            upper = base.copy()
+            lower = base.copy()
+            upper[k] += step
+            lower[k] -= step
+            at_upper = np.ravel(self._xrd.gradient(point, upper))[:count]
+            at_lower = np.ravel(self._xrd.gradient(point, lower))[:count]
+            rows.append((at_upper - at_lower) / (2.0 * step))
+        return [float(value) for value in np.ravel(rows)]
+
+    def GradientPar(self, x: Any, result: Any) -> None:
+        """``GradientPar(x, result)``: the derivative by each parameter into ``result``."""
+        self._write_par_result(result, self._gradient_values(x), "gradient")
+
+    def HessianPar(self, x: Any, result: Any) -> None:
+        """``HessianPar(x, result)``: every second derivative, row-major, into ``result``."""
+        point = self._formula_point(x)
+        curved = self._xrd.curvature(point)
+        values = (
+            self._numerical_hessian(point)
+            if curved is None
+            else [float(value) for value in np.ravel(curved[:, :, 0])]
+        )
+        self._write_par_result(result, values, "hessian")
+
+    def GenerateGradientPar(self) -> bool:
+        """``GenerateGradientPar``: this formula's gradient is ready without code generation."""
+        return True
+
+    def GetGradientFormula(self) -> Any:
+        """``GetGradientFormula``: the name clad's generated gradient would carry."""
+        from .strings import TString
+
+        return TString(f"void TFormula____id{id(self)}_grad_1(double* x, double* p);")
+
+    def GenerateHessianPar(self) -> bool:
+        """``GenerateHessianPar``: this formula's Hessian is ready without code generation."""
+        return True
+
+    def GetHessianFormula(self) -> Any:
+        """``GetHessianFormula``: the name clad's generated Hessian would carry."""
+        from .strings import TString
+
+        return TString(f"void TFormula____id{id(self)}_hessian_1(double* x, double* p);")
 
     @unflushed_call
     def Print(self, option: str = "") -> None:

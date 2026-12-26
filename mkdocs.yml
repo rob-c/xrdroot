@@ -298,6 +298,7 @@ nav:
   - "A geometry keeps a navigator array per thread": discoveries/a-geometry-keeps-a-navigator-array-per-thread.md
   - "std::memory_order is named on std and atomics accept it": discoveries/std-memory-order-is-named-on-std-and-atomics-accept-it.md
   - "ROOT's option parser groups only one-letter short flags": discoveries/roots-option-parser-groups-only-one-letter-short-flags.md
+  - "ROOT's CladStorage is a std::vector over pyfit's gradient and curvature": discoveries/roots-clad-storage-is-a-vector-over-pyfits-gradient.md
 
 markdown_extensions:
   - admonition
