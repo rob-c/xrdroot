@@ -133,6 +133,9 @@ def _keys(one: Directory, two: Directory, name: str, path: str, tolerance: Toler
     if mine in CONTAINERS:
         yield from _directories(one[name], two[name], f"{path}/", tolerance, None)
         return
+    if mine in ("RooDataSet", "RooDataHist"):
+        yield from _values(one.record(name), two.record(name), path, tolerance)
+        return
     try:
         values = one[name], two[name]
     except ROOTError as why:

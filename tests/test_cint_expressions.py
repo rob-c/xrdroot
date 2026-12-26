@@ -60,7 +60,7 @@ def method(source: str) -> str:
         ("const char *c = (const char *)ts;", "c = char_pointer(ROOT.ts)"),
         ("double d = Double_t{2};", "d = 2.0"),
         ("int x = y ? 1 : throw 2;", "throw(2)"),
-        ('std::string *s = new std::string("x");', "s = str('x')"),
+        ('std::string *s = new std::string("x");', "s = heap_object(str('x'))"),
         ("bool b; float f; double d; char c; TH1F *h;", "b = False"),
         ("int k = 5; int m = -k + ~k + +k;", "m = -k + ~k + +k"),
         ("unsigned u = 3; unsigned v = u << 2; unsigned w = u >> 1;", "v = u << 2"),

@@ -649,6 +649,19 @@ class Directory:
             return require("io.roofit_object", "default")(
                 key.buffer(self._source), self._source.streamers(), key.classname
             )
+        return self._record(key)
+
+    def record(self, name: str) -> Any:
+        """The key's streamer record as a dictionary, before any class dresses it.
+
+        RooFit datasets are read as live objects, so their member layout is gone:
+        ``xrdroot diff`` asks for the record the streamer information describes
+        when it compares two files key by key.
+        """
+        return self._record(self._key(name))
+
+    def _record(self, key: Key) -> Any:
+        """The key's streamer record as a dictionary, dressed if a Python class claims it."""
         from .interp import Refused
 
         column = self._source.whole(key.classname, _recorded_version(key, self._source))

@@ -22,7 +22,7 @@ def test_a_namespace_alias_names_the_namespace_it_stands_for(
     }
     """
     text = translate(source, "t.C")
-    assert "m = Map()" in text and "k = Map()" in text
+    assert "m = heap_object(Map())" in text and "k = Map()" in text
     run_source(source, "t.C", root=fake())
     assert capsys.readouterr().out == "3 3\n"
 
