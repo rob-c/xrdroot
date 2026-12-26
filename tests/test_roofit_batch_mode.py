@@ -82,6 +82,13 @@ def test_an_evaluator_answers_one_value_per_event_and_agrees_with_the_scalar_mod
     assert [float(value) for value in vector] == values
 
 
+def test_an_evaluator_answers_a_constant_model_at_every_event_of_its_column():
+    constant = ROOT.RooConstVar("c", "", 3.0)
+    evaluator = ROOT.RooFit.Evaluator(constant)
+    evaluator.setInput("c", np.array([1.0, 2.0]))
+    assert [float(value) for value in evaluator.run()] == [3.0, 3.0]
+
+
 def test_an_evaluator_given_no_column_of_the_model_answers_no_values():
     pdf, norm, _, _ = gaussian()
     compiled = ROOT.RooFit.Detail.compileForNormSet["RooAbsReal"](pdf, norm)

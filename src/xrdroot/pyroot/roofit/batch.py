@@ -71,20 +71,25 @@ class Evaluator:
         self._columns[str(name)] = inputArray
 
     def run(self) -> Any:
-        """``run()``: the model's value at every event, as a span the caller can read."""
-        leaves = {one.GetName(): one for one in self._top.leaves()}
-        columns = [
-            (leaves[name], np.asarray(list(values), dtype=float))
+        """``run()``: the model's value at every event, as a span the caller can read.
+
+        The model is evaluated once over the whole batch: the engine's ``value`` takes a
+        context naming each variable's column, so one call answers every event as a NumPy
+        array rather than reading the model one event at a time.
+        """
+        leaves = {one.GetName() for one in self._top.leaves()}
+        columns = {
+            name: np.asarray(list(values), dtype=float)
             for name, values in self._columns.items()
             if name in leaves
-        ]
-        size = max((len(column) for _, column in columns), default=0)
-        results = np.empty(size, dtype=float)
-        for index in range(size):
-            for leaf, column in columns:
-                leaf.setVal(float(column[index]))
-            results[index] = float(self._top.getVal())
-        return std.span(results)
+        }
+        size = max((len(column) for column in columns.values()), default=0)
+        if not size:
+            return std.span(np.empty(0, dtype=float))
+        found = np.asarray(self._top.value(columns), dtype=float)
+        if found.ndim == 0:
+            found = np.full(size, float(found))
+        return std.span(found)
 
 
 class BatchModeDataHelpers:
