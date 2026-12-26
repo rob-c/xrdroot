@@ -74,6 +74,8 @@ def _restore_directory(directories, here, before: set[int]) -> None:
     if here is None:
         return
     directories.set_current(here)
+    if getattr(here, "GetFile", lambda: None)() is None:
+        directories.forget_file(directories.current_file())
     for obj in list(here.GetList()):
         if id(obj) not in before:
             here.Remove(obj)
@@ -88,6 +90,18 @@ def _leave_file_directory(directories):
     directories.set_current(here)
     directories.forget_file(directories.current_file())
     return here
+
+
+def _close_files_added(before: set[int]) -> None:
+    """Close and forget every file a test opened, so no later viewer finds its tree."""
+    import sys
+
+    troot = sys.modules.get("xrdroot.pyroot.core.troot")
+    if troot is None:
+        return
+    for file in list(troot.gROOT.GetListOfFiles()):
+        if id(file) not in before:
+            file.Close()
 
 
 @pytest.fixture(autouse=True)
@@ -106,12 +120,17 @@ def _no_directory_objects():
     if here is not None and getattr(here, "GetFile", lambda: None)() is not None:
         here = _leave_file_directory(directories)
     before = {id(obj) for obj in here.GetList()} if here is not None else set()
+    troot = sys.modules.get("xrdroot.pyroot.core.troot")
+    before_files = (
+        {id(file) for file in troot.gROOT.GetListOfFiles()} if troot is not None else set()
+    )
     try:
         yield
     finally:
         directories = sys.modules.get("xrdroot.pyroot.core.directories")
         if directories is not None:
             _restore_directory(directories, here, before)
+        _close_files_added(before_files)
 
 
 @pytest.fixture(autouse=True)
@@ -377,6 +396,92 @@ def _a_session_in_batch():
 def _restore_mapping(target: dict, saved: dict) -> None:
     target.clear()
     target.update(saved)
+
+
+def _style_state(style):
+    """The mutable fields of one style, copied so a test cannot change the copy."""
+    return (
+        dict(style.values),
+        {axis: dict(held) for axis, held in style.axes.items()},
+        None if style._palette is None else list(style._palette),
+    )
+
+
+def _restore_style(style, saved) -> None:
+    values, axes, palette = saved
+    style.values = dict(values)
+    style.axes = {axis: dict(held) for axis, held in axes.items()}
+    style._palette = None if palette is None else list(palette)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_graphics_style():
+    """Keep one test's ``gStyle`` fields and current style out of the next.
+
+    RooStats' ``SamplingDistPlot`` asks for a plain frame fill style, and a macro can switch to
+    a named style or change any field; both are whole-process state, as ROOT's style is.
+    """
+    import sys
+
+    style_mod = sys.modules.get("xrdroot.pyroot.graphics.style")
+    if style_mod is None:
+        yield
+        return
+    current = style_mod._CURRENT[0]
+    current_state = _style_state(current)
+    styles = {name: (style, _style_state(style)) for name, style in style_mod._MADE.items()}
+    try:
+        yield
+    finally:
+        style_mod = sys.modules.get("xrdroot.pyroot.graphics.style")
+        if style_mod is not None:
+            for name in list(style_mod._MADE):
+                if name not in styles:
+                    del style_mod._MADE[name]
+            for name, (style, saved) in styles.items():
+                style_mod._MADE[name] = style
+                _restore_style(style, saved)
+            _restore_style(current, current_state)
+            style_mod._CURRENT[0] = current
+
+
+def _particle_table_state(table):
+    """The mutable lookup state of a ``TDatabasePDG``, copied for restoring it."""
+    return (
+        None if table.fParticleList is None else list(table.fParticleList),
+        dict(table._by_code),
+        dict(table._by_name),
+    )
+
+
+def _restore_particle_table(cls, saved) -> None:
+    if saved is None:
+        cls._instance = None
+        return
+    table = cls._instance
+    if table is None:
+        return
+    table.fParticleList = None if saved[0] is None else list(saved[0])
+    _restore_mapping(table._by_code, saved[1])
+    _restore_mapping(table._by_name, saved[2])
+
+
+@pytest.fixture(autouse=True)
+def _fresh_particle_table():
+    """Take a particle one test added out of ROOT's single ``TDatabasePDG::Instance()``."""
+    import sys
+
+    module = sys.modules.get("xrdroot.pyroot.particles.database")
+    cls = getattr(module, "TDatabasePDG", None) if module is not None else None
+    table = getattr(cls, "_instance", None) if cls is not None else None
+    saved = _particle_table_state(table) if table is not None else None
+    try:
+        yield
+    finally:
+        module = sys.modules.get("xrdroot.pyroot.particles.database")
+        cls = getattr(module, "TDatabasePDG", None) if module is not None else None
+        if cls is not None:
+            _restore_particle_table(cls, saved)
 
 
 @pytest.fixture(autouse=True)

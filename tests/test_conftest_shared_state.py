@@ -1,0 +1,89 @@
+"""The suite's fixtures put ROOT's shared process state back after every test.
+
+``gStyle``, the current directory and file, the list of open files and the PDG
+table are singletons in a session, as they are in ROOT; a test that changes one
+must not change what the next one sees.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+import xrdroot.pyroot as ROOT
+
+
+def _conftest(name: str) -> Any:
+    """The suite's fixture called ``name``, loaded from this tree's ``conftest.py``."""
+    spec = importlib.util.spec_from_file_location(
+        "_shared_state_conftest", Path(__file__).with_name("conftest.py")
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return getattr(module, name).__wrapped__
+
+
+def _finish(restored: Any) -> None:
+    """Run the fixture's teardown to the end."""
+    with pytest.raises(StopIteration):
+        next(restored)
+
+
+def test_a_style_a_test_changes_is_put_back() -> None:
+    """Both the current style and every field a test changed are what they were."""
+    from xrdroot.pyroot.graphics import style
+
+    restored = _conftest("_fresh_graphics_style")()
+    next(restored)
+    current = style.current_style()
+    was_fill = style.gStyle.GetFrameFillStyle()
+    try:
+        style.gStyle.SetFrameFillStyle(0)
+        style.set_style("Plain")
+        style.gStyle.SetOptStat(0)
+    finally:
+        _finish(restored)
+    assert style.current_style() is current
+    assert style.gStyle.GetFrameFillStyle() == was_fill
+
+
+def test_a_file_a_test_leaves_open_is_closed_and_no_longer_gfile(tmp_path: Path) -> None:
+    """An unclosed file is closed, taken out of ``gROOT``'s list and no longer ``gFile``."""
+    from xrdroot.pyroot.core import directories
+    from xrdroot.pyroot.core.troot import gROOT
+
+    restored = _conftest("_no_directory_objects")()
+    next(restored)
+    file = ROOT.TFile(str(tmp_path / "left-open.root"), "RECREATE")
+    try:
+        assert directories.current_file() is file
+        assert any(held is file for held in gROOT.GetListOfFiles())
+    finally:
+        _finish(restored)
+    try:
+        assert directories.current_file() is None
+        assert not any(held is file for held in gROOT.GetListOfFiles())
+    finally:
+        file.Close()
+
+
+def test_a_particle_a_test_adds_is_taken_out_of_the_one_table() -> None:
+    """A particle added to ``TDatabasePDG::Instance()`` is not there for the next test."""
+    from xrdroot.pyroot.particles import TDatabasePDG
+
+    restored = _conftest("_fresh_particle_table")()
+    next(restored)
+    table = TDatabasePDG.Instance()
+    try:
+        assert table.GetParticle(9000123) is None
+        table.AddParticle("leak", "leak", 1.0, True, 0.0, 0.0, "Meson", 9000123)
+        assert table.GetParticle(9000123) is not None
+    finally:
+        _finish(restored)
+    fresh = TDatabasePDG.Instance()
+    assert fresh.GetParticle(9000123) is None
+    assert len(fresh.ParticleList()) == 523

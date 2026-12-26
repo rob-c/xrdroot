@@ -336,6 +336,7 @@ nav:
   - "A macro's using-alias does not outlive its test": discoveries/a-macros-using-alias-does-not-outlive-its-test.md
   - "A module fixture's fit can set the minimizer default before the test fixture snapshots": discoveries/a-module-fixtures-fit-can-set-the-minimizer-default-before-the-test-fixture-snapshots.md
   - "A pointer to an object dereferences to the object, not through its cell": discoveries/a-pointer-to-an-object-dereferences-to-the-object-not-through-its-cell.md
+  - "A test's style, open file and added particle must be put back": discoveries/a-tests-style-open-file-and-added-particle-must-be-put-back.md
 
 markdown_extensions:
   - admonition
