@@ -245,6 +245,23 @@ _ROOSTATS_CONFIG = {
 }
 
 
+def _reset_statistics_state() -> None:
+    import sys
+
+    for name in ("pyfit.fit.defaults", "xrdroot.fit.defaults", "pyroofit._defaults"):
+        mod = sys.modules.get(name)
+        if mod is not None:
+            _restore_mapping(mod.DEFAULTS, _MINIMIZER_DEFAULTS)
+    for name in ("pyroofit.roostats.config", "xrdroot.roostats.config"):
+        mod = sys.modules.get(name)
+        if mod is not None:
+            mod.CONFIG.__dict__.update(_ROOSTATS_CONFIG)
+    for name in ("pyroofit.roostats.asimov", "xrdroot.roostats.asimov"):
+        mod = sys.modules.get(name)
+        if mod is not None:
+            mod._LEVEL[:] = [1]
+
+
 @pytest.fixture(autouse=True)
 def _fresh_statistics_defaults():
     """Keep one test's minimizer defaults and RooStats switches out of the next.
@@ -253,32 +270,14 @@ def _fresh_statistics_defaults():
     asymptotic calculator's print level are process-wide, as ROOT's are, and
     a test that sets one - or asks for the algorithm before any minimizer was
     chosen, which ROOT then forgets - would change what later tests see. Only
-    what the process has loaded is saved and put back, including a module a
-    test is the first to import.
+    what the process has loaded is reset, including a module a test is the
+    first to import.
     """
-    import sys
-
-    def lookup(alias: str, engine: str):
-        return sys.modules.get(engine) or sys.modules.get(alias)
-
-    defaults = lookup("xrdroot.fit.defaults", "pyfit.fit.defaults")
-    settings = lookup("xrdroot.roostats.config", "pyroofit.roostats.config")
-    asimov = lookup("xrdroot.roostats.asimov", "pyroofit.roostats.asimov")
-    saved = dict(defaults.DEFAULTS) if defaults is not None else dict(_MINIMIZER_DEFAULTS)
-    switches = dict(settings.CONFIG.__dict__) if settings is not None else dict(_ROOSTATS_CONFIG)
-    level = list(asimov._LEVEL) if asimov is not None else [1]
+    _reset_statistics_state()
     try:
         yield
     finally:
-        defaults = lookup("xrdroot.fit.defaults", "pyfit.fit.defaults")
-        settings = lookup("xrdroot.roostats.config", "pyroofit.roostats.config")
-        asimov = lookup("xrdroot.roostats.asimov", "pyroofit.roostats.asimov")
-        if defaults is not None:
-            _restore_mapping(defaults.DEFAULTS, saved)
-        if settings is not None:
-            settings.CONFIG.__dict__.update(switches)
-        if asimov is not None:
-            asimov._LEVEL[:] = level
+        _reset_statistics_state()
 
 
 @pytest.fixture(autouse=True)
