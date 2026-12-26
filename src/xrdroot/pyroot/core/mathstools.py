@@ -120,21 +120,40 @@ class GradFunctor1D(Functor1D, IGradientFunctionOneDim):
 class GradFunctor(Functor, IGradientFunctionMultiDim):
     """``ROOT::Math::GradFunctor``: a function of ``ndim`` numbers, and each partial derivative."""
 
-    def __init__(
-        self, fn: Callable[[Any], float], gradient: Callable[[Any, int], float], ndim: int
-    ):
-        super().__init__(fn, ndim)
-        self._gradient = gradient
+    def __init__(self, fn: Callable[[Any], float], *arguments: Any) -> None:
+        """``GradFunctor(f, gradient, ndim)`` or ROOT's ``GradFunctor(f, ndim, gradient)``."""
+        if len(arguments) != 2:
+            raise TypeError("GradFunctor takes a function, its dimension and its gradient")
+        first, second = arguments
+        #: Whether the gradient is ROOT's ``void(double const*, double*)`` writer.
+        self._writes_gradient = isinstance(first, (int, np.integer)) and not isinstance(first, bool)
+        if self._writes_gradient:
+            super().__init__(fn, int(first))
+            self._gradient: Any = second
+        else:
+            super().__init__(fn, int(second))
+            self._gradient = first
+
+    def _derivative(self, x: Any, icoord: int) -> float:
+        """The gradient at ``x``: a returned derivative, or what the writer put in its out."""
+        point = np.asarray(x, dtype=np.float64)
+        if self._writes_gradient:
+            written = np.zeros(self._ndim, dtype=np.float64)
+            self._gradient(point, written)
+            return float(written[int(icoord)])
+        return float(self._gradient(point, int(icoord)))
 
     def Derivative(self, x: Any, icoord: int = 0) -> float:
-        return float(self._gradient(np.asarray(x, dtype=np.float64), int(icoord)))
+        return self._derivative(x, icoord)
 
     def DoDerivative(self, x: Any, icoord: int) -> float:
         """``DoDerivative(x, icoord)``: the partial derivative the caller gave."""
-        return float(self._gradient(np.asarray(x, dtype=np.float64), int(icoord)))
+        return self._derivative(x, icoord)
 
     def Clone(self) -> Any:
         """``Clone()``: another functor over the same function and gradient."""
+        if self._writes_gradient:
+            return type(self)(self._fn, self._ndim, self._gradient)
         return type(self)(self._fn, self._gradient, self._ndim)
 
     def HasGradient(self) -> bool:

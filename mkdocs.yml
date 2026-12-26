@@ -299,6 +299,7 @@ nav:
   - "std::memory_order is named on std and atomics accept it": discoveries/std-memory-order-is-named-on-std-and-atomics-accept-it.md
   - "ROOT's option parser groups only one-letter short flags": discoveries/roots-option-parser-groups-only-one-letter-short-flags.md
   - "ROOT's CladStorage is a std::vector over pyfit's gradient and curvature": discoveries/roots-clad-storage-is-a-vector-over-pyfits-gradient.md
+  - "RooFunctor bindings take ROOT's dimension-first GradFunctor": discoveries/roots-roofunctor-bindings-take-the-gradfunctor-dimension-first.md
 
 markdown_extensions:
   - admonition

@@ -2709,6 +2709,12 @@ initializes the available samplers.
   `RooGenericPdf`, `RooPolyVar`, `RooProduct` and `RooAddition`. `RooPolyFunc` is a polynomial
   in any number of variables built a term at a time (`addTerm`), and
   `RooPolyFunc.taylorExpand` expands a function about a point to first or second order.
+  `RooClassFactory.makePdfInstance` and `makeFunctionInstance` turn an expression and
+  its variables into a `RooGenericPdf` or `RooFormulaVar` without generated C++;
+  a custom integral expression is refused. `RooFunctorBinding`, `RooFunctor1DBinding`
+  and `RooFunctorPdfBinding` expose a `ROOT::Math::GradFunctor` (or `GradFunctor1D`) as
+  a RooFit value or density, accepting both its Python gradient and ROOT's
+  `(function, dimension, gradient-writer)` overload.
 - **Densities**: the standard shapes (Gaussian, exponential, polynomial, Chebychev, Bernstein,
   ARGUS, Crystal Ball, Breit-Wigner, Landau, Poisson, gamma, chi-square, non-central
   chi-square...). `RooBernstein`'s basis is mapped from `x`'s range, or from the one
