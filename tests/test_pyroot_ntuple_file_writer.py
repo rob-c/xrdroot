@@ -8,6 +8,8 @@ Python, so that every refusal and every path of the container is walked here too
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -311,12 +313,14 @@ def test_a_page_too_small_for_an_element_and_a_budget_too_small_are_refused() ->
     options.SetInitialUnzippedPageSize(1)
     with pytest.raises(writing.RException, match="too small for at least one element"):
         ROOT.RNTupleWriter.Recreate(model, "ntpl", "small.root", options)
+    assert not Path("small.root").exists()
     options.SetInitialUnzippedPageSize(4)
     options.SetPageBufferBudget(3)
     model = ROOT.RNTupleModel.Create()
     model.MakeField["float"]("y")
     with pytest.raises(writing.RException, match="page buffer memory budget too small"):
         ROOT.RNTupleWriter.Recreate(model, "ntpl", "budget.root", options)
+    assert not Path("budget.root").exists()
     options.SetPageBufferBudget(4)
     model = ROOT.RNTupleModel.Create()
     field = model.MakeField["float"]("y")
@@ -356,7 +360,7 @@ def test_a_key_of_a_file_is_read_out_of_the_bytes_a_program_walks() -> None:
 
     writer, _ = _written("MyNTuple", "walked.root", "kTFile")
     writer._destruct()
-    raw = open("walked.root", "rb").read()
+    raw = Path("walked.root").read_bytes()
     keys = []
     at = 100
     while at < len(raw):
@@ -670,3 +674,14 @@ def test_a_writer_counts_whether_the_pages_of_a_cluster_are_zipped_by_several_th
     counter = told.GetMetrics().GetCounter("RNTupleWriter.RPageSinkBuf.ParallelZip")
     expect((counter is None, False), (counter.GetValueAsInt(), 1))
     told._let_go()
+
+
+def test_dropping_a_file_writer_closes_the_container_it_made() -> None:
+    """ROOT's ``~RNTupleFileWriter`` closes ``fFile``: one made for a path owns that file."""
+    writer = writing.RNTupleFileWriter.Recreate(
+        "ntpl", "dropped.root", writing.RNTupleFileWriter.EContainerFormat.kTFile
+    )
+    handle = writer._out._handle
+    assert not handle.closed
+    del writer
+    assert handle.closed

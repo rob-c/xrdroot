@@ -588,7 +588,6 @@ class _Sink:
             raise RException(
                 f"cannot create an {writer} from a model with registered subfields"
             )
-        directory, self.file, self.owner = _directory(place, options)
         #: What the writer was told about itself: the metric set, and the settings a
         #: fill context's counters and a parallel writer's refusals are worked out from.
         self.options = options
@@ -596,6 +595,7 @@ class _Sink:
         fields = model.fields()
         _check_no_emulated_fields(fields)
         _check_page_sizes(options, fields)
+        directory, self.file, self.owner = _directory(place, options)
         #: How many bytes, unzipped, make a cluster full enough for a fill to say flush it.
         self.cluster_bytes = max(options.GetApproxZippedClusterSize(), 1)
         self.ntuple, self.names = self._create_ntuple(directory, str(name), model, fields, options)
@@ -1753,6 +1753,7 @@ class RNTupleFileWriter:
         self._hidden = bool(hidden)
         #: The file writer, for a ROOT container; the handle is then its own.
         self._out: Any = None
+        self._owns_out = False
         self._handle: Any = None
         self._bear = False
         self._pos = 0
@@ -1777,6 +1778,7 @@ class RNTupleFileWriter:
             made._write_bare_skeleton(options)
         else:
             made._out = _container_at(path, options)
+            made._owns_out = True
         return made
 
     @classmethod
@@ -1906,11 +1908,15 @@ class RNTupleFileWriter:
         if self._handle is not None:
             self._handle.close()
             self._handle = None
+        if self._owns_out:
+            self._out._handle.close()
+            self._out = None
+            self._owns_out = False
 
     reset = _destruct
 
     def __del__(self) -> None:
-        if getattr(self, "_handle", None) is not None:
+        if getattr(self, "_handle", None) is not None or getattr(self, "_owns_out", False):
             self._destruct()
 
     def _stored(self, payload: bytes, length: int) -> int:
