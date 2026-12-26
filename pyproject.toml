@@ -49,7 +49,7 @@ dependencies = [
   "pycxx @ git+https://github.com/rob-c/pycxx@v2.11.34",
   "pyspectrum @ git+https://github.com/rob-c/pyspectrum@v1.0.2",
   "pyminuit @ git+https://github.com/rob-c/pyminuit@v2.2.1",
-  "pyrdf @ git+https://github.com/rob-c/pyrdf@v2.9.10",
+  "pyrdf @ git+https://github.com/rob-c/pyrdf@v2.9.11",
   "pyrootfile @ git+https://github.com/rob-c/pyrootfile@v2.6.4",
   "pyhist @ git+https://github.com/rob-c/pyhist@v2.2.1",
   "pyfit @ git+https://github.com/rob-c/pyfit@v1.2.4",
