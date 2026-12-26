@@ -341,6 +341,7 @@ nav:
   - "A moment takes its parameters and every axis has its own": discoveries/a-moment-takes-the-parameters-it-is-handed-and-every-axis-has-its-own-moment.md
   - "An RVec field keeps its spelling and records read as objects": discoveries/an-rvec-field-keeps-its-spelling-and-records-read-as-objects.md
   - "A filled circle is a mask laid row by row": discoveries/a-filled-circle-is-a-mask-laid-row-by-row.md
+  - "A cached line processor outlives the module a test replaces": discoveries/a-cached-line-processor-outlives-the-module-a-test-replaces.md
 
 markdown_extensions:
   - admonition

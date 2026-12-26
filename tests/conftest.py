@@ -165,6 +165,26 @@ def _no_macro_variables():
 
 
 @pytest.fixture(autouse=True)
+def _no_installed_line_processor():
+    """Never let one test's installed C++ line processor run another test's line.
+
+    ``gROOT.ProcessLine`` keeps the translator's function in ``troot._PROCESSOR`` after the
+    first call that found it; a later test that replaces the translator module still sees
+    that cached callable unless the process starts each test without one.
+    """
+    import sys
+
+    troot = sys.modules.get("xrdroot.pyroot.core.troot")
+    saved = list(troot._PROCESSOR) if troot is not None else None
+    try:
+        yield
+    finally:
+        troot = sys.modules.get("xrdroot.pyroot.core.troot")
+        if troot is not None:
+            troot._PROCESSOR[:] = saved or []
+
+
+@pytest.fixture(autouse=True)
 def _no_pooled_connections():
     """Never let one test's connection be handed to the next.
 
