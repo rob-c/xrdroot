@@ -369,6 +369,7 @@ def test_a_class_is_made_and_unmade_and_its_methods_listed():
     made = named.New()
     named.Destructor(made)
     named.Destructor(ROOT.TH1F("h", "h", 1, 0, 1))
+    named.Destructor(object())
     unknown = ROOT.TClass("TNoSuch")
     expect(
         ((made.ClassName(), named.GetActualClass(made)), ("Named", named)),
