@@ -370,6 +370,18 @@ def test_a_typed_test_is_a_class_template_of_its_fixtures() -> None:
     assert "class Suite_Name_Test(" in python and "def TestBody(self):" in python
 
 
+def test_a_typed_test_reads_a_fixture_field_through_its_alias() -> None:
+    python = translate(
+        "#include <gtest/gtest.h>\n"
+        "template <typename T> class F : public testing::Test { protected: T value = T(4); };\n"
+        "typedef testing::Types<int, long> FTypes;\n"
+        "TYPED_TEST_SUITE(F, FTypes);\n"
+        "TYPED_TEST(F, Reads) { TestFixture::value += 1; EXPECT_EQ(TestFixture::value, 5); }\n"
+    )
+    assert python.count("self.value += 1") == 2
+    assert "ROOT.F__" not in python
+
+
 def test_a_fixture_calls_getparam_as_its_own_method() -> None:
     python = translate(
         "#include <gtest/gtest.h>\nclass F : public ::testing::TestWithParam<int> {};\n"

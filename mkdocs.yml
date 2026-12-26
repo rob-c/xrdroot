@@ -325,6 +325,7 @@ nav:
   - "A standalone RooDataSet key is read as its own collection": discoveries/a-standalone-roodataset-key-is-read-as-its-own-collection.md
   - "A linear variable sets the variable it turns": discoveries/a-linear-variable-sets-the-variable-it-turns.md
   - "An integral lists its observable before its function": discoveries/an-integral-lists-its-observable-before-its-function.md
+  - "A qualified data member in a method is read on this": discoveries/a-qualified-data-member-in-a-method-is-read-on-this.md
 
 markdown_extensions:
   - admonition
