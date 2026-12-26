@@ -233,6 +233,7 @@ class TMatrixT(TObject):
     #: The instance of this template over ``Float_t``, which ``TMatrixT<float>`` is.
     FLOAT: type[TMatrixT]
     CPP = "TMatrixT<double>"
+    __cpp_aliases__ = ("TMatrixD",)
     kZero, kUnit, kTransposed, kInverted, kAtA = kZero, kUnit, kTransposed, kInverted, kAtA
     kMult, kTransposeMult, kInvMult = kMult, kTransposeMult, kInvMult
     kMultTranspose, kPlus, kMinus = kMultTranspose, kPlus, kMinus
@@ -556,6 +557,7 @@ class TMatrixTSym(TMatrixT):
 
     SYMMETRIC = True
     CPP = "TMatrixTSym<double>"
+    __cpp_aliases__ = ("TMatrixDSym",)
 
     def EigenVectors(self, eigenValues: Any) -> TMatrixT:
         """``EigenVectors(values)``: the eigenvectors in columns, and their ``values``."""
@@ -601,6 +603,7 @@ class TMatrixTF(TMatrixT):
 
     DTYPE = np.dtype(np.float32)
     CPP = "TMatrixT<float>"
+    __cpp_aliases__ = ("TMatrixF",)
 
 
 class TMatrixTFSym(TMatrixTSym):
@@ -608,6 +611,7 @@ class TMatrixTFSym(TMatrixTSym):
 
     DTYPE = np.dtype(np.float32)
     CPP = "TMatrixTSym<float>"
+    __cpp_aliases__ = ("TMatrixFSym",)
 
 
 #: ``TMatrixD`` and ``TMatrixF``, and their symmetric kinds: ``F`` keeps ``Float_t``.

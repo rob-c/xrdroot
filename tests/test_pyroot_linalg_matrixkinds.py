@@ -266,11 +266,50 @@ def test_the_eigen_solvers_give_lapacks_numbers():
     vectors = eigen.GetEigenVectors()  # and a TMatrixD
     assert list(map(abs, (vectors(0, 0), vectors(0, 1)))) == [0, 1]
     assert list(map(abs, (vectors(1, 0), vectors(1, 1)))) == [1, 0]
-    assert eigen.GetEigenValues().shape == (2,)
     other = ROOT.TMatrixDEigen()
     other._assign(eigen)
     assert sorted(other.GetEigenValuesRe()) == pytest.approx([2, 3])
     assert eigen._destruct() is None
+
+
+def test_the_eigenvalues_are_a_block_diagonal_matrix():
+    """``GetEigenValues()`` answers a ``TMatrixD``, ROOT's block form, not a vector."""
+    matrix = ROOT.TMatrixD(2, 2)
+    matrix[0][0], matrix[1][1] = 2.0, 3.0
+    values = ROOT.TMatrixDEigen(matrix).GetEigenValues()
+    assert (values.GetNrows(), values.GetNcols()) == (2, 2)
+    assert [values(0, 0), values(0, 1), values(1, 0), values(1, 1)] == [3, 0, 0, 2]
+
+
+def test_a_complex_eigenpair_is_ordered_by_modulus_and_packed_as_a_two_by_two_block():
+    """ROOT orders eigenvalues by descending magnitude and puts a conjugate pair into a
+    2x2 real block, its positive imaginary part first; the oracle's 4x4 fixture gives these
+    numbers."""
+    matrix = ROOT.TMatrixD(4, 4)
+    entries = (
+        0.9901, -0.04032, -0.0669, -0.1163,
+        0.02073, 0.9891, -0.0546, -0.1351,
+        0.05771, 0.04076, 0.9931, -0.09409,
+        0.1259, 0.1355, 0.07992, 0.9795,
+    )  # fmt: skip
+    for at, value in enumerate(entries):
+        matrix.SetElement(at // 4, at % 4, value)
+    eigen = ROOT.TMatrixDEigen(matrix)
+    assert list(eigen.GetEigenValuesRe()) == pytest.approx(
+        [1.0000211760782873, 0.97590527754486578, 0.97590527754486578, 0.99996826883198076]
+    )
+    assert list(eigen.GetEigenValuesIm()) == pytest.approx(
+        [0, 0.21823894651926037, -0.21823894651926037, 0]
+    )
+    values = eigen.GetEigenValues()
+    assert [values(i, j) for i in range(4) for j in range(4)] == pytest.approx(
+        [
+            1.0000211760782873, 0, 0, 0,
+            0, 0.97590527754486578, 0.21823894651926037, 0,
+            0, -0.21823894651926037, 0.97590527754486578, 0,
+            0, 0, 0, 0.99996826883198076,
+        ]
+    )  # fmt: skip
 
 
 def test_the_symmetric_eigen_solver_gives_its_values_and_vectors_largest_first():

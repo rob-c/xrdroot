@@ -63,6 +63,21 @@ def test_an_overload_set_calls_the_candidate_the_arguments_fit() -> None:
     assert Holder.method is Holder.__dict__["method"]
 
 
+def test_a_matrix_typedef_names_its_own_matrix_in_an_overload_set() -> None:
+    """``CompareTMatrix(TMatrixD &, TMatrixD &)`` and its ``TMatrixF`` twin are distinct
+    overloads even though the matrices name their C++ class ``TMatrixT<double>`` and
+    ``TMatrixT<float>``."""
+    import xrdroot.pyroot as ROOT
+
+    chosen = rt.Overloaded(
+        "compare",
+        (lambda one: "double", 1, 1, (rt.AN_OBJECT,), ("TMatrixD",)),
+        (lambda one: "float", 1, 1, (rt.AN_OBJECT,), ("TMatrixF",)),
+    )
+    assert chosen(ROOT.TMatrixD()) == "double"
+    assert chosen(ROOT.TMatrixF()) == "float"
+
+
 def test_delete_runs_a_destructor_or_closes_a_file() -> None:
     events = []
     rt.delete(types.SimpleNamespace(_destruct=lambda: events.append("destructed")))

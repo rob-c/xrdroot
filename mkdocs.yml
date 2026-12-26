@@ -326,6 +326,7 @@ nav:
   - "A linear variable sets the variable it turns": discoveries/a-linear-variable-sets-the-variable-it-turns.md
   - "An integral lists its observable before its function": discoveries/an-integral-lists-its-observable-before-its-function.md
   - "A qualified data member in a method is read on this": discoveries/a-qualified-data-member-in-a-method-is-read-on-this.md
+  - "A matrix typedef matches its overload and a complex pair is a block": discoveries/a-matrix-typedef-matches-its-overload-and-a-complex-pair-is-a-block.md
 
 markdown_extensions:
   - admonition

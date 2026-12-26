@@ -728,21 +728,44 @@ class TMatrixDEigen(TObject):
     def _solved(self) -> None:
         if self._values is None:
             values, vectors = np.linalg.eig(self._a)
-            order = np.argsort(-np.abs(values), kind="stable")  # ROOT's: the largest first
+            # ROOT's Sort puts the largest eigenvalue magnitude first, with the
+            # positive-imaginary part of a conjugate pair before its partner.
+            order = sorted(
+                range(len(values)),
+                key=lambda at: (-abs(values[at]), -values[at].imag),
+            )
             self._values, self._vectors = values[order], vectors[:, order]
 
     def GetEigenValues(self) -> Any:
-        """``GetEigenValues()``: the eigenvalues, as a complex vector when they are complex."""
+        """``GetEigenValues()``: ROOT's block-diagonal matrix of real and complex pairs."""
         self._solved()
-        return np.array(self._values)
+        values = self._values
+        count = len(values)
+        block = TMatrixD(count, count)
+        at = 0
+        while at < count:
+            value = complex(values[at])
+            if value.imag != 0.0 and at + 1 < count:
+                partner = complex(values[at + 1])
+                block.SetElement(at, at, value.real)
+                block.SetElement(at, at + 1, value.imag)
+                block.SetElement(at + 1, at, -value.imag)
+                block.SetElement(at + 1, at + 1, partner.real)
+                at += 2
+            else:
+                block.SetElement(at, at, value.real)
+                at += 1
+        return block
 
     def GetEigenValuesRe(self) -> Any:
         """``GetEigenValuesRe()``: their real parts."""
-        return TVectorD(np.real(self.GetEigenValues()))
+        self._solved()
+        return TVectorD(np.real(self._values))
 
     def GetEigenValuesIm(self) -> Any:
         """``GetEigenValuesIm()``: their imaginary parts."""
-        return TVectorD(np.imag(self.GetEigenValues()))
+        self._solved()
+        return TVectorD(np.imag(self._values))
 
     def GetEigenVectors(self) -> Any:
         """``GetEigenVectors()``: the right eigenvectors, one per column."""
