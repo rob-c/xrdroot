@@ -98,3 +98,16 @@ def test_a_formula_at_one_point_is_a_float_and_over_a_column_an_array() -> None:
     assert point == 2.5
     column = formula.evaluate({"x": np.array([0.0, 1.0])})
     np.testing.assert_array_equal(column, [-0.5, 1.5])
+
+
+def test_a_roofit_formula_can_call_roots_math_density_functions() -> None:
+    """``ROOT::Math::gaussian_pdf`` is compiled into a RooFit formula like any C++ call."""
+    x = RooRealVar("x", "x", 0.0, -5, 5)
+    formula = RooFormula("ROOT::Math::gaussian_pdf(x, 1, 0)", [x])
+    assert formula.evaluate({}) == pytest.approx(1 / np.sqrt(2 * np.pi), rel=1e-15)
+    values = formula.evaluate({"x": np.array([0.0, 1.0])})
+    np.testing.assert_allclose(
+        values,
+        [1 / np.sqrt(2 * np.pi), np.exp(-0.5) / np.sqrt(2 * np.pi)],
+        rtol=1e-15,
+    )

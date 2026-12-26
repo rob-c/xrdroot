@@ -19,11 +19,13 @@ front of those allowed too.
 
 from __future__ import annotations
 
+import inspect
 import math
 from collections.abc import Callable
 from typing import Any
 
 import numpy as np
+from pymaths import rootmath
 
 from ..random import libm
 
@@ -265,6 +267,33 @@ FUNCTIONS: dict[str, Function] = {
     **CMATH,
     **{f"std::{name}": function for name, function in CMATH.items()},
 }
+
+
+def _root_math(function: Callable[..., float]) -> Function:
+    """A scalar ``ROOT::Math`` function over the arrays a formula is evaluated on."""
+    vectorised = np.vectorize(lambda *args: float(function(*args)), otypes=[np.float64])
+
+    def apply(*values: Array) -> Array:
+        with np.errstate(all="ignore"):
+            return vectorised(*values)
+
+    parameters = list(inspect.signature(function).parameters.values())
+    required = [
+        parameter
+        for parameter in parameters
+        if parameter.default is inspect.Parameter.empty
+    ]
+    return Function(len(required), len(parameters), apply)
+
+
+#: ``ROOT::Math::``'s scalar functions, which ROOT's formulas compile as C++.
+FUNCTIONS.update(
+    {
+        f"ROOT::Math::{name}": _root_math(getattr(rootmath, name))
+        for name in rootmath.__all__
+        if name[:1].islower()
+    }
+)
 
 
 def _strstr(haystack: Array, needle: Array) -> Array:

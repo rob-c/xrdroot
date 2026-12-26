@@ -140,6 +140,9 @@ def test_arithmetic_is_what_root_s_formulas_make_of_it(text, want):
         ("erf(0) + erfc(0) + tgamma(4) + lgamma(1)", 7),
         ("isnan(TMath::Sqrt(-1)) + isinf(pow(0, -1)) + isfinite(1)", 3),
         ("std::sqrt(9) + std::pow(2, 2)", 7),
+        ("ROOT::Math::gaussian_pdf(0, 1, 0)", 1 / math.sqrt(2 * math.pi)),
+        ("ROOT::Math::gaussian_pdf(0)", 1 / math.sqrt(2 * math.pi)),
+        ("ROOT::Math::breitwigner_pdf(0, 2)", 1 / math.pi),
     ],
 )
 def test_the_functions_are_tmath_s_and_c_s(text, want):
