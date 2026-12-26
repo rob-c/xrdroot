@@ -208,6 +208,8 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     ("DeserializeFeatureFlags", 3): (2,),
     ("DeserializeEnvelope", 4): (3,),
     ("SerializeEnvelopePostscript", 3): (2,),
+    # ``RRawFile::Readln(std::string &line)`` fills the cell a macro's string declared.
+    ("Readln", 1): (0,),
     ("Rannor", 2): (0, 1),
     ("Sphere", 4): (0, 1, 2),
     ("Circle", 3): (0, 1),
@@ -956,11 +958,13 @@ ROOT = Dialect(
             "DecodeNameCycle",
             "Recv",
             "RecvRaw",
+            "ReadAt",
             "ReadString",
+            "ReadV",
             "getline",
         }
     ),
-    buffer_functions=frozenset({"memset", "memcpy", "copy"}),
+    buffer_functions=frozenset({"begin", "memset", "memcpy", "copy"}),
     string_methods={"Data": _data},
     guards=frozenset(
         {
@@ -989,6 +993,16 @@ ROOT = Dialect(
             "TIter",
             "RNTupleWriter",
             "RFieldObject",
+            "RRawFile",
+            "RRawFileCurl",
+            "RRawFileDavix",
+            "RRawFileNetXNG",
+            "RRawFileUnix",
+            "ROOT::Internal::RRawFile",
+            "ROOT::Internal::RRawFileCurl",
+            "ROOT::Internal::RRawFileDavix",
+            "ROOT::Internal::RRawFileNetXNG",
+            "ROOT::Internal::RRawFileUnix",
             "ROOT::RResult",  # which throws over an error nobody read as its scope ends
             "RFile",
             "RPageSourceFile",

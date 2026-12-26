@@ -82,6 +82,13 @@ from .processor import (
     RNTupleProcessorOptionalPtr,
     RNTupleProcessorProvenance,
 )
+from .rawfile import (
+    RCurlConnection,
+    RRawFileCurl,
+    RRawFileDavix,
+    RRawFileNetXNG,
+    RRawFileUnix,
+)
 from .reading import (
     ENTupleInfo,
     GetProjectedFieldsOfModel,
@@ -182,6 +189,11 @@ __all__ = [
     "RNTupleWriteOptionsManip",
     "RMiniFileReader",
     "RRawFile",
+    "RRawFileCurl",
+    "RRawFileDavix",
+    "RRawFileNetXNG",
+    "RRawFileUnix",
+    "RCurlConnection",
     "RNTupleParallelWriter",
     "RNTupleFillContext",
     "RNTupleFillStatus",
@@ -244,6 +256,11 @@ INTERNAL: dict[str, Any] = {
     "RNTupleWriteOptionsManip": RNTupleWriteOptionsManip,
     "RMiniFileReader": RMiniFileReader,
     "RRawFile": RRawFile,
+    "RRawFileCurl": RRawFileCurl,
+    "RRawFileDavix": RRawFileDavix,
+    "RRawFileNetXNG": RRawFileNetXNG,
+    "RRawFileUnix": RRawFileUnix,
+    "RCurlConnection": RCurlConnection,
     "RNTupleCompressor": RNTupleCompressor,
     "RNTupleDecompressor": RNTupleDecompressor,
     "MakeUninitArray": MakeUninitArray,

@@ -29,6 +29,7 @@ from ...compression import compress, spelled
 from ...cppstd.cells import AttrRef, Cell, ItemRef
 from ...errors import UnsupportedFeatureError
 from ..stl import _Container, _Map, string
+from .buffers import _buffer_bytes, _buffer_filled
 from .context import Guarded
 from .fields import FieldType, RFieldPtr, part
 from .metrics import RNTupleMetrics, WriterMetrics
@@ -41,6 +42,7 @@ from .model import (
     _RValueError,
     _valid_name,
 )
+from .rawfile import RRawFile
 from .zip import RNTupleDecompressor
 
 __all__ = ["RNTupleWriteOptions", "RNTupleWriter", "RNTupleParallelWriter", "RNTupleFillContext",
@@ -1641,44 +1643,6 @@ class RNTupleAnchor:
         )
 
 
-def _buffer_bytes(held: Any, nbytes: int) -> bytes:
-    """``nbytes`` bytes of a C buffer a translated macro hands over: a cell, an array, a view.
-
-    A ``char`` cell is how a macro passes one byte - ``WriteBlob(&blob, 1, 1)`` - and an
-    ``std::make_unique<unsigned char[]>`` is an array; both are read here as the bytes they
-    are, without copying more than the call says was written.
-    """
-    if isinstance(held, Cell):
-        return bytes([int(held.value) & 0xFF]) * nbytes if nbytes == 1 else bytes(nbytes)
-    if isinstance(held, (bytes, bytearray, memoryview)):
-        return bytes(held[:nbytes])
-    whole = getattr(held, "tobytes", None)
-    if whole is not None:
-        return bytes(whole())[:nbytes]
-    try:
-        return memoryview(held)[:nbytes].tobytes()
-    except TypeError:
-        # A list of numbers a program built: the bytes its values stand for, as C reads them.
-        return bytes(int(value) & 0xFF for value in list(held)[:nbytes])
-
-
-def _buffer_filled(held: Any, data: bytes) -> None:
-    """Put ``data`` into a C buffer a macro hands over for reading into."""
-    if isinstance(held, Cell):
-        if data:
-            held.value = int(data[0])
-        return
-    if isinstance(held, (bytearray, memoryview)):
-        held[: len(data)] = data
-        return
-    view = memoryview(held)
-    try:
-        view[: len(data)] = data
-    except (TypeError, ValueError):
-        # A signed-char view of bytes written over: the numbers are the same.
-        held[: len(data)] = np.frombuffer(data, dtype=np.uint8).view(np.int8).tolist()
-
-
 def _rtf(buffer: bytearray, text: str) -> None:
     """A ``RTFString``: its length, then its bytes - ROOT's short form only."""
     encoded = text.encode()
@@ -2045,69 +2009,6 @@ def _packed_now() -> int:
     from ...writer import packed_now
 
     return int(packed_now())
-
-
-class RRawFile:
-    """``ROOT::Internal::RRawFile``: the bytes of a file, reached by offset and nothing else.
-
-    ROOT's RNTuple code reads a file through this rather than through ``TFile`` - finding an
-    RNTuple costs the header, the top directory's key list and a few keys, and reading them
-    is all this does.
-    """
-
-    def __init__(self, handle: Any, url: str) -> None:
-        self._handle, self._url = handle, url
-        self._size: int | None = None
-
-    @classmethod
-    def Create(cls, url: Any, options: Any = None) -> RRawFile:
-        """``RRawFile::Create``: a local path opened for reading."""
-        del options
-        try:
-            return cls(open(str(url), "rb"), str(url))
-        except OSError as why:
-            raise RException(f'open failed for file "{url}": {why.strerror or why}') from why
-
-    def get(self) -> RRawFile:
-        return self
-
-    def GetUrl(self) -> str:
-        return self._url
-
-    def GetFileSize(self) -> int:
-        if self._size is None:
-            self._handle.seek(0, 2)
-            self._size = int(self._handle.tell())
-        return self._size
-
-    def ReadAt(self, buffer: Any, nbytes: Any, offset: Any) -> int:
-        """``ReadAt``: up to ``nbytes`` bytes into ``buffer``, and how many there were."""
-        count = int(nbytes)
-        self._handle.seek(int(offset))
-        data = self._handle.read(count)
-        _buffer_filled(buffer, data)
-        return len(data)
-
-    def ReadV(self, buffer: Any, nbytes: Any, offsets: Any) -> int:
-        """``ReadV``: the bytes at each offset in turn, gathered into one buffer."""
-        pieces = []
-        for offset in offsets:
-            self._handle.seek(int(offset))
-            pieces.append(self._handle.read(int(nbytes)))
-        whole = b"".join(pieces)
-        _buffer_filled(buffer, whole)
-        return len(whole)
-
-    def Close(self) -> None:
-        if self._handle is not None:
-            self._handle.close()
-            self._handle = None
-
-    _destruct = Close
-
-    def __del__(self) -> None:
-        if getattr(self, "_handle", None) is not None:
-            self.Close()
 
 
 #: The class names ROOT gives the key of a subdirectory, whichever wrote it.

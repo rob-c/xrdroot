@@ -185,8 +185,10 @@ def test_a_file_that_can_not_be_opened_is_refused_in_roots_own_words() -> None:
         writing.RNTupleFileWriter.Recreate(
             "MyNTuple", "/can/not/open", writing.RNTupleFileWriter.EContainerFormat.kTFile
         )
+    raw = writing.RRawFile.Create("/can/not/open")
+    assert not raw.IsOpen()  # ROOT opens a raw file the first time it is read, not when made
     with pytest.raises(writing.RException, match='open failed for file "/can/not/open"'):
-        writing.RRawFile.Create("/can/not/open")
+        raw.GetFileSize()
 
 
 def test_an_anchor_that_does_not_match_its_checksum_is_a_damaged_file() -> None:

@@ -127,3 +127,29 @@ def test_characters_given_a_grid_fill_it_in_the_order_c_lays_them_down(
     """
     # The braced list is a run of bytes, so ``grid[1][0]`` is the fourth of them.
     assert output(capsys, source) == "abc|d|100\n"
+
+
+def test_a_char_array_a_raw_file_writer_reads_into_is_a_buffer() -> None:
+    """``ReadAt`` and ``ReadV`` take memory a raw file writes into, not immutable text."""
+    text = translate(
+        "void t() {\n"
+        "char tail[4];\nf.ReadAt(tail, 4, 0);\n"
+        "char buffer[2];\nf.ReadV(buffer, 2);\n"
+        "char grid[4];\nstd::begin(grid);\n"
+        "}\n",
+        "t.C",
+    )
+    assert "tail = array('char', 4)" in text
+    assert "buffer = array('char', 2)" in text
+    assert "grid = array('char', 4)" in text
+
+
+def test_readln_gives_its_string_a_cell_and_reads_its_value() -> None:
+    """``Readln(std::string &)`` writes through the cell a macro's string lives in."""
+    text = translate(
+        'void t() {\nstd::string line;\nf.Readln(line);\nprintf("%s\\n", line.c_str());\n}\n',
+        "t.C",
+    )
+    assert "line = Cell('')" in text
+    assert "f.Readln(line)" in text
+    assert "line.value" in text

@@ -276,3 +276,16 @@ def test_a_page_reference_without_its_destructor_is_refused_by_name(monkeypatch)
     monkeypatch.delattr(RPageRef, "_destruct")
     with pytest.raises(MacroError, match="'RPageRef' object has no attribute '_destruct'"):
         run_source(PAGE_REF, "t.C", root=ROOT)
+
+
+def test_a_raw_file_reader_is_destroyed_as_its_scope_ends():
+    """Both a stack ``RRawFileCurl`` and a ``unique_ptr<RRawFileNetXNG>`` close at the brace."""
+    direct = body('{\nRRawFileCurl f("http://example.org/a.root");\n}\n')
+    expect(("finally:" in direct, True), ("f._destruct()" in direct, True))
+    smart = translate(
+        "using ROOT::Internal::RRawFileNetXNG;\n"
+        "void t() {\n{\nauto f = std::make_unique<RRawFileNetXNG>("
+        '"root://example.org//a.root");\n}\n}\n',
+        "t.C",
+    )
+    expect(("finally:" in smart, True), ("f._destruct()" in smart, True))
