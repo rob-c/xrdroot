@@ -12,7 +12,7 @@ concurrency:
 
 env:
   FORCE_COLOR: "1"
-  UV_CACHE_DIR: ${{ runner.temp }}/uv-cache
+  UV_CACHE_DIR: /tmp/uv-cache
 
 jobs:
   lint:
