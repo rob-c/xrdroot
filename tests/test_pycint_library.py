@@ -434,6 +434,31 @@ def test_a_copy_of_a_loaded_library_s_header_beside_a_macro_is_the_library_s_hea
     assert loading._digest(gone) == gone  # a file not there is like no other
 
 
+def test_a_class_a_program_derives_from_a_library_s_header_inherits_the_library_s_methods(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    # VectorisedPDFTests: the header declares PDFTest and the library defines its members;
+    # a test's class derives from it in a program of its own and calls resetParameters.
+    write("Base.h", """
+        struct Marker { int m; };
+        struct Base { int f() const; };
+    """)
+    base = write("Base.cxx", """
+        #include "Base.h"
+        int Base::f() const { return 7; }
+    """)
+    main = write("main.cxx", """
+        #include "Base.h"
+        #include <cstdio>
+        struct Derived : Base, Marker { int g() const { return f() + 1; } };
+        int main() { Derived d; printf("%d\\n", d.g()); return 0; }
+    """)
+    build_library("Base", [base, Path("Base.h")])
+    assert load("libBase") == 0
+    run_program([main])
+    assert capfd.readouterr().out.startswith("8\n")
+
+
 def test_a_macro_compiled_against_a_loaded_library_calls_the_library_s_bodies() -> None:
     # `macro.C+` is a library of its own, and cling's link makes its calls into the loaded
     # library's: a class its header only declares is constructed by that library's code.

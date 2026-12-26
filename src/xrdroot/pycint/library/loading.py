@@ -655,12 +655,28 @@ def _rebound(module: dict[str, Any], made: Translation, headers: dict[str, Loade
     for name, file in _defined_in(made):
         loaded = owners.get(file)
         if loaded is not None and name in loaded.module:
-            module[name] = _linked(loaded.module[name], module.get(name))
+            local = module.get(name)
+            module[name] = linked = _linked(loaded.module[name], local)
+            _rebase(module, local, linked)
 
 
 def _linked(held: Any, made: Any) -> Any:
     """The one definition of what two translations each made from a header."""
     return completed(held, made) if same_class(held, made) else held
+
+
+def _rebase(module: dict[str, Any], local: Any, linked: Any) -> None:
+    """What in ``module`` derived from the header's copy of a class derives from the library's.
+
+    ``class Derived : Base`` is built on the copy the header made, which only declares the
+    methods the library defines in its .cxx; rebasing it puts the library's own class under
+    it, so a method inherited from ``Base`` is the one the library wrote.
+    """
+    if not isinstance(local, type):
+        return
+    for value in list(module.values()):
+        if isinstance(value, type) and local in value.__bases__:
+            value.__bases__ = tuple(linked if base is local else base for base in value.__bases__)
 
 
 def _owners(included: list[str], headers: dict[str, Loaded]) -> dict[str, Loaded]:

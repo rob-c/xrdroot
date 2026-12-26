@@ -281,6 +281,7 @@ nav:
   - "A clone carries its source's reference table": discoveries/a-clone-carries-its-sources-reference-table.md
   - "An overlap check samples the surface a shape is drawn at": discoveries/an-overlap-check-samples-the-surface-a-shape-is-drawn-at.md
   - "A result nobody reads throws at the semicolon that destroys it": discoveries/a-result-nobody-reads-throws-at-the-semicolon-that-destroys-it.md
+  - "A class derived from a library header's class is rebased on the library's": discoveries/a-class-derived-from-a-library-headers-class-is-rebased-on-the-librarys.md
   - Instructions:
       - Triage merge conflicts before delegating: instructions/triage-merge-conflicts-mechanically-before-delegating-and-never.md
   - "A NumPy 2 breakage needs a second venv": instructions/a-second-venv-built-as-ci-builds-it-is-the-only-way-to-see-a-numpy-2.md
