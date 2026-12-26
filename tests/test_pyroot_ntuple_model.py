@@ -15,6 +15,12 @@ from xrdroot.pyroot.ntuple.model import RFieldBase, RResult, RSimpleField
 from xrdroot.rntuple.writer import RecordSpec
 
 
+def _spec_matches(found, wanted: str) -> bool:
+    if isinstance(found.spec, fields.CollectionSpec):
+        return (found.spec.cxx, found.spec.item) == (wanted, found.dtype)
+    return found.spec == wanted
+
+
 @pytest.mark.parametrize(
     ("cxx", "kept", "spec"),
     [
@@ -37,7 +43,7 @@ from xrdroot.rntuple.writer import RecordSpec
 )
 def test_a_field_type_is_kept_by_the_name_roots_files_use(cxx, kept, spec) -> None:
     found = field_type(cxx)
-    assert (found.cxx, found.spec) == (kept, spec)
+    assert found.cxx == kept and _spec_matches(found, spec)
 
 
 @pytest.mark.parametrize("cxx", ["TVector3*", "auto", "foo<int>", "std::vector<flaot>"])

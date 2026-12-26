@@ -142,6 +142,113 @@ def test_an_rvec_typedef_is_the_rvec_of_the_number_it_names() -> None:
            (field_type("ROOT::RVecULL").vector, True))  # fmt: skip
 
 
+def _nested_ntuple(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A file holding records, collections of them, nested records and an RVec field."""
+    from xrdroot.pyroot.ntuple.fields import field_type
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "NestedStruct.h").write_text(
+        "#include <vector>\n"
+        "struct NestedElectron { float pt; };\n"
+        "struct NestedJet { std::vector<NestedElectron> electrons; };\n"
+    )
+    build_dictionary("NestedStruct", [Path("NestedStruct.h")])
+    model = ROOT.RNTupleModel.Create()
+    electron = model.MakeField["NestedElectron"]("electron")
+    electron.pt = 137.0
+    assert field_type("NestedElectron").value(electron) is electron
+    vec = model.MakeField["std::vector<NestedElectron>"]("VecElectron")
+    for _ in range(2):
+        vec.push_back(electron)
+    jet = model.MakeField["NestedJet"]("jet")
+    jet.electrons.push_back(electron)
+    jets = model.MakeField["std::vector<NestedJet>"]("jets")
+    jets.push_back(jet)
+    rvec = model.MakeField["ROOT::RVecI"]("rvec")
+    rvec.push_back(1)
+    writer = ROOT.RNTupleWriter.Recreate(
+        ROOT.std.move(model), "ntuple", str(tmp_path / "nested.root")
+    )
+    writer.Fill()
+    writer._destruct()
+    return tmp_path / "nested.root"
+
+
+def test_nested_records_are_objects_and_an_rvec_keeps_its_spelling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _nested_ntuple(tmp_path, monkeypatch)
+    source = ROOT.RDF.RNTupleDS("ntuple", str(path))
+    expect(
+        (source.GetTypeName("rvec"), "ROOT::VecOps::RVec<std::int32_t>"),
+        (source.GetTypeName("VecElectron.pt"), "ROOT::VecOps::RVec<float>"),
+        (
+            source.GetTypeName("jets.electrons.pt"),
+            "ROOT::VecOps::RVec<ROOT::VecOps::RVec<float>>",
+        ),
+    )
+    source.SetNSlots(1)
+    source.Initialize()
+    one = source._value("electron", 0)
+    listed = source._value("VecElectron", 0)
+    jet_one = source._value("jet", 0)
+    jets_one = source._value("jets", 0)
+    nested = source._value("jets.electrons", 0)
+    expect(
+        (one.pt, 137.0),
+        ([item.pt for item in listed], [137.0, 137.0]),
+        (jet_one.electrons[0].pt, 137.0),
+        (jets_one[0].electrons[0].pt, 137.0),
+        (nested[0][0].pt, 137.0),
+    )
+    source.close()
+
+
+def test_a_define_reads_a_record_and_a_collection_of_records_as_objects(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _nested_ntuple(tmp_path, monkeypatch)
+    frame = ROOT.RDataFrame(ROOT.RDF.RNTupleDS("ntuple", str(path)))
+    seen: list[tuple[float, float]] = []
+
+    def total(es: list, vss: list) -> np.ndarray:
+        for electron, electrons in zip(es, vss, strict=True):
+            seen.append((electron.pt, electrons[0].pt))
+        return np.asarray(
+            [electron.pt + electrons[0].pt for electron, electrons in zip(es, vss, strict=True)],
+            dtype=np.float64,
+        )
+
+    result = frame.Define("total", total, ["electron", "VecElectron"]).Sum["double"]("total")
+    assert result.GetValue() == 274.0 and seen == [(137.0, 137.0)]
+    frame.close()
+
+
+def test_the_sequence_element_of_an_array_ignores_its_size() -> None:
+    from xrdroot.pyroot.ntuple.fields import field_type
+    from xrdroot.pyroot.rdf.ntuplesource import (
+        _converted_value,
+        _needs_objects,
+        _sequence_element,
+        _values_as,
+    )
+    from xrdroot.pyroot.rdf.readers import _element
+
+    expect(
+        (_sequence_element("std::array<float,2>"), "float"),
+        (_sequence_element("std::vector<NestedElectron>"), "NestedElectron"),
+        (_sequence_element("float"), ""),
+        (_needs_objects("std::vector<NestedElectron>"), True),
+        (_needs_objects("std::vector<float>"), False),
+        (_converted_value("std::vector<NestedElectron>", 7), 7),
+        (_values_as("NestedElectron", 7), 7),
+        (
+            _element(field_type("ROOT::VecOps::RVec<ROOT::VecOps::RVec<float>>")),
+            "std::vector<float>",
+        ),
+    )
+
+
 def test_a_member_read_from_an_object_and_not_a_dict() -> None:
     from xrdroot.pyroot.rdf.ntuplesource import _member_of
 

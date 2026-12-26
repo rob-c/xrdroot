@@ -54,3 +54,17 @@ def test_an_rvec_of_a_record_is_the_std_vector_field_of_the_same_items() -> None
     """``ROOT::RVec<T>`` keeps ROOT's ``ROOT::VecOps::RVec<T>`` field name, matching
     ``RRVecField`` while storing its items in the same collection layout."""
     assert field_type("ROOT::RVec<TVector3>").cxx == "ROOT::VecOps::RVec<TVector3>"
+
+
+def test_an_rvec_of_numbers_keeps_its_spelling_in_the_files_descriptor() -> None:
+    model = ROOT.RNTupleModel.Create()
+    rvec = model.MakeField["ROOT::RVecI"]("rvec")
+    rvec.push_back(1)
+    rvec.push_back(2)
+    writer = ROOT.RNTupleWriter.Recreate(ROOT.std.move(model), "ntpl", "rvec.root")
+    writer.Fill()
+    writer._destruct()
+    reader = ROOT.RNTupleReader.Open("ntpl", "rvec.root")
+    descriptor = reader.GetDescriptor()
+    field = descriptor.GetFieldDescriptor(descriptor.FindFieldId("rvec"))
+    assert field.GetTypeName() == "ROOT::VecOps::RVec<std::int32_t>"

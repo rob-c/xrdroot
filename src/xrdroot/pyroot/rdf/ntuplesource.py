@@ -109,6 +109,34 @@ def _renamed(kind: Any) -> str:
     return text
 
 
+def _sequence_element(kind: str) -> str:
+    """The type a sequence holds, however it is spelled; empty for anything else."""
+    for head in SEQUENCES:
+        if kind.startswith(head) and kind.endswith(">"):
+            inner = kind[len(head) : -1].strip()
+            return inner.rsplit(",", 1)[0].strip() if head == "std::array<" else inner
+    return ""
+
+
+def _converted_value(kind: str, value: Any) -> Any:
+    """One row as ROOT reads it: records as objects, collections item by item."""
+    element = _sequence_element(kind)
+    if element and isinstance(value, list):
+        return [_converted_value(element, item) for item in value]
+    if _record_members(kind) is not None:
+        made = _object(kind, value)
+        return value if made is None else made
+    return value
+
+
+def _needs_objects(kind: str) -> bool:
+    """Whether a type, or anything a sequence of it holds at any depth, is a record."""
+    if _record_members(kind) is not None:
+        return True
+    element = _sequence_element(kind)
+    return bool(element and _needs_objects(element))
+
+
 def _converted(kind: str, rows: Any) -> Any:
     """Rows as ROOT reads them: a record as an object of its class, and a collection's
     elements too.
@@ -119,9 +147,8 @@ def _converted(kind: str, rows: Any) -> Any:
     """
     if _record_members(kind) is not None:
         return [row if (made := _object(kind, row)) is None else made for row in rows]
-    element = _element_of(kind)
-    if element and _record_members(element) is not None:
-        return [[_object(element, item) for item in row] for row in rows]
+    if _needs_objects(kind):
+        return [_converted_value(kind, row) for row in rows]
     return rows
 
 
@@ -142,9 +169,11 @@ def _object(kind: str, row: Any) -> Any:
 
 def _values_as(kind: str, value: Any) -> Any:
     """One member's value as its own field's type reads it: a record as its object too."""
-    if isinstance(value, list):
-        return [_object(kind, item) for item in value]
-    return _object(kind, value)
+    element = _sequence_element(kind)
+    if element and isinstance(value, list):
+        return [_values_as(element, item) for item in value]
+    made = _object(kind, value)
+    return value if made is None else made
 
 
 def _record_members(kind: str) -> tuple[tuple[str, str], ...] | None:
@@ -264,9 +293,11 @@ def _leaves(values: Any) -> Any:
 
 
 def _as_rvec(kind: str) -> str:
-    """Spell a projected collection member as ``ROOT::VecOps::RVec<T>``."""
-    if kind.startswith("std::vector<") and kind.endswith(">"):
-        return f"ROOT::VecOps::RVec<{kind[12:-1]}>"
+    """Spell a projected collection member as ``ROOT::VecOps::RVec<T>``, at every depth."""
+    if kind.startswith(("std::vector<", "ROOT::VecOps::RVec<", "ROOT::RVec<")) and kind.endswith(
+        ">"
+    ):
+        return f"ROOT::VecOps::RVec<{_as_rvec(kind[kind.index('<') + 1 : -1])}>"
     return kind
 
 

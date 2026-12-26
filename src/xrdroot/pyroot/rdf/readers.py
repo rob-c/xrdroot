@@ -416,4 +416,6 @@ def _unchanged(row: Any) -> Any:
 
 
 def _element(kind: Any) -> str:
-    return str(kind.cxx.partition("<")[2][:-1])
+    return str(kind.cxx.partition("<")[2][:-1]).replace(
+        "ROOT::VecOps::RVec<", "std::vector<"
+    )

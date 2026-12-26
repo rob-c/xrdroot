@@ -295,11 +295,18 @@ def _record_value(kind: FieldType, data: Any) -> Any:
     assert kind.members is not None
     if kind.product:
         return _product_value(kind, data)
+    if not isinstance(data, Mapping):
+        return data
     members = {
         name: member.value(data[key])
         for name, member in kind.members
         if (key := data_key(name, member)) in data
     }
+    return _made_record(kind, members)
+
+
+def _made_record(kind: FieldType, members: dict[str, Any]) -> Any:
+    """The object a declared record becomes, or the plain members when no class is known."""
     made = _default_object(kind.cxx)
     if made is None:
         return members
@@ -698,6 +705,13 @@ def _leaf_spec(kind: FieldType) -> Any:
         return WrapperSpec(kind.cxx, kind.leaf.spec)
     if kind.leaf is not None and kind.leaf.precision is not None:
         return [kind.leaf.precision]
+    return _rvec_or_leaf_spec(kind)
+
+
+def _rvec_or_leaf_spec(kind: FieldType) -> Any:
+    """An RVec of numbers is a collection under its own spelling; anything else is its column."""
+    if kind.vector and kind.dtype is not None and kind.cxx.startswith("ROOT::VecOps::RVec<"):
+        return CollectionSpec(kind.cxx, kind.dtype)
     return kind.cxx if (kind.bits or kind.dtype is not None) else str
 
 
@@ -985,7 +999,7 @@ def refused_class(cxx: Any) -> str:
     ``TClass::GetClass("my::Struct")`` answers nothing for a class no dictionary describes.
     """
     text = _spelled(str(cxx))
-    if "<" in text or not _is_class(text):
+    if "<" in text or not _is_class(text) or _rvec_spelling(text) is not None:
         return ""
     if text == "TObject":
         return "TObject is only supported through RField<TObject>"
