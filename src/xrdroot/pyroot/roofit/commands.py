@@ -11,9 +11,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from ...roofit import detail, hs3, messages
+from ...roofit import hs3, messages
 from ...roofit.cmdargs import RooCmdArg
 from ...roofit.variables import RooConstVar
+from . import batch
 
 __all__ = ["RooFit", "COMMANDS"]
 
@@ -215,6 +216,15 @@ class EvalBackend(RooCmdArg):
     """``RooFit::EvalBackend("cpu")``, or ``EvalBackend::Cpu()``: the command saying how a
     likelihood is evaluated. Every backend evaluates the same numbers here."""
 
+    class Value:
+        """``EvalBackend::Value``: the backends as the enum's members, by their names."""
+
+        Legacy = "legacy"
+        Cpu = "cpu"
+        Cuda = "cuda"
+        Codegen = "codegen"
+        CodegenNoGrad = "codegen_no_grad"
+
     def __init__(self, backend: Any = "cpu") -> None:
         text = backend._backend if isinstance(backend, EvalBackend) else str(backend).lower()
         if text not in BACKENDS:
@@ -264,8 +274,13 @@ class _Namespace:
             setattr(self, name, number)
         for name, bit in messages.TOPICS.items():
             setattr(self, name, bit)
-        #: ``RooFit::Detail``: the JSON document RooFit's own writers build.
-        self.Detail = detail.Detail
+        #: ``RooFit::Detail``: the JSON document RooFit's own writers build, and the
+        #: normalisation-set template a compiled model is made with.
+        self.Detail = batch.Detail
+        #: ``RooFit::Evaluator``: a compiled model evaluated over a batch of columns.
+        self.Evaluator = batch.Evaluator
+        #: ``RooFit::BatchModeDataHelpers``: a dataset's columns as spans by variable name.
+        self.BatchModeDataHelpers = batch.BatchModeDataHelpers
         #: ``RooFit::JSONIO``: the exporters and importers an HS3 document is written through.
         self.JSONIO = hs3.JSONIO
         self.NumIntegration = messages.TOPICS["NumericIntegration"]
