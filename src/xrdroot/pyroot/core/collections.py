@@ -169,8 +169,16 @@ def _looked_up(name: Any) -> str | None:
 
 
 def _held_object(obj: Any) -> Any:
-    """The object a typed range element stands for, or ``obj`` itself."""
-    return obj._object if isinstance(obj, TypedElement) else obj
+    """The object a typed range element stands for, or ``obj`` itself.
+
+    A cleanup list's finaliser runs after the object a weak proxy points at is already
+    gone; the proxy itself is still the identity the list holds, so leave it as it is
+    instead of asking a dead proxy what class it has.
+    """
+    try:
+        return obj._object if isinstance(obj, TypedElement) else obj
+    except ReferenceError:
+        return obj
 
 
 def _recurses(obj: Any) -> bool:

@@ -87,6 +87,15 @@ def test_the_cleanup_list_does_not_own_chains_even_after_a_lookup_by_name():
     assert not cleanups.Contains(another)
 
 
+def test_a_dead_cleanup_proxy_is_removed_without_being_dereferenced():
+    cleanups = ROOT.gROOT.GetListOfCleanups()
+    chain = ROOT.TChain("gone")
+    proxy = chain._cleanup_proxy
+    del chain
+    gc.collect()
+    assert cleanups.Remove(proxy) is None
+
+
 def test_declared_nested_pointer_collections_round_trip_nulls_empty_rows_and_values():
     ROOT.gInterpreter.Declare("""
         struct RowItem { int value = 7; };
