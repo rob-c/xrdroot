@@ -799,7 +799,7 @@ def _aclic_selected(raw_text: str, found: Declared) -> list[str]:
     own = declared_in(stripped).classes
     linked = linkdef_class_rules(raw_text)
     chosen = list(dict.fromkeys([*own, *linked]))
-    return chosen if chosen and len(chosen) < len(found.classes) else []
+    return chosen if chosen and set(chosen) != set(found.classes) else []
 
 
 def build_aclic(

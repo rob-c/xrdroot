@@ -14,7 +14,7 @@ import xrdroot.pyroot as ROOT
 from xrdroot.cli import main as cli_main
 from xrdroot.pycint.library import build_dictionary, load
 from xrdroot.pycint.library.build import _aclic_selected, build_aclic
-from xrdroot.pycint.library.loading import parse_rootmap, unload
+from xrdroot.pycint.library.loading import load_library, parse_rootmap, unload
 from xrdroot.pycint.library.manifest import generate_rootmap, read, write_rootmap
 from xrdroot.pycint.library.selection import selection_metadata
 from xrdroot.pyroot.core.objects import SetOwnership, get_ownership
@@ -425,6 +425,23 @@ def test_aclic_selects_macro_local_classes_over_included_headers(tmp_path: Path)
     assert build_aclic(standalone, "Solo_h", tmp_path).selected == []
     solo_decl = type("D", (), {"classes": ["Solo"]})()
     assert _aclic_selected("struct Solo { int k; };\n", solo_decl) == []
+
+
+def test_aclic_selects_a_linked_template_instance_and_gives_it_streamer_info(
+    tmp_path: Path,
+) -> None:
+    macro = tmp_path / "box.C"
+    macro.write_text(
+        "template <int N> struct Box { int value; };\n#pragma link C++ class Box<3>+;\n",
+        encoding="utf-8",
+    )
+    built = build_aclic(macro, "Box_h", tmp_path)
+    assert "Box<3>" in built.selected
+    load_library(built)
+    found = TClass.GetClass("Box<3>")
+    assert found is not None
+    info = found.GetStreamerInfo()
+    assert info is not None and info.GetNelement() == 0
 
 
 def test_cpycppyy_type_and_scope_checks() -> None:

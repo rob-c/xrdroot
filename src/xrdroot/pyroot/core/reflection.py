@@ -209,6 +209,20 @@ def _filled(
 #: The classes made of a template for one set of arguments, by the name they were asked for.
 _INSTANCES: dict[str, type] = {}
 
+#: Template instances a dictionary selected without a translated class behind them: ACLiC's
+#: ``#pragma link`` can name one whose template body the translator wrote as a stand-in.
+SELECTED_INSTANCES: set[str] = set()
+
+
+def note_selected_instance(name: str) -> None:
+    """Note a template instance a dictionary selected, whose class translation is a stand-in.
+
+    ROOT's dictionary has the instantiation's layout from the template it compiled; where the
+    translation could only write the template's stand-in, the selection still makes TClass
+    describe the instance - with an empty layout rather than no streamer information at all.
+    """
+    SELECTED_INSTANCES.add(_known_as(name))
+
 
 def instantiated_class(name: str) -> type | None:
     """The class a name with template arguments makes of the template a dictionary declares.
@@ -735,6 +749,7 @@ def _expand_template_defaults(text: str, depth: int = 0) -> str:
 def forget_dictionaries() -> None:
     """A fresh session's state: the dictionaries a library gave are not there any more."""
     GENERATED.clear()
+    SELECTED_INSTANCES.clear()
     FORWARD.clear()
     UNSELECTED_DICT.clear()
     _WARNED_UNSELECTED.clear()
@@ -2524,6 +2539,8 @@ class TClass(TNamed):
             return catalogue_of(cls, warn=False).info(name)
         if _synthetic_pair(self._name) and self._name not in FILE_INFOS:
             return _pair_layout(self._name)
+        if self._name in SELECTED_INSTANCES:
+            return (0, 1, ())
         return INFOS.get(self._name)
 
     def _file_layout(self) -> tuple[int, int, tuple[Element, ...]] | None:

@@ -33,4 +33,7 @@ ROOT's `TSplitType::ShortType(std::string &answer, int mode)` writes through its
 
 - `ShortType` on a spelling that carries a `>` inside parentheses — `std::conditional<(1 < 32), int, float>` — answers `std::conditional<(1<32),int,floa> >`. The truncation is in `cppstd.typenames`'s parser, which is not paren-aware; the fix belongs in that project.
 - `ResolveTypedef("const mytype_t&")` answers `const const int&` where ROOT answers `const int&`: the `const` of the typedef's target is not collapsed against the one in front of it.
-- `SplitType`'s last line needs `.L file_16199.C+` to register a `#pragma link`-selected template instantiation (`o2::dataformats::AbstractRef<25,5,2>`) as a class `TClass::GetClass` knows, so `GetStreamerInfo()` answers a layout. Our ACLiC build writes the library but registers no such class, so the test's `si->ls("noaddr")` runs on nothing.
+
+## An ACLiC `#pragma link` may name a template instance the translation only stubbed
+
+`SplitType`'s last line runs `.L file_16199.C+` and asks `TClass::GetClass("o2::dataformats::AbstractRef<25,5,2>")` for its `TStreamerInfo`. `_aclic_selected` used to drop the whole selection whenever its length was not smaller than the classes the translator found, so a `#pragma link` naming a template instance that the translator wrote as an uninstantiated stand-in vanished from `Library.selected` and no dictionary was noted for it. The selection now survives whenever it differs from the translated class list, and loading notes any selected name carrying `<` through `note_selected_instance`, which gives `TClass` an empty layout so `GetStreamerInfo()` answers a `TStreamerInfo` whose `ls` runs (the template's members are not translated for the stand-in).

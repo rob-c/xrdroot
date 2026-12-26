@@ -35,7 +35,7 @@ import fnmatch
 import hashlib
 import os
 import sys
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
@@ -444,6 +444,16 @@ def _dictionaried(loaded: Loaded) -> None:
     FORWARD.update(set(declared).difference(classes))
     _note_unselected_dict(loaded, selected)
     note_generated_dictionary(";".join(classes), loaded.library.name)
+    _note_selected_instances(selected)
+
+
+def _note_selected_instances(selected: Sequence[str]) -> None:
+    """Note the template instances a selection names so TClass gives each streamer info."""
+    from ...pyroot.core.reflection import note_selected_instance
+
+    for name in selected:
+        if "<" in name:
+            note_selected_instance(name)
 
 
 def _note_compiled(loaded: Loaded) -> None:
