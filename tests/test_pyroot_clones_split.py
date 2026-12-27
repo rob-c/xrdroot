@@ -462,6 +462,63 @@ def test_a_split_collection_read_into_a_pointer_is_the_clones_array_it_points_at
     back.Close()
 
 
+#: ``roottest``'s ``root/tree/array`` ``TestObj`` classes: a split ``TClonesArray`` element
+#: holds a fixed array of a plain class, whose two fields each element must keep.
+NESTED_ARRAYS = r"""
+#include "TClonesArray.h"
+class NestedParticle {
+public:
+   int t[2];
+   int nt;
+   NestedParticle() { Clear(); }
+   void Init(int v) { nt = 2 + v; t[0] = t[1] = 1 + v; }
+   void Clear() { nt = 2; t[0] = t[1] = 1; }
+};
+class NestedReconstruction : public TObject {
+public:
+   NestedParticle p[2];
+   int np;
+   NestedReconstruction(int v = 0) { Init(v); }
+   void Init(int v) { np = 2 + v; p[0].Init(v); p[1].Init(v); }
+   ClassDefOverride(NestedReconstruction, 1)
+};
+class NestedAll {
+public:
+   TClonesArray r;
+   NestedAll() : r("NestedReconstruction", 6) {}
+   void Init(int v = 0) {
+      for (int i = 0; i < 6; ++i) new (r[i]) NestedReconstruction(v);
+   }
+};
+"""
+
+
+def test_a_fixed_array_of_objects_in_a_split_collection_keeps_each_object(tmp_path):
+    """``roottest/root/tree/array/objArrayTest2``: a split ``TClonesArray`` element's fixed
+    array of a plain class arrives as one list of records per object, and must not be cut
+    again at the branch name's ``[2]`` width - each ``p[i]`` is a ``Particle`` object."""
+    run_source(NESTED_ARRAYS, "nested_arrays.C", call=False)
+    path = str(tmp_path / "nested.root")
+    all_ = find_class("NestedAll")()
+    all_.Init(3)
+    out = ROOT.TFile(path, "RECREATE")
+    tree = ROOT.TTree("T", "nested")
+    tree.Branch("Main", all_, 32000, 99)
+    tree.Fill()
+    tree.Write()
+    out.Close()
+    back = ROOT.TFile(path)
+    read_tree = back.Get("T")
+    read = find_class("NestedAll")()
+    read_tree.SetBranchAddress("Main", read)
+    read_tree.GetEntry(0)
+    first = read.r[0]
+    assert first.np == 5
+    assert [particle.nt for particle in first.p] == [5, 5]
+    assert [list(particle.t) for particle in first.p] == [[4, 4], [4, 4]]
+    back.Close()
+
+
 class _Base:
     """A class a macro declared, which another class of the macro's derives from."""
 

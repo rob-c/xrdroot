@@ -295,7 +295,8 @@ def _objects(value: Any) -> list[Any]:
     A member that is a fixed-size array - ``TParticle::fMother``, whose branch ROOT names
     ``fMother[2]`` - is that many numbers in the column for every object, so one object's
     row takes its own two and the next one's follow: the bracket in the branch's name says
-    how wide one object's value is, which is what the column alone cannot.
+    how wide one object's value is, which is what the column alone cannot. A list column
+    already holds each object's own array, as an array of objects does, and needs no cut.
     """
     if not isinstance(value, dict):
         return list(value)
@@ -304,7 +305,7 @@ def _objects(value: Any) -> list[Any]:
         name: column if isinstance(column, list) else np.asarray(column).tolist()
         for name, column in value.items()
     }
-    widths = {name: _width(name) for name in columns}
+    widths = {name: _column_width(name, value[name]) for name in columns}
     count = max((len(rows) // widths[name] for name, rows in columns.items()), default=0)
     return [
         {name: _of_object(column, at, widths[name]) for name, column in columns.items()}
@@ -321,3 +322,8 @@ def _width(name: str) -> int:
     """How many numbers of a column one object's value of it takes: a fixed array's length."""
     _, _, rest = name.partition("[")
     return int(rest.rstrip("]")) if rest else 1
+
+
+def _column_width(name: str, column: Any) -> int:
+    """How much of a column one object takes: a list column is already one entry per object."""
+    return 1 if isinstance(column, list) else _width(name)

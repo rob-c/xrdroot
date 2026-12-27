@@ -53,6 +53,7 @@ nav:
       - Providers and adapters: components/providers.md
       - Boundary checks: components/boundaries.md
   - Project knowledge:
+      - "A fixed array of objects is already one list per object": discoveries/a-fixed-array-of-objects-is-already-one-list-per-object.md
       - "A TBuffer fills its target and finds template and array layouts": discoveries/a-tbuffer-fills-its-target-and-finds-template-and-array-layouts.md
       - "A persisted HistFactory measurement reads back as the engine's own": discoveries/a-persisted-histfactory-measurement-reads-back-as-the-engines-own.md
       - "A file category is read through the engine": discoveries/a-file-category-is-read-through-the-engine.md
