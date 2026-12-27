@@ -153,6 +153,7 @@ accumulate_op = _engine.accumulate_op
 acos = _engine.acos
 acosh = _engine.acosh
 address_of = _engine.address_of
+address_order = _engine.address_order
 advance = _engine.advance
 array = _engine.array
 asin = _engine.asin
@@ -463,10 +464,12 @@ __all__ = [
     "Tie",
     "TimePoint",
     "UNGIVEN",
+    "Unconstructed",
     "accumulate_op",
     "acos",
     "acosh",
     "address_of",
+    "address_order",
     "advance",
     "arith",
     "array",

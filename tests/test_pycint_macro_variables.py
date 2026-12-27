@@ -139,3 +139,48 @@ def test_a_macros_globals_are_read_through_groot_at_the_cells_they_live_in(tmp_p
     assert ROOT.gROOT.GetGlobal("groot_plain").GetAddress() is plain
     VARIABLES.pop("groot_plain")
     assert ROOT.gROOT.GetListOfGlobals().FindObject("groot_plain") is None
+
+
+def test_a_global_constructor_reads_a_global_declared_below_it(tmp_path, capsys):
+    """A namespace-scope object is zero-initialised before any constructor runs, as C++ does:
+    the early constructor sees the later object's zero fields and its zero number."""
+    macro = tmp_path / "globals_before_init.C"
+    macro.write_text(
+        "#include <cstdio>\n"
+        "struct Counter { int count; Counter() : count(0) {} };\n"
+        "struct Early { Early() {\n"
+        "   probe_later.count += 1;\n"
+        '   printf("%d %d\\n", probe_later.count, probe_later_number);\n'
+        "} };\n"
+        "Early probe_early;\n"
+        "Counter probe_later;\n"
+        "int probe_later_number = 7;\n"
+        "int globals_before_init() { return probe_later.count + probe_later_number; }\n"
+    )
+    assert cint.run(str(macro)) == 7
+    assert capsys.readouterr().out == "1 0\n"
+
+
+def test_a_set_of_objects_erases_a_range_by_address(tmp_path, capsys):
+    """A set's ``erase(begin, end)`` erases through its iterators, and ``this < &c`` orders two
+    objects by address instead of calling the class's own ``operator<`` recursively."""
+    macro = tmp_path / "erase_range.C"
+    macro.write_text(
+        "#include <cstdio>\n"
+        "#include <set>\n"
+        "struct Hit {\n"
+        "   int a;\n"
+        "   bool operator<(const Hit &c) const { return this < &c; }\n"
+        "};\n"
+        "int erase_range() {\n"
+        "   std::set<Hit> hits;\n"
+        "   Hit a, b;\n"
+        "   hits.insert(a);\n"
+        "   hits.insert(b);\n"
+        "   hits.erase(hits.begin(), hits.end());\n"
+        '   printf("%d\\n", (int)hits.size());\n'
+        "   return 0;\n"
+        "}\n"
+    )
+    assert cint.run(str(macro)) == 0
+    assert capsys.readouterr().out == "0\n"

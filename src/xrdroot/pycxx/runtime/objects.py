@@ -54,6 +54,9 @@ from pycxx.runtime.objects import (
     Refusal as Refusal,
 )
 from pycxx.runtime.objects import (
+    Unconstructed as Unconstructed,
+)
+from pycxx.runtime.objects import (
     _comparison as _comparison,
 )
 from pycxx.runtime.objects import (
@@ -232,6 +235,7 @@ __all__ = [
     "REAL",
     "Refusal",
     "UNGIVEN",
+    "Unconstructed",
     "accumulate_op",
     "advance",
     "array",

@@ -374,6 +374,7 @@ nav:
   - "A declaration binds its name without searching the namespace": discoveries/a-declaration-binds-its-name-without-searching-the-namespace.md
   - "A RANLUX++ draw is a residue converted back to limbs": discoveries/a-ranluxpp-draw-is-a-residue-converted-back-to-limbs.md
   - "A hash-consistency check probes by deleting a class's own object": discoveries/a-hash-consistency-check-probes-by-deleting-a-classs-own-object.md
+  - "A macro's globals are zero before they are built": discoveries/a-macros-globals-are-zero-before-they-are-built.md
 
 markdown_extensions:
   - admonition

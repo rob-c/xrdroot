@@ -36,6 +36,9 @@ from pycxx.runtime.cells import (
     address_of as address_of,
 )
 from pycxx.runtime.cells import (
+    address_order as address_order,
+)
+from pycxx.runtime.cells import (
     byte_offset as byte_offset,
 )
 from pycxx.runtime.cells import (
@@ -62,6 +65,7 @@ __all__ = [
     "ObjectAddress",
     "Static",
     "address_of",
+    "address_order",
     "byte_offset",
     "integer_cast",
     "load",
