@@ -119,6 +119,9 @@ class Declared:
     #: namespaces and inline namespaces, each ``(name, type, comment, dimensions, kind,
     #: access, flags)`` as ``TDataMember`` reads them.
     namespace_members: dict[str, tuple[tuple[Any, ...], ...]] = field(default_factory=dict)
+    #: Each namespace's functions, by its qualified name: (signature row, metadata row)
+    #: pairs as a ``TMethod`` reads them, flattened through anonymous and inline namespaces.
+    namespace_methods: dict[str, tuple[tuple[Any, Any], ...]] = field(default_factory=dict)
     #: Each class template, by its qualified name: its parameter names, and the default of
     #: each as C++ wrote it - ``None`` where it has none. ROOT's dictionary keeps these
     #: because cling instantiates a template from them, which is why ``DataVector<int>`` is
@@ -321,6 +324,7 @@ def declared(unit: Unit) -> Declared:
     _walk(unit.decls, [], found, found.namespaces)
     found.enums = enums_of(unit)
     found.namespace_members = namespace_members_of(unit)
+    found.namespace_methods = namespace_methods_of(unit)
     return found
 
 
@@ -440,6 +444,111 @@ def namespace_members_of(unit: Unit) -> dict[str, tuple[tuple[Any, ...], ...]]:
             {entry[0]: entry for entry in table.get(child, {}).values()}
         )
     return {name: tuple(entries.values()) for name, entries in table.items()}
+
+
+def namespace_methods_of(unit: Unit) -> dict[str, tuple[tuple[Any, Any], ...]]:
+    """Each namespace's functions, qualified, with the access and defaults reflection reads."""
+    table: dict[str, dict[str, list[tuple[Any, Any]]]] = {}
+    pending: list[tuple[str, list[str]]] = []
+    hoists: list[tuple[str, str]] = []
+    _collect_methods(unit.decls, [], table, pending, hoists)
+    for scope, parts in pending:
+        copied = _used_namespace_method(scope, parts, table)
+        if copied:
+            table.setdefault(scope, {})[parts[-1]] = copied
+    for parent, child in hoists:
+        target = table.setdefault(parent, {})
+        for name, rows in table.get(child, {}).items():
+            target.setdefault(name, []).extend(rows)
+    return {
+        name: tuple(pair for rows in entries.values() for pair in rows)
+        for name, entries in table.items()
+    }
+
+
+def _collect_methods(
+    decls: list[Any],
+    scope: list[str],
+    table: dict[str, dict[str, list[tuple[Any, Any]]]],
+    pending: list[tuple[str, list[str]]],
+    hoists: list[tuple[str, str]],
+) -> None:
+    qualified = "::".join(scope)
+    current = table.setdefault(qualified, {}) if scope else None
+    for decl in decls:
+        if isinstance(decl, Namespace):
+            _collect_method_namespace(decl, scope, qualified, current, table, pending, hoists)
+        elif isinstance(decl, Function) and current is not None and not decl.scope:
+            pair = _namespace_method(decl)
+            current.setdefault(pair[0][0], []).append(pair)
+        elif isinstance(decl, UsingDecl) and current is not None:
+            pending.append((qualified, list(decl.parts)))
+
+
+def _collect_method_namespace(
+    decl: Namespace,
+    scope: list[str],
+    qualified: str,
+    current: dict[str, list[tuple[Any, Any]]] | None,
+    table: dict[str, dict[str, list[tuple[Any, Any]]]],
+    pending: list[tuple[str, list[str]]],
+    hoists: list[tuple[str, str]],
+) -> None:
+    if decl.name is None:
+        _collect_methods(decl.body, scope, table, pending, hoists)
+        return
+    inner = [*scope, *decl.name.split("::")]
+    table.setdefault("::".join(inner), {})
+    _collect_methods(decl.body, inner, table, pending, hoists)
+    if decl.inline and current is not None:
+        hoists.append((qualified, "::".join(inner)))
+
+
+def _namespace_method(func: Function) -> tuple[Any, Any]:
+    returns = _meta_type(func.returns)
+    params = tuple(_meta_type(param.ctype) for param in func.params)
+    row = (
+        str(func.name), returns, params, bool(func.const), bool(func.static),
+        bool(func.inlined), bool(func.virtual), bool(func.template), str(func.kind),
+    )  # fmt: skip
+    defaults = tuple(
+        _default_text(param.default) if param.default is not None else None
+        for param in func.params
+    )
+    meta = (
+        str(func.access or "public"), func.special,
+        tuple(param.name or "" for param in func.params), defaults,
+        _method_template(func), bool(func.variadic), bool(func.constant_evaluation),
+    )  # fmt: skip
+    return row, meta
+
+
+def _method_template(func: Function) -> tuple[tuple[str, str | None, bool], ...]:
+    names = list(func.template or ())
+    defaults = list(func.defaults or ())
+    packs = list(getattr(func, "template_packs", ()) or ())
+    found: list[tuple[str, str | None, bool]] = []
+    for index, name in enumerate(names):
+        default = defaults[index] if index < len(defaults) else None
+        pack = bool(packs[index]) if index < len(packs) else False
+        found.append((str(name), _default_text(default) if default is not None else None, pack))
+    return tuple(found)
+
+
+def _used_namespace_method(
+    scope: str, parts: list[str], table: dict[str, dict[str, list[tuple[Any, Any]]]]
+) -> list[tuple[Any, Any]] | None:
+    if len(parts) < 2:
+        return None
+    name = parts[-1]
+    qualifier = parts[:-1]
+    scoped = scope.split("::") if scope else []
+    for index in range(len(scoped), -1, -1):
+        candidate = "::".join([*scoped[:index], *qualifier])
+        rows = table.get(candidate, {}).get(name)
+        if rows:
+            return list(rows)
+    return None
 
 
 def _collect_namespace(

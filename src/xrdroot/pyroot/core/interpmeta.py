@@ -16,6 +16,7 @@ import sys
 from types import FrameType, SimpleNamespace
 from typing import Any
 
+from ...cppstd.cells import Cell
 from .objects import TNamed, TObject
 
 __all__ = [
@@ -481,6 +482,48 @@ def _bind_argument(value: Any, declared: tuple[Any, ...], index: int) -> Any:
     return cls(value.value)
 
 
+class CallFuncIFacePtr:
+    """``CallFunc_IFacePtr``'s interface: ``fGeneric`` invokes the configured ``CallFunc``."""
+
+    def __init__(self, func: CallFunc) -> None:
+        self._func = func
+        self.fGeneric = self._generic
+
+    def _generic(self, obj: Any, nargs: Any, args: Any, result: Any) -> Any:
+        """Call the method ``fGeneric`` was configured with, writing a result if asked."""
+        method = self._func._method
+        if method is None:
+            return None
+        owner = getattr(method, "_owner", None)
+        cls = owner._class() if owner is not None else None
+        values = [args[index].value if isinstance(args[index], Cell) else args[index]
+                  for index in range(int(nargs))]
+        signature = getattr(method, "_signature", None)
+        if cls is not None and self._constructs(signature):
+            _write_out(result, cls(*values))
+            return None
+        return self._invoke(method, cls, obj, values, result)
+
+    @staticmethod
+    def _constructs(signature: Any) -> bool:
+        """Whether the configured method is a constructor."""
+        return signature is not None and signature[8] == "constructor"
+
+    @staticmethod
+    def _invoke(method: Any, cls: Any, obj: Any, values: list[Any], result: Any) -> Any:
+        """Invoke the configured method on an object, or on the class when there is none."""
+        target = obj.value if isinstance(obj, Cell) else obj
+        name = str(method.GetName())
+        if target is not None:
+            returned = getattr(target, name)(*values)
+        elif cls is not None:
+            returned = getattr(cls, name)(*values)
+        else:
+            return None
+        _write_out(result, returned)
+        return returned
+
+
 def execute_with_args_and_return(
     method: Any, address: Any, args: Any, nargs: int, ret: Any
 ) -> None:
@@ -500,6 +543,17 @@ class CallFunc:
         self.proto = ""
         self.args: list[Any] = []
         self.valid = False
+        self._method: Any = None
+
+    def set_func_method(self, method: Any) -> None:
+        """Set the call from a ``TMethod`` reflection handle."""
+        self._method = method
+        self.klass = getattr(method, "_owner", None)
+        self.method_name = str(method.GetName())
+        signature = getattr(method, "_signature", None)
+        self.proto = ", ".join(signature[2]) if signature is not None else ""
+        self.args = []
+        self.valid = True
 
     def set_func(self, class_info: Any, method: Any, params: Any = "") -> None:
         self.klass = class_info._klass if hasattr(class_info, "_klass") else None

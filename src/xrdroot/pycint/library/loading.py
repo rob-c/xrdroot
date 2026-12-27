@@ -509,15 +509,18 @@ def _namespace(
     outer: str = "",
     fallback: dict[str, Any] | None = None,
     metadata: dict[str, tuple[tuple[Any, ...], ...]] | None = None,
+    methods: dict[str, tuple[tuple[Any, Any], ...]] | None = None,
 ) -> Any:
     """The namespace ``name`` with ``members`` - added to one already declared, if there is."""
     qualified = f"{outer}::{name}" if outer else name
     space = existing if isinstance(existing, CxxNamespace) else _make_namespace(name, qualified)
-    _fill(space, members, module, qualified, fallback, metadata)
+    _fill(space, members, module, qualified, fallback, metadata, methods)
     if metadata is not None and qualified in metadata:
         merged = {entry[0]: entry for entry in getattr(space, "__cxx_members__", ())}
         merged.update({entry[0]: entry for entry in metadata[qualified]})
         vars(space)["__cxx_members__"] = tuple(merged.values())
+    if methods is not None and qualified in methods:
+        vars(space)["__cxx_methods__"] = methods[qualified]
     return space
 
 
@@ -551,6 +554,7 @@ def _fill(
     qualified: str,
     fallback: dict[str, Any] | None = None,
     metadata: dict[str, tuple[tuple[Any, ...], ...]] | None = None,
+    methods: dict[str, tuple[tuple[Any, Any], ...]] | None = None,
 ) -> None:
     """What a block declares, put in the namespace ``space`` that it opens."""
     for member, inner in members.items():
@@ -558,7 +562,7 @@ def _fill(
             within = vars(space).get(member)
             setattr(
                 space, member,
-                _namespace(within, member, inner, module, qualified, fallback, metadata),
+                _namespace(within, member, inner, module, qualified, fallback, metadata, methods),
             )
         else:
             _bind_member(space, member, inner or member, module, fallback)
@@ -594,13 +598,14 @@ def declare_namespaces(
             from ... import pyroot
 
             _fill(getattr(pyroot, name), members, primary, name, backup,
-                  found.namespace_members)
+                  found.namespace_members, found.namespace_methods)
             continue
         existing = DECLARED.get(name)
         if name in OPEN_NAMESPACES or not isinstance(existing, (CxxNamespace, type(None))):
             continue
         DECLARED[name] = made[name] = _namespace(
-            existing, name, members, primary, "", backup, found.namespace_members
+            existing, name, members, primary, "", backup, found.namespace_members,
+            found.namespace_methods,
         )
     hidden = _members(found.namespaces) - set(found.top)
     DECLARED.update({name: before[name] for name in hidden if name in before})

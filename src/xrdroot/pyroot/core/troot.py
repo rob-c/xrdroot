@@ -429,10 +429,11 @@ class TGlobal(TNamed):
     """
 
     def __init__(self, name: str, title: str = "", typename: str = "int",
-                 value: Any = 0) -> None:  # fmt: skip
+                 value: Any = 0, *, address: Any = None) -> None:  # fmt: skip
         super().__init__(str(name), str(title))
         self._typename = str(typename)
-        self._address = Cell(value, str(typename))
+        self._address = address if address is not None else Cell(value, str(typename))
+        self._from_session = False
 
     def GetAddress(self) -> Any:
         """``GetAddress``: where the value is, which a program reads through."""
@@ -698,9 +699,21 @@ class TROOT(TDirectory):
         nothing waits to be read.
         """
         made = self._listed("Globals")
+        from ...pycxx.variables import SESSION
+
+        for item in list(made):
+            if getattr(item, "_from_session", False) and item.GetName() not in SESSION:
+                made.Remove(item)
         for found in global_constants():
             if made.FindObject(found.GetName()) is None:
                 made.Add(found)
+        for name, variable in SESSION.items():
+            if made.FindObject(name) is not None:
+                continue
+            made_global = TGlobal(name, "", str(getattr(variable, "ctype", "int")),
+                                  address=variable)
+            made_global._from_session = True
+            made.Add(made_global)
         return made
 
     def GetListOfBrowsers(self) -> TList:
@@ -1549,6 +1562,15 @@ class TInterpreter:
     def TypedefInfo_Delete(self, info: Any) -> None:
         """``TypedefInfo_Delete``: Python garbage-collects the handle."""
 
+    def MethodInfo_Factory(self, decl_id: Any) -> Any:
+        """``MethodInfo_Factory``: the method a declaration identifier names."""
+        from .reflection import _DECL_METHODS
+
+        return _DECL_METHODS.get(int(decl_id))
+
+    def MethodInfo_Delete(self, info: Any) -> None:
+        """``MethodInfo_Delete``: Python garbage-collects the handle."""
+
     def CallFunc_Factory(self) -> Any:
         """``CallFunc_Factory()``: a fresh ``CallFunc_t`` handle."""
         from .interpmeta import CallFunc
@@ -1562,9 +1584,19 @@ class TInterpreter:
         return cf is not None and bool(cf.valid)
 
     def CallFunc_SetFunc(
-        self, cf: Any, ci: Any, method: Any, params: Any = "", offset: Any = None
+        self, cf: Any, ci: Any, method: Any = None, params: Any = "", offset: Any = None
     ) -> None:
+        """``CallFunc_SetFunc``: set a call from a class and name, or from a ``TMethod``."""
+        if method is None:
+            cf.set_func_method(ci)
+            return
         cf.set_func(ci, method, params)
+
+    def CallFunc_IFacePtr(self, cf: Any) -> Any:
+        """``CallFunc_IFacePtr``: the callable interface whose ``fGeneric`` invokes ``cf``."""
+        from .interpmeta import CallFuncIFacePtr
+
+        return CallFuncIFacePtr(cf)
 
     def Execute(
         self, obj: Any, cl: Any, method: Any, params: Any = None, error: Any = None

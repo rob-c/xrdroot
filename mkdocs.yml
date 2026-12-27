@@ -53,6 +53,7 @@ nav:
       - Providers and adapters: components/providers.md
       - Boundary checks: components/boundaries.md
   - Project knowledge:
+      - "A namespace's functions and a using-inherited constructor are method rows": discoveries/a-namespaces-functions-and-using-constructors-are-method-rows.md
       - "CallFunc wrappers are generated text and a void CallFunc_ExecInt answers zero": discoveries/callfunc-wrappers-are-generated-text-and-void-answers-zero.md
       - "A declared member's property bits come from the translator's metadata row": discoveries/a-declared-members-property-bits-come-from-the-translators-metadata-row.md
       - "Cling diagnoses an undeclared loop name, and reflection's class bits follow clang": discoveries/cling-diagnoses-an-undeclared-loop-name-and-reflections-class-bits-follow-clang.md

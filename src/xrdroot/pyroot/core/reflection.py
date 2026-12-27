@@ -2349,6 +2349,107 @@ def _namespace_specs(name: str) -> tuple[tuple[Any, ...], ...] | None:
     return tuple(found) if found is not None else None
 
 
+def _namespace_methods(name: str) -> tuple[tuple[Any, Any], ...] | None:
+    """The functions a declared namespace holds, as its translation noted them."""
+    obj = _namespace_object(name)
+    found = getattr(obj, "__cxx_methods__", None) if obj is not None else None
+    return tuple(found) if found is not None else None
+
+
+def _template_parts(name: str) -> tuple[type, dict[str, str], str] | None:
+    """The declared class template and bound arguments of a template instance's spelling."""
+    at = name.find("<")
+    if at < 0 or not name.rstrip().endswith(">"):
+        return None
+    base = name[:at].strip()
+    cls = _declared(base) or _declared(base.rsplit("::", 1)[-1])
+    if cls is None:
+        return None
+    info = cls.__dict__.get("_cxx_template_")
+    if info is None:
+        return None
+    names = list(info[0])
+    args = _split_parameters(name[at + 1: name.rstrip().rfind(">")])
+    bindings = {str(names[i]): args[i] for i in range(min(len(names), len(args)))}
+    return cls, bindings, base.rpartition("::")[0]
+
+
+def _template_default(text: str, bindings: dict[str, str], namespace: str) -> str:
+    """A template parameter's default, with class arguments bound and its namespace added."""
+    if text in bindings:
+        return bindings[text]
+    if namespace and re.fullmatch(r"[A-Za-z_]\w*", text):
+        from ...wclasses import TYPES
+
+        if text not in TYPES and text not in _RETURN_FUNDAMENTAL:
+            return f"{namespace}::{text}"
+    return text
+
+
+def _method_template_args(
+    meta: Any, bindings: dict[str, str], namespace: str
+) -> tuple[list[str] | None, bool]:
+    """The instantiated arguments of a function template's parameters, and whether it packs."""
+    if meta is None or not meta[4]:
+        return [], False
+    args: list[str] = []
+    packed = False
+    for _, default, pack in meta[4]:
+        if pack:
+            packed = True
+            continue
+        if default is None:
+            return None, False
+        args.append(_template_default(str(default), bindings, namespace))
+    return args, packed
+
+
+def _instantiated_methods(owner: Any, cls: type, bindings: dict[str, str],
+                          namespace: str) -> list[Any]:
+    """The template methods of ``cls`` ROOT can instantiate without a caller's arguments."""
+    found: list[Any] = []
+    meta = tuple(cls.__dict__.get("_cxx_method_meta_", ()))
+    for index, row in enumerate(cls.__dict__.get("_cxx_methods_", ())):
+        if not row[7]:
+            continue
+        row_meta = meta[index] if index < len(meta) else None
+        args, packed = _method_template_args(row_meta, bindings, namespace)
+        if args is None or packed:
+            continue
+        name = f"{row[0]}<{', '.join(args)}>" if args else str(row[0])
+        found.append(TMethod(name, owner, (name, *row[1:]), meta=row_meta))
+    return found
+
+
+def _template_method_row(owner: Any, cls: type, wanted: str, bindings: dict[str, str],
+                         namespace: str) -> Any:
+    """One function-template row of ``cls``, instantiated with ``bindings``."""
+    meta = tuple(cls.__dict__.get("_cxx_method_meta_", ()))
+    for index, row in enumerate(cls.__dict__.get("_cxx_methods_", ())):
+        if not row[7] or str(row[0]) != wanted:
+            continue
+        row_meta = meta[index] if index < len(meta) else None
+        args, _ = _method_template_args(row_meta, bindings, namespace)
+        if args is None:
+            continue
+        name = f"{row[0]}<{', '.join(args)}>" if args else str(row[0])
+        return TMethod(name, owner, (name, *row[1:]), meta=row_meta)
+    return None
+
+
+def _template_given(signature: Any, meta: Any, wanted: tuple[str, ...], mode: int) -> bool:
+    """Can a template method's declared parameters be given ``wanted``?"""
+    if len(signature[2]) != len(wanted):
+        return False
+    names = {str(entry[0]) for entry in (meta[4] if meta else ())}
+    for got, want in zip(signature[2], wanted, strict=True):
+        if str(got) in names:
+            continue
+        if not _matches(want, _squashed(str(got)), mode):
+            return False
+    return True
+
+
 def _substituted_spec(spec: tuple[Any, ...], bindings: dict[str, str]) -> tuple[Any, ...]:
     """A class template instance's data member, its type parameters filled in."""
     return (
@@ -3505,6 +3606,7 @@ class TClass(TNamed):
         ROOT's list of them holds what the interpreter has been asked for.
         """
         made = TListOfFunctions()
+        made._function_owner = self
         for method in self._methods():
             made.Add(method)
         return made
@@ -3512,6 +3614,7 @@ class TClass(TNamed):
     def GetListOfMethodOverloads(self, name: Any) -> Any:
         """``GetListOfMethodOverloads``: every method of this class called ``name``."""
         made = TListOfFunctions()
+        made._function_owner = self
         for method in self._methods():
             if method.GetName() == str(name):
                 made.Add(method)
@@ -3585,6 +3688,15 @@ class TClass(TNamed):
         """
         cls = self._class()
         if cls is None:
+            rows = _namespace_methods(self._name)
+            if rows is not None:
+                return [
+                    TMethod(signature[0], self, tuple(signature), meta=meta)
+                    for signature, meta in rows
+                ]
+            template = _template_parts(self._name)
+            if template is not None:
+                return _instantiated_methods(self, *template)
             kept = INTERPRETED_METHODS.get(self._name)
             if kept:
                 return kept
@@ -3624,12 +3736,65 @@ class TClass(TNamed):
     def _made_methods(self, cls: type) -> list[Any]:
         """The ``TMethod`` of each function ``cls`` describes, then one a Python name alone made."""
         every = list(cls.__dict__.get("_cxx_methods_", ()))
-        raw_sigs = [signature for signature in every if not signature[7]]
-        raw_sigs.extend(_BUILTIN_SIGNATURES.get(cls.__name__, ()))
-        found = [TMethod(signature[0], self, tuple(signature)) for signature in raw_sigs]
-        found.extend(self._implicit_specials(cls.__name__, raw_sigs))
+        meta = tuple(cls.__dict__.get("_cxx_method_meta_", ()))
+        described: list[tuple[tuple[Any, ...], Any]] = []
+        for index, signature in enumerate(every):
+            row_meta = meta[index] if index < len(meta) else None
+            if signature[7] or (row_meta is not None and row_meta[1] == "delete"):
+                continue
+            described.append((signature, row_meta))
+        found = [
+            TMethod(signature[0], self, tuple(signature), meta=row_meta)
+            for signature, row_meta in described
+        ]
+        builtins = _BUILTIN_SIGNATURES.get(cls.__name__, ())
+        built = [TMethod(signature[0], self, tuple(signature)) for signature in builtins]
+        found.extend(built)
+        found.extend(self._implicit_specials(cls, every, meta))
+        found.extend(self._using_methods(cls))
+        found.extend(self._using_constructors(cls))
+        raw_sigs = [signature for signature, _ in described] + list(builtins)
         found.extend(self._python_only(cls, _spelled_names(every, raw_sigs)))
         return found
+
+    def _using_methods(self, cls: type) -> list[Any]:
+        """Methods pulled in by a class-scope ``using Base::name;`` declaration."""
+        return [
+            TMethod(row[0], self, tuple(row), meta=meta, using=True, target_access=origin)
+            for row, meta, origin in _using_method_rows(cls)
+        ]
+
+    def _using_constructors(self, cls: type) -> list[Any]:
+        """Constructors a class inherits from ``using Base::Base;``."""
+        return [
+            TMethod(row[0], self, tuple(row), meta=meta, using=True, target_access=origin)
+            for row, meta, origin in _using_constructor_rows(cls)
+        ]
+
+    def _method_group(self, wanted: str) -> list[Any]:
+        """Every method of one name, including the ones a group lookup materialises."""
+        cls = self._class()
+        if cls is None:
+            if _namespace_methods(self._name) is not None:
+                return [m for m in self._methods() if m.GetName() == wanted]
+            template = _template_parts(self._name)
+            if template is not None:
+                made = self._template_method(wanted)
+                return [made] if made is not None else []
+            return []
+        return _group_methods(self, cls, wanted)
+
+    def _template_method(self, wanted: str) -> Any:
+        """The template method named ``wanted`` if ROOT can instantiate it, else ``None``."""
+        cls = self._class()
+        template = _template_parts(self._name)
+        if cls is None and template is not None:
+            cls, bindings, namespace = template
+        elif cls is not None:
+            bindings, namespace = {}, self._name.rpartition("::")[0]
+        else:
+            return None
+        return _template_method_row(self, cls, wanted, bindings, namespace)
 
     def _python_only(self, cls: type, spelled: set[str]) -> list[Any]:
         """The ``TMethod`` of each attribute the class has only because Python gave it the name."""
@@ -3642,7 +3807,7 @@ class TClass(TNamed):
             found.append(TMethod(name, self))
         return found
 
-    def _implicit_specials(self, name: str, signatures: Any) -> list[Any]:
+    def _implicit_specials(self, cls: type, signatures: Any, metas: Any) -> list[Any]:
         """The members C++ declares for a class that does not spell them, as ROOT lists them.
 
         A dictionary describes every one of them, in this order - ``TheStruct`` in
@@ -3652,21 +3817,28 @@ class TClass(TNamed):
         constructor or assignment takes away: ``NoCtor``, whose destructor is its own, lists the
         copy pair and no move.
         """
-        own = _own_specials(name, signatures)
-        made = [_special(name, "", "constructor")] if own.default else []
-        made.extend(
-            _special(name, written, kind)
-            for written, kind, absent in (
-                (f"const {name}&", "constructor", own.copies),
-                (f"const {name}&", "assignment", own.copies),
-                (f"{name}&&", "constructor", own.moves),
-                (f"{name}&&", "assignment", own.moves),
-            )
-            if absent
+        name = cls.__name__
+        own = _own_specials(
+            name, signatures, metas, base_moves=_base_specials(cls)[1],
         )
+        assign_constexpr = not signatures and not _base_names(cls)
+        made: list[tuple[tuple[Any, ...], tuple[Any, ...]]] = []
+        if own.default and _base_specials(cls)[0]:
+            made.append((_special(name, "", "constructor"), _implicit_meta((), True)))
+        entries = (
+            (f"const {name}&", "constructor", own.copy_ctor, True),
+            (f"const {name}&", "assignment", own.copy_assign, assign_constexpr),
+            (f"{name}&&", "constructor", own.moves, True),
+            (f"{name}&&", "assignment", own.moves, assign_constexpr),
+        )
+        for written, kind, absent, constexpr in entries:
+            if absent:
+                row = _special(name, written, kind)
+                made.append((row, _implicit_meta(row[2], constexpr)))
         if own.destructor:
-            made.append((f"~{name}", "void", (), False, False, True, False, False, "destructor"))
-        return [TMethod(each[0], self, each) for each in made]
+            row = (f"~{name}", "void", (), False, False, True, False, False, "destructor")
+            made.append((row, _implicit_meta((), True)))
+        return [TMethod(row[0], self, tuple(row), meta=meta) for row, meta in made]
 
     def GetMethodAny(self, name: Any) -> Any:
         return next((m for m in self.GetListOfMethods() if m.GetName() == str(name)), None)
@@ -3705,15 +3877,47 @@ class TClass(TNamed):
         ]  # fmt: skip
         if candidates:
             return _preferred(candidates, bool(isconst))
+        inherited = self._base_method(name, proto, isconst, mode)
+        if inherited is not None:
+            return inherited
+        return self._interpreted_method(name, proto, wanted, isconst, mode)
+
+    def _base_method(self, name: Any, proto: Any, isconst: bool, mode: int) -> Any:
+        """The base class's lookup answer, if any base has one."""
         for base in self._base_classes():
             inherited = base.GetMethodWithPrototype(name, proto, isconst, mode)
             if inherited is not None:
                 return inherited
+        return None
+
+    def _interpreted_method(self, name: Any, proto: Any, wanted: tuple[str, ...],
+                            isconst: bool, mode: int) -> Any:
+        """The function template or interpreter-made method matching the lookup, or None."""
+        cls = self._class()
+        if cls is not None:
+            template = self._template_prototype(cls, str(name), wanted, bool(isconst), int(mode))
+            if template is not None:
+                return template
         if not self._made_here(str(name), str(proto)):
             return None
         made = TMethod(str(name), self)
         INTERPRETED_METHODS.setdefault(self._name, []).append(made)
         return made
+
+    def _template_prototype(self, cls: type, name: str, wanted: tuple[str, ...],
+                            isconst: bool, mode: int) -> Any:
+        """The function template of ``cls`` that ``wanted`` instantiates, if any."""
+        meta = tuple(cls.__dict__.get("_cxx_method_meta_", ()))
+        for index, row in enumerate(cls.__dict__.get("_cxx_methods_", ())):
+            if not row[7] or str(row[0]) != name:
+                continue
+            if isconst and not (row[3] or row[4]):
+                continue
+            row_meta = meta[index] if index < len(meta) else None
+            if not _template_given(row, row_meta, wanted, mode):
+                continue
+            return TMethod(name, self, tuple(row), meta=row_meta)
+        return None
 
     def GetFunctionTemplate(self, name: Any) -> Any:
         """``GetFunctionTemplate``: the member function template called ``name``, or ``nullptr``."""
@@ -3877,6 +4081,148 @@ def _type_property(spelled: str) -> int:
         bits |= kIsFundamental
     elif base:
         bits |= kIsClass
+    return bits
+
+
+#: C++ built-in type names ``TClingDeclInfo::Property`` marks fundamental. The
+#: in-tree ``TYPES`` table is for data members and lacks ``void``, which is a builtin type as
+#: far as clang's ``QualType::isBuiltinType`` is concerned.
+_RETURN_FUNDAMENTAL = frozenset({
+    "void", "bool", "char", "signed char", "unsigned char", "short", "short int",
+    "unsigned short", "int", "unsigned int", "long", "long int", "unsigned long",
+    "long long", "unsigned long long", "float", "double", "long double", "wchar_t",
+    "char8_t", "char16_t", "char32_t", "Int_t", "UInt_t", "Long_t", "ULong_t",
+    "Long64_t", "ULong64_t", "Float_t", "Double_t", "Bool_t", "Char_t", "UChar_t",
+    "Short_t", "UShort_t", "Size_t", "Option_t",
+})
+
+
+def _method_return_bits(spelled: Any) -> int:
+    """The type bits ``TClingDeclInfo::Property`` adds for a method's return type.
+
+    Clang strips arrays, references and pointers before asking ``isBuiltinType``, and never
+    sets ``kIsClass``: a class return contributes nothing beyond the reference or pointer bits.
+    """
+    text = str(spelled).strip()
+    bits = 0
+    while text:
+        if text.startswith("const "):
+            bits |= kIsConstant
+            text = text[len("const "):].strip()
+        elif text.endswith("*const"):
+            bits |= kIsPointer | kIsConstPointer | kIsConstant
+            text = text[: -len("const")].rstrip("* ").strip()
+        elif text.endswith("*"):
+            bits |= kIsPointer
+            text = text.rstrip("*").strip()
+        elif text.endswith("&"):
+            bits |= kIsReference
+            text = text.rstrip("&").strip()
+        elif text.endswith("]"):
+            at = text.rfind("[")
+            if at < 0:
+                break
+            bits |= kIsArray
+            text = text[:at].strip()
+        else:
+            break
+    base = text.split("<", 1)[0].strip()
+    if base in _RETURN_FUNDAMENTAL:
+        bits |= kIsFundamental
+    return bits
+
+
+def _qualified_param(text: str, owner: str) -> str:
+    """A parameter type's class written with the namespace of the class declaring the method."""
+    namespace = owner.rpartition("::")[0]
+    if not namespace or "::" in text.split("<", 1)[0]:
+        return text
+    match = re.match(r"^(const\s+)?([A-Za-z_]\w*)(.*)$", text.strip())
+    if match is None:
+        return text
+    lead, base, tail = match.groups()
+    from ...wclasses import TYPES
+
+    if base in TYPES or base in _RETURN_FUNDAMENTAL:
+        return text
+    candidate = f"{namespace}::{base}"
+    if _declared(candidate) is None:
+        return text
+    return f"{lead or ''}{candidate}{tail}"
+
+
+def _meta_signature(signature: Any, meta: Any, owner: str = "") -> str:
+    """ROOT's ``TClingMethodInfo::CreateSignature`` over a translated method's metadata."""
+    names = meta[2] if meta[2] is not None else ()
+    defaults = meta[3] if meta[3] is not None else ()
+    mode = TClassEdit.kDropStd | TClassEdit.kDropStlDefault | TClassEdit.kKeepOuterConst
+    parts = [
+        _meta_parameter(param, index, names, defaults, owner, mode)
+        for index, param in enumerate(signature[2])
+    ]
+    body = ", ".join(parts)
+    if meta[5]:
+        body += ",..."
+    suffix = " const" if signature[3] else ""
+    return f"({body}){suffix}"
+
+
+def _meta_parameter(param: Any, index: int, names: Any, defaults: Any,
+                    owner: str, mode: int) -> str:
+    """One parameter's ROOT spelling, with its name and default when declared."""
+    text = short_type(_qualified_param(str(param), owner), mode)
+    name = names[index] if index < len(names) else ""
+    if name:
+        text += f" {name}"
+    default = defaults[index] if index < len(defaults) else None
+    if default is not None:
+        text += f" = {default}"
+    return text
+
+
+def _meta_property(signature: Any, meta: Any, using: bool, target_access: str) -> int:
+    """``TClingMethodInfo::Property`` for a method whose access and constexpr the engine noted."""
+    access = meta[0]
+    bits = kIsCompiled | _access_property(access) | _using_property(access, using, target_access)
+    bits |= _signature_property(signature, meta)
+    returns = "void" if signature[8] in ("constructor", "destructor") else signature[1]
+    return bits | _method_return_bits(returns)
+
+
+def _using_property(access: str, using: bool, target_access: str) -> int:
+    """The reachability and ``using`` bits of a method's property word."""
+    bits = kIsNotReacheable if access != "public" else 0
+    if using:
+        bits |= kIsUsing
+        if target_access != "public":
+            bits |= kIsNotReacheable
+    return bits
+
+
+def _signature_property(signature: Any, meta: Any) -> int:
+    """The constexpr, static, const, virtual and pure bits of a method's property word."""
+    bits = 0
+    if meta[6]:
+        bits |= kIsConstexpr
+    if signature[4]:
+        bits |= kIsStatic
+    if signature[3]:
+        bits |= kIsConstMethod
+    if signature[6]:
+        bits |= kIsVirtual
+    if meta[1] == "0":
+        bits |= kIsPureVirtual
+    return bits
+
+
+def _extra_property_bits(signature: Any, meta: Any) -> int:
+    """The inlined, compiled and template-specification bits of ``ExtraProperty``."""
+    bits = kIsInlined if signature[5] else 0
+    templated = bool(signature[7]) or (meta is not None and bool(meta[4]))
+    if templated:
+        bits |= kIsCompiled
+        if meta is not None:
+            bits |= kIsTemplateSpec
     return bits
 
 
@@ -4795,7 +5141,8 @@ class _OwnSpecials(NamedTuple):
     """Which of C++'s special members a class leaves to the compiler - absent from its own list."""
 
     default: bool
-    copies: bool
+    copy_ctor: bool
+    copy_assign: bool
     moves: bool
     destructor: bool
 
@@ -4812,8 +5159,19 @@ def _spelled_names(every: Any, raw_sigs: Any) -> set[str]:
 def _special(name: str, written: str, kind: str) -> tuple[Any, ...]:
     """The ``_cxx_methods_`` row of one special member C++ declares for a class."""
     if kind == "assignment":
-        return ("operator=", f"{name}&", (written,), False, False, False, False, False, "function")
-    return (name, name, (written,), False, False, False, False, False, "constructor")
+        return (
+            "operator=", f"{name}&", (written,), False, False, True, False, False, "operator",
+        )
+    params = () if not written else (written,)
+    return (name, name, params, False, False, True, False, False, "constructor")
+
+
+def _implicit_meta(params: tuple[str, ...], constexpr: bool) -> tuple[Any, ...]:
+    """The metadata row for an implicit special member."""
+    return (
+        "public", None, tuple("" for _ in params), tuple(None for _ in params), (), False,
+        constexpr,
+    )  # fmt: skip
 
 
 def _takes(signatures: Any, called: str, written: str) -> bool:
@@ -4826,9 +5184,40 @@ def _takes(signatures: Any, called: str, written: str) -> bool:
     )
 
 
-def _copy_spelled(name: str, signatures: Any) -> tuple[bool, bool]:
+def _base_type_name(spelled: Any) -> str:
+    """A parameter or return type's class name without ``const``, pointers or scope."""
+    text = str(spelled).strip()
+    text = text.replace("const ", "").rstrip("&* ").strip()
+    return text.rsplit("::", 1)[-1]
+
+
+def _is_copy_like(name: str, row: Any, meta: Any) -> bool:
+    """A constructor that can copy: first parameter the class, every later one defaulted."""
+    if row[8] != "constructor" or row[7]:
+        return False
+    params = row[2]
+    if not params or _base_type_name(params[0]) != name.rsplit("::", 1)[-1]:
+        return False
+    if len(params) == 1:
+        return True
+    defaults = meta[3] if meta is not None else ()
+    return _later_defaulted(defaults, len(params))
+
+
+def _later_defaulted(defaults: Any, count: int) -> bool:
+    """Whether every parameter after the first has a default."""
+    return all(
+        index < len(defaults) and defaults[index] is not None for index in range(1, count)
+    )
+
+
+def _copy_spelled(name: str, signatures: Any, metas: Any = ()) -> tuple[bool, bool]:
     """Whether the class spells a copy constructor and whether it spells a copy assignment."""
-    copy_ctor = _takes(signatures, name, f"const {name}&") or _takes(signatures, name, f"{name}&")
+    pairs = [
+        (row, metas[index] if index < len(metas) else None)
+        for index, row in enumerate(signatures)
+    ]
+    copy_ctor = any(_is_copy_like(name, row, meta) for row, meta in pairs)
     copy_assign = _takes(signatures, "operator=", f"const {name}&") or _takes(
         signatures, "operator=", f"{name}&"
     )
@@ -4845,24 +5234,365 @@ def _moves_left(copy_ctor: bool, copy_assign: bool, move: bool, destructor: bool
     return not (move or destructor or copy_ctor or copy_assign)
 
 
-def _own_specials(name: str, signatures: Any) -> _OwnSpecials:
+def _own_specials(
+    name: str, signatures: Any, metas: Any = (), *, base_moves: bool = True
+) -> _OwnSpecials:
     """Which special members a class declares, and so which ones the compiler's are.
 
     A user-declared destructor, copy constructor or copy assignment suppresses the move
     operations C++ would otherwise give the class, which is why the two answers differ: the
     copy pair is absent unless spelled, the move pair unless spelled **and** nothing of the
-    other three is.
+    other three is. A derived class's move pair is also gone when its base has none.
     """
-    copy_ctor, copy_assign = _copy_spelled(name, signatures)
+    copy_ctor, copy_assign = _copy_spelled(name, signatures, metas)
     move = _move_spelled(name, signatures)
     destructor = any(signature[0] == f"~{name}" for signature in signatures)
     taken = any(signature[-1] == "constructor" for signature in signatures)
     return _OwnSpecials(
         default=not taken,
-        copies=not copy_ctor and not copy_assign,
-        moves=_moves_left(copy_ctor, copy_assign, move, destructor),
+        copy_ctor=not copy_ctor,
+        copy_assign=not copy_assign,
+        moves=_moves_left(copy_ctor, copy_assign, move, destructor) and base_moves,
         destructor=not destructor,
     )
+
+
+def _base_bases(cls: type) -> tuple[tuple[str, str], ...]:
+    """The class's bases and their access, from what the translator emitted."""
+    bases = cls.__dict__.get("_cxx_bases_")
+    if bases is not None:
+        return tuple((str(name), str(access)) for name, access in bases)
+    layout = cls.__dict__.get("_cxx_layout_")
+    if layout and len(layout) >= 2:
+        return tuple((str(name), "public") for name in layout[1])
+    return ()
+
+
+def _base_names(cls: type) -> tuple[str, ...]:
+    return tuple(name for name, _ in _base_bases(cls))
+
+
+def _find_declared(name: str) -> type | None:
+    """The Python class a translator-emitted base name names."""
+    found = _declared(name)
+    if found is None and "::" in name:
+        found = _declared(name.rsplit("::", 1)[-1])
+    return found
+
+
+def _row_defaults(row: Any, meta: Any) -> tuple[Any, ...]:
+    if meta is not None:
+        return tuple(meta[3])
+    return tuple(None for _ in row[2])
+
+
+def _class_has_default(cls: type) -> bool:
+    """Whether a class's own default constructor can be called with no arguments."""
+    every = list(cls.__dict__.get("_cxx_methods_", ()))
+    meta = tuple(cls.__dict__.get("_cxx_method_meta_", ()))
+    ctors = [
+        (row, meta[index] if index < len(meta) else None)
+        for index, row in enumerate(every)
+        if row[8] == "constructor"
+    ]
+    if not ctors:
+        return _default_from_bases(cls)
+    return any(_ctor_takes_no_arguments(row, row_meta) for row, row_meta in ctors)
+
+
+def _default_from_bases(cls: type) -> bool:
+    """Whether a class with no declared constructor is default-constructible."""
+    bases = _base_bases(cls)
+    return _base_specials(cls)[0] if bases else True
+
+
+def _ctor_takes_no_arguments(row: Any, row_meta: Any) -> bool:
+    """Whether one constructor row can be called with no arguments."""
+    if row[7]:
+        return False
+    if row_meta is not None and row_meta[1] == "delete":
+        return False
+    return all(value is not None for value in _row_defaults(row, row_meta))
+
+
+def _class_allows_moves(cls: type) -> bool:
+    """Whether a class has a move pair of its own, so a derived class may have one too."""
+    every = list(cls.__dict__.get("_cxx_methods_", ()))
+    name = cls.__name__
+    if any(_is_exact_move(name, row) for row in every):
+        return True
+    copy_ctor, copy_assign = _copy_spelled(name, every)
+    move = _move_spelled(name, every)
+    destructor = any(row[0] == f"~{name}" for row in every)
+    if not _moves_left(copy_ctor, copy_assign, move, destructor):
+        return False
+    return _base_specials(cls)[1] if _base_bases(cls) else True
+
+
+def _base_specials(cls: type) -> tuple[bool, bool]:
+    """Whether every base can be default-constructed and moved."""
+    default = True
+    moves = True
+    for name, _ in _base_bases(cls):
+        other = _find_declared(name)
+        if other is None:
+            continue
+        if not _class_has_default(other):
+            default = False
+        if not _class_allows_moves(other):
+            moves = False
+    return default, moves
+
+
+def _is_exact_move(name: str, row: Any) -> bool:
+    return (
+        row[8] == "constructor"
+        and not row[7]
+        and row[0] == name
+        and len(row[2]) == 1
+        and _base_type_name(row[2][0]) == name.rsplit("::", 1)[-1]
+    )
+
+
+def _is_exact_copy_or_move(name: str, row: Any) -> bool:
+    """A constructor taking just a reference to the class itself - copy or move."""
+    return (
+        row[8] == "constructor"
+        and not row[7]
+        and len(row[2]) == 1
+        and _base_type_name(row[2][0]) == name.rsplit("::", 1)[-1]
+    )
+
+
+def _using_entries(cls: type) -> list[tuple[tuple[str, ...], str]]:
+    raw = cls.__dict__.get("_cxx_uses_") or ()
+    return [(tuple(str(part) for part in parts), str(access)) for parts, access in raw]
+
+
+def _is_ctor_use(parts: tuple[str, ...]) -> bool:
+    return (
+        len(parts) >= 2
+        and parts[-1].rsplit("::", 1)[-1] == parts[-2].rsplit("::", 1)[-1]
+    )
+
+
+def _match_base(cls: type, parts: tuple[str, ...]) -> tuple[str, str, type | None] | None:
+    token = "::".join(parts).rsplit("::", 1)[-1]
+    for name, access in _base_bases(cls):
+        if name == "::".join(parts) or name.rsplit("::", 1)[-1] == token:
+            return name, access, _find_declared(name)
+    return None
+
+
+def _worse_access(one: str, other: str) -> str:
+    order = {"public": 0, "protected": 1, "private": 2}
+    return one if order.get(one, 0) >= order.get(other, 0) else other
+
+
+def _meta_access(meta: Any, access: str) -> Any:
+    if meta is None:
+        return None
+    return (access, *meta[1:])
+
+
+def _using_target_rows(other: type | None, name: str, seen: set[tuple[int, str]]) -> list[Any]:
+    """The original rows a class-scope ``using`` of ``name`` finally names."""
+    if other is None:
+        return []
+    key = (id(other), name)
+    if key in seen:
+        return []
+    seen.add(key)
+    found = _own_using_rows(other, name)
+    for parts, _ in _using_entries(other):
+        found.extend(_follow_using(other, parts, name, seen))
+    return found
+
+
+def _own_using_rows(other: type, name: str) -> list[Any]:
+    """The rows of ``other`` itself that a class-scope ``using`` of ``name`` names."""
+    every = list(other.__dict__.get("_cxx_methods_", ()))
+    meta = tuple(other.__dict__.get("_cxx_method_meta_", ()))
+    found: list[Any] = []
+    for index, row in enumerate(every):
+        if row[7] or row[0] != name:
+            continue
+        row_meta = meta[index] if index < len(meta) else None
+        origin = row_meta[0] if row_meta is not None else "public"
+        found.append((row, row_meta, origin))
+    return found
+
+
+def _follow_using(other: type, parts: tuple[str, ...], name: str,
+                  seen: set[tuple[int, str]]) -> list[Any]:
+    """Follow one of ``other``'s own ``using`` declarations to the rows it names."""
+    if _is_ctor_use(parts) or parts[-1].rsplit("::", 1)[-1] != name:
+        return []
+    matched = _match_base(other, parts[:-1])
+    if matched is None:
+        return []
+    return _using_target_rows(matched[2], name, seen)
+
+
+def _using_method_rows(cls: type) -> list[Any]:
+    """Rows and metadata for methods a transitively importable ``using`` brings in."""
+    found: list[Any] = []
+    for parts, access in _using_entries(cls):
+        if _is_ctor_use(parts):
+            continue
+        name = parts[-1].rsplit("::", 1)[-1]
+        matched = _match_base(cls, parts[:-1])
+        if matched is None:
+            continue
+        for row, row_meta, origin in _using_target_rows(matched[2], name, set()):
+            new_row = (name, row[1], row[2], row[3], row[4], row[5], row[6], row[7], row[8])
+            new_meta = _meta_access(row_meta, access)
+            found.append((new_row, new_meta, origin))
+    return found
+
+
+def _using_constructor_rows(cls: type) -> list[Any]:
+    """Rows and metadata for constructors a class inherits with ``using Base::Base``."""
+    found: list[Any] = []
+    for parts, _ in _using_entries(cls):
+        found.extend(_ctor_use_rows(cls, parts))
+    return found
+
+
+def _ctor_use_rows(cls: type, parts: tuple[str, ...]) -> list[Any]:
+    """The inherited constructor rows one ``using Base::Base`` declaration names."""
+    if not _is_ctor_use(parts):
+        return []
+    matched = _match_base(cls, parts[:-1])
+    if matched is None:
+        return []
+    base_name, path_access, other = matched
+    if other is None:
+        return []
+    base_short = base_name.rsplit("::", 1)[-1]
+    return _inherited_rows(cls, base_short, path_access, other)
+
+
+def _inherited_rows(cls: type, base_short: str, path_access: str, other: type) -> list[Any]:
+    """The constructors of ``other`` that ``cls`` inherits, with their metadata."""
+    every = list(other.__dict__.get("_cxx_methods_", ()))
+    meta = tuple(other.__dict__.get("_cxx_method_meta_", ()))
+    found: list[Any] = []
+    for index, row in enumerate(every):
+        row_meta = meta[index] if index < len(meta) else None
+        if _ctor_row_skipped(base_short, row, row_meta):
+            continue
+        found.append(_inherited_row(cls, row, row_meta, path_access))
+    return found
+
+
+def _ctor_row_skipped(base_short: str, row: Any, row_meta: Any) -> bool:
+    """Whether a base constructor row is not one a derived class inherits."""
+    if row[7] or row[8] != "constructor" or not row[2]:
+        return True
+    if row_meta is not None and row_meta[1] == "delete":
+        return True
+    return _is_exact_copy_or_move(base_short, row)
+
+
+def _inherited_row(cls: type, row: Any, row_meta: Any, path_access: str) -> tuple[Any, Any, str]:
+    """One inherited constructor row, with the derived name and the wider access."""
+    base_access = row_meta[0] if row_meta is not None else "public"
+    access = _worse_access(base_access, path_access)
+    new_row = (
+        cls.__name__, cls.__name__, row[2], row[3], row[4], row[5], row[6], row[7], row[8]
+    )
+    new_meta = (
+        access, None,
+        row_meta[2] if row_meta is not None else (),
+        row_meta[3] if row_meta is not None else (),
+        row_meta[4] if row_meta is not None else (),
+        row_meta[5] if row_meta is not None else False,
+        row_meta[6] if row_meta is not None else False,
+    )  # fmt: skip
+    return new_row, new_meta, base_access
+
+
+def _group_deleted_methods(owner: TClass, cls: type, wanted: str) -> list[Any]:
+    meta = tuple(cls.__dict__.get("_cxx_method_meta_", ()))
+    found: list[Any] = []
+    for index, row in enumerate(cls.__dict__.get("_cxx_methods_", ())):
+        row_meta = meta[index] if index < len(meta) else None
+        if row[0] != wanted or row_meta is None or row_meta[1] != "delete":
+            continue
+        live = (row[0], row[1], row[2], row[3], row[4], True, row[6], row[7], row[8])
+        found.append(TMethod(live[0], owner, live, meta=row_meta))
+    return found
+
+
+def _group_using_constructors(owner: TClass, cls: type, wanted: str) -> list[Any]:
+    """The copy and move constructors a ``using Base::Base`` brings into an overload group."""
+    if wanted != cls.__name__:
+        return []
+    found: list[Any] = []
+    for parts, _ in _using_entries(cls):
+        found.extend(_group_ctor_rows(owner, cls, parts, wanted))
+    return found
+
+
+def _group_ctor_rows(owner: TClass, cls: type, parts: tuple[str, ...],
+                     wanted: str) -> list[Any]:
+    """The inherited copy and move rows one ``using`` declaration brings in."""
+    if not _is_ctor_use(parts):
+        return []
+    matched = _match_base(cls, parts[:-1])
+    if matched is None:
+        return []
+    base_name, path_access, _ = matched
+    base_short = base_name.rsplit("::", 1)[-1]
+    base_class = TClass.GetClass(base_name)
+    if base_class is None:
+        return []
+    return _group_ctor_matches(owner, base_class, base_short, path_access, wanted)
+
+
+def _group_ctor_matches(owner: TClass, base_class: Any, base_short: str,
+                        path_access: str, wanted: str) -> list[Any]:
+    """The base class's copy and move constructors as methods of the derived class."""
+    found: list[Any] = []
+    for method in base_class._methods():
+        row = method._signature
+        if row is None or not _is_exact_copy_or_move(base_short, row):
+            continue
+        row_meta = method._meta
+        if row_meta is None:
+            continue
+        access = _worse_access(row_meta[0], path_access)
+        live = (wanted, wanted, row[2], row[3], row[4], row[5], row[6], row[7], row[8])
+        found.append(
+            TMethod(
+                wanted, owner, live, meta=_meta_access(row_meta, access), using=True,
+                target_access=row_meta[0],
+            )
+        )  # fmt: skip
+    return found
+
+
+def _group_methods(owner: TClass, cls: type, wanted: str) -> list[Any]:
+    """The rows ``GetListForObject`` answers with, including materialised ones."""
+    found = [method for method in owner._methods() if method.GetName() == wanted]
+    found.extend(_group_deleted_methods(owner, cls, wanted))
+    found.extend(_group_using_constructors(owner, cls, wanted))
+    _append_default_ctor(owner, cls, wanted, found)
+    return found
+
+
+def _append_default_ctor(owner: TClass, cls: type, wanted: str,
+                         found: list[Any]) -> None:
+    """Append the default constructor ROOT materialises for a derived class without one."""
+    every = list(cls.__dict__.get("_cxx_methods_", ()))
+    own = _own_specials(cls.__name__, every, tuple(cls.__dict__.get("_cxx_method_meta_", ())))
+    zero = any(method.GetName() == wanted and len(method._signature[2]) == 0
+               for method in found if method._signature is not None)
+    if wanted != cls.__name__ or not own.default or zero or _base_specials(cls)[0]:
+        return
+    row = (wanted, wanted, (), False, False, True, False, False, "constructor")
+    found.append(TMethod(wanted, owner, row, meta=("public", None, (), (), (), False, False)))
 
 
 def _instance(name: str) -> bool:
@@ -5010,6 +5740,13 @@ class TProtoClass(TNamed):
         return True
 
 
+#: The identifier ``TMethod::GetDeclId`` answers, unique for each method made in a session.
+_DECL_ID = 0
+
+#: Methods by that identifier, so ``MethodInfo_Factory`` can find a declaration again.
+_DECL_METHODS: dict[int, Any] = {}
+
+
 class TMethod(TNamed):
     """``TMethod``: one function of a class, as ``GetListOfMethods`` lists it.
 
@@ -5022,10 +5759,24 @@ class TMethod(TNamed):
     CLASS_TITLE = "Method or function descriptor"
 
     def __init__(self, name: Any, owner: TClass | None = None,
-                 signature: Signature | None = None) -> None:  # fmt: skip
+                 signature: Signature | None = None, *, meta: Any = None,
+                 using: bool = False, target_access: str | None = None) -> None:  # fmt: skip
         TNamed.__init__(self, str(name), "")
         self._owner = owner
         self._signature = signature
+        self._meta = meta
+        self._using = using
+        self._target_access = target_access if target_access is not None else (
+            meta[0] if meta is not None else "public"
+        )
+        global _DECL_ID
+        _DECL_ID += 1
+        self._decl_id = _DECL_ID
+        _DECL_METHODS[self._decl_id] = self
+
+    def GetDeclId(self) -> int:
+        """``GetDeclId``: the declaration's identifier in this session."""
+        return self._decl_id
 
     def GetClass(self) -> TClass | None:
         """``GetClass``: the class the function is a member of."""
@@ -5039,16 +5790,22 @@ class TMethod(TNamed):
         """``GetPrototype``: the declaration ROOT prints it as, ``int Holder::data() const``."""
         if self._signature is None:
             return f"{self.GetName()}(...)"
-        returns, params, const = self._signature[1], self._signature[2], self._signature[3]
         owner = self._owner.GetName() if self._owner is not None else ""
-        spelled = ", ".join(params)
-        return f"{returns} {owner}::{self.GetName()}({spelled})" + (" const" if const else "")
+        if self._meta is None:
+            returns, params, const = self._signature[1], self._signature[2], self._signature[3]
+            spelled = ", ".join(params)
+            return f"{returns} {owner}::{self.GetName()}({spelled})" + (" const" if const else "")
+        returns = owner if self._signature[8] == "constructor" else self._signature[1]
+        return f"{returns} {owner}::{self.GetName()}{self.GetSignature()}"
 
     def GetSignature(self) -> str:
         """``GetSignature``: parenthesised parameter list, e.g. ``(const char*)``."""
         if self._signature is None:
             return "()"
-        return f"({', '.join(self._signature[2])})"
+        if self._meta is None:
+            return f"({', '.join(self._signature[2])})"
+        owner = self._owner.GetName() if self._owner is not None else ""
+        return _meta_signature(self._signature, self._meta, owner)
 
     def GetNargs(self) -> int:
         """``GetNargs``: how many parameters the declaration names; none when it is unknown."""
@@ -5060,6 +5817,9 @@ class TMethod(TNamed):
         """``GetNargsOpt``: how many trailing parameters have defaults."""
         if self._signature is None:
             return 0
+        if self._meta is not None:
+            defaults = self._meta[3]
+            return sum(1 for value in defaults if value is not None)
         raw: tuple[Any, ...] = self._signature
         return int(raw[9]) if len(raw) > 9 else 0
 
@@ -5075,6 +5835,8 @@ class TMethod(TNamed):
 
     def Property(self) -> int:
         """``Property()``: ROOT's ``EProperty`` bitmask (public, const, static)."""
+        if self._signature is not None and self._meta is not None:
+            return _meta_property(self._signature, self._meta, self._using, self._target_access)
         bits = kIsPublic
         if self._signature is not None:
             if self._signature[3]:
@@ -5088,15 +5850,11 @@ class TMethod(TNamed):
         a constructor, a destructor, an operator, a conversion."""
         if self._signature is None:
             return 0
-        inlined, template, kind = self._signature[5], self._signature[7], self._signature[8]
+        kind = self._signature[8]
         bits = FUNCTION_KINDS.get(kind, 0)
         if kind == "operator" and self._converts():
             bits = kIsConversion  # a conversion is no operator to ROOT, but a cast
-        if inlined:
-            bits |= kIsInlined
-        if template:
-            bits |= kIsCompiled
-        return bits
+        return bits | _extra_property_bits(self._signature, self._meta)
 
     def _converts(self) -> bool:
         """Is it a conversion operator - ``operator int``, and not ``operator+``?"""
@@ -5141,6 +5899,10 @@ _STRING_FIND: tuple[Any, ...] = (
 _BUILTIN_SIGNATURES: dict[str, tuple[tuple[Any, ...], ...]] = {
     "TObject": (
         ("Print", "void", ("const char*",), True, False, False, False, False, "method", 1),
+        (
+            "SysError", "void", ("const char* method", "const char* msgfmt,..."),
+            True, False, False, False, False, "method", 2,
+        ),
     ),
     "TNamed": (
         ("Sizeof", "Int_t", (), True, False, False, False, False, "method", 0),
@@ -5324,13 +6086,28 @@ class TListOfDataMembers(TList):
 class TListOfFunctions(TList):
     """``TListOfFunctions``: a ``TClass``'s method table supporting overload-group lookup."""
 
+    _function_owner: TClass | None = None
+
+    def FindObject(self, name: Any) -> Any:
+        """``FindObject``: the method named ``name``, materialising a template instance."""
+        found = TList.FindObject(self, name)
+        if found is not None or not isinstance(name, str):
+            return found
+        owner = getattr(self, "_function_owner", None)
+        if owner is None:
+            return None
+        return owner._template_method(name)
+
     def GetListForObject(self, name: Any) -> TList | None:
         """Return a ``TList`` of all methods named ``name`` (or ``None`` if absent)."""
         wanted = str(name)
         found = TList()
-        for item in self:
-            if getattr(item, "GetName", lambda: "")() == wanted:
-                found.Add(item)
+        owner = getattr(self, "_function_owner", None)
+        items = owner._method_group(wanted) if owner is not None else [
+            item for item in self if getattr(item, "GetName", lambda: "")() == wanted
+        ]
+        for item in items:
+            found.Add(item)
         return found if found.GetSize() > 0 else None
 
 
