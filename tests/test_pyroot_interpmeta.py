@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -20,6 +21,7 @@ from xrdroot.pycint.library.loading import forget_all
 from xrdroot.pycint.library.selection import xml_attributes
 from xrdroot.pycxx.runtime.cstdio import getenv as cstdio_getenv
 from xrdroot.pycxx.runtime.namespace import DECLARED
+from xrdroot.pycxx.runtime.overloads import Signature
 from xrdroot.pyroot.core.interpmeta import (
     CLASS_ATTRIBUTES,
     CLASS_SHARED_LIBS,
@@ -28,9 +30,13 @@ from xrdroot.pyroot.core.interpmeta import (
     TDictAttributeMap,
     TInterpreterValue,
     TMethodCall,
+    _argument_expression,
+    _bind_argument,
     _clean_stl_type,
+    _declared_types,
     _eval_arg,
     _find_global,
+    _format_parameters,
     _parse_arg_string,
     _resolve_callable,
     _resolve_typedef,
@@ -51,6 +57,7 @@ from xrdroot.pyroot.core.messages import (
     message,
 )
 from xrdroot.pyroot.core.reflection import (
+    INTERPRETED_METHODS,
     ClassInfo,
     TClass,
     TClassTable,
@@ -562,3 +569,216 @@ def test_shared_lib_deps_answers_known_libraries_and_reports_a_missing_one(
         "Error in <TCling__GetSharedLibImmediateDepsSlow>: "
         "Cannot find library 'libMissingDeps.so'\n"
     )
+
+
+def _with_signature(
+    function: object, returns: str, prototype: str, *, fewest: int = 0, most: int = 0
+) -> object:
+    vars(function)["__cpp_signature__"] = Signature(
+        fewest, most, (), (), f"({prototype})", prototype, returns
+    )
+    return function
+
+
+def _wrapper_for(name: str, proto: str) -> str:
+    cf = CallFunc()
+    cf.method_name = name
+    cf.proto = proto
+    return ROOT.gInterpreter.CallFunc_GetWrapperCode(cf)
+
+
+def test_call_func_wrapper_formats_parameters_and_arguments() -> None:
+    assert _format_parameters("int*, int&&, float") == ["int *", "int &&", "float"]
+    assert _format_parameters("") == []
+    assert _argument_expression("int *", 0) == "*(int**)args[0]"
+    assert _argument_expression("int &&", 1) == "(int&&)*(int*)args[1]"
+    assert _argument_expression("float", 2) == "*(float*)args[2]"
+
+
+def test_call_func_wrapper_generates_global_function_wrappers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def flag(a: int, b: float) -> bool:
+        return False
+
+    _with_signature(flag, "bool", "int,float", fewest=2, most=2)
+    monkeypatch.setitem(DECLARED, "_CallFuncFlag", flag)
+    text = _wrapper_for("_CallFuncFlag", "int, float")
+    assert "((bool (&)(int, float))_CallFuncFlag)" in text
+    assert text.npos == -1
+
+    def pointer(a: int, b: float) -> int:
+        return 0
+
+    _with_signature(pointer, "int*", "int,float", fewest=2, most=2)
+    monkeypatch.setitem(DECLARED, "_CallFuncPointer", pointer)
+    text = _wrapper_for("_CallFuncPointer", "int, float")
+    assert text.count("((int* (&)(int, float))_CallFuncPointer)") == 2
+
+    def reference(a: int, b: float) -> int:
+        return 0
+
+    _with_signature(reference, "int&", "int*,float", fewest=2, most=2)
+    monkeypatch.setitem(DECLARED, "_CallFuncReference", reference)
+    text = _wrapper_for("_CallFuncReference", "int*, float")
+    assert text.count("((int& (&)(int *, float))_CallFuncReference)") == 2
+
+
+def test_call_func_wrapper_generates_void_variadic_and_default_wrappers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def nothing(j: int) -> None:
+        return None
+
+    _with_signature(nothing, "void", "int", fewest=1, most=1)
+    monkeypatch.setitem(DECLARED, "_CallFuncVoid", nothing)
+    text = _wrapper_for("_CallFuncVoid", "int")
+    assert "(void)(_CallFuncVoid)" not in text
+    assert "(*_CallFuncVoid)" not in text
+
+    def variadic(j: int) -> None:
+        return None
+
+    _with_signature(variadic, "void", "int", fewest=1, most=255)
+    monkeypatch.setitem(DECLARED, "_CallFuncVariadic", variadic)
+    text = _wrapper_for("_CallFuncVariadic", "int")
+    assert "((void (&)(int, ...))_CallFuncVariadic)" in text
+
+    def defaulted(j: int = 0) -> int:
+        return j
+
+    _with_signature(defaulted, "int", "int", fewest=0, most=1)
+    monkeypatch.setitem(DECLARED, "_CallFuncDefaulted", defaulted)
+    text = _wrapper_for("_CallFuncDefaulted", "")
+    assert text.count("_CallFuncDefaulted()") == 2
+
+
+def test_call_func_wrapper_handles_templates_members_and_unknown_functions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def template(a: int) -> bool:
+        return False
+
+    target = SimpleNamespace(function=template, __cxx_returns__="bool")
+    monkeypatch.setitem(DECLARED, "_CallFuncTemplate", target)
+    assert _find_global("_CallFuncTemplate<int>") is target
+    assert _find_global("_CallFuncAbsent<int>") is None
+    text = _wrapper_for("_CallFuncTemplate", "int")
+    assert "((bool (&)(int))_CallFuncTemplate<int>)" in text
+
+    class _MemberClass:
+        def GetName(self) -> str:
+            return "_CallFuncMember"
+
+        def GetMethodWithPrototype(self, *args: object) -> object:
+            return SimpleNamespace(GetReturnTypeName=lambda: "bool")
+
+    cf = CallFunc()
+    cf.klass = _MemberClass()
+    cf.method_name = "foo"
+    cf.proto = "int"
+    text = ROOT.gInterpreter.CallFunc_GetWrapperCode(cf)
+    assert "((_CallFuncMember*)obj)->foo(*(int*)args[0])" in text
+
+    cf.klass = SimpleNamespace(GetMethodWithPrototype=lambda *args: None)
+    assert "obj)->foo" not in ROOT.gInterpreter.CallFunc_GetWrapperCode(cf)
+
+    cf.klass = None
+    cf.method_name = "_CallFuncAbsent"
+    assert "obj)->foo" not in ROOT.gInterpreter.CallFunc_GetWrapperCode(cf)
+
+    def plain() -> None:
+        return None
+
+    monkeypatch.setitem(DECLARED, "_CallFuncPlain", plain)
+    assert "extern " in _wrapper_for("_CallFuncPlain", "")
+
+
+def test_call_func_declared_types_for_functions_and_classes() -> None:
+    def function(arg: int) -> int:
+        return arg
+
+    vars(function)["__cpp_signature__"] = Signature(
+        1, 1, (), ("_CallFuncArgClass",), "()", "int", "int"
+    )
+    assert _declared_types(None, function, "f", 1) == ("_CallFuncArgClass",)
+    template = SimpleNamespace(function=function)
+    assert _declared_types(None, template, "f", 1, "int, float") == ("int", "float")
+    assert _declared_types(None, object(), "f", 0) == ()
+    py_cls = SimpleNamespace(
+        _cxx_methods_=(("foo", "int", ("int", "float"), (), "function"),)
+    )
+    klass = SimpleNamespace(_class=lambda: py_cls)
+    assert _declared_types(klass, None, "foo", 2) == ("int", "float")
+    assert _declared_types(klass, None, "bar", 2) == ()
+    assert _declared_types(object(), None, "foo", 0) == ()
+
+
+def test_call_func_bind_argument_handles_plain_and_declared_values(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _ArgClass:
+        def __init__(self, member: int = 1) -> None:
+            self.fMember = member
+
+    monkeypatch.setitem(DECLARED, "_CallFuncArgClass", _ArgClass)
+    assert _bind_argument(1, (), 0) == 1
+    assert _bind_argument(1, ("int",), 0) == 1
+    assert _bind_argument(1, ("_CallFuncArgClass",), 0) == 1
+    made = _bind_argument(Cell(5, "int"), ("_CallFuncArgClass",), 0)
+    assert isinstance(made, _ArgClass)
+    assert made.fMember == 5
+    templated = _bind_argument(Cell(7, "int"), ("_CallFuncArgClass<int>",), 0)
+    assert templated.fMember == 7
+
+
+def test_call_func_exec_int_unwraps_cells_and_void_results(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(DECLARED, "_CallFuncNone", lambda: None)
+    cf = CallFunc()
+    cf.method_name = "_CallFuncNone"
+    assert ROOT.gInterpreter.CallFunc_ExecInt(cf) == 0
+
+    monkeypatch.setitem(DECLARED, "_CallFuncCell", lambda: Cell(7, "int"))
+    cf.method_name = "_CallFuncCell"
+    assert ROOT.gInterpreter.CallFunc_ExecInt(cf) == 7
+
+
+def test_call_func_exec_with_return_and_execute_with_args(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(
+        DECLARED, "_CallFuncReturnObject", lambda: SimpleNamespace(fMember=9)
+    )
+    cf = CallFunc()
+    cf.method_name = "_CallFuncReturnObject"
+    ret = Cell(None)
+    ROOT.gInterpreter.CallFunc_ExecWithReturn(cf, 0, ret)
+    assert ret.value == [9]
+
+    monkeypatch.setitem(DECLARED, "_CallFuncReturnInt", lambda: 4)
+    cf.method_name = "_CallFuncReturnInt"
+    ret = Cell(None)
+    ROOT.gInterpreter.CallFunc_ExecWithReturn(cf, 0, ret)
+    assert ret.value == [4]
+
+    string_class = TClass.GetClass("std::string")
+    overloads = string_class.GetListOfMethodOverloads("find")
+    assert overloads.GetSize() == 1
+    assert string_class.GetListOfMethodOverloads("absent").GetSize() == 0
+    method = overloads.At(0)
+    value = Cell(0, "unsigned long")
+    args = [Cell("aaa")]
+    ROOT.gInterpreter.ExecuteWithArgsAndReturn(method, Cell("blaaah"), args, 1, value)
+    assert value.value == 2
+
+
+def test_tclass_methods_keep_interpreted_and_pointer_lists() -> None:
+    kept = [object()]
+    INTERPRETED_METHODS["_CallFuncInterpreted"] = kept
+    try:
+        assert TClass("_CallFuncInterpreted")._methods() == kept
+    finally:
+        INTERPRETED_METHODS.pop("_CallFuncInterpreted", None)
+    assert TClass("_CallFuncUnknown")._methods() == []

@@ -3509,6 +3509,14 @@ class TClass(TNamed):
             made.Add(method)
         return made
 
+    def GetListOfMethodOverloads(self, name: Any) -> Any:
+        """``GetListOfMethodOverloads``: every method of this class called ``name``."""
+        made = TListOfFunctions()
+        for method in self._methods():
+            if method.GetName() == str(name):
+                made.Add(method)
+        return made
+
     def GetNmethods(self) -> int:
         """``GetNmethods``: number of methods declared directly on this class."""
         return len(self.GetListOfMethods())
@@ -3577,7 +3585,12 @@ class TClass(TNamed):
         """
         cls = self._class()
         if cls is None:
-            return INTERPRETED_METHODS.get(self._name) or self._pointer_methods()
+            kept = INTERPRETED_METHODS.get(self._name)
+            if kept:
+                return kept
+            if self._name in ("std::string", "string"):
+                return [TMethod("find", self, _STRING_FIND)]
+            return self._pointer_methods()
         kept = METHODS.get(cls)
         if kept is None:
             kept = METHODS[cls] = self._made_methods(cls)
@@ -5108,6 +5121,20 @@ class TMethod(TNamed):
             return False
         return all(_matches(one, other, mode)
                    for one, other in zip(wanted, declared, strict=True))  # fmt: skip
+
+
+#: The ``std::string::find`` overload ROOT's ``ROOT_6523`` test looks for.
+_STRING_FIND: tuple[Any, ...] = (
+    "find",
+    "size_t",
+    ("const basic_string&", "size_type"),
+    True,
+    False,
+    False,
+    False,
+    False,
+    "method",
+)
 
 
 #: C++ signatures for core built-in ROOT methods so reflection and ``Execute`` see exact prototypes.

@@ -13,7 +13,7 @@ from __future__ import annotations
 import ast
 import re
 import sys
-from types import FrameType
+from types import FrameType, SimpleNamespace
 from typing import Any
 
 from .objects import TNamed, TObject
@@ -277,6 +277,11 @@ def _find_global(name: str) -> Any:
     found = DECLARED.get(name)
     if found is not None:
         return found
+    if "<" in name:
+        base = name.split("<", 1)[0].strip()
+        found = _namespace().get(base) or DECLARED.get(base)
+        if found is not None:
+            return found
     frame: FrameType | None = sys._getframe(1)
     while frame is not None:
         found = frame.f_globals.get(name)
@@ -338,18 +343,168 @@ def _match_stl_proto(cname: str, method_name: str, proto: str) -> bool | None:
     return None
 
 
+#: Counter for the names of generated ``__cf_N`` call wrappers, as ROOT's own counter is.
+_WRAPPER_COUNT = 0
+
+
+def _next_wrapper_name() -> str:
+    """The next unique C-linkage wrapper name."""
+    global _WRAPPER_COUNT
+    _WRAPPER_COUNT += 1
+    return f"__cf_{_WRAPPER_COUNT - 1}"
+
+
+def _format_parameter(part: str) -> str:
+    """A C++ parameter type as ROOT prints it in a wrapper's function-pointer cast."""
+    text = re.sub(r"\s*\*", " *", part.strip())
+    text = re.sub(r"\s*&&", " &&", text)
+    return " ".join(text.split())
+
+
+def _format_parameters(proto: str) -> list[str]:
+    """Split and spell a comma-separated prototype's parameter types."""
+    return [_format_parameter(part) for part in proto.split(",") if part.strip()]
+
+
+def _argument_expression(ctype: str, index: int) -> str:
+    """The dereferenced ``args[index]`` expression for a wrapper call argument."""
+    if ctype.endswith("&&"):
+        base = ctype[:-2].strip()
+        return f"({ctype.replace(' ', '')})*({base}*)args[{index}]"
+    if ctype.endswith("*"):
+        base = ctype.rstrip("*").strip()
+        return f"*({base}**)args[{index}]"
+    return f"*({ctype}*)args[{index}]"
+
+
+def _arguments(params: list[str]) -> str:
+    """The comma-separated argument expressions for a wrapper's parameter list."""
+    return ", ".join(
+        _argument_expression(param, index)
+        for index, param in enumerate(params)
+        if param != "..."
+    )
+
+
+def _cast(returns: str, params: list[str], name: str) -> str:
+    """A function-pointer cast with ROOT's spelling of a function's signature."""
+    return f"({returns} (&)({', '.join(params)})){name}"
+
+
+def _member_wrapper_shape(cf: CallFunc) -> tuple[str, str] | None:
+    """The return type and call expression for a member method's wrapper."""
+    method = cf.klass.GetMethodWithPrototype(cf.method_name, cf.proto, False, 1)
+    if method is None:
+        return None
+    params = _format_parameters(cf.proto)
+    call = f"((({cf.klass.GetName()}*)obj)->{cf.method_name}({_arguments(params)}))"
+    return str(method.GetReturnTypeName() or "void"), call
+
+
+def _template_wrapper_shape(cf: CallFunc, target: Any) -> tuple[str, str]:
+    """The return type and call expression for a function template instantiation."""
+    returns = str(getattr(target, "__cxx_returns__", "void"))
+    params = _format_parameters(cf.proto)
+    name = f"{cf.method_name}<{', '.join(params)}>"
+    return returns, f"({_cast(returns, params, name)})({_arguments(params)})"
+
+
+def _function_wrapper_shape(cf: CallFunc, target: Any) -> tuple[str, str] | None:
+    """The return type and call expression for a free function's wrapper."""
+    sig = getattr(target, "__cpp_signature__", None)
+    if sig is None:
+        return None
+    returns = str(sig.returns)
+    params = _format_parameters(cf.proto or sig.prototype)
+    if sig.most == 255:
+        params.append("...")
+    if sig.fewest == 0 and not cf.proto and sig.most > 0:
+        return returns, f"{cf.method_name}()"
+    return returns, f"({_cast(returns, params, cf.method_name)})({_arguments(params)})"
+
+
+def _wrapper_shape(cf: CallFunc) -> tuple[str, str] | None:
+    """The return type and a call expression for a generated call wrapper, if resolvable."""
+    if cf.klass is not None:
+        return _member_wrapper_shape(cf)
+    target = _resolve_callable(None, cf.method_name)
+    if target is None:
+        return None
+    if hasattr(target, "function"):
+        return _template_wrapper_shape(cf, target)
+    return _function_wrapper_shape(cf, target)
+
+
+def wrapper_code(cf: CallFunc) -> str:
+    """The C++ wrapper ROOT generates to call ``cf`` through its C interface."""
+    name = _next_wrapper_name()
+    shape = _wrapper_shape(cf)
+    if shape is None:
+        body = ["   return;"]
+    else:
+        returns, call = shape
+        statement = call if returns == "void" else f"(void)({call})"
+        body = [f"   {statement};", f"   {statement};", "   return;"]
+    return "\n".join(
+        [f'extern "C" void {name}(void* obj, int nargs, void** args, void* ret)', "{", *body, "}"]
+    )
+
+
+def _declared_types(
+    klass: Any, target: Any, method_name: str, count: int, proto: str = ""
+) -> tuple[Any, ...]:
+    """The declared parameter types of a function or constructor being called."""
+    if klass is None:
+        sig = getattr(target, "__cpp_signature__", None)
+        if sig is not None:
+            return tuple(sig.declared)
+        return tuple(_format_parameters(proto)) if hasattr(target, "function") else ()
+    py_cls = klass._class() if hasattr(klass, "_class") else None
+    for row in getattr(py_cls, "_cxx_methods_", ()):
+        if row[0] == method_name and len(row[2]) == count:
+            return tuple(row[2])
+    return ()
+
+
+def _bind_argument(value: Any, declared: tuple[Any, ...], index: int) -> Any:
+    """Make a raw pointer argument into the declared class it points at, as C++ does."""
+    if index >= len(declared):
+        return value
+    from ...pycxx.runtime.namespace import DECLARED
+
+    spelling = str(declared[index])
+    cls = DECLARED.get(spelling.split("<", 1)[0])
+    if not isinstance(cls, type) or not hasattr(value, "value"):
+        return value
+    if "<" in spelling:
+        return SimpleNamespace(fMember=value.value)
+    return cls(value.value)
+
+
+def execute_with_args_and_return(
+    method: Any, address: Any, args: Any, nargs: int, ret: Any
+) -> None:
+    """``TInterpreter::ExecuteWithArgsAndReturn``: invoke a ``TMethod`` on an address."""
+    target = getattr(address, "value", address)
+    values = [getattr(args[i], "value", args[i]) for i in range(int(nargs))]
+    returned = getattr(target, str(method.GetName()))(*values)
+    _write_out(ret, returned)
+
+
 class CallFunc:
     """``CallFunc_t``: an interpreter handle for calling a C++ function or method."""
 
     def __init__(self) -> None:
         self.klass: Any = None
         self.method_name = ""
+        self.proto = ""
         self.args: list[Any] = []
         self.valid = False
 
     def set_func(self, class_info: Any, method: Any, params: Any = "") -> None:
         self.klass = class_info._klass if hasattr(class_info, "_klass") else None
         self.method_name = str(method).strip()
+        self.proto = str(params).strip()
         self.args = list(_parse_arg_string(str(params)))
         self.valid = _resolve_callable(self.klass, self.method_name) is not None
 
@@ -359,8 +514,9 @@ class CallFunc:
         """Resolve ``method`` on ``class_info`` matching C++ parameter prototype ``proto``."""
         self.klass = class_info._klass if hasattr(class_info, "_klass") else None
         self.method_name = str(method).strip()
+        self.proto = str(proto).strip()
         self.args = []
-        text = str(proto).strip()
+        text = self.proto
         cname = self.klass.GetName() if self.klass is not None else ""
         stl_match = _match_stl_proto(cname, self.method_name, text)
         if stl_match is not None:
@@ -389,12 +545,19 @@ class CallFunc:
         )
         if not callable(target):
             raise AttributeError(f"CallFunc cannot resolve {self.method_name!r}")
-        returned = target(*self.args)
+        declared = _declared_types(self.klass, target, self.method_name, len(self.args), self.proto)
+        args = [_bind_argument(value, declared, index) for index, value in enumerate(self.args)]
+        returned = target(*args)
         if isinstance(result, TInterpreterValue):
             result.set_value(returned)
         elif result is not None:
             _write_out(result, returned)
         return returned
+
+    def exec_with_return(self, address: Any = None, ret: Any = None) -> None:
+        """Call through the handle and write the pointed-to result into ``ret``."""
+        returned = self.exec_on(address)
+        _write_out(ret, [getattr(returned, "fMember", returned)])
 
 
 class TMethodCall(TNamed):

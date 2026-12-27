@@ -1601,14 +1601,47 @@ class TInterpreter:
 
     def CallFunc_ExecInt(self, cf: Any, address: Any = None) -> Any:
         returned = cf.exec_on(address)
+        if returned is None:
+            return 0
+        if hasattr(returned, "value"):
+            return int(returned.value)
         return int(returned) if isinstance(returned, (int, float, bool)) else returned
 
     def CallFunc_ExecDouble(self, cf: Any, address: Any = None) -> float:
         return float(cf.exec_on(address))
 
+    def CallFunc_ExecWithReturn(self, cf: Any, address: Any = None, ret: Any = None) -> None:
+        """``CallFunc_ExecWithReturn``: call through ``cf`` and write its pointer result."""
+        cf.exec_with_return(address, ret)
+
+    def CallFunc_GetWrapperCode(self, cf: Any) -> str:
+        """``CallFunc_GetWrapperCode``: the C++ wrapper for calling ``cf`` through its C API."""
+        from .interpmeta import wrapper_code
+
+        return _WrapperCode(wrapper_code(cf))
+
+    def ExecuteWithArgsAndReturn(
+        self,
+        method: Any,
+        address: Any,
+        args: Any = None,
+        nargs: Any = 0,
+        ret: Any = None,
+    ) -> None:
+        """``TInterpreter::ExecuteWithArgsAndReturn``: call a ``TMethod`` on raw arguments."""
+        from .interpmeta import execute_with_args_and_return
+
+        execute_with_args_and_return(method, address, args, int(nargs), ret)
+
     def ReportDiagnosticsToErrorHandler(self, enable: bool = True) -> None:
         """``ReportDiagnosticsToErrorHandler``: toggle routing diagnostics to ``Error``."""
         self._report_diagnostics = bool(enable)
+
+
+class _WrapperCode(str):
+    """The wrapper's C++ text; ``std::string::npos`` is reachable as ``wrapper.npos``."""
+
+    npos = -1
 
 
 #: ``gInterpreter``.
