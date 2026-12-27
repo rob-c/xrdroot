@@ -86,6 +86,7 @@ FAMILIES = (
     "jsonbuffer",
     "axes",
     "hists",
+    "histlimits",
     "histrange",
     "tkdtree",
     "candles",

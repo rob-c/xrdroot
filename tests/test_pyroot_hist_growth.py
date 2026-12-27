@@ -236,3 +236,42 @@ def test_a_histogram_of_two_axes_of_no_range_is_still_refused_a_number():
     h = ROOT.TH2F("plane", "plane", 10, 0, 0, 10, 0, 1)
     with pytest.raises(UnsupportedFeatureError, match="kept here only for a histogram of one"):
         h.Fill(1.0, 0.5)
+
+
+def test_buffer_empty_bins_what_waits_and_a_positive_action_lets_the_buffer_go():
+    h = ROOT.TH1F("empty", "", 100, 0, 0)
+    h.Fill(-999)
+    h.Fill(0)
+    assert h.BufferEmpty(1) == 2
+    assert (h.GetEntries(), h.GetEffectiveEntries()) == (2.0, 2.0)
+    assert h.GetBuffer() is None
+    assert h.BufferEmpty(1) == 0
+
+
+def test_buffer_empty_without_a_positive_action_keeps_the_buffer_marked_filled():
+    h = ROOT.TH1D("keep", "", 10, 0, 0)
+    h.SetBuffer(200)
+    h.Fill(1.0)
+    h.Fill(2.0)
+    assert h.BufferEmpty() == 2
+    assert (h.GetBufferLength(), h.GetEntries()) == (2, 2.0)
+    assert h.BufferEmpty() == 0
+    assert h.BufferEmpty(1) == 2
+    assert h.GetBuffer() is None
+
+
+def test_buffer_empty_of_a_histogram_with_nothing_to_empty_is_zero():
+    none = ROOT.TH1D("gone", "", 4, 0, 1)
+    none.SetBuffer(0)
+    assert none.BufferEmpty() == 0
+    unreachable = ROOT.TH1F("unreachable", "", 10, 0, 0)
+    unreachable.SetBuffer(0)
+    assert unreachable.BufferEmpty(1) == 0
+
+
+def test_buffer_empty_of_an_untouched_buffer_lets_it_go_only_for_a_positive_action():
+    h = ROOT.TH1F("blank", "", 10, 0, 0)
+    assert h.BufferEmpty() == 0
+    assert h.GetBuffer() is not None
+    assert h.BufferEmpty(1) == 0
+    assert h.GetBuffer() is None

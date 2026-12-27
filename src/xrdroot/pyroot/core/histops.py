@@ -42,12 +42,14 @@ def _emptied_profile(histogram: Any, cells: int) -> None:
 
 def _kept(made: Any) -> Any:
     """A new histogram wrapped, and kept in the current directory as ROOT keeps it."""
+    from .histcore import auto_registration_enabled
+
     wrapped = wrap(made)
     here = current_directory()
     old = here.FindObject(wrapped.GetName())
     if old is not None and old is not wrapped:
         here.Remove(old)
-    if wrapped._add_directory[0]:
+    if wrapped._add_directory[0] and auto_registration_enabled():
         here.Append(wrapped)
     return wrapped
 
@@ -194,8 +196,10 @@ class Operations:
         without a word: ``TH1::Copy`` appends it as ``TDirectory::Append`` does
         unless told to replace, and ``FindObject`` still finds the first.
         """
+        from .histcore import auto_registration_enabled
+
         made = wrap(self._xrd.copy(str(newname) if newname else None))
-        if made._add_directory[0]:
+        if made._add_directory[0] and auto_registration_enabled():
             current_directory().Append(made, False)
         return made
 

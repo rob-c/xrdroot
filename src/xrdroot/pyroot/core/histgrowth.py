@@ -91,7 +91,7 @@ class Growth:
         self.emptied = False
         histogram.__dict__["_xrd"].reset()
 
-    def empty(self, histogram: Any, final: bool = False) -> None:
+    def empty(self, histogram: Any, final: bool = False) -> int:
         """``TH1::BufferEmpty``: the axis made from the buffered entries, and they filled in.
 
         ``final`` lets the buffer go, as a full one is; otherwise it is kept, and the
@@ -108,6 +108,7 @@ class Growth:
             extend(histogram, x)
             histogram._xrd.fill_one([x], weight)
         self.emptied = not final
+        return len(entries)
 
     def _ranged(self, histogram: Any, xs: list[float]) -> None:
         """The axis given the range of ``xs``: ``THLimitsFinder``'s, for an axis with none, or
@@ -159,6 +160,28 @@ def buffered(histogram: Any) -> Any:
         return None
     growth.empty(histogram)
     return histogram.__dict__["_xrd"]
+
+
+def buffer_empty(histogram: Any, action: Any = 0) -> int:
+    """``TH1::BufferEmpty(action)``: bin the buffered entries and return how many there were.
+
+    A positive ``action`` lets the buffer go, as ROOT's does after filling it for
+    good; zero keeps it with the count marked negative, so a later read does not
+    fill the same entries a second time.
+    """
+    growth = histogram.__dict__.get("_growth")
+    if growth is None or growth.buffer is None:
+        return 0
+    final = int(action) > 0
+    if not len(growth.buffer):
+        if final:
+            growth.buffer = None
+        return 0
+    if growth.emptied:
+        if not final:
+            return 0
+        growth._refilling(histogram)
+    return int(growth.empty(histogram, final=final))
 
 
 def growing(histogram: Any, size: int, unranged: bool = False) -> None:

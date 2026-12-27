@@ -123,6 +123,16 @@ class TDirectory(TNamed):
 
     # -- what it holds ----------------------------------------------------------
 
+    def _destruct(self) -> None:
+        """``~TDirectory``: let go of what it holds, and stop being the current directory."""
+        self.Clear()
+        if self._mother is not None:
+            self._mother.Remove(self)
+        if current_directory() is self:
+            from .troot import gROOT
+
+            set_current(self._mother if self._mother is not None else gROOT)
+
     def IsFolder(self) -> bool:
         """``IsFolder``: a directory is opened in a browser."""
         return True

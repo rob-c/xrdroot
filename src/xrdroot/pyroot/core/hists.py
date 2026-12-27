@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 
@@ -186,6 +186,12 @@ class TH1(
 
         return get_buffer_length(self)
 
+    def BufferEmpty(self, action: Any = 0) -> int:
+        """``BufferEmpty(action)``: bin what the buffer holds; ``action > 0`` lets it go."""
+        from .histgrowth import buffer_empty
+
+        return buffer_empty(self, action)
+
     def SetHighlight(self, set: bool = True) -> None:
         """``SetHighlight``: mark the histogram for highlighting its bin under the mouse - which,
         on a batch canvas with no mouse, never moves over it, so nothing is ever highlighted."""
@@ -200,6 +206,26 @@ class TH1(
     def __str__(self) -> str:
         """As PyROOT prints a histogram - cling's ``printValue`` of a ``TH1``."""
         return f"Name: {self.GetName()} Title: {self.GetTitle()} NbinsX: {self.GetNbinsX()}"
+
+    #: ROOT's word for each storage kind in ``*fArray``'s ``Dump`` row.
+    _STORAGE_WORDS: ClassVar[dict[str, str]] = {
+        "C": "chars",
+        "S": "shorts",
+        "I": "ints",
+        "L": "longs",
+        "F": "floats",
+        "D": "doubles",
+    }
+
+    def Dump(self) -> None:
+        """``TH1::Dump``: the inherited members, then the bin-storage row ROOT prints.
+
+        ROOT-5439 asks that ``*fArray                       ->0`` be present even for an
+        empty default-constructed histogram, whose storage has not been allocated yet.
+        """
+        super().Dump()
+        word = self._STORAGE_WORDS.get(self.ClassName()[3:], "floats")
+        print(f"{'*fArray':<30}{'->0':<20}[fN] Array of fN {word}")
 
     def Print(self, option: str = "") -> None:
         """``Print``: ROOT's one-line summary; ``"all"``, ``"range"`` or ``"base"`` more.

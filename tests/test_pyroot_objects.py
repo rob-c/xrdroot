@@ -357,3 +357,12 @@ def test_a_class_and_its_objects_are_shown_by_their_names_in_cppyy():
     assert repr(ROOT.RooRealVar) == f"<class cppyy.gbl.RooRealVar at {id(ROOT.RooRealVar):#x}>"
     x = ROOT.RooRealVar("x", "x", 0, 1)
     assert repr(x) == f"<cppyy.gbl.RooRealVar object at {id(x):#x}>"
+
+
+def test_a_histograms_dump_carries_the_bin_storage_row_root_prints(capsys):
+    ROOT.TH1F("h", "", 10, 0, 1).Dump()
+    assert "*fArray                       ->0                 [fN] Array of fN floats" in (
+        capsys.readouterr().out
+    )
+    ROOT.TH1D("d", "", 10, 0, 1).Dump()
+    assert "[fN] Array of fN doubles" in capsys.readouterr().out

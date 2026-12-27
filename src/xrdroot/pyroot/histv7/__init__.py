@@ -89,9 +89,34 @@ Internal = _Namespace("ROOT::Experimental::Internal", RAxes=RAxes,
                       AtomicInc=AtomicInc)  # fmt: skip
 
 
+def _auto_registration_enabled() -> bool:
+    """``ObjectAutoRegistrationEnabled``: whether new histograms join the current directory."""
+    from ..core.histcore import auto_registration_enabled
+
+    return auto_registration_enabled()
+
+
+def _enable_auto_registration() -> None:
+    """``EnableObjectAutoRegistration``: keep ROOT 6's directory registration on."""
+    from ..core.histcore import set_auto_registration
+
+    set_auto_registration(True)
+
+
+def _disable_auto_registration() -> None:
+    """``DisableObjectAutoRegistration``: leave new histograms out of the current directory."""
+    from ..core.histcore import set_auto_registration
+
+    set_auto_registration(False)
+
+
 class _Experimental:
     """``ROOT::Experimental``, as far as this kit has it: ROOT 7's histograms, and the
     IO-feature bits a basket records (:mod:`xrdroot.pyroot.core.tiofeatures`)."""
+
+    ObjectAutoRegistrationEnabled = staticmethod(_auto_registration_enabled)
+    EnableObjectAutoRegistration = staticmethod(_enable_auto_registration)
+    DisableObjectAutoRegistration = staticmethod(_disable_auto_registration)
 
     RHist = HIST
     RHistEngine = ENGINE

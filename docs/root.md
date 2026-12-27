@@ -1596,6 +1596,10 @@ where `gROOT.FindObject("hpx")` finds it. One made with a name already kept
 there replaces it, with ROOT's `Replacing existing TH1F: hpx (Potential
 memory leak)` on standard error; `SetDirectory(ROOT.nullptr)` keeps it
 nowhere, and `TH1.AddDirectory(False)` stops the keeping altogether. A
+`ROOT.Experimental.DisableObjectAutoRegistration()` stops a newly booked
+histogram joining the current directory until `EnableObjectAutoRegistration()`
+turns ROOT 6.40's default back on; `THLimitsFinder.OptimizeLimits` exposes the
+axis limits finder `BufferEmpty(action)` uses to give an unranged axis its bins.
 `TF1` goes into `gROOT.GetListOfFunctions()`, so `FillRandom("myfunc")` and
 `Fit("myfunc")` find it by name. `TFile.Get` hands back ROOT's classes - a
 `TH1F` read is a `TH1F` - and keeps a histogram or tree it read, so a second

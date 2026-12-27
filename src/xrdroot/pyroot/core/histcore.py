@@ -46,6 +46,21 @@ def axis_specs(args: tuple[Any, ...], dimensions: int) -> tuple[list[Any], tuple
     return specs, args[at:]
 
 
+#: ``ROOT::Experimental::ObjectAutoRegistrationEnabled``: whether a new histogram joins
+#: the current directory. ROOT 6.40 keeps its ROOT 6 behaviour on by default.
+_auto_registration: list[bool] = [True]
+
+
+def auto_registration_enabled() -> bool:
+    """Whether ROOT's experimental automatic registration into the current directory is on."""
+    return _auto_registration[0]
+
+
+def set_auto_registration(enabled: bool) -> None:
+    """Turn ROOT's automatic registration of newly booked objects on or off."""
+    _auto_registration[0] = bool(enabled)
+
+
 #: ROOT's constructor arguments by the names PyROOT lets a script give them.
 KEYWORDS = ("name", "title", "nbinsx", "xlow", "xup", "nbinsy", "ylow", "yup",
             "nbinsz", "zlow", "zup")  # fmt: skip
@@ -157,7 +172,7 @@ class Booked:
         """Keep the histogram in the directory that is current, if there is one: a macro's
         ``TDirectory::TContext(nullptr)`` books its histograms in memory only."""
         here = current_directory()
-        if self._add_directory[0] and here is not None:
+        if self._add_directory[0] and auto_registration_enabled() and here is not None:
             here.Append(self, True)
 
     def _booked(self, args: tuple[Any, ...]) -> Any:
