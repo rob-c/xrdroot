@@ -12,9 +12,12 @@ from typing import Any
 import numpy as np
 import pytest
 
+from xrdroot.roofit.binning import RooBinning
 from xrdroot.roofit.cmdargs import RooCmdArg
 from xrdroot.roofit.functions import RooFormulaVar
 from xrdroot.roofit.integral import RooCdf
+from xrdroot.roofit.pdfs.addpdf import RooAddPdf
+from xrdroot.roofit.pdfs.basic import RooUniform
 from xrdroot.roofit.real import RooAbsReal, names_in, value_of
 from xrdroot.roofit.variables import RooRealVar
 
@@ -101,6 +104,20 @@ def test_a_function_histogram_holds_its_value_at_each_bin_centre() -> None:
     x, f = square()
     made: Any = f.createHistogram("h", x, RooCmdArg("Binning", 4))
     assert list(made.values()) == [0.25, 2.25, 6.25, 12.25]
+
+
+def test_an_extended_density_histogram_is_scaled_to_its_expected_events() -> None:
+    """``RooAbsReal::createHistogram`` of an extended sum: ROOT's 37.5 and 112.5 for the
+    two bins of a uniform density with 150 expected events; a plain density sums to one."""
+    x = RooRealVar("x", "x", 0.0, 10.0)
+    x.setBinning(RooBinning(2, [0.0, 2.5, 10.0]))
+    uniform = RooUniform("u", "u", x)
+    total = RooRealVar("total", "total", 150.0)
+    extended = RooAddPdf("ext", "ext", uniform, total)
+    made: Any = extended.createHistogram("h", x)
+    assert list(made.values()) == pytest.approx([37.5, 112.5], rel=1e-7)
+    plain: Any = uniform.createHistogram("hp", x)
+    assert float(sum(plain.values())) == pytest.approx(1.0, rel=1e-7)
 
 
 def test_a_function_can_make_its_cumulative_distribution() -> None:
