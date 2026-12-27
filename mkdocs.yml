@@ -380,6 +380,7 @@ nav:
   - "A multiprocess wrapper splits the likelihood as ROOT jobs do": discoveries/a-multiprocess-wrapper-splits-the-likelihood-as-root-jobs-do.md
   - "Minuit2's negative seed EDM is an error even at print level minus one": discoveries/minuit2s-negative-seed-edm-is-an-error-even-at-print-level-minus-one.md
   - "RooUnitTest compares member records of a reference plot": discoveries/roofit-unittest-compares-member-records-of-a-reference-plot.md
+  - "v5 TFormula's string expressions are a separate legacy parser": discoveries/v5-tformulas-string-expressions-are-a-separate-legacy-parser.md
 
 markdown_extensions:
   - admonition

@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from ...rdf.frame import DisableImplicitMT, EnableImplicitMT, GetThreadPoolSize, IsImplicitMTEnabled
+from .v5formula import TFormulaV5
 
 __all__ = [
     "ROOT",
@@ -29,7 +30,11 @@ __all__ = [
     "TSeqL",
     "TSeqU",
     "TSeqUL",
+    "v5",
 ]
+
+#: ``ROOT::v5``: ROOT's legacy classes, of which old macros use TFormula.
+v5 = SimpleNamespace(TFormula=TFormulaV5)
 
 
 def EnableThreadSafety() -> None:
