@@ -183,6 +183,15 @@ COMMANDS = (
 )
 
 
+#: Commands whose PyROOT form accepts any number of RooFit objects and collects them.
+_VARIADIC = frozenset((
+    "ConditionalObservables",
+    "Constrain",
+    "ExternalConstraints",
+    "GlobalObservables",
+))
+
+
 def _command(name: str) -> Any:
     def made(*args: Any, **kwargs: Any) -> RooCmdArg:
         for first in ("var", "what"):  # YVar(var=y, ...), Format(what="NE", ...): PyROOT's names
@@ -192,6 +201,8 @@ def _command(name: str) -> Any:
             from ...roofit.cmdargs import make
 
             args = args + tuple(make(key, value) for key, value in kwargs.items())
+        if name in _VARIADIC and len(args) > 1:
+            return RooCmdArg(name, list(args))
         return RooCmdArg(name, *args)
 
     made.__name__ = made.__qualname__ = name
