@@ -76,7 +76,9 @@ class Evaluator:
 
         The model is evaluated once over the whole batch: the engine's ``value`` takes a
         context naming each variable's column, so one call answers every event as a NumPy
-        array rather than reading the model one event at a time.
+        array rather than reading the model one event at a time. Without any column, the
+        model is evaluated once at its current variable values, answering one value as ROOT's
+        evaluator does.
         """
         leaves = {one.GetName() for one in self._top.leaves()}
         columns = {
@@ -84,6 +86,8 @@ class Evaluator:
             for name, values in self._columns.items()
             if name in leaves
         }
+        if not columns:
+            return std.span(np.full(1, float(self._top.value({})), dtype=float))
         size = max((len(column) for column in columns.values()), default=0)
         if not size:
             return std.span(np.empty(0, dtype=float))

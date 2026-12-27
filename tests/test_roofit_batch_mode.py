@@ -89,13 +89,19 @@ def test_an_evaluator_answers_a_constant_model_at_every_event_of_its_column():
     assert [float(value) for value in evaluator.run()] == [3.0, 3.0]
 
 
-def test_an_evaluator_given_no_column_of_the_model_answers_no_values():
+def test_an_evaluator_given_no_column_of_the_model_answers_its_scalar_value():
     pdf, norm, _, _ = gaussian()
     compiled = ROOT.RooFit.Detail.compileForNormSet["RooAbsReal"](pdf, norm)
-    assert len(ROOT.RooFit.Evaluator(compiled).run()) == 0
+    evaluator = ROOT.RooFit.Evaluator(compiled)
+    result = evaluator.run()
+    assert len(result) == 1
+    assert float(result[0]) == compiled.getVal()
     elsewhere = ROOT.RooFit.Evaluator(compiled, True)
     elsewhere.setInput("not_a_variable", np.array([1.0, 2.0]))
-    assert len(elsewhere.run()) == 0
+    assert len(elsewhere.run()) == 1
+    empty = ROOT.RooFit.Evaluator(compiled)
+    empty.setInput("x", np.array([], dtype=float))
+    assert len(empty.run()) == 0
 
 
 def test_eval_backend_names_each_backend_the_command_understands():
