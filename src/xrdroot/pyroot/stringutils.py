@@ -16,6 +16,29 @@ from typing import Any
 __all__ = ["Split", "Join", "Round", "CanConvertEnvValueToBool", "ConvertEnvValueToBool"]
 
 
+class _Tokens(list[str]):
+    """The ``std::vector<std::string>`` a C++ macro receives from ``ROOT::Split``.
+
+    Python code sees an ordinary list of strings; C++ methods lower to calls on the
+    wrapper, so the vector members the ROOT tests use are here as well.
+    """
+
+    def size(self) -> int:
+        return len(self)
+
+    def empty(self) -> bool:
+        return not self
+
+    def front(self) -> str:
+        return self[0]
+
+    def back(self) -> str:
+        return self[-1]
+
+    def at(self, index: int) -> str:
+        return self[index]
+
+
 def Split(text: Any, delimiters: Any, skipEmpty: bool = False) -> list[str]:
     """``ROOT::Split(str, delims[, skipEmpty])``: the text cut at every delimiter.
 
@@ -32,7 +55,7 @@ def Split(text: Any, delimiters: Any, skipEmpty: bool = False) -> list[str]:
         begin = end + 1
     if not skipEmpty or len(text) > begin:
         found.append(text[begin:])
-    return found
+    return _Tokens(found)
 
 
 def _first_of(text: str, marks: str, begin: int) -> int | None:

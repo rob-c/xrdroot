@@ -87,3 +87,11 @@ def test_a_flag_converts_to_the_boolean_it_names_in_any_case() -> None:
     assert ROOT.ConvertEnvValueToBool("oFf") is False
     with pytest.raises(ValueError, match="'yes' is not a boolean"):
         ROOT.ConvertEnvValueToBool("yes")
+
+
+def test_split_answers_the_vector_members_a_cpp_macro_calls() -> None:
+    tokens = ROOT.Split("abc, def, ghi", ", ", True)
+    assert tokens.size() == 3
+    assert tokens.empty() is False
+    assert (tokens.front(), tokens.back(), tokens.at(1)) == ("abc", "ghi", "def")
+    assert ROOT.Split("", "", True).empty() is True
