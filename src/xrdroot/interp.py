@@ -1159,7 +1159,7 @@ def _description(source: Source, name: str) -> dict[str, Member] | None:
     ROOT leaves undescribed when it streams it member-wise inside a vector - as ROOT 6.40's
     dictionary does, which is the only account of it there is."""
     found = source.streamers().get(name)
-    if found is None:
+    if found is None and name:
         from .wdeclared import class_name, parse_type
 
         canonical = class_name(parse_type(name))
