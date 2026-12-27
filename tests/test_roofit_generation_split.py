@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 import xrdroot.pyroot as ROOT
 
 
@@ -96,6 +98,33 @@ def test_binned_states_make_the_joined_data_weighted() -> None:
     data = sim.generate({x, cat}, Extended=True)
     assert data.isWeighted()
     assert data.numEntries() == 5 + int(data.sumEntries("c==c::b"))
+
+
+def test_expected_data_of_a_simultaneous_density_splits_by_each_channels_yield() -> None:
+    """``ExpectedData()``: each state's events sum to that channel's yield - 3.5 and 6.5."""
+    w = ROOT.RooWorkspace("ws")
+    for text in (
+        "dummy_obs_a[0,1]",
+        "dummy_obs_b[0,1]",
+        "Uniform::uniform_a(dummy_obs_a)",
+        "Uniform::uniform_b(dummy_obs_b)",
+        "SUM::model_a(coeff_a[3.5]*uniform_a)",
+        "SUM::model_b(coeff_b[6.5]*uniform_b)",
+        "dummy_cat[a]",
+        "SIMUL::sim_model(dummy_cat, a = model_a, b = model_b)",
+    ):
+        w.factory(text)
+    data = w.pdf("sim_model").generate(
+        [w.var("dummy_obs_a"), w.var("dummy_obs_b"), w.cat("dummy_cat")], ExpectedData=True
+    )
+    table = data.table(w.cat("dummy_cat"))
+    assert (table.get("a"), table.get("b")) == pytest.approx((3.5, 6.5))
+    assert (data.GetName(), data.numEntries(), data.sumEntries(), data.isWeighted()) == (
+        "hmaster",
+        200,
+        10.0,
+        True,
+    )
 
 
 def test_a_simultaneous_density_of_states_without_yields_is_refused(capsys: Any) -> None:

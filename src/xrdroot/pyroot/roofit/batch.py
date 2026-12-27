@@ -42,6 +42,7 @@ class Detail:
 
     JSONNode = detail.Detail.JSONNode
     JSONTree = detail.Detail.JSONTree
+    CompileContext = detail.Detail.CompileContext
     compileForNormSet = _CompileForNormSet
 
 

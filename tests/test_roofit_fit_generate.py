@@ -218,6 +218,17 @@ def test_prototype_data_gives_each_event_its_conditional_values_round_again_if_n
     assert y.getVal() == 2.5
 
 
+def test_a_prototype_dataset_given_second_positionally_is_prototype_data() -> None:
+    """``generate(x, proto)`` is ``generate(x, ProtoData(proto))``, ROOT's positional form."""
+    gc, proto, x, _ = _proto()
+    generator().SetSeed(4357)
+    positional = gc.generate([x], proto)
+    generator().SetSeed(4357)
+    keyword = gc.generate([x], ProtoData=proto)
+    assert _column(positional, "x") == _column(keyword, "x")
+    assert _column(positional, "y") == PROTO_Y
+
+
 def test_a_density_that_cannot_draw_itself_with_prototype_data_is_accepted_or_rejected() -> None:
     """A line in xs, with prototype data of a variable it does not use: RooFit finds its
     largest value by trial points and then accepts uniform draws below it."""

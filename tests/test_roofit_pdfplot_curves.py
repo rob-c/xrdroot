@@ -10,6 +10,7 @@ engine gets there is its own business.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import pytest
@@ -566,9 +567,6 @@ def test_a_simultaneous_density_is_drawn_as_its_channels_averaged_as_the_data_we
     )
 
 
-@pytest.mark.xfail(
-    strict=True, reason="simultaneous.py:172-180: ROOT says it averages once per plotOn, not twice"
-)
 def test_a_simultaneous_density_says_once_that_it_averages_over_its_category(capsys: Any) -> None:
     """One ``plotOn`` with ``ProjWData``: ROOT says it averages with the index category once."""
     c = Channels()
@@ -586,11 +584,6 @@ def test_a_component_of_a_simultaneous_density_is_drawn_as_its_share_of_the_aver
     assert heights(curve) == pytest.approx(CONTROL, rel=REL)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="simultaneous.py:163-164: ROOT refuses to draw a simultaneous density without "
-    "projection data for its index category",
-)
 def test_a_simultaneous_density_without_projection_data_is_refused_as_root_refuses_it(
     capsys: Any,
 ) -> None:
@@ -605,11 +598,6 @@ def test_a_simultaneous_density_without_projection_data_is_refused_as_root_refus
     assert c.frame.numItems() == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="simultaneous.py:182,188-189: ROOT draws a slice as its channel, e_Norm[x], weighted "
-    "by that channel's share of the projection data",
-)
 def test_a_slice_of_a_simultaneous_density_is_its_channel_weighted_by_its_share(
     capsys: Any,
 ) -> None:
@@ -620,13 +608,59 @@ def test_a_slice_of_a_simultaneous_density_is_its_channel_weighted_by_its_share(
     lines = capsys.readouterr().out.splitlines()
     assert sorted(lines) == [
         "[#1] INFO:Plotting -- RooAbsReal::plotOn(e) slice variable cat was not projected anyway",
-        AVERAGES,
         "[#1] INFO:Plotting -- RooSimultaneous::plotOn(sim) plot on x represents a slice in the "
         "index category (cat)",
     ]
     curve = c.frame.getObject(1)
     assert curve.GetName() == "e_Norm[x]"
     assert heights(curve) == pytest.approx(CONTROL, rel=REL)
+
+
+def test_a_slice_given_as_a_map_with_one_argument_projection_data_is_the_same_channel(
+    capsys: Any,
+) -> None:
+    """``Slice={cat: "ctl"}`` and ``ProjWData(data)`` draw ``e`` at its 80-event normalisation."""
+    c = Channels()
+    capsys.readouterr()
+    c.sim.plotOn(c.frame, Slice={c.cat: "ctl"}, ProjWData=c.data)
+    assert sorted(capsys.readouterr().out.splitlines()) == [
+        "[#1] INFO:Plotting -- RooAbsReal::plotOn(e) slice variable cat was not projected anyway",
+        "[#1] INFO:Plotting -- RooSimultaneous::plotOn(sim) plot on x represents a slice in the "
+        "index category (cat)",
+    ]
+    curve = c.frame.getObject(1)
+    assert curve.GetName() == "e_Norm[x]"
+    assert heights(curve) == pytest.approx(CONTROL, rel=REL)
+
+
+def test_asymmetry_about_a_simultaneous_densitys_index_category_is_its_channels_ratio() -> None:
+    """``Asymmetry(cat)`` on the index category: ``(gA - gB)/(gA + gB)``, as ROOT's own curve."""
+    from xrdroot.roofit.categories import RooCategory
+    from xrdroot.roofit.data.dataset import RooDataSet
+    from xrdroot.roofit.pdfs.simultaneous import RooSimultaneous
+
+    x = RooRealVar("x", "x", -10, 10)
+    ga = RooGaussian(
+        "gA", "gA", x, RooRealVar("mA", "mA", -1.0), RooRealVar("sA", "sA", 1.0, 0.1, 10)
+    )
+    gb = RooGaussian(
+        "gB", "gB", x, RooRealVar("mB", "mB", 1.0), RooRealVar("sB", "sB", 1.0, 0.1, 10)
+    )
+    cat = RooCategory("sample", "sample", {"A": -1, "B": 1})
+    sim = RooSimultaneous("sim", "sim", {"A": ga, "B": gb}, cat)
+    generator().SetSeed(4357)
+    first, second = ga.generate([x], 100), gb.generate([x], 100)
+    data = RooDataSet("data", "data", [x], Index=cat, Import={"A": first, "B": second})
+    frame = x.frame()
+    sim.plotOn(frame, Asymmetry=cat, ProjWData=([cat], data))
+    curve = frame.getObject(0)
+    assert curve.GetName() == "sim_Asym[sample]"
+    for value in (-4.0, -1.0, 0.0, 1.0, 4.0):
+        plus = math.exp(-0.5 * (value - 1.0) ** 2)
+        minus = math.exp(-0.5 * (value + 1.0) ** 2)
+        assert float(curve.interpolate(value)) == pytest.approx(
+            (plus - minus) / (plus + minus), abs=1e-6
+        )
 
 
 @pytest.mark.usefixtures("engine_standins")

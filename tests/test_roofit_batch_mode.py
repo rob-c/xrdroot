@@ -14,7 +14,7 @@ import pytest
 import xrdroot.pyroot as ROOT
 from refmachine import ROOTS_MACHINE
 from xrdroot.pyroot.roofit import batch
-from xrdroot.roofit.detail import JSONNode, JSONTree
+from xrdroot.roofit.detail import CompileContext, JSONNode, JSONTree
 
 #: A Gaussian with ``mu = 1``, ``sigma = 1.5`` evaluated at :data:`POINTS`, as ROOT 6.40.04
 #: printed it under ``printf("%.17g")``.
@@ -111,3 +111,23 @@ def test_the_roofit_namespace_offers_the_batch_mode_surface():
     assert ROOT.RooFit.Evaluator is batch.Evaluator
     assert ROOT.RooFit.BatchModeDataHelpers is batch.BatchModeDataHelpers
     assert batch.Detail.JSONNode is JSONNode and batch.Detail.JSONTree is JSONTree
+    assert batch.Detail.CompileContext is CompileContext
+    assert ROOT.RooFit.Detail.CompileContext is CompileContext
+
+
+def test_a_compile_context_carries_its_mode_flags():
+    """ROOT's ``CompileContext`` toggles and reads back the likelihood and bin-width modes."""
+    context = CompileContext(ROOT.RooArgSet())
+    assert (
+        context.likelihoodMode(),
+        context.binnedLikelihoodMode(),
+        context.binWidthFuncFlag(),
+    ) == (False, False, False)
+    context.setLikelihoodMode(True)
+    context.setBinnedLikelihoodMode(True)
+    context.setBinWidthFuncFlag(True)
+    assert (
+        context.likelihoodMode(),
+        context.binnedLikelihoodMode(),
+        context.binWidthFuncFlag(),
+    ) == (True, True, True)

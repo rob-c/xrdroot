@@ -6,12 +6,14 @@ import importlib as _importlib
 import sys as _sys
 
 from pyroofit.detail import (
+    CompileContext,
     Detail,
     JSONNode,
     JSONTree,
 )
 
 __all__ = [
+    "CompileContext",
     "Detail",
     "JSONNode",
     "JSONTree",

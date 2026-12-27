@@ -8,6 +8,7 @@ last bit, fitted values to Minuit's tolerance, messages to the character.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import pytest
@@ -222,6 +223,54 @@ def test_a_simultaneous_likelihood_is_each_channels_with_roots_log_term() -> Non
     assert result.minNll() == pytest.approx(144.96771354990528, abs=1e-9)
 
 
+def test_a_category_range_selects_and_counts_only_its_channels() -> None:
+    """``Range("a_only")`` keeps channel a alone, with no ``log(channels)`` term for the other."""
+    sim, both, one, _ = _simultaneous()
+    sim.indexCat().setRange("a_only", "a")
+    alone = sim.getPdf("a").createNLL(one).getVal()
+    assert sim.createNLL(one, Range="a_only").getVal() == pytest.approx(alone, rel=1e-12)
+    assert sim.createNLL(both, Range="a_only").getVal() == pytest.approx(alone, rel=1e-12)
+
+
+def test_a_split_range_normalises_and_selects_each_channel_in_its_own_range() -> None:
+    """``SplitRange()`` gives each channel its own ``rlo_<label>,rhi_<label>`` ranges, as ROOT."""
+    from xrdroot.roofit.categories import RooCategory
+    from xrdroot.roofit.data.dataset import RooDataSet
+    from xrdroot.roofit.pdfs.simultaneous import RooSimultaneous
+
+    generator().SetSeed(4357)
+    xa = RooRealVar("xa", "xa", 0, 10)
+    xb = RooRealVar("xb", "xb", 0, 10)
+    for var, label, low, high in (
+        (xa, "a", 2.0, 6.0),
+        (xb, "b", 4.0, 8.0),
+    ):
+        var.setRange(f"rlo_{label}", 0, low)
+        var.setRange(f"rhi_{label}", high, 10)
+    ga = RooGaussian(
+        "ga", "ga", xa, RooRealVar("mua", "mua", 4, 0, 10),
+        RooRealVar("sa", "sa", 1.0, 0.1, 10),
+    )
+    gb = RooGaussian(
+        "gb", "gb", xb, RooRealVar("mub", "mub", 6, 0, 10),
+        RooRealVar("sb", "sb", 1.0, 0.1, 10),
+    )
+    cat = RooCategory("cat", "cat")
+    cat.defineType("a")
+    cat.defineType("b")
+    da, db = ga.generate([xa], 500), gb.generate([xb], 500)
+    both = RooDataSet("both", "both", [xa, xb], Index=cat, Import={"a": da, "b": db})
+    sim = RooSimultaneous("sim", "sim", {"a": ga, "b": gb}, cat)
+    reference = (
+        ga.createNLL(da, Range="rlo_a,rhi_a").getVal()
+        + gb.createNLL(db, Range="rlo_b,rhi_b").getVal()
+        + (da.sumEntries(None, "rlo_a,rhi_a") + db.sumEntries(None, "rlo_b,rhi_b")) * math.log(2)
+    )
+    assert sim.createNLL(both, Range="rlo,rhi", SplitRange=True).getVal() == pytest.approx(
+        reference, rel=1e-12
+    )
+
+
 #: ROOT's fit of the Gaussian with its mean constrained to 0.5 +/- 0.1: m, s, errors, minimum.
 CONSTRAINED = (0.4460531001250796, 1.913884680325121, 0.09428786806491227, 0.1922650951844156)
 
@@ -341,7 +390,6 @@ def test_a_simultaneous_fit_in_a_range_restricts_only_the_real_observables() -> 
     assert sim.getStringAttribute("fitrange") == "fit_nll_sim_d"
 
 
-@pytest.mark.xfail(strict=True, reason="a sum of a likelihood has the data's x as a parameter")
 def test_a_likelihood_can_be_minimised_as_a_term_of_a_sum() -> None:
     """A sum holding the likelihood has the likelihood's parameters - m and s, not the
     observable - takes its error level, one half, and is minimised to ROOT's fit."""

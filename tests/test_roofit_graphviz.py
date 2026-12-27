@@ -61,6 +61,17 @@ def test_a_graph_goes_to_a_stream_and_can_be_labelled_by_titles() -> None:
     )
 
 
+def test_a_nodes_server_tree_is_listed_top_first_every_node_once() -> None:
+    """``treeNodeServerList``: rf206's 17 nodes in the order ROOT's own graph prints them."""
+    model = rf206()
+    nodes = ROOT.RooArgList()
+    model.treeNodeServerList(nodes)
+    assert [one.GetName() for one in nodes] == [
+        "model", "bkg", "bkg1", "x", "a0", "a1", "bkg1frac", "bkg2", "alpha",
+        "bkgfrac", "sig", "sig1", "mean", "sigma1", "sig1frac", "sig2", "sigma2",
+    ]  # fmt: skip
+
+
 def test_a_category_node_is_labelled_without_a_value(tmp_path: Path) -> None:
     c = ROOT.RooCategory("c", "c")
     c.defineType("A", 0)
