@@ -2417,7 +2417,8 @@ def _instantiated_methods(owner: Any, cls: type, bindings: dict[str, str],
         if args is None or packed:
             continue
         name = f"{row[0]}<{', '.join(args)}>" if args else str(row[0])
-        found.append(TMethod(name, owner, (name, *row[1:]), meta=row_meta))
+        signature = cast(Signature, (name, *row[1:]))
+        found.append(TMethod(name, owner, signature, meta=row_meta))
     return found
 
 
@@ -2433,7 +2434,7 @@ def _template_method_row(owner: Any, cls: type, wanted: str, bindings: dict[str,
         if args is None:
             continue
         name = f"{row[0]}<{', '.join(args)}>" if args else str(row[0])
-        return TMethod(name, owner, (name, *row[1:]), meta=row_meta)
+        return TMethod(name, owner, cast(Signature, (name, *row[1:])), meta=row_meta)
     return None
 
 
