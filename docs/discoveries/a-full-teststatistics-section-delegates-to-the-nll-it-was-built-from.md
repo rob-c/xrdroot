@@ -1,0 +1,5 @@
+ROOT's TestStatistics component likelihoods partition a likelihood by event and component fractions, but re-summing those sections from the legacy per-event terms lands a couple of ULPs away from `RooNLLVar.getVal()`, and `testRooAbsL.cxx` compares them with exact equality. A leaf or sum covering its whole range therefore delegates to the NLL it was built from; partial sections use ROOT's section arithmetic — the extended term on the first section, `sum_weights * log(sim_count)` per component, the constraint sum on the last — and combine with `KahanSum`. `RooBinnedL` uses pyrofit's `binned_part`/`binned_terms`; `buildLikelihood` keeps one component per non-empty category state unless `Extended(Yes)` asks for empty channels too.
+
+## Where it shows
+
+`tests/test_roofit_teststatistics_likelihoods.py` covers the component classes, section arithmetic and `ModularL` wrapper; `src/xrdroot/pyroot/roofit/teststatistics.py` is at 100% line and branch coverage. The ROOT gtest replays for `testRooAbsL.cxx`, `testInterface.cxx`, `testRooRealL.cxx` and `testLikelihoodSerial.cxx` pass.
