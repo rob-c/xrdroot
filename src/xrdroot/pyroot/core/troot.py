@@ -458,6 +458,24 @@ class TGlobal(TNamed):
         return -1
 
 
+def _global_type_name(key: str, value: Any) -> str:
+    """The C++ type of a global, from the session's declaration or its cells."""
+    lookup = _translator("global_data_member")
+    member = lookup(key) if lookup is not None else None
+    if member is not None:
+        found = str(member.GetTypeName())
+        if found and found != "auto":
+            return found
+    from ...pycxx.variables import SESSION, VARIABLES
+
+    for table in (SESSION, VARIABLES):
+        cell = table.get(key)
+        ctype = getattr(cell, "ctype", "")
+        if ctype:
+            return str(ctype)
+    return type(value).__name__
+
+
 def global_constants(owner: str = "") -> list[TGlobal]:
     """A ``TGlobal`` for each enumerator of each enumeration declared in ``owner`` - ``""``
     for the global namespace - in the order they were declared."""
@@ -708,7 +726,18 @@ class TROOT(TDirectory):
         namespace = sys.modules.get("xrdroot.pyroot")
         if namespace is not None and key in namespace.__dict__:
             value = namespace.__dict__[key]
-            made = TGlobal(key, "", type(value).__name__, value)
+            made = TGlobal(key, "", _global_type_name(key, value), value)
+            self._listed("Globals").Add(made)
+            return made
+        from ...pycxx.runtime.namespace import DECLARED
+
+        lookup = _translator("global_data_member")
+        member = lookup(key) if lookup is not None else None
+        if member is not None and key in DECLARED:
+            value = DECLARED[key]
+            if isinstance(value, Cell):
+                value = value.value
+            made = TGlobal(key, "", _global_type_name(key, value), value)
             self._listed("Globals").Add(made)
             return made
         return None

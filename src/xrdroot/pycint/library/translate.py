@@ -36,6 +36,7 @@ from ...pycxx.nodes import (
     Typedef,
     Unary,
     Unit,
+    UsingDecl,
     VarDecl,
 )
 from ...pycxx.parse_decl import parse
@@ -114,6 +115,10 @@ class Declared:
     #: the type's, or the class an instantiation is translated as:
     #: ``{"ns::Alias": "ns::Class", "Boxed": "Box__int"}``.
     aliases: dict[str, str] = field(default_factory=dict)
+    #: Each namespace's data members, by its qualified name: flattened through anonymous
+    #: namespaces and inline namespaces, each ``(name, type, comment, dimensions, kind,
+    #: access, flags)`` as ``TDataMember`` reads them.
+    namespace_members: dict[str, tuple[tuple[Any, ...], ...]] = field(default_factory=dict)
     #: Each class template, by its qualified name: its parameter names, and the default of
     #: each as C++ wrote it - ``None`` where it has none. ROOT's dictionary keeps these
     #: because cling instantiates a template from them, which is why ``DataVector<int>`` is
@@ -315,6 +320,7 @@ def declared(unit: Unit) -> Declared:
     found = Declared()
     _walk(unit.decls, [], found, found.namespaces)
     found.enums = enums_of(unit)
+    found.namespace_members = namespace_members_of(unit)
     return found
 
 
@@ -413,6 +419,129 @@ def enums_of(unit: Unit) -> list[EnumNote]:
     found = Declared()
     _enums(unit.decls, [], found, {})
     return found.enums
+
+
+def namespace_members_of(unit: Unit) -> dict[str, tuple[tuple[Any, ...], ...]]:
+    """Each namespace's data members, qualified, with access and flags for reflection.
+
+    An unnamed namespace's members belong to the enclosing namespace, an inline namespace's
+    to its parent too, and a using-declaration copies the declaring variable's type.
+    """
+    table: dict[str, dict[str, tuple[Any, ...]]] = {}
+    pending: list[tuple[str, list[str]]] = []
+    hoists: list[tuple[str, str]] = []
+    _collect_namespace(unit.decls, [], table, pending, hoists)
+    for scope, parts in pending:
+        entry = _used_namespace_member(scope, parts, table)
+        if entry is not None:
+            table.setdefault(scope, {})[entry[0]] = entry
+    for parent, child in hoists:
+        table.setdefault(parent, {}).update(
+            {entry[0]: entry for entry in table.get(child, {}).values()}
+        )
+    return {name: tuple(entries.values()) for name, entries in table.items()}
+
+
+def _collect_namespace(
+    decls: list[Any],
+    scope: list[str],
+    table: dict[str, dict[str, tuple[Any, ...]]],
+    pending: list[tuple[str, list[str]]],
+    hoists: list[tuple[str, str]],
+) -> None:
+    qualified = "::".join(scope)
+    current = table.setdefault(qualified, {}) if scope else None
+    for decl in decls:
+        _collect_decl(decl, scope, qualified, current, table, pending, hoists)
+
+
+def _collect_decl(
+    decl: Any,
+    scope: list[str],
+    qualified: str,
+    current: dict[str, tuple[Any, ...]] | None,
+    table: dict[str, dict[str, tuple[Any, ...]]],
+    pending: list[tuple[str, list[str]]],
+    hoists: list[tuple[str, str]],
+) -> None:
+    if isinstance(decl, Namespace):
+        _collect_namespace_decl(decl, scope, qualified, current, table, pending, hoists)
+    elif isinstance(decl, DeclStmt) and current is not None:
+        for var in decl.decls:
+            current[var.name] = _namespace_member(var)
+    elif isinstance(decl, UsingDecl) and current is not None:
+        pending.append((qualified, list(decl.parts)))
+
+
+def _collect_namespace_decl(
+    decl: Namespace,
+    scope: list[str],
+    qualified: str,
+    current: dict[str, tuple[Any, ...]] | None,
+    table: dict[str, dict[str, tuple[Any, ...]]],
+    pending: list[tuple[str, list[str]]],
+    hoists: list[tuple[str, str]],
+) -> None:
+    if decl.name is None:
+        _collect_namespace(decl.body, scope, table, pending, hoists)
+        return
+    inner = [*scope, *decl.name.split("::")]
+    table.setdefault("::".join(inner), {})
+    _collect_namespace(decl.body, inner, table, pending, hoists)
+    if decl.inline and current is not None:
+        hoists.append((qualified, "::".join(inner)))
+
+
+def _namespace_member(var: VarDecl) -> tuple[Any, ...]:
+    flags: list[str] = []
+    if var.ctype.const:
+        flags.append("const")
+    if var.constexpr:
+        flags.append("constexpr")
+    dims = tuple(_meta_dimension(dim) for dim in var.ctype.dims)
+    return (
+        var.name, _meta_type(var.ctype), var.comment, dims, "static", "public", tuple(flags),
+    )
+
+
+def _used_namespace_member(
+    scope: str, parts: list[str], table: dict[str, dict[str, tuple[Any, ...]]]
+) -> tuple[Any, ...] | None:
+    """``using ns::name;`` in ``scope``: the target's entry marked as a using-declaration."""
+    if len(parts) < 2:
+        return None
+    name = parts[-1]
+    qualifier = parts[:-1]
+    scoped = scope.split("::") if scope else []
+    for index in range(len(scoped), -1, -1):
+        candidate = "::".join([*scoped[:index], *qualifier])
+        target = table.get(candidate, {}).get(name)
+        if target is not None:
+            flags = list(target[6])
+            if target[4] == "static" and "static" not in flags:
+                flags.append("static")
+            return (name, target[1], target[2], target[3], "using", "public", tuple(flags))
+    return None
+
+
+def _meta_dimension(dim: Any) -> int | None:
+    return dim if isinstance(dim, int) else None
+
+
+def _meta_argument(arg: Any) -> str:
+    if isinstance(arg, CType):
+        return _meta_type(arg)
+    return str(getattr(arg, "value", arg))
+
+
+def _meta_type(ctype: CType) -> str:
+    """A type as a namespace variable's dictionary spells it: typedefs and const kept."""
+    name = ctype.written or ctype.name
+    if ctype.args:
+        name = f"{name}<{', '.join(_meta_argument(arg) for arg in ctype.args)}>"
+    stars = "*" * ctype.pointer + ("const" if ctype.const_pointer else "")
+    text = name + stars + "&" * int(ctype.reference)
+    return f"const {text}" if ctype.const and not text.startswith("const ") else text
 
 
 def variables_of(unit: Unit) -> dict[str, str]:

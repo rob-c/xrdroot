@@ -142,6 +142,9 @@ def find_class(name: str) -> type | None:
     native = NATIVE_CLASSES.get(name)
     if getattr(native, "_stream_session", None) is not None:
         return native
+    direct = _namespace_member_class(name)
+    if direct is not None:
+        return direct
     held = DECLARED.get(name)
     declared = len(DECLARED)
     known = _FOUND.get(name)
@@ -159,6 +162,18 @@ def find_class(name: str) -> type | None:
 #: class a file's streamer information mentions, at every file opened: a walk over every class
 #: declared, made once per name rather than once per open, is what this keeps.
 _FOUND: dict[str, tuple[Any, int, type | None]] = {}
+
+
+def _namespace_member_class(name: str) -> type | None:
+    """The class a qualified name reaches through its declared namespace object, if any."""
+    if "::" not in name:
+        return None
+    from .reflection import _namespace_object
+
+    parent, _, member = name.rpartition("::")
+    space = _namespace_object(parent)
+    found = getattr(space, member, None) if space is not None else None
+    return cast(type, found) if declared_class(found) else None
 
 
 def _searched(name: str, declared: dict[str, Any]) -> type | None:

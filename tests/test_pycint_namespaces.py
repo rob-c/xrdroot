@@ -205,3 +205,60 @@ def test_a_library_knows_names_kept_apart_by_the_names_the_program_gave_them():
     notes = {note.qualified: list(note.items) for note in found.enums}
     assert notes["TwiceA::E"] == [("kOne", 3), ("kTwo", 4)]
     assert notes["TwiceB::E"] == [("kOne", 5)]
+
+
+def test_a_namespaces_members_carry_type_const_flags_references_and_dimensions():
+    found = translate.declared_in(
+        "namespace MetaN { int x; constexpr double k = 2.5; int *const cp = nullptr;"
+        " int arr[2]; int &ref = x; }"
+        "int topIgnored; using MetaN::x;"
+    )
+    assert "" not in found.namespace_members
+    assert found.namespace_members["MetaN"] == (
+        ("x", "int", "", (), "static", "public", ()),
+        ("k", "const double", "", (), "static", "public", ("const", "constexpr")),
+        ("cp", "int*const", "", (), "static", "public", ()),
+        ("arr", "int", "", (2,), "static", "public", ()),
+        ("ref", "int&", "", (), "static", "public", ()),
+    )
+
+
+def test_a_using_declaration_in_a_namespace_is_reflected_as_a_using_member():
+    found = translate.declared_in(
+        "namespace MetaA { int one; }"
+        "namespace MetaB { using MetaA::one; using one; using MetaA::absent; }"
+        "namespace MetaC { using MetaB::one; }"
+    )
+    assert found.namespace_members["MetaB"] == (
+        ("one", "int", "", (), "using", "public", ("static",)),
+    )
+    assert found.namespace_members["MetaC"] == (
+        ("one", "int", "", (), "using", "public", ("static",)),
+    )
+
+
+def test_inline_and_unnamed_namespaces_hoist_members_into_their_parent():
+    found = translate.declared_in(
+        "namespace WithInline {"
+        " inline namespace I { float inside; inline namespace J { double deep; } }"
+        " namespace { int anon; } namespace Named { short ignored; }"
+        "}"
+    )
+    assert [m[0] for m in found.namespace_members["WithInline"]] == ["anon", "inside", "deep"]
+    assert found.namespace_members["WithInline::Named"] == (
+        ("ignored", "short", "", (), "static", "public", ()),
+    )
+
+
+def test_a_namespace_member_of_a_template_type_spells_its_arguments():
+    found = translate.declared_in(
+        "namespace MetaArg {"
+        " template<class T> struct Box {};"
+        " Box<int> box; Box<3> num; enum { K = 3 }; int sized[K];"
+        "}"
+    )
+    assert found.namespace_members["MetaArg"] == (
+        ("box", "Box<int>", "", (), "static", "public", ()),
+        ("num", "Box<3>", "", (), "static", "public", ()),
+        ("sized", "int", "", (None,), "static", "public", ()),
+    )

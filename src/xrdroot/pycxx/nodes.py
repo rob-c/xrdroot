@@ -161,6 +161,9 @@ from pycxx.nodes import (
     Unit as Unit,
 )
 from pycxx.nodes import (
+    UsingDecl as UsingDecl,
+)
+from pycxx.nodes import (
     VarDecl as VarDecl,
 )
 from pycxx.nodes import (
@@ -229,6 +232,7 @@ __all__ = [
     "Typedef",
     "Unary",
     "Unit",
+    "UsingDecl",
     "VarDecl",
     "Where",
     "While",

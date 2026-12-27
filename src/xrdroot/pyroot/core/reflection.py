@@ -2328,6 +2328,34 @@ class _HashConsistency:
         self._probe = None
 
 
+def _namespace_object(name: str) -> Any:
+    """The namespace object ``name`` is bound to, or ``None`` when nothing declared it."""
+    parts = name.split("::")
+    obj = DECLARED.get(parts[0])
+    if obj is None:
+        return None
+    for part in parts[1:]:
+        try:
+            obj = getattr(obj, part)
+        except AttributeError:
+            return None
+    return obj
+
+
+def _namespace_specs(name: str) -> tuple[tuple[Any, ...], ...] | None:
+    """The members a declared namespace holds, as its translation noted them."""
+    obj = _namespace_object(name)
+    found = getattr(obj, "__cxx_members__", None) if obj is not None else None
+    return tuple(found) if found is not None else None
+
+
+def _substituted_spec(spec: tuple[Any, ...], bindings: dict[str, str]) -> tuple[Any, ...]:
+    """A class template instance's data member, its type parameters filled in."""
+    return (
+        spec[0], _substituted(spec[1], bindings), spec[2], spec[3], spec[4], spec[5], spec[6],
+    )
+
+
 class TClass(TNamed):
     """``TClass``: what ``IsA`` answers - a class's name, version, bases, members and layout."""
 
@@ -3197,6 +3225,22 @@ class TClass(TNamed):
         """File-only classes expose the same data members and bases as loaded classes."""
         return INFOS.get(self._name) or self._file_layout()
 
+    def _member_specs(self) -> tuple[tuple[Any, ...], ...] | None:
+        """A declared class's or namespace's members, with the access and kind ROOT reports."""
+        cls = self._declared()
+        if cls is not None:
+            meta = cls.__dict__.get("_cxx_member_meta_")
+            if meta is not None:
+                return tuple(meta)
+        instance = _instance_types(self._name)
+        if instance is not None:
+            primary = TClass(self._name.partition("<")[0])
+            meta = primary._member_specs()
+            if meta is not None:
+                bindings = instance[0]
+                return tuple(_substituted_spec(spec, bindings) for spec in meta)
+        return _namespace_specs(self._name)
+
     def _fields(self) -> list[tuple[str, str, str, tuple[Any, ...]]]:
         cls = self._declared()
         if cls is not None:
@@ -3286,6 +3330,20 @@ class TClass(TNamed):
         """``GetListOfDataMembers``: the class's members - and its enum constants, which C++
         lists as members too (``TObject::kZombie`` is one of ``TNamed``'s)."""
         return TListOfDataMembers(self)
+
+    def GetListOfUsingDataMembers(self, load: bool = True) -> Any:
+        """``GetListOfUsingDataMembers``: data members this class or namespace pulls in by
+        ``using Base::member``, in declaration order, as ``TDataMember``s."""
+        made = TList()
+        specs = self._member_specs()
+        if specs is not None:
+            for spec in specs:
+                if spec[4] == "using":
+                    made.Add(TDataMember(
+                        self, spec[0], spec[1], spec[2], spec[3],
+                        kind=spec[4], access=spec[5], flags=spec[6],
+                    ))
+        return made
 
     def _constants(self) -> list[str]:
         """The enum constants the class declares itself: the names a dictionary lists beside
@@ -3783,17 +3841,92 @@ def _member_offsets(owner: Any) -> dict[str, int] | None:
     return dict(found) if found is not None else None
 
 
+def _type_property(spelled: str) -> int:
+    """``TClingDeclInfo::Property``'s type bits: const, pointer, reference, builtin."""
+    from ...wclasses import TYPES
+
+    text = str(spelled).strip()
+    bits = 0
+    while text.startswith("const "):
+        bits |= kIsConstant
+        text = text[len("const "):].strip()
+    if text.endswith("*const"):
+        bits |= kIsPointer | kIsConstPointer | kIsConstant
+        text = text[: -len("const")].rstrip("* ").strip()
+    elif text.endswith("*"):
+        bits |= kIsPointer
+        text = text.rstrip("*").strip()
+    elif text.endswith("&"):
+        bits |= kIsReference
+        text = text.rstrip("&").strip()
+    base = text.split("<", 1)[0].strip()
+    if base in TYPES:
+        bits |= kIsFundamental
+    elif base:
+        bits |= kIsClass
+    return bits
+
+
+def _access_property(access: str) -> int:
+    if access == "protected":
+        return kIsProtected
+    if access == "private":
+        return kIsPrivate
+    return kIsPublic
+
+
+#: The bits each member flag in ``_cxx_member_meta_`` adds to ``TDataMember.Property``.
+_FLAG_PROPERTY = {
+    "static": kIsStatic,
+    "const": kIsConstant,
+    "constexpr": kIsConstexpr,
+    "union": kIsUnionMember,
+}
+
+#: The bits each non-field member kind adds; enums are answered before this table.
+_KIND_PROPERTY = {"static": kIsStatic, "using": kIsUsing}
+
+
+def _flags_property(flags: tuple[str, ...]) -> int:
+    bits = 0
+    for flag in flags:
+        bits |= _FLAG_PROPERTY.get(flag, 0)
+    return bits
+
+
+def _kind_property(kind: str) -> int:
+    return _KIND_PROPERTY.get(kind, 0)
+
+
 class TDataMember(TNamed):
     """``TDataMember``: one data member of a class, as declared - transient ones included."""
 
     def __init__(self, owner: TClass | None, name: str, spelled: str, comment: str,
-                 dims: tuple[Any, ...]) -> None:  # fmt: skip
+                 dims: tuple[Any, ...], *, kind: str = "field", access: str = "public",
+                 flags: tuple[str, ...] = ()) -> None:  # fmt: skip
         from .declared import comment_of
 
         TNamed.__init__(self, str(name), comment_of(comment))
         self._owner = owner
         self._spelled = str(spelled)
         self._dims = tuple(int(d) if d is not None else 0 for d in dims)
+        self._kind = kind
+        self._access = access
+        self._flags = flags
+
+    def Property(self) -> int:
+        """``Property``: the access, type and storage bits ROOT's ``TDataMember`` reports."""
+        access = self._access
+        bits = _access_property(access)
+        if self._kind == "enum":
+            return bits | kIsEnum | kIsStatic
+        bits |= _type_property(self._spelled)
+        bits |= _kind_property(self._kind) | _flags_property(self._flags)
+        if self._dims:
+            bits |= kIsArray
+        if access != "public":
+            bits |= kIsNotReacheable
+        return bits
 
     def GetClass(self) -> TClass | None:
         return self._owner
@@ -3819,15 +3952,24 @@ class TDataMember(TNamed):
         ``Int_t``, ``vector<int>``."""
         return self.GetFullTypeName().rstrip("*")
 
+    def _qualified_spelling(self) -> tuple[str, str]:
+        """The leading ``const`` of the member's spelling, and the rest."""
+        text = self._spelled.strip()
+        if text.startswith("const "):
+            return "const ", text[len("const "):]
+        return "", text
+
     def GetFullTypeName(self) -> str:
         from ...wdeclared import normalised
 
-        return normalised(self._spelled, resolve=False)
+        prefix, text = self._qualified_spelling()
+        return prefix + normalised(text, resolve=False) if text else ""
 
     def GetTrueTypeName(self) -> str:
         from ...wdeclared import normalised
 
-        return normalised(self._spelled)
+        prefix, text = self._qualified_spelling()
+        return prefix + normalised(text) if text else ""
 
     def _xml_transient(self) -> bool:
         """Whether genreflex XML marked this member transient or non-persistent."""
@@ -3860,7 +4002,7 @@ class TDataMember(TNamed):
         return not found.args and found.name in TYPES
 
     def IsEnum(self) -> bool:
-        return False
+        return self._kind == "enum"
 
     def SetterMethod(self, klass: Any = None) -> Any:
         """``SetterMethod(cl)``: a :class:`TMethodCall` bound to ``Set<Member>``."""
@@ -5135,6 +5277,16 @@ class TListOfDataMembers(TList):
         owner = self._class_owner
         self.Clear()
         if owner.GetState() == TClass.kForwardDeclared:
+            return
+        specs = owner._member_specs()
+        if specs is not None:
+            for spec in specs:
+                if spec[4] == "using":
+                    continue
+                self.Add(TDataMember(
+                    owner, spec[0], spec[1], spec[2], spec[3],
+                    kind=spec[4], access=spec[5], flags=spec[6],
+                ))
             return
         for field in owner._fields():
             self.Add(TDataMember(owner, *field))

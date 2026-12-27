@@ -53,6 +53,7 @@ nav:
       - Providers and adapters: components/providers.md
       - Boundary checks: components/boundaries.md
   - Project knowledge:
+      - "A declared member's property bits come from the translator's metadata row": discoveries/a-declared-members-property-bits-come-from-the-translators-metadata-row.md
       - "Cling diagnoses an undeclared loop name, and reflection's class bits follow clang": discoveries/cling-diagnoses-an-undeclared-loop-name-and-reflections-class-bits-follow-clang.md
       - "A dictionary marks a class loaded and GenerateDictionary answers one": discoveries/a-dictionary-marks-a-class-loaded-and-generate-dictionary-answers-one.md
       - "A daemon thread cannot be joined at interpreter exit, so close its socket from atexit": gotchas/a-daemon-thread-cannot-be-joined-at-interpreter-exit.md
