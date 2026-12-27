@@ -194,6 +194,20 @@ def test_an_f_matrix_keeps_its_elements_as_32_bit_floats() -> None:
     assert assigned.values.dtype == np.float32
 
 
+def test_set_matrix_array_fills_a_matrix_row_by_row(capsys) -> None:
+    """``SetMatrixArray(data)`` writes the flat array in row-major order, as ROOT does;
+    a symmetric matrix whose array is not symmetric gets ROOT's error message."""
+    matrix = ROOT.TMatrixD(2, 2)
+    assert matrix.SetMatrixArray([1.0, 2.0, 3.0, 4.0]) is matrix
+    assert list(matrix.GetMatrixArray()) == [1.0, 2.0, 3.0, 4.0]
+    symmetric = ROOT.TMatrixDSym(2, [1.0, 2.0, 2.0, 4.0])
+    symmetric.SetMatrixArray([1.0, 2.0, 2.0, 4.0])
+    assert list(symmetric.GetMatrixArray()) == [1.0, 2.0, 2.0, 4.0]
+    assert capsys.readouterr().err == ""
+    symmetric.SetMatrixArray([1.0, 2.0, 3.0, 4.0])
+    assert "Error in <SetMatrixArray>: Matrix is not symmetric after Set" in capsys.readouterr().err
+
+
 def test_a_submatrix_is_taken_and_put_back_by_its_bounds() -> None:
     """``GetSub`` copies the bounds asked for, ``SetSub`` writes a matrix in from its corner -
     with ``"S"`` shifting the copy's own lower bounds to zero."""

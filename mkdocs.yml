@@ -53,6 +53,7 @@ nav:
       - Providers and adapters: components/providers.md
       - Boundary checks: components/boundaries.md
   - Project knowledge:
+      - "A fit result built by hand keeps its own copies and matrices": discoveries/a-fit-result-built-by-hand-keeps-its-own-copies-and-matrices.md
       - "A simultaneous density counts the channels its category range keeps": discoveries/a-simultaneous-density-counts-the-channels-its-category-range-keeps.md
       - "A described frame names its tree friends and RVec columns": discoveries/a-described-frame-names-its-tree-friends-and-rvec-columns.md
       - "TProfile::Chi2Test weighs means through a plain histogram": discoveries/tprofile-chi2test-weighs-means-through-a-plain-histogram.md

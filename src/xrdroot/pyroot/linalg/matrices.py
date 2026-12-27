@@ -352,6 +352,18 @@ class TMatrixT(TObject):
         """``GetElement(i, j)``: read element ``(row, col)`` using matrix lower bounds."""
         return float(self.values[int(row) - self.rowlwb, int(col) - self.collwb])
 
+    def SetMatrixArray(self, values: Any, option: Any = "") -> TMatrixT:
+        """``SetMatrixArray(data[, opt])``: the elements written row by row from ``data``.
+
+        A symmetric matrix is square and its full storage is filled, so an array whose
+        second half disagrees with its first is reported as ROOT reports it.
+        """
+        flat = np.asarray(values_of(values), dtype=np.float64).ravel()[: self.values.size]
+        self.values = flat.reshape(self.values.shape).astype(self.DTYPE)
+        if self.SYMMETRIC and not self.IsSymmetric():
+            message("Error", "SetMatrixArray", "Matrix is not symmetric after Set")
+        return self
+
     def matrix(self) -> np.ndarray[Any, Any]:
         """The elements, as the engine takes them."""
         return self.values

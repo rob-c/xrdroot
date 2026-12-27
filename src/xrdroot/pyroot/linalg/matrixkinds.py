@@ -164,11 +164,6 @@ class TMatrixTBase(TMatrixT):
                 dest[index] = value
         return flat
 
-    def SetMatrixArray(self, values: Any) -> Any:
-        """``SetMatrixArray(a)``: the elements read row by row from ``a``."""
-        self.values = np.array(list(values), dtype=self.values.dtype).reshape(self.values.shape)
-        return self
-
     def GetSub(self, row_lwb: int, row_upb: int, col_lwb: int, col_upb: int,
                sub: Any = None) -> Any:  # fmt: skip
         """``GetSub(...)``: the window of the matrix, as a matrix of its own."""
