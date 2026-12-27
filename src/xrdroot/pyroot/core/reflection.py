@@ -104,6 +104,18 @@ __all__ = [
     "kIsTemplateSpec",
     "kExactMatch",
     "kConversionMatch",
+    "kClassIsValid",
+    "kClassHasExplicitCtor",
+    "kClassHasImplicitCtor",
+    "kClassHasCtor",
+    "kClassHasDefaultCtor",
+    "kClassHasAssignOpr",
+    "kClassHasExplicitDtor",
+    "kClassHasImplicitDtor",
+    "kClassHasDtor",
+    "kClassHasVirtual",
+    "kClassIsAbstract",
+    "kClassIsAggregate",
 ]
 
 #: The typedefs a type name is resolved through in this session: ROOT's own, and those the
@@ -362,6 +374,22 @@ kIsInlined = 0x00000010
 kIsTemplateSpec = 0x00000020
 kExactMatch = 0
 kConversionMatch = 1
+
+#: ``TDictionary::EClassProperty``: the bits ``TInterpreter::ClassInfo_ClassProperty`` answers
+#: with. ``TClingClassInfo::ClassProperty`` returns 0 for a namespace, an enumeration or a
+#: union, and these bits for a class or a struct.
+kClassIsValid = 0x00000001
+kClassHasExplicitCtor = 0x00000010
+kClassHasImplicitCtor = 0x00000020
+kClassHasCtor = 0x00000030
+kClassHasDefaultCtor = 0x00000040
+kClassHasAssignOpr = 0x00000080
+kClassHasExplicitDtor = 0x00000100
+kClassHasImplicitDtor = 0x00000200
+kClassHasDtor = 0x00000300
+kClassHasVirtual = 0x00001000
+kClassIsAbstract = 0x00002000
+kClassIsAggregate = 0x00004000
 
 #: One layout of one class: its checksum, version and elements.
 Layout = tuple[int, int, tuple[Element, ...]]
@@ -1779,6 +1807,16 @@ class ClassInfo:
         kind = self._klass._declaration()[2]
         return {"struct": kIsStruct, "union": kIsUnion}.get(kind, kIsClass)
 
+    def ClassProperty(self) -> int:
+        """``ClassInfo_ClassProperty``: ROOT's ``EClassProperty`` bits for the class, and zero
+        for a namespace, an enumeration or a union, which the CINT interface always answers
+        zero for."""
+        if self._klass is None:
+            return 0
+        if self._klass._declaration()[2] in ("union", "enum", "namespace"):
+            return 0
+        return _class_property(self._klass._class())
+
     def Tagnum(self) -> int:
         """``ClassInfo_Tagnum``: the interpreter's own number for the class, which is 0 here
         since nothing is tagged: a macro that memoises by it memoises once."""
@@ -2152,6 +2190,122 @@ def _is_abstract(cls: type | None) -> bool:
 def _cannot_probe(cls: type | None) -> bool:
     """Is ``cls`` a class ROOT's checker cannot make and delete an object of?"""
     return not _has_default_constructor(cls) or _is_abstract(cls)
+
+
+def _class_methods(cls: type | None) -> tuple[Signature, ...]:
+    """The functions ``cls`` declares itself, as its translation wrote them in ``_cxx_methods_``."""
+    return () if cls is None else tuple(cls.__dict__.get("_cxx_methods_", ()))
+
+
+def _member_types(cls: type | None) -> list[type | None]:
+    """The Python classes of the direct bases and fields of ``cls``, where they are translated."""
+    if cls is None:
+        return []
+    layout = cls.__dict__.get("_cxx_layout_")
+    if layout is None:
+        return []
+    bases = [str(base) for base in layout[1]]
+    fields = [str(field[1]) for field in layout[2]]
+    return [_declared(spelled) for spelled in (*bases, *fields)]
+
+
+def _is_polymorphic(cls: type | None) -> bool:
+    """Does ``cls`` declare or inherit a virtual function, as C++'s ``isPolymorphic`` asks?"""
+    if cls is None:
+        return False
+    for klass in cls.__mro__:
+        if any(row[6] for row in klass.__dict__.get("_cxx_methods_", ())):
+            return True
+    return False
+
+
+def _trivial_default_constructor(cls: type | None) -> bool:
+    """Is ``cls``'s default constructor trivial, as clang's ``hasTrivialDefaultConstructor``
+    asks: no user-declared constructor, no virtual function, and every base and field of a
+    translated class has a trivial default constructor too. A field whose class this session
+    has no translation for is a fundamental or library type and is taken as trivial."""
+    if cls is None:
+        return True
+    if any(row[8] == "constructor" for row in _class_methods(cls)):
+        return False
+    if _is_polymorphic(cls):
+        return False
+    return all(_trivial_default_constructor(part) for part in _member_types(cls))
+
+
+def _non_trivial_destructor(cls: type | None) -> bool:
+    """Does ``cls`` have a destructor beyond an implicit trivial one - its own declared
+    destructor, or a base or field whose destructor is non-trivial?"""
+    if cls is None:
+        return False
+    return any(row[8] == "destructor" for row in _class_methods(cls)) or any(
+        _non_trivial_destructor(part) for part in _member_types(cls)
+    )
+
+
+def _class_is_aggregate(cls: type | None) -> bool:
+    """Is ``cls`` an aggregate in C++20's sense? A class with private fields is not one, and
+    the declaration kind is what tells a struct's fields (public by default) from a class's
+    (private by default) until the layout records access specifiers."""
+    if cls is None or _is_polymorphic(cls):
+        return False
+    layout = cls.__dict__.get("_cxx_layout_")
+    if layout is None or layout[1]:
+        return False
+    if any(row[8] == "constructor" for row in _class_methods(cls)):
+        return False
+    kind = cls.__dict__.get("_cxx_decl_", ("", -1, "class"))[2]
+    return not layout[2] or kind == "struct"
+
+
+def _class_has_assign_operator(cls: type | None) -> bool:
+    """Did ``cls`` declare its own copy assignment operator?"""
+    return any(row[8] == "operator" and row[0] == "operator=" for row in _class_methods(cls))
+
+
+def _has_declared_constructor(cls: type | None) -> bool:
+    """Does ``cls`` declare any constructor?"""
+    return any(row[8] == "constructor" for row in _class_methods(cls))
+
+
+def _has_declared_default_constructor(cls: type | None) -> bool:
+    """Does ``cls`` declare a constructor taking no arguments?"""
+    return any(row[8] == "constructor" and not row[2] for row in _class_methods(cls))
+
+
+def _constructor_property(cls: type | None) -> int:
+    """The constructor bits clang's ``CXXRecordDecl`` reports for ``cls``."""
+    explicit = _has_declared_constructor(cls)
+    trivial = _trivial_default_constructor(cls)
+    bits = kClassHasExplicitCtor if explicit else 0
+    if not explicit and not trivial:
+        bits |= kClassHasImplicitCtor
+    if _has_declared_default_constructor(cls) or not trivial:
+        bits |= kClassHasDefaultCtor
+    return bits
+
+
+def _destructor_property(cls: type | None) -> int:
+    """The destructor bits clang reports for ``cls``, as ROOT's bitmask asks for them."""
+    if any(row[8] == "destructor" for row in _class_methods(cls)):
+        return kClassHasExplicitDtor
+    return kClassHasImplicitDtor if _non_trivial_destructor(cls) else 0
+
+
+def _class_property(cls: type | None) -> int:
+    """The ``EClassProperty`` bits ROOT's ``TClingClassInfo::ClassProperty`` answers with."""
+    if cls is None:
+        return 0
+    bits = kClassIsValid | _constructor_property(cls) | _destructor_property(cls)
+    if _class_has_assign_operator(cls):
+        bits |= kClassHasAssignOpr
+    if _is_polymorphic(cls):
+        bits |= kClassHasVirtual
+    if _is_abstract(cls):
+        bits |= kClassIsAbstract
+    if _class_is_aggregate(cls):
+        bits |= kClassIsAggregate
+    return bits
 
 
 class _HashConsistency:
@@ -3632,7 +3786,7 @@ def _member_offsets(owner: Any) -> dict[str, int] | None:
 class TDataMember(TNamed):
     """``TDataMember``: one data member of a class, as declared - transient ones included."""
 
-    def __init__(self, owner: TClass, name: str, spelled: str, comment: str,
+    def __init__(self, owner: TClass | None, name: str, spelled: str, comment: str,
                  dims: tuple[Any, ...]) -> None:  # fmt: skip
         from .declared import comment_of
 
@@ -3641,20 +3795,24 @@ class TDataMember(TNamed):
         self._spelled = str(spelled)
         self._dims = tuple(int(d) if d is not None else 0 for d in dims)
 
-    def GetClass(self) -> TClass:
+    def GetClass(self) -> TClass | None:
         return self._owner
+
+    def _owner_name(self) -> str:
+        """The class's name, or nothing for a global variable, which no class owns."""
+        return "" if self._owner is None else self._owner.GetName()
 
     def GetAttributeMap(self) -> Any:
         """``GetAttributeMap()``: genreflex ``<field>`` attribute map for this member."""
         from .interpmeta import member_attributes
 
-        return member_attributes(self._owner.GetName(), self._name)
+        return member_attributes(self._owner_name(), self._name)
 
     def CreateAttributeMap(self) -> Any:
         """``CreateAttributeMap()``: ensure and return this member's :class:`TDictAttributeMap`."""
         from .interpmeta import member_attributes
 
-        return member_attributes(self._owner.GetName(), self._name, create=True)
+        return member_attributes(self._owner_name(), self._name, create=True)
 
     def GetTypeName(self) -> str:
         """The type as the dictionary names it, less the stars of a pointer: ``Double32_t``,

@@ -389,6 +389,7 @@ uninstantiated = _engine.uninstantiated
 unique_lock = _engine.unique_lock
 open_namespace = _engine.open_namespace
 use_namespace = _engine.use_namespace
+namespace_member = _engine.namespace_member
 user_literal = _engine.user_literal
 usleep = _engine.usleep
 value_copy = _engine.value_copy
@@ -738,6 +739,7 @@ __all__ = [
     "units",
     "open_namespace",
     "use_namespace",
+    "namespace_member",
     "user_literal",
     "usleep",
     "value_copy",

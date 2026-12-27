@@ -2690,3 +2690,158 @@ def test_a_class_is_read_and_written_as_the_collection_its_proxy_was_copied_from
     )
     made.CopyCollectionProxy(TVirtualCollectionProxy())  # a proxy of no collection at all
     assert made.GetCollectionProxy().GetCollectionClass().GetName() == ""
+
+
+def test_class_property_reports_constructor_and_destructor_bits() -> None:
+    ROOT.gInterpreter.Declare(
+        "class TCPropExplicitCtor { public: TCPropExplicitCtor(){} };\n"
+        "class TCPropParamCtor { public: TCPropParamCtor(int); };\n"
+        "class TCPropExplicitDtor { public: ~TCPropExplicitDtor(){} };\n"
+        "class TCPropImplicitCtor { TCPropExplicitCtor c; };\n"
+        "class TCPropImplicitDtor { TCPropExplicitDtor c; };\n"
+        "class TCPropAbstract { virtual void Pure() = 0; };\n"
+        "class TCPropVirtual { virtual void Virtual() {} };\n"
+        "class TCPropAssign { TCPropAssign& operator=(const TCPropAssign&); };\n"
+    )
+    for name, expected in (
+        ("TCPropExplicitCtor", 0x51),
+        ("TCPropParamCtor", 0x51),
+        ("TCPropExplicitDtor", 0x4101),
+        ("TCPropImplicitCtor", 0x61),
+        ("TCPropImplicitDtor", 0x201),
+        ("TCPropAbstract", 0x3061),
+        ("TCPropVirtual", 0x1061),
+        ("TCPropAssign", 0x4081),
+    ):
+        info = ROOT.TClass.GetClass(name).GetClassInfo()
+        assert info is not None
+        assert info.ClassProperty() == expected, name
+        assert ROOT.gInterpreter.ClassInfo_ClassProperty(info) == expected, name
+
+
+def test_class_property_reports_aggregate_union_and_namespace_bits() -> None:
+    ROOT.gInterpreter.Declare(
+        "struct TCPropAggregate { int x; double y; };\n"
+        "struct TCPropBase {};\n"
+        "struct TCPropDerived : TCPropBase { int z; };\n"
+        "union TCPropUnion { int a; float b; };\n"
+    )
+    for name, expected in (
+        ("TCPropAggregate", 0x4001),
+        ("TCPropBase", 0x4001),
+        ("TCPropDerived", 0x1),
+        ("TCPropUnion", 0),
+    ):
+        info = ROOT.TClass.GetClass(name).GetClassInfo()
+        assert info is not None
+        assert info.ClassProperty() == expected, name
+    union_info = ROOT.TClass.GetClass("TCPropUnion").GetClassInfo()
+    assert union_info is not None
+    assert union_info.Property() == ROOT.kIsUnion
+    empty = ROOT.gInterpreter.ClassInfo_Factory("")
+    assert empty.Property() == ROOT.kIsNamespace
+    assert ROOT.gInterpreter.ClassInfo_ClassProperty(empty) == 0
+    assert ROOT.gInterpreter.ClassInfo_ClassProperty(None) == 0
+
+
+def test_class_property_helpers_treat_no_class_as_trivial() -> None:
+    from xrdroot.pyroot.core import reflection
+
+    assert reflection._class_property(None) == 0
+    assert reflection._member_types(None) == []
+    assert reflection._class_methods(None) == ()
+    assert reflection._is_polymorphic(None) is False
+    assert reflection._trivial_default_constructor(None) is True
+    assert reflection._non_trivial_destructor(None) is False
+    assert reflection._class_is_aggregate(None) is False
+    assert reflection._class_has_assign_operator(None) is False
+
+
+def test_class_property_helpers_treat_an_untranslated_field_as_trivial() -> None:
+    from xrdroot.pyroot.core import reflection
+
+    class Bare:
+        pass
+
+    assert reflection._class_property(Bare) == 1
+    assert reflection._trivial_default_constructor(Bare) is True
+    assert reflection._non_trivial_destructor(Bare) is False
+    assert reflection._class_is_aggregate(Bare) is False
+    assert reflection._class_has_assign_operator(Bare) is False
+    ROOT.gInterpreter.Declare(
+        "struct TCPropBase {};\nstruct TCPropDerived : TCPropBase { int z; };\n"
+    )
+    base = ROOT.TClass.GetClass("TCPropBase")._class()
+    derived = ROOT.TClass.GetClass("TCPropDerived")._class()
+    assert reflection._member_types(derived) == [base, None]
+
+
+def test_interpreter_data_member_lookup_answers_a_global_variable() -> None:
+    from xrdroot.pycint.interactive import lines
+    from xrdroot.pyroot.core import interpmeta
+
+    interp = ROOT.gInterpreter
+    lines.run_line("int tcGlobalForReflection = 7;", echo=False)
+    found = interp.GetDataMember(None, "tcGlobalForReflection")
+    assert found is not None
+    assert found.GetName() == "tcGlobalForReflection"
+    assert found.GetTypeName() == "int"
+    assert found.GetClass() is None
+    assert found.GetAttributeMap() is None
+    assert found.CreateAttributeMap() is not None
+    assert interp.GetDataMember(None, "tcNoSuchGlobalMember") is None
+    interpmeta.MEMBER_ATTRIBUTES.pop(("", "tcGlobalForReflection"), None)
+
+
+def test_global_data_member_of_an_unspelled_variable_is_auto() -> None:
+    from xrdroot.pycint.interactive import lines
+    from xrdroot.pyroot.core import interpmeta
+
+    lines.session_unit().types["tcAutoSpelled"] = ""
+    made = ROOT.gInterpreter.GetDataMember(None, "tcAutoSpelled")
+    try:
+        assert made is not None and made.GetTypeName() == "auto"
+    finally:
+        interpmeta.MEMBER_ATTRIBUTES.pop(("", "tcAutoSpelled"), None)
+
+
+def test_interpreter_data_member_lookup_answers_class_members_and_no_translation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from xrdroot.pyroot.core import troot
+
+    interp = ROOT.gInterpreter
+    named = ROOT.TClass.GetClass("TNamed")
+    assert interp.GetDataMember(named, "fName").GetName() == "fName"
+    assert interp.GetDataMember(named.GetClassInfo(), "fName").GetName() == "fName"
+    monkeypatch.setattr(troot, "_translator", lambda name: None)
+    assert interp.GetDataMember(None, "nothing here") is None
+
+
+def test_interpreter_get_enum_uses_the_class_scope_and_falls_back_to_the_global_one() -> None:
+    nested = troot.note_enum("TCEnumScope::Mode", [("kA", 1)])
+    global_enum = troot.note_enum("TCGlobalMode", [("kB", 2)])
+    owner = ROOT.TClass("TCEnumScope")
+    interp = ROOT.gInterpreter
+    assert interp.GetEnum(owner, "Mode") is nested
+    assert interp.GetEnum(owner, "TCGlobalMode") is global_enum
+    assert interp.GetEnum(None, "TCGlobalMode") is global_enum
+    assert interp.GetEnum(owner, "NoSuchEnum") is None
+
+
+def test_process_line_declaring_a_namespace_a_class_handle_names_reports_refresh(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    name = "TCRefreshShadowedForTest"
+    try:
+        ROOT.TClass.GetClass(name)
+        assert name in reflection.LOADED_CLASSES
+        assert ROOT.gInterpreter.ProcessLine(f"namespace {name} {{}}") == 0
+        assert capsys.readouterr().err == (
+            "Error in <TInterpreter::RefreshClassInfo>: "
+            f"Should not need to update the classInfo a non type decl: {name}\n"
+        )
+        assert ROOT.gInterpreter.ProcessLine("namespace TCNotLoadedForRefresh {}") == 0
+        assert capsys.readouterr().err == ""
+    finally:
+        reflection.LOADED_CLASSES.pop(name, None)

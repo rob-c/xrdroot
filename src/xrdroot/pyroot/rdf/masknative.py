@@ -92,6 +92,12 @@ def callee(original: Any, name: str, rooted: bool) -> Any:
     return found if native and found.__code__.co_filename.startswith('<translation of ') else None
 
 
+def _root_method(kind: type[Any], name: str) -> bool:
+    """Is ``kind``'s ``name`` the standard host's method, or the host subclass's own one?"""
+    return (_method(kind, name, 'pycxx.runtime.namespace', 'HostNamespace')
+            or _method(kind, name, kind.__module__, kind.__name__))
+
+
 def _root_ready(root: Any) -> bool:
     """Is ``root`` the translator's host with its own lookup - none of it replaced - so that
     what it would find can be read from its state?"""
@@ -104,8 +110,7 @@ def _root_ready(root: Any) -> bool:
     methods = ('__getattr__', 'namespace', '_used')
     return (access and type(descriptor) is types.GetSetDescriptorType
             and descriptor.__objclass__ is HostNamespace
-            and all(_method(kind, name, 'pycxx.runtime.namespace', 'HostNamespace')
-                    for name in methods)
+            and all(_root_method(kind, name) for name in methods)
             and inspect.getattr_static(kind, '_bound', None) is None
             and inspect.getattr_static(kind, '_resolved', None) is None)
 

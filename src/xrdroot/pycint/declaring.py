@@ -14,7 +14,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from ..pycxx.dialect import using
+from ..pycxx.dialect import active, using
 from ..pycxx.emit_module import Translator
 from ..pycxx.parse_decl import parse
 from ..pycxx.preprocessor import preprocess
@@ -45,6 +45,7 @@ def translate_declaring(
     with using(dialect or DIALECT):
         tokens, included = preprocess(normalise_doxygen_blocks(source), file, directories)
         unit = parse(tokens)
+        notes = active().parsed(unit)
         program = Program(unit)
         translator = Translator(program, file, Path(file).stem)
         translator.shared = shared
@@ -56,7 +57,7 @@ def translate_declaring(
             declared[name] = symbol.py, _spelled(symbol.ctype)
     made = Translation(out.text(), file, out.source_map(), translator.entry,
                        [str(path) for path in included], unit.unnamed is not None,
-                       translator.entry_returns, functions=translator.functions)  # fmt: skip
+                       translator.entry_returns, notes, translator.functions)  # fmt: skip
     return made, declared
 
 

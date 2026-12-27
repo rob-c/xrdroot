@@ -19,6 +19,7 @@ from __future__ import annotations
 import importlib
 import importlib.util
 import os
+import re
 import shlex
 import sys
 import warnings
@@ -95,6 +96,7 @@ _PROVIDED: dict[str, Callable[[], Any]] = {
     "compile_macro": lambda: plugins.lookup("interpreter.compile_macro"),
     "autoload": lambda: plugins.lookup("interpreter.autoload"),
     "autoload_enum": lambda: plugins.lookup("interpreter.autoload_enum"),
+    "global_data_member": lambda: plugins.lookup("interpreter.global_data_member"),
 }
 
 
@@ -112,6 +114,26 @@ def _translator(name: str) -> Any:
 
 #: What ROOT says a missing macro of ``.x`` is reported by.
 _EXECUTING = "TApplication::ExecuteFile"
+
+#: A line that declares a namespace, as ``gInterpreter->ProcessLine("namespace Detail {}")``.
+_NAMESPACE_DECLARATION = re.compile(r"^\s*namespace\s+([A-Za-z_]\w*)\s*(?:\{|$)")
+
+
+def _note_namespace_refresh(line: str) -> None:
+    """ROOT's ``TInterpreter::RefreshClassInfo`` error on a namespace a TClass already names.
+
+    ``TClass::GetClass("Detail")`` makes ROOT's interpreter keep a classInfo for the name,
+    and declaring the namespace again asks it to refresh that classInfo although the
+    declaration is not a type - ROOT reports the mismatch and carries on."""
+    found = _NAMESPACE_DECLARATION.match(line)
+    if found is None:
+        return
+    from .reflection import LOADED_CLASSES
+
+    name = found.group(1)
+    if name in LOADED_CLASSES:
+        Error("TInterpreter::RefreshClassInfo",
+              "Should not need to update the classInfo a non type decl: %s", name)
 
 
 def _processor(what: str) -> Callable[..., Any]:
@@ -1024,6 +1046,7 @@ class TROOT(TDirectory):
             value = 0
         else:
             code = 0
+            _note_namespace_refresh(line)
         if hasattr(error, "value") and code is not None:
             error.value = code
         return value
@@ -1065,7 +1088,8 @@ class TROOT(TDirectory):
         from .reflection import TClass
 
         found = TClass.GetClass(str(classname))
-        return 0 if found is not None and found.IsLoaded() else 1
+        described = found is not None and (found.HasDictionary() or found.HasInterpreterInfo())
+        return 0 if described else 1
 
 
 #: ``ROOT.SetHeuristicMemoryPolicy``'s deprecation text, as ROOT 6.40 gives it.
@@ -1388,11 +1412,39 @@ class TInterpreter:
 
         set_class_shared_libs(classname, libs)
 
-    def GetClassSharedLibs(self, classname: Any) -> str:
-        """``GetClassSharedLibs``: the registered library for ``classname``, or empty string."""
+    def GetClassSharedLibs(self, classname: Any, skipCore: Any = True) -> str:
+        """``GetClassSharedLibs``: the registered library for ``classname``, or empty string.
+
+        ``skipCore`` is ROOT's flag for leaving ``libCore.so`` out of the answer."""
         from .interpmeta import get_class_shared_libs
 
-        return get_class_shared_libs(classname) or ""
+        return get_class_shared_libs(classname, skip_core=bool(skipCore)) or ""
+
+    def GetSharedLibDeps(self, libname: Any, tryDyld: Any = False) -> str | None:
+        """``GetSharedLibDeps``: the dependencies of ``libname``, or null when ROOT cannot find
+        it, with ROOT's error. ``tryDyld`` is accepted and has nothing to ask here: the library
+        names of this kit carry no dynamic-loader table of their own."""
+        del tryDyld
+        from .interpmeta import get_shared_lib_deps
+
+        return get_shared_lib_deps(libname)
+
+    def GetEnum(self, cl: Any, name: Any) -> TEnum | None:
+        """``GetEnum(cl, name)``: the enumeration ``name`` a class declares, or one at global
+        scope when ``cl`` is null. ROOT's ``cl`` gives the scope; a bare name is still looked up
+        when the class does not name one, as cling's lookup helper falls back to the TU scope."""
+        owner = "" if cl is None else f"{cl.GetName()}::"
+        return find_enum(f"{owner}{name}") or find_enum(name)
+
+    def GetDataMember(self, cl: Any, name: Any) -> Any:
+        """``GetDataMember(cl, name)``: the data member ``name`` of the class ``cl`` describes,
+        or a variable at translation-unit scope when ``cl`` is null (or the global scope's
+        ``ClassInfo``)."""
+        klass = getattr(cl, "_klass", cl)
+        if klass is None:
+            lookup = _translator("global_data_member")
+            return None if lookup is None else lookup(str(name))
+        return klass.GetDataMember(str(name))
 
     def ClassInfo_Factory(self, name: Any = "") -> Any:
         """``ClassInfo_Factory(name)``: a ``ClassInfo_t`` for ``name`` (empty = global scope)."""
@@ -1421,6 +1473,11 @@ class TInterpreter:
 
     def ClassInfo_Property(self, ci: Any) -> int:
         return 0 if ci is None else int(ci.Property())
+
+    def ClassInfo_ClassProperty(self, ci: Any) -> int:
+        """``ClassInfo_ClassProperty``: ROOT's ``EClassProperty`` bits for the class ``ci``
+        describes, or zero for the global scope and a namespace."""
+        return 0 if ci is None else int(ci.ClassProperty())
 
     def ClassInfo_Size(self, ci: Any) -> int:
         return 0 if ci is None else int(ci.Size())

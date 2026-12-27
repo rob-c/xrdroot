@@ -230,7 +230,8 @@ def test_loaded_dictionary_replaces_an_emulated_class_handle(monkeypatch):
     assert not before.IsLoaded()
     ROOT.gInterpreter.Declare("struct DeferredMessagePayload {int field;};")
     after = ROOT.TClass.GetClass(name)
-    assert after is not before and after.IsLoaded()
+    assert after is not before and after.HasInterpreterInfo()
+    assert (after.GetState(), after.IsLoaded()) == (ROOT.TClass.kInterpreted, False)
     assert ROOT.TClass.GetClass(name) is after
 
 

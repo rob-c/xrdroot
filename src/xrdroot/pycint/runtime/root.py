@@ -92,14 +92,36 @@ class RootProxy(HostNamespace):
         # ROOT's typedefs called like functions, ``Long64_t(x)``, are casts.
         casts = {name: _cast(target) for name, target in TYPEDEFS.items()}
         state = {name: partial(_gtest_state, name) for name in GTEST_STATE}
-        #: ``gCling`` is ROOT's cling interpreter, which this kit does not have - its interpreter is
-        #: ``gInterpreter`` - so it answers with nothing, which is what ROOT's own unit test asserts
-        #: before an interpreter is started.
+        #: ``gCling`` is ROOT's interpreter handle, for the two lookups the unit tests make
+        #: through it; pyroot's own proxy still keeps ``gCling`` null, as its unit test asserts.
         #: ``TApplication``, ``TRint`` and ``gApplication`` are not here: pyroot's namespace
         #: answers all three itself - the host's one session class and its one application - and
         #: it is looked in before anything provided.
-        provided = {**casts, **state, "TestSupport": _test_support, "gCling": _no_cling}
+        provided = {**casts, **state, "TestSupport": _test_support, "gCling": _g_cling}
         super().__init__(_pyroot, USED, provided, _std)
+
+    def _looked_in(self, namespace: Any, name: str) -> tuple[Any, BaseException | None]:
+        """A name found through a used namespace, including one the runtime provides beside
+        pyroot - ``using namespace ROOT::TestSupport`` reaches ``CheckDiagsRAII`` there."""
+        found, refused = super()._looked_in(namespace, name)
+        if found is not None:
+            return found, refused
+        for used in self._namespaces:
+            provider = self._provided.get(used)
+            if provider is None:
+                continue
+            try:
+                member = getattr(provider(), name)
+            except (AttributeError, UnsupportedFeatureError):
+                continue
+            if member is not None:
+                return member, refused
+        return None, refused
+
+    def __getattr__(self, name: str) -> Any:
+        if name == "gCling" and self.in_session():
+            return _g_cling()
+        return super().__getattr__(name)
 
     def in_session(self) -> bool:
         """Are names looked up in the session's own ROOT, and not in one a test has bound?"""
@@ -131,9 +153,25 @@ class RootProxy(HostNamespace):
 CASTS: dict[str, Any] = {"float": float, "double": float, "long double": float, "bool": bool}
 
 
-def _no_cling() -> None:
-    """``gCling``: nothing at all, since this kit has no cling - a program asks ``gInterpreter``
-    instead, which is the interpreter a translation runs on."""
+class _Cling:
+    """``gCling``: the interpreter handle ROOT's own unit tests call, with the two lookups
+    they make through it - a class-info descriptor and a function the class scope names."""
+
+    def ClassInfo_Factory(self, name: Any = "") -> Any:
+        from ...pyroot.core.troot import gInterpreter
+
+        return gInterpreter.ClassInfo_Factory(name)
+
+    def GetFunction(self, cl: Any, name: Any) -> Any:
+        """A function in the class scope; this kit does not resolve templates here, so null."""
+        del cl, name
+        return None
+
+
+def _g_cling() -> _Cling:
+    """``gCling``: an interpreter-like handle, distinct from pyroot's ``gCling`` which stays
+    null for the test that asserts ROOT's pointer is empty before an interpreter starts."""
+    return _Cling()
 
 
 def _cast(target: str) -> Any:

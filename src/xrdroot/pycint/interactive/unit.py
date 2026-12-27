@@ -48,6 +48,7 @@ from ..declaring import translate_declaring
 from ..execute import session_dialect
 from .classify import Kind, kind
 from .lexer import Piece
+from .lexer import pieces as split_pieces
 from .rerun import merged, revised
 
 __all__ = ["Unit", "Chunk", "Diagnostic", "Origin", "FILE"]
@@ -89,6 +90,8 @@ class Diagnostic(Exception):
         self.why = why
         #: Whether the translator refused the input, before any of it ran.
         self.translating = False
+        #: The undeclared name a name check found, when that is what refused the input.
+        self.undeclared: str | None = None
         super().__init__(f"{where}: error: {why}")
 
 
@@ -258,6 +261,9 @@ class Unit:
     def outcome(self, number: int, parts: list[Piece], text: str, check: bool = True) -> Outcome:
         """Run an input, its value caught even unprinted - or, if the translator will not
         take it so, as it was typed. ``check`` is :meth:`run`'s."""
+        injected = self._injected(parts)
+        if injected is not None:
+            return self._run_injected(number, injected, check)
         chunk = self.chunk(number, parts, text)
         try:
             return self.run(chunk, check)
@@ -284,11 +290,57 @@ class Unit:
             self._execute(chunk, made, selected)
         finally:
             self.busy = False
+        session_dialect().noted(made.notes)
         if outcome.valued:
             outcome.value = self.namespace.pop(declared[chunk.capture][0], None)
         self._keep(chunk, keys, declared)
         _export(self.namespace, declared, made.functions)
         return outcome
+
+    def _injected(self, parts: list[Piece]) -> tuple[str, str, bool] | None:
+        """A bare assignment at the prompt ``name = rhs`` whose name nothing declares: cling
+        injects an ``auto name = rhs`` declaration and warns that the keyword was left out.
+        Returns the declaration's name, the declaration to run, and whether the typed line
+        was to echo its value (no trailing ``;``)."""
+        if len(parts) != 1:
+            return None
+        piece = parts[0]
+        tokens = piece.parts
+        if len(tokens) < 3 or tokens[1] != "=":
+            return None
+        name = tokens[0]
+        if not name.isidentifier() or not self._undeclared(name):
+            return None
+        rhs = piece.text.split("=", 1)[1].strip()
+        declaration = f"auto {name} = {rhs if rhs.endswith(';') else rhs + ';'}"
+        return name, declaration, piece.end != "semicolon"
+
+    def _undeclared(self, name: str) -> bool:
+        """Whether no variable, declaration or host name has ``name`` in this session."""
+        if name in self.types or name in self.namespace or name in DECLARED:
+            return False
+        try:
+            getattr(self.namespace["ROOT"], name)
+        except AttributeError:
+            return True
+        return False
+
+    def _run_injected(self, number: int, injected: tuple[str, str, bool], check: bool) -> Outcome:
+        """Run the declaration cling injects, warning first as cling does; a declaration that
+        fails to resolve leaves no variable and answers zero, with the error printed."""
+        from ...pyroot.core.messages import message
+
+        name, declaration, printed = injected
+        del name
+        message("Warning", "cling", "declaration without the 'auto' keyword is deprecated")
+        pieces = split_pieces(declaration)
+        chunk = self.chunk(number, pieces, declaration, quiet=True)
+        chunk.quiet = not printed
+        try:
+            return self.run(chunk, check)
+        except Diagnostic as why:
+            message("Error", "cling", why.why)
+            return Outcome(value=0)
 
     def _outcome(self, chunk: Chunk, declared: dict[str, tuple[str, str | None]]) -> Outcome:
         if chunk.expression is None:
@@ -329,17 +381,38 @@ class Unit:
     def _check_names(self, chunk: Chunk, made: Any, selected: list[ast.stmt]) -> None:
         """Refuse, as cling does before running anything, a name nothing declares."""
         root = self.namespace["ROOT"]
+        seen: dict[str, int] = {}
         for statement in selected:
             for node in ast.walk(statement):
                 if not (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
                         and node.value.id == "ROOT"):  # fmt: skip
                     continue
+                count = seen.get(node.attr, 0) + 1
+                seen[node.attr] = count
                 try:
                     getattr(root, node.attr)
                 except AttributeError:
                     where = made.source_map.get(node.lineno)
-                    raise self._diagnostic(chunk, where, f"use of undeclared identifier "
-                                           f"'{node.attr}'", node.attr) from None  # fmt: skip
+                    if isinstance(node.ctx, ast.Store) and self._loop_initialiser(
+                        chunk, made, where, node.attr
+                    ):
+                        continue
+                    why = self._diagnostic(chunk, where,
+                                            f"use of undeclared identifier '{node.attr}'",
+                                            node.attr, count)  # fmt: skip
+                    why.undeclared = node.attr
+                    raise why from None
+
+    def _loop_initialiser(self, chunk: Chunk, made: Any, where: Any, name: str) -> bool:
+        """Is the store a ``for (name = ...)`` init cling accepts before its later use?"""
+        if where is None:
+            return False
+        origins = self.origins + chunk.origins
+        line = where[1]
+        if not 0 < line <= len(origins):
+            return False
+        return re.search(rf"\bfor\s*\([^)]*\b{re.escape(name)}\s*=",
+                         origins[line - 1].text) is not None  # fmt: skip
 
     def _execute(self, chunk: Chunk, made: Any, selected: list[ast.stmt]) -> None:
         label = f"<ROOT_prompt {self.serial}>"
@@ -418,7 +491,8 @@ class Unit:
     # -- reporting -----------------------------------------------------------------------
 
     def _diagnostic(
-        self, chunk: Chunk, where: Any, why: str, named: str | None = None
+        self, chunk: Chunk, where: Any, why: str, named: str | None = None,
+        occurrence: int = 1,
     ) -> Diagnostic:
         """``why`` placed as cling places it: ``ROOT_prompt_N:line:column``."""
         file, line = (where.file, where.line) if hasattr(where, "file") else (where or ("", 0))
@@ -429,8 +503,10 @@ class Unit:
         origin = origins[line - 1]
         column = origin.column
         if named is not None:
-            found = re.search(rf"\b{re.escape(named)}\b", origin.text)
-            column = found.start() + 1 if found else column
+            found = list(re.finditer(rf"\b{re.escape(named)}\b", origin.text))
+            if found:
+                chosen = found[occurrence - 1] if occurrence <= len(found) else found[0]
+                column = chosen.start() + 1
         return Diagnostic(f"ROOT_prompt_{origin.prompt}:{origin.line}:{column}", why)
 
 

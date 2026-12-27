@@ -38,6 +38,7 @@ from xrdroot.pyroot.core.interpmeta import (
     class_attributes,
     evaluate_into,
     get_class_shared_libs,
+    get_shared_lib_deps,
     make_types_list,
     note_class_attributes,
     record_declared_sources,
@@ -520,3 +521,44 @@ def test_getenv_exports_from_cppstd_and_pycxx_runtime() -> None:
         assert getenv("_XRDROOT_MISSING_ENV_XYZ") is None
     finally:
         os.environ.pop("_XRDROOT_TEST_ENV", None)
+
+
+def test_class_shared_libs_answers_roots_autoload_table_and_skips_libcore() -> None:
+    """``GetClassSharedLibs`` reads the libraries ROOT's non-modules autoloader knows, and its
+    ``skipCore`` argument drops ``libCore.so`` from a hand-registered dependency list."""
+    interp = ROOT.gInterpreter
+    assert interp.GetClassSharedLibs("TLorentzVector") == "libPhysics.so"
+    assert interp.GetClassSharedLibs("ROOT::Math::PxPyPzE4D<float>") == "libGenVector.so"
+    assert (
+        interp.GetClassSharedLibs(
+            "vector<ROOT::Math::LorentzVector<ROOT::Math::PxPyPzE4D<double> > >"
+        )
+        == "libGenVector.so"
+    )
+    set_class_shared_libs("CoreDependent", "libCore.so libCoreDependent.so")
+    try:
+        assert get_class_shared_libs("CoreDependent") == "libCoreDependent.so"
+        assert get_class_shared_libs("CoreDependent", skip_core=False) == (
+            "libCore.so libCoreDependent.so"
+        )
+        assert interp.GetClassSharedLibs("CoreDependent", False) == "libCore.so libCoreDependent.so"
+        assert interp.GetClassSharedLibs("_NoSuchClassForLibs") == ""
+    finally:
+        CLASS_SHARED_LIBS.pop("CoreDependent", None)
+
+
+def test_shared_lib_deps_answers_known_libraries_and_reports_a_missing_one(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    interp = ROOT.gInterpreter
+    assert interp.GetSharedLibDeps("libGenVector.so") == "libGenVector.so"
+    treeplayer = interp.GetSharedLibDeps("libTreePlayer.so")
+    assert treeplayer is not None and treeplayer.startswith(
+        "libTreePlayer.so libGpad.so libGraf.so libGraf3d.so libHist.so"
+    )
+    assert interp.GetSharedLibDeps("libTreePlayer.so", True) == treeplayer
+    assert get_shared_lib_deps("libMissingDeps.so") is None
+    assert capsys.readouterr().err == (
+        "Error in <TCling__GetSharedLibImmediateDepsSlow>: "
+        "Cannot find library 'libMissingDeps.so'\n"
+    )

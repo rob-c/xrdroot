@@ -217,3 +217,129 @@ def test_a_cast_of_what_has_no_known_type_to_a_long_is_its_number_or_its_address
     assert pointer_at(integer_cast(marker)) is marker
     assert (integer_cast(None), integer_cast(2.9), integer_cast("a"), integer_cast(-3)) == (
         0, 2, 97, -3)  # fmt: skip
+
+
+def test_process_line_reports_clings_single_undeclared_loop_variable_diagnostic(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert process_line("for(i=0; i < 0;);") == 0
+    assert capsys.readouterr().err == (
+        "Error in <cling>: error: use of undeclared identifier 'i'\n"
+        " for(i=0; i < 0;);\n"
+        "          ^\n\n"
+    )
+
+
+def test_cling_undeclared_names_are_control_statements_or_assignments_not_qualified_names() -> None:
+    from xrdroot.pycint.interactive.lines import _cling_undeclared
+
+    assert _cling_undeclared("i", "for(i=0; i < 0;);") is True
+    assert _cling_undeclared("i", "i = 3;") is True
+    assert _cling_undeclared("i", "i::value") is False
+    assert _cling_undeclared("i", "value + 1;") is False
+
+
+def test_a_name_diagnostic_points_at_the_nth_occurrence_and_falls_back_to_the_first() -> None:
+    from xrdroot.pycint.interactive.lexer import pieces
+    from xrdroot.pycint.interactive.unit import FILE, Unit
+
+    unit = Unit()
+    text = "for(i=0; i < 0;);"
+    chunk = unit.chunk(0, pieces(text), text)
+    assert unit._diagnostic(chunk, (FILE, 1), "why", "i", 1).where == "ROOT_prompt_0:1:5"
+    assert unit._diagnostic(chunk, (FILE, 1), "why", "i", 2).where == "ROOT_prompt_0:1:10"
+    assert unit._diagnostic(chunk, (FILE, 1), "why", "i", 5).where == "ROOT_prompt_0:1:5"
+    assert unit._diagnostic(chunk, ("<ProcessLine>", 1), "why", "i", 2).where == (
+        "<ProcessLine>:1:1"
+    )
+    assert unit._diagnostic(chunk, (FILE, 99), "why", "i").where == "ROOT_prompt:99:1"
+
+
+def test_a_loop_initialiser_store_is_recognised_only_in_a_for_header() -> None:
+    from xrdroot.pycint.interactive.lexer import pieces
+    from xrdroot.pycint.interactive.unit import FILE, Unit
+
+    unit = Unit()
+    for_chunk = unit.chunk(0, pieces("for(i=0; i < 0;);"), "for(i=0; i < 0;);")
+    plain_chunk = unit.chunk(1, pieces("i = 3;"), "i = 3;")
+    assert unit._loop_initialiser(for_chunk, None, None, "i") is False
+    assert unit._loop_initialiser(for_chunk, None, (FILE, 0), "i") is False
+    assert unit._loop_initialiser(for_chunk, None, (FILE, 99), "i") is False
+    assert unit._loop_initialiser(for_chunk, None, (FILE, 1), "i") is True
+    assert unit._loop_initialiser(plain_chunk, None, (FILE, 1), "i") is False
+
+
+def test_bare_assignment_auto_injection_warns_once_and_echoes_an_unsemicoloned_value(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert process_line("tcBareInjected = 7") == 7
+    said = capsys.readouterr()
+    assert said.err == (
+        "Warning in <cling>: declaration without the 'auto' keyword is deprecated\n"
+    )
+    assert said.out == "(int) 7\n"
+    assert session.session_unit().types == {"tcBareInjected": "int"}
+    assert process_line("tcBareInjected = 8;") == 8
+    said = capsys.readouterr()
+    assert (said.out, said.err) == ("", "")
+
+
+def test_an_auto_injection_that_cannot_resolve_prints_the_error_and_keeps_no_variable(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    process_line("int tcFailInjection(int j) { return j; }")
+    assert process_line("tcFailedInjected = tcFailInjection(3, 6);") == 0
+    err = capsys.readouterr().err
+    warning = "Warning in <cling>: declaration without the 'auto' keyword is deprecated\n"
+    assert err.startswith(warning)
+    assert "Error in <cling>: TypeError: tcFailInjection() takes 1 positional argument" in err
+    assert "tcFailedInjected" not in session.session_unit().types
+
+
+def test_injection_only_considers_a_single_bare_name_assignment() -> None:
+    from xrdroot.pycint.interactive.lexer import pieces
+    from xrdroot.pycint.interactive.unit import Unit
+
+    unit = Unit()
+    assert unit._injected(pieces("x;")) is None
+    assert unit._injected(pieces("x + 1;")) is None
+    assert unit._injected(pieces("1 = 2;")) is None
+    assert unit._injected(pieces("x = 1; y = 2;")) is None
+    unit.namespace["known"] = 1
+    assert unit._injected(pieces("known = 2;")) is None
+
+
+def test_injection_skips_names_declared_or_offered_by_the_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from xrdroot.pycint.interactive.lexer import pieces
+    from xrdroot.pycint.interactive.lines import _where_column
+    from xrdroot.pycint.interactive.unit import Unit
+
+    unit = Unit()
+    monkeypatch.setitem(DECLARED, "tcKnownByDeclared", 1)
+    assert unit._injected(pieces("tcKnownByDeclared = 2;")) is None
+    assert unit._injected(pieces("gRandom = 2;")) is None
+    assert _where_column("ROOT_prompt_2:3:5") == 5
+    assert _where_column("garbage") == 1
+
+
+def test_a_name_diagnostic_without_the_name_in_its_line_uses_the_line_itself() -> None:
+    from xrdroot.pycint.interactive.lexer import pieces
+    from xrdroot.pycint.interactive.unit import FILE, Unit
+
+    unit = Unit()
+    text = "int value = 1;"
+    chunk = unit.chunk(0, pieces(text), text)
+    assert unit._diagnostic(chunk, (FILE, 1), "why", "zz").where == "ROOT_prompt_0:1:1"
+
+
+def test_a_translating_diagnostic_in_process_line_is_a_refusal() -> None:
+    from xrdroot.pycint.interactive.lines import _recover
+    from xrdroot.pycint.interactive.unit import Diagnostic, Unit
+    from xrdroot.pycxx.errors import Refusal
+
+    why = Diagnostic("ROOT_prompt_0:1:1", "a translator refusal")
+    why.translating = True
+    with pytest.raises(Refusal, match="a translator refusal"):
+        _recover(Unit(), [], "x", None, why)

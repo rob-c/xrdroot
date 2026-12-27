@@ -32,6 +32,27 @@ DECLARED_SOURCES: dict[str, str] = {}
 #: Manual ``classname -> shared-library`` entries installed by ``SetClassSharedLibs``.
 CLASS_SHARED_LIBS: dict[str, str] = {}
 
+#: The libraries ROOT's own class autoloading knows for library classes no dictionary in this
+#: session has described, keyed by the exact spelling ROOT's autoloader matches. The trailing
+#: space on a template spelling is significant, as it is in ROOT's non-modules lookup.
+ROOT_CLASS_LIBS: dict[str, str] = {
+    "TLorentzVector": "libPhysics.so",
+    "ROOT::Math::PxPyPzE4D<float>": "libGenVector.so",
+    "ROOT::Math::LorentzVector<ROOT::Math::PxPyPzE4D<float> >": "libGenVector.so",
+    "vector<ROOT::Math::LorentzVector<ROOT::Math::PxPyPzE4D<double> > >": "libGenVector.so",
+}
+
+#: The dependencies ROOT reports for the libraries its own dictionaries name, as the
+#: space-separated names ``GetSharedLibDeps`` gives them. A library's answer starts with
+#: itself, as ROOT's own list does.
+SHARED_LIB_DEPS: dict[str, str] = {
+    "libGenVector.so": "libGenVector.so",
+    "libTreePlayer.so": (
+        "libTreePlayer.so libGpad.so libGraf.so libGraf3d.so libHist.so libImt.so "
+        "libMathCore.so libMultiProc.so libNet.so libTree.so libtbb.so"
+    ),
+}
+
 #: Dictionary attribute maps attached to classes (from genreflex XML or ``CreateAttributeMap``).
 CLASS_ATTRIBUTES: dict[str, TDictAttributeMap] = {}
 #: Dictionary attribute maps attached to class data members (from genreflex ``<field>`` XML).
@@ -61,9 +82,32 @@ def set_class_shared_libs(classname: Any, libs: Any) -> None:
     CLASS_SHARED_LIBS[str(classname).strip()] = str(libs).strip()
 
 
-def get_class_shared_libs(classname: Any) -> str | None:
-    """``gInterpreter->GetClassSharedLibs``: the recorded library name, or ``None``."""
-    return CLASS_SHARED_LIBS.get(str(classname).strip())
+def get_class_shared_libs(classname: Any, *, skip_core: bool = True) -> str | None:
+    """``gInterpreter->GetClassSharedLibs``: the recorded or built-in library name, or ``None``.
+
+    ``skip_core`` is ROOT's second argument, which drops ``libCore.so`` from the libraries
+    a class needs; a class registered by hand with no core dependency answers the same
+    either way."""
+    text = str(classname)
+    libs = CLASS_SHARED_LIBS.get(text.strip())
+    if libs is None:
+        libs = ROOT_CLASS_LIBS.get(text)
+    if libs is None or not skip_core:
+        return libs
+    return " ".join(part for part in libs.split() if part != "libCore.so")
+
+
+def get_shared_lib_deps(libname: Any) -> str | None:
+    """``gInterpreter->GetSharedLibDeps``: the library's dependencies, or ``None`` when ROOT
+    does not know the library - reporting the same error ROOT's dependency lookup does."""
+    text = str(libname)
+    deps = SHARED_LIB_DEPS.get(text)
+    if deps is not None:
+        return deps
+    from .messages import message
+
+    message("Error", "TCling__GetSharedLibImmediateDepsSlow", "Cannot find library '%s'", text)
+    return None
 
 
 def _store_attributes(target: TDictAttributeMap, mapping: dict[str, str]) -> None:

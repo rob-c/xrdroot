@@ -17,6 +17,7 @@ words - a name xrdroot lacks is named as missing, not as undeclared.
 
 from __future__ import annotations
 
+import re
 import sys
 from contextlib import nullcontext
 from typing import Any
@@ -34,6 +35,30 @@ __all__ = ["adopt", "session_unit", "run_line", "command", "FILE"]
 #: What a line's errors are placed in, as ``ProcessLine``'s were before it had a unit.
 FILE = "<ProcessLine>"
 
+#: A statement whose body cling diagnoses an undeclared identifier inside.
+_CONTROL = re.compile(r"\b(?:for|while|if|switch)\s*\(")
+
+
+def _cling_undeclared(name: str, text: str) -> bool:
+    """Does cling report this undeclared name as a diagnostic and carry on, rather than
+    xrdroot's missing-ROOT-name failure? A qualified name is a missing library part; a
+    control statement or an assignment makes it a name the source tried to introduce."""
+    if f"{name}::" in text:
+        return False
+    return _CONTROL.search(text) is not None or re.search(
+        rf"\b{re.escape(name)}\s*=", text) is not None  # fmt: skip
+
+
+def _where_column(where: str) -> int:
+    """The column of a diagnostic's ``ROOT_prompt_N:line:column`` where, or one."""
+    parts = where.rsplit(":", 2)
+    return int(parts[2]) if len(parts) == 3 and parts[2].isdigit() else 1
+
+
+def _cling_diagnostic(name: str, text: str, column: int) -> str:
+    """The text ROOT's cling handler gives for an undeclared name, source line and caret."""
+    return f"error: use of undeclared identifier '{name}'\n {text}\n{' ' * column}^\n"
+
 #: The unit ``ProcessLine`` runs lines in: the prompt's, or the process's own.
 _UNITS: list[Unit] = []
 
@@ -50,6 +75,28 @@ def session_unit() -> Unit:
     return _UNITS[0]
 
 
+def _recover(unit: Unit, parts: list[Any], text: str, root: Any, why: Diagnostic) -> Any:
+    """What a checked line's diagnostic means for ``ProcessLine``: cling's own undeclared
+    name is reported and zero answered; anything else is raised, or retried unchecked."""
+    if why.translating:
+        raise Refusal(why.why, Where(FILE, _line(why.where))) from None
+    if why.undeclared is not None and _cling_undeclared(why.undeclared, text):
+        from ...pyroot.core.messages import message
+
+        message("Error", "cling", _cling_diagnostic(why.undeclared, text,
+                                                    _where_column(why.where)))
+        return 0
+    if why.undeclared is None:
+        raise MacroError(why.why, Where(FILE, _line(why.where))) from None
+    binding = DIALECT.host_object.bind(root) if root is not None else nullcontext()
+    try:
+        with binding:
+            return unit.outcome(0, parts, text, check=False)
+    except Diagnostic as failed:
+        raised = Refusal if failed.translating else MacroError
+        raise raised(failed.why, Where(FILE, _line(failed.where))) from None
+
+
 def run_line(text: str, root: Any = None, *, echo: bool = True) -> Any:
     """``ProcessLine(text)`` of C++: run in the session's unit, its value handed back - and
     printed, as cling prints it, when the last expression was given without its ``;`` and
@@ -63,10 +110,16 @@ def run_line(text: str, root: Any = None, *, echo: bool = True) -> Any:
     binding = DIALECT.host_object.bind(root) if root is not None else nullcontext()
     try:
         with binding:
-            outcome = unit.outcome(0, parts, text, check=False)
+            outcome = unit.outcome(0, parts, text, check=True)
     except Diagnostic as why:
-        raised = Refusal if why.translating else MacroError
-        raise raised(why.why, Where(FILE, _line(why.where))) from None
+        outcome = _recover(unit, parts, text, root, why)
+    if isinstance(outcome, int):
+        return outcome
+    return _print_outcome(outcome, echo)
+
+
+def _print_outcome(outcome: Any, echo: bool) -> Any:
+    """What a run leaves: its value printed as cling prints it, or only handed back."""
     line = shown(outcome.value, outcome.spelled, outcome.lvalue)
     if not outcome.printed or not echo:
         line = None

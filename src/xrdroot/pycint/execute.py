@@ -71,6 +71,18 @@ EXTENSIONS = (".C", ".c", ".cxx", ".cpp", ".cc", ".h", ".hxx")
 MACROS: list[str] = []
 
 
+def global_data_member(name: str) -> Any:
+    """``gInterpreter->GetDataMember(nullptr, name)``: a variable the session's prompt unit
+    declared, as the ``TDataMember`` handle naming its type - or ``None`` when nothing did."""
+    from ..pyroot.core.reflection import TDataMember
+    from .interactive.lines import session_unit
+
+    unit = session_unit()
+    if name not in unit.types:
+        return None
+    return TDataMember(None, name, unit.types[name] or "auto", "", ())
+
+
 def current_macro() -> str | None:
     """``gInterpreter->GetCurrentMacroName()``: the macro running now, else ``nullptr``.
 
