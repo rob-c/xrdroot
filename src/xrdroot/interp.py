@@ -1160,6 +1160,12 @@ def _description(source: Source, name: str) -> dict[str, Member] | None:
     dictionary does, which is the only account of it there is."""
     found = source.streamers().get(name)
     if found is None:
+        from .wdeclared import class_name, parse_type
+
+        canonical = class_name(parse_type(name))
+        if canonical != name:
+            found = source.streamers().get(canonical)
+    if found is None:
         described = lookup("io.layouts", name)
         found = None if described is None else described().get(name)
     return found

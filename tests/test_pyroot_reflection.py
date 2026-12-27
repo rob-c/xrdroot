@@ -568,6 +568,52 @@ def test_objects_go_into_a_tbufferfile_and_come_back_as_the_class_asked_for(capf
     assert capfd.readouterr().out.splitlines() == ["1 7 7 1", "180 1 1", "1 2 1 3.5 2 1"]
 
 
+TEMPLATE_BUFFER = r"""
+#include "TBufferFile.h"
+#include "TObject.h"
+template <class T1, class T2>
+class Boxed : public TObject {
+public:
+   T1 a;
+   T2 b;
+   Boxed() : a(0), b(0) {}
+   ClassDefOverride(Boxed, 1)
+};
+void boxed() {
+   TBufferFile b(TBuffer::kWrite);
+   Boxed<int, int> *box = new Boxed<int, int>();
+   box->a = 4;
+   box->b = 5;
+   b << box;
+   b.SetReadMode();
+   b.Reset();
+   Boxed<int, int> *back = nullptr;
+   b >> back;
+   printf("%d %d\n", back->a, back->b);
+}
+"""
+
+
+def test_a_buffer_round_trips_a_template_instance_spelled_with_a_space(capfd):
+    """A translated template instance names itself with the comma-space of C++, while the
+    catalogue keys it without the space; reading the buffer finds the layout regardless."""
+    run_source(TEMPLATE_BUFFER, "boxed.C")
+    assert capfd.readouterr().out == "4 5\n"
+
+
+def test_a_buffer_round_trips_a_root_array_of_numbers():
+    """``TArrayI`` streams as its count and values with no record round them, so reading it
+    back from a ``TBufferFile`` asks the array reader rather than its absent class record."""
+    buf = ROOT.TBufferFile(ROOT.TBuffer.kWrite)
+    array = ROOT.TArrayI(3)
+    for index in range(3):
+        array[index] = index + 1
+    buf << array
+    buf.SetReadMode()
+    buf.SetBufferOffset(0)
+    assert list(buf.ReadObject(ROOT.TArrayI.Class())) == [1, 2, 3]
+
+
 def test_a_tbufferfile_reads_and_writes_numbers_strings_and_objects_of_roots():
     buf = ROOT.TBufferFile(ROOT.TBuffer.kWrite)
     buf.WriteInt(7)

@@ -945,6 +945,7 @@ ROOT = Dialect(
     refilling=REFILLING,
     refilled=REFILLED,
     layouts=LAYOUTS,
+    extracting_classes=frozenset({"TBuffer", "TBufferFile"}),
     string_classes=frozenset({"TString"}),
     # ``TCut`` is a selection written as text, and C++ builds one from a character array with
     # its own constructor wherever one is wanted - ``TestAddAndSubtract(tree, "x > 1", ...)``.

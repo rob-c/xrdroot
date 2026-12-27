@@ -44,6 +44,15 @@ def _type_of(cl: Any) -> str:
     return str(cl.GetName() if hasattr(cl, "GetName") else cl)
 
 
+class _Slot:
+    """A target a ``TBuffer`` may write through, as a ``Cell`` is for a C++ reference."""
+
+    __slots__ = ("value",)
+
+    def __init__(self, value: Any) -> None:
+        self.value = value
+
+
 class TBuffer(TObject):
     """``TBuffer``: bytes an object is streamed into or out of, and which way."""
 
@@ -219,6 +228,13 @@ class TBuffer(TObject):
         elif hasattr(target, "ClassName"):
             self.StreamObject(target, target.ClassName())
         return self
+
+    def extract_for(self, ctype: str, current: Any) -> Any:
+        """``buf >> target``: the next value, the target's current value choosing its kind."""
+        del ctype
+        target = _Slot(current)
+        self.__rshift__(target)
+        return target.value
 
     def SetBufferOffset(self, offset: int = 0) -> None:
         self._pos = int(offset)

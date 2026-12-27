@@ -162,6 +162,9 @@ def reader_for(classname: str, catalogue: Catalogue) -> Callable[[Buffer], Any]:
 @functools.lru_cache(maxsize=READERS_KEPT)
 def _reader_for(classname: str, catalogue: Catalogue) -> Callable[[Buffer], Any]:
     found = parse_type(classname)
+    source: Any = _source(catalogue)
+    if found.name in ARRAY_CLASSES and not found.stars:
+        return interp._embedded(found.name, source, ())
     if found.name in STL_KINDS and not found.stars:
         _describe_contents(found, catalogue)
         held = {HOLDER: {"value": Member("value", "", STREAMER, classname, 0)}}
@@ -169,7 +172,6 @@ def _reader_for(classname: str, catalogue: Catalogue) -> Callable[[Buffer], Any]
         read = _members(HOLDER, holder)  # what the reader asks of the made-up holder
         return lambda buf: read(buf)["value"]
     catalogue.info(classname)
-    source: Any = _source(catalogue)
     return _array_read(source, classname, _streamed(_members(classname, source)))
 
 
