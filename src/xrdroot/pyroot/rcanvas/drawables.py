@@ -8,7 +8,7 @@ out by, and whether it is drawn on the frame and clipped to it.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, ClassVar
 
 from .attrs import Attrs, frozen
 from .axes import RAttrAxis
@@ -89,6 +89,18 @@ class RBox(_Between):
 
     MEMBERS = frozen({"border": RAttrBorder, "fill": RAttrFill})
     CSS_TYPE = "box"
+    __cpp_name__ = "ROOT::Experimental::RBox"
+    _cxx_layout_ = (
+        "ROOT::Experimental::RBox",
+        ("ROOT::Experimental::ROnFrameDrawable",),
+        (
+            ("fP1", "ROOT::Experimental::RPadPos", "", ()),
+            ("fP2", "ROOT::Experimental::RPadPos", "", ()),
+            ("border", "ROOT::Experimental::RAttrBorder", "", ()),
+            ("fill", "ROOT::Experimental::RAttrFill", "", ()),
+        ),
+    )
+    _cxx_offsets_: ClassVar[dict[str, int]] = {"fP1": 208, "fP2": 256, "border": 304, "fill": 608}
 
 
 class RText(Primitive):

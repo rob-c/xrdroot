@@ -4417,6 +4417,15 @@ class TDataMember(TNamed):
         found = _member_offsets(self._owner) or {}
         return found.get(self._name, 0)
 
+    def GetOffsetCint(self) -> int:
+        """``GetOffsetCint``: the member's byte offset as CINT reports it.
+
+        This kit has no separate CINT layout, so the offset the layout walk works out is the one
+        CINT would have recorded; a class whose layout it cannot work out answers zero, as
+        :meth:`GetOffset` does.
+        """
+        return self.GetOffset()
+
     def GetDataType(self) -> Any:
         """``GetDataType``: the ``TDataType`` a basic member's own type is, ``None`` for a class.
 

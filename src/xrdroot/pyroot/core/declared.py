@@ -142,6 +142,12 @@ def find_class(name: str) -> type | None:
     native = NATIVE_CLASSES.get(name)
     if getattr(native, "_stream_session", None) is not None:
         return native
+    if name.startswith("ROOT::Experimental::"):
+        from .. import rcanvas
+
+        root7 = getattr(rcanvas, name.rsplit("::", 1)[-1], None)
+        if declared_class(root7):
+            return cast(type, root7)
     direct = _namespace_member_class(name)
     if direct is not None:
         return direct
