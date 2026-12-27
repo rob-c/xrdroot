@@ -323,6 +323,7 @@ ref = _engine.ref
 release = _engine.release
 reinterpreted = _engine.reinterpreted
 replace_range = _engine.replace_range
+require_concrete = _engine.require_concrete
 resize = _engine.resize
 reverse_range = _engine.reverse_range
 rfind = _engine.rfind
@@ -664,6 +665,7 @@ __all__ = [
     "release",
     "reinterpreted",
     "replace_range",
+    "require_concrete",
     "resize",
     "reverse_range",
     "rewind",

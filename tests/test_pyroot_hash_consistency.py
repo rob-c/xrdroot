@@ -219,6 +219,14 @@ def test_the_abstract_bit_and_property_describe_declared_and_unknown_classes() -
     assert reflection.TClass("int").IsAbstract() is False
 
 
+def test_an_abstract_declared_class_refuses_construction_and_tclass_has_no_new_object() -> None:
+    _declare()
+    assert reflection.TClass.GetClass("SecondAbstract").New() is None
+    with pytest.raises(TypeError, match="Missing pure virtual overrides for Get"):
+        ROOT.SecondAbstract()
+    assert isinstance(ROOT.Third(), ROOT.SecondAbstract)
+
+
 def test_default_constructor_and_local_hash_are_answered_from_the_declared_methods() -> None:
     _declare()
     assert reflection.TClass("int").HasDefaultConstructor() is False

@@ -174,6 +174,9 @@ from pycxx.runtime.objects import (
     replace_range as replace_range,
 )
 from pycxx.runtime.objects import (
+    require_concrete as require_concrete,
+)
+from pycxx.runtime.objects import (
     reverse_range as reverse_range,
 )
 from pycxx.runtime.objects import (
@@ -261,6 +264,7 @@ __all__ = [
     "preinc",
     "release",
     "replace_range",
+    "require_concrete",
     "reverse_range",
     "set_attr",
     "set_heuristic",

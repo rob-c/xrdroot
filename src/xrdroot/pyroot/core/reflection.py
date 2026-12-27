@@ -3952,6 +3952,8 @@ class TClass(TNamed):
         cls = self._class()
         if cls is None:
             raise TypeError(f"xrdroot.pyroot has no class {self._name} to make one of")
+        if _is_abstract(cls):
+            return None
         if self._name in NATIVE_CLASSES:
             return cls(*args)
         return _construct_for_io(cls)
