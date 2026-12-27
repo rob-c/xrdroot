@@ -31,6 +31,26 @@ def test_a_block_scoped_file_is_closed_as_the_block_ends():
     )
 
 
+@pytest.mark.parametrize(
+    "kind, axis",
+    [
+        ("TProfile", "2, 0, 2"),
+        ("TProfile2D", "2, 0, 2, 2, 0, 2"),
+        ("TProfile3D", "2, 0, 2, 2, 0, 2, 2, 0, 2"),
+    ],
+)
+def test_a_profile_local_leaves_the_directory_as_its_block_ends(
+    kind: str, axis: str, capfd: pytest.CaptureFixture[str]
+) -> None:
+    source = (
+        f"void t() {{\n{{\n{kind} p(\"p\", \"\", {axis});\n"
+        'printf("%s\\n", gDirectory->FindObject("p") ? "kept" : "gone");\n}\n'
+        'printf("%s\\n", gDirectory->FindObject("p") ? "kept" : "gone");\n}\n'
+    )
+    run_source(source, "t.C", root=ROOT)
+    assert capfd.readouterr().out == "kept\ngone\n"
+
+
 def test_a_writer_a_qualified_static_call_gives_back_is_let_go_as_its_block_ends():
     text = body(
         '{\nauto w = RNTupleWriter::Recreate(RNTupleModel::Create(), "rs", "x.root");\n'
