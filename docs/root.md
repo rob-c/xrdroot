@@ -2709,7 +2709,9 @@ initializes the available samplers.
 
 **What it has.**
 - **Variables and functions**: `RooRealVar` (named ranges, and ranges with functions for
-  ends), `RooConstVar`, `RooCategory` and its derived kinds, `RooFormulaVar`,
+  ends), `RooConstVar`, `RooCategory` (bracket-defined states, shared named ranges and a
+  steppable state iterator) and its derived kinds, `RooFormulaVar`,
+  `RooRealProxy`, `RooCategoryProxy` and `RooTemplateProxy` for hand-written models,
   `RooGenericPdf`, `RooPolyVar`, `RooProduct` and `RooAddition`. `RooPolyFunc` is a polynomial
   in any number of variables built a term at a time (`addTerm`), and
   `RooPolyFunc.taylorExpand` expands a function about a point to first or second order.

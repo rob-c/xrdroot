@@ -303,3 +303,28 @@ def test_a_value_only_walk_leaves_out_a_shape_input() -> None:
     assert node.dependsOn(kept, None, True) and not node.dependsOn(shape, None, True)
     assert [one.GetName() for one in node.value_servers()] == ["kept"]
     assert [one.GetName() for one in node._walk_value()] == ["node", "kept"]
+
+
+def test_category_and_template_proxies_are_root_names() -> None:
+    """A translated model spells ``RooCategoryProxy`` and ``RooTemplateProxy<T>``."""
+    from xrdroot.pyroot import ROOT
+    from xrdroot.roofit.arg import RooCategoryProxy, RooTemplateProxy
+
+    assert ROOT.RooCategoryProxy is RooCategoryProxy
+    assert ROOT.RooTemplateProxy is RooTemplateProxy
+    assert RooTemplateProxy["RooRealVar"] is RooTemplateProxy
+    assert isinstance(RooCategoryProxy("c"), RooTemplateProxy)
+
+
+def test_a_category_written_to_a_file_reads_back_with_its_states(tmp_path: Any) -> None:
+    """A persisted category is read by the engine, not as a bare streamer record."""
+    from xrdroot.pyroot import ROOT
+
+    path = tmp_path / "cat.root"
+    cat = ROOT.RooCategory("cat", "cat", {"one": 0, "two": 1})
+    cat.setIndex(1)
+    with ROOT.TFile(str(path), "RECREATE") as file:
+        file.WriteObject(cat, "cat")
+    with ROOT.TFile(str(path), "READ") as file:
+        back = file.Get("cat")
+    assert (back.getCurrentIndex(), back.getCurrentLabel(), back.size()) == (1, "two", 2)

@@ -11,7 +11,7 @@ import pytest
 import xrdroot.pyroot as ROOT
 from xrdroot import create, open_root
 from xrdroot.cli.diff import Tolerance, compare
-from xrdroot.roofit.io.records import named, record
+from xrdroot.roofit.io.records import named, put, record
 from xrdroot.roofit.io.wworkspace import Payload
 
 DATA = Path(__file__).parent / "data/roofit-write-workspace-6.40.root"
@@ -229,15 +229,22 @@ def test_changed_dataset_global_observable_snapshots_are_reported():
     assert list(compare(first, second, Tolerance()))
 
 
-def test_nondefault_category_ranges_cannot_be_dropped_while_reading_a_workspace():
-    from xrdroot.errors import UnsupportedFeatureError
+def test_nondefault_category_ranges_are_kept_while_reading_a_workspace():
+    from xrdroot.roofit.io import custom, variables  # noqa: F401
     from xrdroot.roofit.io.build import Builder
 
     category = record("RooCategory")
     named(category, "category", "category")
+    put(category, "_stateNames", {"one": 0, "two": 1, "three": 2})
+    put(category, "_insertionOrder", ["one", "two", "three"])
+    put(category, "_currentIndex", 0)
     category.m["_rangesPointerForIO"] = {"selected": [2]}
-    with pytest.raises(UnsupportedFeatureError, match="category named ranges"):
-        Builder().node(category)
+    made = Builder().node(category)
+    assert made.hasRange("selected")
+    assert made.range_indices("selected") == [2]
+    assert not made.inRange("selected")
+    made.setIndex(2)
+    assert made.inRange("selected")
 
 
 @pytest.mark.parametrize("error_name", ["UnsupportedFeatureError", "FormatError"])

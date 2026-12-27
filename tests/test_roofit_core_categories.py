@@ -93,7 +93,7 @@ def test_setting_an_unknown_state_is_an_error_and_leaves_the_state_alone(
 def test_a_state_is_set_by_index_or_label_and_read_back_either_way() -> None:
     """The index is what a dataset keeps and a formula compares; the label what people read."""
     cat = RooCategory("cat", "cat")
-    assert (cat.getIndex(), cat.getLabel(), cat.size()) == (0, "", 0)
+    assert (cat.getIndex(), cat.getLabel(), cat.size()) == (-2147483648, "", 0)
     cat.defineType("b", 3)
     cat.defineType("a")
     assert (cat.getIndex(), cat.lookupName(4), cat.lookupName(99)) == (3, "a", "")
@@ -135,7 +135,7 @@ def test_a_named_range_of_a_category_is_a_list_of_its_labels() -> None:
     assert (c.inRange("R"), c.hasRange("R"), c.hasRange("S")) == (True, True, False)
     assert c.range_indices("R") == [1, 0, 2]
     assert c.range_indices("S") == []
-    assert c.inRange("S")
+    assert not c.inRange("S") and not c.inRange("")
 
 
 def test_a_dataset_keeps_a_categorys_index_and_shows_it() -> None:
