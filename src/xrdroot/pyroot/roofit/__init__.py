@@ -22,10 +22,12 @@ from ..core import draw_hook
 from .commands import RooFit
 from .functors import RooClassFactory, RooFunctor1DBinding, RooFunctorBinding, RooFunctorPdfBinding
 from .helpers_abs import RooDataHistHelper, RooDataSetHelper
+from .unit_test import RooUnitTest
 
 __all__ = [
     "RooFit",
     "RooHelpers",
+    "RooUnitTest",
     "RooDataHistHelper",
     "RooDataSetHelper",
     "RooClassFactory",

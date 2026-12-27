@@ -352,6 +352,8 @@ def test_modular_create_nll_returns_a_real_likelihood_and_refuses_an_offset() ->
     modular = pdf.createNLL(data, _fit_command("ModularL", True))
     assert isinstance(modular, RooRealL)
     assert isinstance(modular.getRooAbsL(), RooAbsL)
+    assert modular.GetName() == "likelihood"
+    assert modular.GetTitle() == ""
     assert modular.getVal() == direct
     keyword = pdf.createNLL(data, ModularL=True)
     assert isinstance(keyword, RooRealL)

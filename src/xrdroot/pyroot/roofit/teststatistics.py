@@ -843,7 +843,7 @@ def _modular_create_nll(self: Any, data: Any, *args: Any, **kwargs: Any) -> Any:
         return None
     nll = _ORIGINAL_CREATE_NLL(self, data, *clean_args, **clean_kwargs)
     likelihood = _from_nll(self, data, nll, RooAbsL.Extended.Auto)
-    return RooRealL("nll", "nll", likelihood)
+    return RooRealL("likelihood", "", likelihood)
 
 
 RooAbsPdf.createNLL = _modular_create_nll  # type: ignore[method-assign]
