@@ -2734,7 +2734,9 @@ initializes the available samplers.
   coefficients are reflected in expected counts. `RooExtendedBinding` gives a density's
   `expectedEvents()` as a function - 1 without the observable set it may be built with, the
   density's integral over that set with one - so an expected count can be a term in an
-  expression or a parameterisation. `RooLagrangianMorphFunc` morphs one-dimensional histograms
+  expression or a parameterisation. `RooParametricStepFunction` is a binned step density whose
+  first `nBins - 1` coefficients are free heights and whose last bin closes the total area to
+  one. `RooLagrangianMorphFunc` morphs one-dimensional histograms
   of samples made at known couplings to any other values of them, with one vertex or a
   production and a decay vertex, flags and non-interfering couplings; its coefficient files,
   factory and persistence are not there yet.
@@ -2742,7 +2744,9 @@ initializes the available samplers.
   reduced, appended, binned, tabulated; with global observables) and `createHistogram`, whose
   `AutoBinning`/`AutoSymBinning` take the range from the data and whose histogram keeps the
   squares of its weights, as ROOT's does.
-- **Generation**: `generate` and `generateBinned`, prototype data (`ProtoData`) included.
+- **Generation**: `generate` and `generateBinned`, prototype data (`ProtoData`) included. A
+  sum's generator fills every observable a chosen component does not depend on with a uniform
+  draw, as `RooAddGenContext` does.
 - **Fitting**: `fitTo` and its options, `createNLL`, `RooMinimizer` (MIGRAD, HESSE, MINOS)
   and `RooFitResult`, including `createHessePdf`, `randomizePars` and `correlation`.
   Constraint terms are found in products, or given, and normalised over the global
@@ -2779,7 +2783,9 @@ initializes the available samplers.
   sections, `include`, `echo`, `abort`, `if`/`else`/`endif`, and the deprecated `P(...)`
   and `F(...)`, with ROOT's own warnings and errors. Values are read as `RooFit::toDouble`
   reads them, so an unbounded `L(-INF - +INF)` line does not read back, as in ROOT.
-- **Messages**: `RooMsgService` and `RooAbsReal` evaluation-error logging controls.
+- **Messages**: `RooMsgService` and `RooAbsReal` evaluation-error logging controls. A
+  conditional density whose normalisation integral depends on another observable says so on
+  the `FastEvaluations` INFO topic when a non-legacy evaluation backend builds its likelihood.
   `setEvalErrorLoggingMode` accepts the constants or names `PrintErrors`, `CollectErrors`,
   `CountErrors` and `Ignore`. `logEvalError` follows that policy; `numEvalErrors` counts
   errors, `numEvalErrorItems` counts objects with collected messages, and `printEvalErrors`
