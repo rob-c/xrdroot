@@ -54,6 +54,7 @@ nav:
       - Boundary checks: components/boundaries.md
   - Project knowledge:
       - "TProfile::Chi2Test weighs means through a plain histogram": discoveries/tprofile-chi2test-weighs-means-through-a-plain-histogram.md
+      - "A closed canvas window must deliver its deferred deletes": discoveries/a-closed-canvas-window-must-deliver-deferred-deletes.md
       - "An abstract translated class refuses direct construction": discoveries/an-abstract-translated-class-refuses-direct-construction.md
       - "A profile local leaves the directory only with a guard": discoveries/a-profile-local-leaves-the-directory-only-with-a-guard.md
       - "A module-scoped fixture must take its directory objects out": discoveries/a-module-scoped-fixture-must-take-its-directory-objects-out.md

@@ -212,6 +212,8 @@ def test_the_window_renders_a_deep_pad_by_the_page_that_turns() -> None:
 
     if web_engine() is None:
         pytest.skip("PySide6 without its web engine")
+    import shiboken6
+
     canvas = ROOT.TCanvas("deep", "", 400, 300)
     surface = ROOT.TH2F("h2", "", 3, 0.0, 3.0, 3, 0.0, 3.0)
     surface.Fill(1.0, 1.0)
@@ -221,12 +223,39 @@ def test_the_window_renders_a_deep_pad_by_the_page_that_turns() -> None:
         assert opened._interactive() is False  # the raster until it is asked
         opened.SetRendering("auto")
         assert opened._interactive() is True
-        assert type(opened._window.centralWidget()).__name__ == "QWebEngineView"
+        view = opened._window.centralWidget()
+        assert type(view).__name__ == "QWebEngineView"
         opened.refresh()  # the view is already made: the page is loaded again
         opened.SetRendering("raster")
         assert type(opened._window.centralWidget()).__name__ == "QLabel"
+        assert not shiboken6.isValid(view)  # the view went when the raster came back
     finally:
         opened.close()
+
+
+def test_a_closed_window_destroys_its_page_and_can_be_closed_again() -> None:
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from xrdroot.gui.window import web_engine
+
+    if web_engine() is None:
+        pytest.skip("PySide6 without its web engine")
+    import shiboken6
+
+    filled()
+    opened = CanvasWindow(ROOT.gPad)
+    opened.SetRendering("interactive")
+    view = opened._window.centralWidget()
+    window = opened._window
+    try:
+        assert shiboken6.isValid(view) and shiboken6.isValid(window)
+    finally:
+        opened.close()
+    assert opened.visible is False
+    assert not shiboken6.isValid(view)
+    assert not shiboken6.isValid(window)
+    opened.close()
+    assert opened.visible is False
 
 
 def test_the_window_renders_interactively_when_it_is_asked_for_by_name() -> None:

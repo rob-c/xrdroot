@@ -92,6 +92,7 @@ class CanvasWindow:
         self._window.setCentralWidget(self._label)
         self._rendering = "raster"
         self._view: Any = None  # the turning page's view, made when interactive first asks
+        self._closed = False
         self._actions = self._QtWidgets.QMenuBar()
         self._window.setMenuBar(self._actions)
         self._build_menu()
@@ -232,11 +233,29 @@ class CanvasWindow:
             self._QtCore.QCoreApplication.setAttribute(
                 self._QtCore.Qt.ApplicationAttribute.AA_ShareOpenGLContexts
             )
+            self._label.setParent(None)  # keep the label; QMainWindow would delete it
             self._view = engine.QWebEngineView()
             self._window.setCentralWidget(self._view)
         from .pads import page
 
         self._view.setHtml(page(self._pad))
+
+    def _release_view(self, view: Any) -> None:
+        """Take the web view off the page and destroy it before its window goes.
+
+        A view merely dropped from sight stays a child of the window, with its page
+        loading and its renderer still attached.  Leaving one behind for the next
+        test - or for interpreter shutdown - is what makes Qt's event loop walk into
+        a half-destroyed web engine; the page is sent away first and the deferred
+        delete is delivered while the application is still here to do it.
+        """
+        self._view = None
+        view.setUrl(self._QtCore.QUrl("about:blank"))
+        view.hide()
+        view.deleteLater()
+        self._QtCore.QCoreApplication.sendPostedEvents(
+            None, self._QtCore.QEvent.Type.DeferredDelete
+        )
 
     def style_of(self) -> Any:
         """The session's style, reached through the provider the session installed -
@@ -309,8 +328,8 @@ class CanvasWindow:
             self._refresh_page()
             return
         if self._view is not None:  # the raster is asked for again: give the label back
+            self._release_view(self._view)
             self._window.setCentralWidget(self._label)
-            self._view = None
         image = self._QtGui.QImage.fromData(self._image_bytes())
         self._label.setPixmap(self._QtGui.QPixmap.fromImage(image))
 
@@ -327,7 +346,17 @@ class CanvasWindow:
         return str(path)
 
     def close(self) -> None:
-        """Close the window; the picture it holds is still on disk if it was saved."""
+        """Close the window and destroy it; closing one already closed does nothing."""
+        if self._closed:
+            return
+        self._closed = True
+        if self._view is not None:
+            self._release_view(self._view)
+            self._window.setCentralWidget(self._label)
         self._window.close()
         self.visible = False
         set_virtual_x(self._previous)
+        self._window.deleteLater()
+        self._QtCore.QCoreApplication.sendPostedEvents(
+            None, self._QtCore.QEvent.Type.DeferredDelete
+        )
