@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import array
 import re
 import sqlite3
 import urllib.request
@@ -430,3 +431,145 @@ def test_a_frame_takes_its_files_from_any_iterable_as_roots_does(tmp_path):
         ROOT.RDataFrame(10).Define("x", "1.").Snapshot("t", str(path), ["x"])
     assert ROOT.RDataFrame("t", (str(p) for p in (one, two))).Count().GetValue() == 20
     assert ROOT.RDataFrame("t", (str(one), str(two))).Count().GetValue() == 20
+
+
+def test_a_tree_description_names_its_friends_and_no_file(tmp_path: Any, monkeypatch: Any) -> None:
+    """ROOT's ``RTTreeDS::DescribeDataset`` says ``(in-memory)`` for a tree in no file and
+    lists a tree's friends by name, alias and files, as ``GetFriendInfo`` gives them."""
+    monkeypatch.chdir(tmp_path)
+    assert ROOT.RDataFrame(ROOT.TTree("someName", "someTitle")).Describe().AsString(True) == (
+        "Dataframe from TTree someName (in-memory)"
+    )
+    for number in (1, 2, 3):
+        folder = ROOT.TFile(f"testDescribeDataset{number}.root", "recreate")
+        ROOT.TTree("myTree", "foo").Write()
+        folder.Close()
+    first = ROOT.TFile("testDescribeDataset1.root")
+    tree = first.Get("myTree")
+    second = ROOT.TFile("testDescribeDataset2.root")
+    third = ROOT.TFile("testDescribeDataset3.root")
+    chain = ROOT.TChain("myTree")
+    chain.AddFile("testDescribeDataset2.root")
+    chain.AddFile("testDescribeDataset3.root")
+    tree.AddFriend(second.Get("myTree"))
+    tree.AddFriend(third.Get("myTree"), "myAlias")
+    tree.AddFriend(chain, "myAlias2")
+    assert ROOT.RDataFrame(tree).Describe().AsString(True) == (
+        "Dataframe from TTree myTree in file testDescribeDataset1.root\n"
+        "with friends\n"
+        "  myTree testDescribeDataset2.root\n"
+        "  myTree (myAlias) testDescribeDataset3.root\n"
+        "  myTree (myAlias2)\n"
+        "    myTree testDescribeDataset2.root\n"
+        "    myTree testDescribeDataset3.root"
+    )
+
+
+def test_a_describe_prints_to_the_cout_a_macro_captures() -> None:
+    """``RDFDescription::Print`` writes to ``std::cout`` as ROOT's ``operator<<`` does, not to
+    Python's ``sys.stdout`` - so a macro redirecting ``std::cout.rdbuf`` reads the text."""
+    std = ROOT.std
+    frame = ROOT.RDataFrame(1)
+    taken = std.ostringstream()
+    before = std.cout.rdbuf(taken.rdbuf())
+    try:
+        frame.Describe().Print(shortFormat=True)
+    finally:
+        std.cout.rdbuf(before)
+    assert taken.str() == "Empty dataframe filling 1 row"
+
+
+def test_a_chain_description_names_each_file_and_a_single_file_chain_fits_one_line(
+    tmp_path: Any, monkeypatch: Any
+) -> None:
+    """A chain's files are one per line, or on one line when there is only one; a single-file
+    chain friend likewise is one line, with its alias where it has one."""
+    monkeypatch.chdir(tmp_path)
+    for number in (1, 2, 3):
+        folder = ROOT.TFile(f"testDescribeDataset{number}.root", "recreate")
+        ROOT.TTree("myTree", "foo").Write()
+        folder.Close()
+    one = ROOT.TChain("myTree")
+    one.AddFile("testDescribeDataset1.root")
+    assert ROOT.RDataFrame(one).Describe().AsString(True) == (
+        "Dataframe from TChain myTree in file testDescribeDataset1.root"
+    )
+    two = ROOT.TChain("myTree")
+    two.AddFile("testDescribeDataset2.root")
+    two.AddFile("testDescribeDataset3.root")
+    assert ROOT.RDataFrame(two).Describe().AsString(True) == (
+        "Dataframe from TChain myTree in files\n"
+        "  testDescribeDataset2.root\n"
+        "  testDescribeDataset3.root"
+    )
+    first = ROOT.TFile("testDescribeDataset1.root")
+    tree = first.Get("myTree")
+    tree.AddFriend(one, "single")
+    assert ROOT.RDataFrame(tree).Describe().AsString(True) == (
+        "Dataframe from TTree myTree in file testDescribeDataset1.root\n"
+        "with friend\n"
+        "  myTree (single) testDescribeDataset1.root"
+    )
+
+
+def test_an_in_memory_friend_leaves_its_description_line_empty() -> None:
+    """A friend in no file has no path to add, and ROOT's text ends the line there."""
+    main = ROOT.TTree("memMain", "x")
+    main.AddFriend(ROOT.TTree("memFriend", "x"), "memAlias")
+    assert ROOT.RDataFrame(main).Describe().AsString(True) == (
+        "Dataframe from TTree memMain (in-memory)\n"
+        "with friend\n"
+        "  memFriend (memAlias)\n"
+    )
+
+
+def test_an_indexed_friend_keeps_the_trees_description_and_a_patchworks_its_own(
+    tmp_path: Any,
+) -> None:
+    """A friend indexed by ``BuildIndex`` is read as a ``_FriendSource``; a tree main gets
+    ROOT's tree text with its friends, while a patchwork of different tree names keeps the
+    source's own description."""
+    main = ROOT.TChain("events")
+    folder = ROOT.TFile(str(tmp_path / "m.root"), "recreate")
+    events = ROOT.TTree("events", "events")
+    index = array.array("i", [0])
+    events.Branch("idx", index, "idx/I")
+    for value in (1, 2, 3):
+        index[0] = value
+        events.Fill()
+    events.Write()
+    folder.Close()
+    main.Add(str(tmp_path / "m.root") + "?#events")
+    aux = ROOT.TChain("aux")
+    folder = ROOT.TFile(str(tmp_path / "x.root"), "recreate")
+    aux_tree = ROOT.TTree("aux", "aux")
+    aux_index = array.array("i", [0])
+    aux_tree.Branch("idx", aux_index, "idx/I")
+    for value in (1, 3):
+        aux_index[0] = value
+        aux_tree.Fill()
+    aux_tree.Write()
+    folder.Close()
+    aux.Add(str(tmp_path / "x.root") + "?#aux")
+    aux.BuildIndex("idx")
+    main.AddFriend(aux)
+    assert ROOT.RDataFrame(main).Describe().AsString(True) == (
+        f"Dataframe from TChain events in file {tmp_path / 'm.root'}\n"
+        "with friend\n"
+        f"  aux {tmp_path / 'x.root'}"
+    )
+    patched = ROOT.TChain()
+    for name, tree in (("a", "t1"), ("b", "t2")):
+        folder = ROOT.TFile(str(tmp_path / f"{name}.root"), "recreate")
+        part = ROOT.TTree(tree, tree)
+        cell = array.array("i", [1])
+        part.Branch("idx", cell, "idx/I")
+        part.Fill()
+        part.Write()
+        folder.Close()
+        patched.Add(str(tmp_path / f"{name}.root") + f"?#{tree}")
+    patched.AddFriend(aux)
+    assert ROOT.RDataFrame(patched).Describe().AsString(True) == (
+        f"Dataframe from TChain of {tmp_path / 'a.root'}?#t1, {tmp_path / 'b.root'}?#t2, "
+        "with friends aux"
+    )

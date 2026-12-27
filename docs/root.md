@@ -4241,8 +4241,11 @@ each coordinate. The branches under it are readable on their own as well.
 
 `GetColumnNames()` (or `.columns`), `GetDefinedColumnNames()`,
 `GetColumnType(c)` — ROOT's names for the types, `Float_t` for a tree's
-branch, `ROOT::VecOps::RVec<double>` for a defined collection — `HasColumn`,
-`GetFilterNames`, `GetNRuns` and `Describe()` say what a frame is, and
+branch, `ROOT::VecOps::RVec<double>` for a defined collection or a `Define` of
+`ROOT::RVec<float>({...})` — `HasColumn`, `GetFilterNames`, `GetNRuns` and
+`Describe()` say what a frame is. `Describe()` says `(in-memory)` for a tree in
+no file and adds ROOT's `with friend(s)` block for a tree's or chain's friends;
+`Print()` writes to `std::cout`, so a macro's `rdbuf` capture sees it.
 `to_pandas()`, `to_awkward()`, `to_arrow()` and `to_polars()` hand its columns
 over. Every method has a snake_case spelling too: `define`, `filter`,
 `histo1d`, `as_numpy`, `get_column_names`.

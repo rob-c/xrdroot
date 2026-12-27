@@ -221,8 +221,10 @@ class RDFDescription(_Description):
         return made
 
     def Print(self, shortFormat: bool = False) -> None:
+        from ...cppstd.streams import cout
+
         with unflushed():
-            super().Print(shortFormat)
+            cout.write(self.AsString(shortFormat))
 
 
 def _wrapped(value: Any) -> Any:
@@ -1431,6 +1433,9 @@ class RDataFrame:
             given, missing = _prepare_named(given)
         inner = _build_inner(given, named, options)
         self._inner = _with_entry_list(inner, arguments)
+        from .treesource import attach_description
+
+        attach_description(self._inner._graph.source)
         if missing is not None:  # a chain's member is found missing when the loop reads it
             self._inner._graph.source.missing_file = missing
 

@@ -15,8 +15,10 @@ from typing import Any
 
 import numpy as np
 
+from ...chain import Chain as _Chain
 from ...rdf.patchwork import Befriended, Friend, Patched
 from ...rdf.sources import Source, Table
+from ...tree import TTree as _Tree
 
 __all__ = ["entry_list_indices", "source_of"]
 
@@ -130,6 +132,13 @@ class _FriendSource(Befriended):
                 f"tree. Make sure all trees of the dataset have the same number of entries."
             )
 
+    def root_description(self) -> str:
+        table = getattr(self.main, "table", None)
+        if isinstance(table, (_Tree, _Chain)):
+            friends = [(one.alias, _friend_table(one)) for one in self.friends]
+            return _tree_description(table, friends)
+        return super().root_description()
+
     def _warn_long_friend(self, start: int) -> None:
         """Warn once when an unindexed friend has entries beyond the main tree."""
         if self._warned:
@@ -141,6 +150,97 @@ class _FriendSource(Befriended):
         if longer:
             self._warned = True
             _warn_past_the_end(self.tree_name, len(self.main), _friend_name(longer[0]))
+
+
+def _tree_description(
+    table: Any, friends: list[tuple[str, Any]] | None = None
+) -> str:
+    """ROOT's ``Describe`` words for one tree or chain: its names, files and friends."""
+    chain = isinstance(table, _Chain)
+    name = str(getattr(table, "name", "") or getattr(table, "tree_name", ""))
+    described = "Dataframe from " + ("TChain" if chain else "TTree") + (
+        f" {name}" if name else ""
+    )
+    if chain:
+        described += _chain_where(list(table.files))
+    else:
+        source = getattr(table, "_source", None)
+        described += _tree_where(str(getattr(source, "name", "")))
+    held = _friends_of(table) if friends is None else friends
+    if held:
+        described += "\nwith friend" + ("" if len(held) == 1 else "s") + "\n"
+        described += "\n".join(_friend_description(alias, one) for alias, one in held)
+    return described
+
+
+def _friend_table(friend: Any) -> Any:
+    """The internal tree or chain a ``Friend`` reads."""
+    table = getattr(friend.source, "table", None)
+    return table if table is not None else friend.source
+
+
+def _chain_where(files: list[str]) -> str:
+    """`` in file a.root``, or `` in files`` followed by a line for each of them."""
+    if len(files) == 1:
+        return f" in file {files[0]}"
+    return " in files\n" + "\n".join(f"  {path}" for path in files)
+
+
+def _tree_where(source: str) -> str:
+    """`` (in-memory)`` for a tree in no file, else `` in file a.root``."""
+    return " (in-memory)" if not source or source.startswith("<") else f" in file {source}"
+
+
+def _friends_of(table: Any) -> list[tuple[str, Any]]:
+    """A tree's friends in the order they were added, as the internal tree keeps them."""
+    attribute = "_beside" if isinstance(table, _Chain) else "_friends"
+    return list(getattr(table, attribute, {}).items())
+
+
+def _friend_description(alias: str, friend: Any) -> str:
+    """One friend's lines: its name, alias in parentheses where they differ, and its files."""
+    line = _friend_line(alias, friend)
+    if isinstance(friend, _Chain):
+        return _chain_friend(line, friend)
+    return _tree_friend(line, friend)
+
+
+def _friend_line(alias: str, friend: Any) -> str:
+    """A friend's name and, where it differs, its alias in parentheses."""
+    name = str(getattr(friend, "name", "") or alias)
+    renamed = f" ({alias})" if alias != name else ""
+    return f"  {name}{renamed}"
+
+
+def _chain_friend(line: str, friend: Any) -> str:
+    """A chain friend's files: one on the same line, several with their tree names under it."""
+    files = list(friend.files)
+    if len(files) == 1:
+        return f"{line} {files[0]}"
+    subnames = [
+        str(link.tree_name or friend.tree_name) for link in friend._links
+    ]
+    return line + "\n" + "\n".join(
+        f"    {subname} {path}" for subname, path in zip(subnames, files, strict=True)
+    )
+
+
+def _tree_friend(line: str, friend: Any) -> str:
+    """A tree friend's file on its line, or the line alone for an in-memory tree."""
+    source = getattr(friend, "_source", None)
+    path = str(getattr(source, "name", ""))
+    if path and not path.startswith("<"):
+        return f"{line} {path}"
+    return line + "\n"
+
+
+def attach_description(source: Any) -> None:
+    """Give an engine frame's tree a source ROOT's own ``Describe`` words, friends included."""
+    if not isinstance(source, Table):
+        return
+    table = getattr(source, "table", None)
+    if isinstance(table, (_Tree, _Chain)):
+        source.root_description = lambda: _tree_description(table)  # type: ignore[method-assign]
 
 
 def _friend_name(friend: Friend) -> str:

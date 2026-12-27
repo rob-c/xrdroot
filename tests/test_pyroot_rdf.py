@@ -504,3 +504,15 @@ def test_a_programs_using_namespaces_are_its_own_and_do_not_leak(tmp_path, capsy
     assert capsys.readouterr().out == "1\n"
     frame = ROOT.RDataFrame(2).Define("v", "ROOT::RVec<float>(2, 41.)")
     assert all(row.tolist() == [41.0, 41.0] for row in frame.AsNumpy(["v"])["v"])
+
+
+def test_a_defined_rvec_call_keeps_the_registered_rvec_type():
+    """``Define("v", "ROOT::RVec<float>({1, 2, 3})")`` is a column of ROOT's registered
+    ``ROOT::VecOps::RVec<float>``, not the ``double`` an empty probe of the values would say."""
+    frame = ROOT.RDataFrame(1)
+    for name, expression in (
+        ("myVec", "ROOT::RVec<float>({1, 2, 3})"),
+        ("fullVec", "ROOT::VecOps::RVec<float>({1, 2, 3})"),
+    ):
+        assert frame.Define(name, expression).GetColumnType(name) == "ROOT::VecOps::RVec<float>"
+    assert frame.Define("plain", "std::sqrt(4.0)").GetColumnType("plain") == "double"

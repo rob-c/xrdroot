@@ -154,9 +154,28 @@ def _sole_call(statements: list[Any]) -> Any | None:
         return None
     return call
 
+
+def _constructed_type(call: Any) -> str | None:
+    """The type a template call constructs, as ROOT spells it: ``ROOT::RVec<float>({1, 2, 3})``
+    answers a column of ``ROOT::VecOps::RVec<float>``, whose full name ROOT's own register has.
+    """
+    from ...cppstd import typenames
+    from ...pycxx.emit_names import type_text
+
+    if not call.func.targs:
+        return None
+    name = str(call.func.text)
+    if name in ("RVec", "ROOT::RVec"):
+        name = "ROOT::VecOps::RVec"
+    arguments = ", ".join(type_text(argument) for argument in call.func.targs)
+    spelled = f"{name}<{arguments}>".replace("ROOT::RVec<", "ROOT::VecOps::RVec<")
+    return typenames.short_type(spelled, typenames.DROP_STD)
+
+
 def _carried(source: str, namespace: dict[str, Any]) -> str | None:
     """The C++ type an ``auto`` function answers with, where its whole body hands back one
-    call to a function the session declared, whose return type the translation kept beside it.
+    call to a function the session declared, whose return type the translation kept beside it,
+    or a template construction whose argument spells the type it makes.
 
     C++ deduces the ``auto`` from the call's return type, and a column of it is then of
     the type ROOT's own compilation would have written - not of what an empty probe can
@@ -182,7 +201,7 @@ def _carried(source: str, namespace: dict[str, Any]) -> str | None:
     declared = getattr(found, str(call.func.text), None) if found is not None else None
     declared = getattr(declared, "__cxx_returns__", None)
     if declared is None:
-        return None
+        return _constructed_type(call)
     return typenames.short_type(str(declared), typenames.DROP_STD)
 
 
