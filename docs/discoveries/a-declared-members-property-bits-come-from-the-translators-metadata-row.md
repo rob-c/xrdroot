@@ -4,7 +4,7 @@ ROOT's clang reflection knows a data member's access, storage kind and flags fro
 
 ## What carries the bits
 
-pycxx v2.11.53 emits `_cxx_member_meta_` on a declared class, and `namespace_members_of` records `__cxx_members__` on a declared namespace, each row as `(name, type spelling, comment, dims, kind, access, flags)`. The spelling keeps `const`, `&`, array dimensions and `*const` (through `CType.const_pointer`) so `TDataMember.Property()` can report ROOT's bits; an enum constant's empty spelling answers `""` from `GetFullTypeName` and `GetTrueTypeName`.
+pycxx v2.11.53 emits `_cxx_member_meta_` on a declared class, and `namespace_members_of` records `__cxx_members__` on a declared namespace, each row as `(name, type spelling, comment, dims, kind, access, flags)`. The spelling keeps `const`, `&`, array dimensions and `*const` (through `CType.const_pointer`) so `TDataMember.Property()` can report ROOT's bits; an enum constant's empty spelling answers `""` from `GetFullTypeName` and `GetTrueTypeName`. Unnamed struct and union members inside a class are flattened into its layout; an unnamed declaration at file scope is still refused by name because it has no enclosing class to belong to.
 
 ## How reflection reads it
 

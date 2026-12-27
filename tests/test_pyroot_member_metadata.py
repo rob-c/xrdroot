@@ -354,3 +354,8 @@ def test_a_template_instance_substitutes_its_member_spec_type() -> None:
     assert reflection._substituted_spec(spec, {"T": "int"}) == (
         "value", "int", "", (), "field", "public", (),
     )
+
+
+def test_a_template_instance_without_member_metadata_falls_back_to_namespace_specs() -> None:
+    reflection.CLASS_TEMPLATES["MetaNoMeta::Empty"] = (["T"], [])
+    assert reflection.TClass("MetaNoMeta::Empty<int>")._member_specs() is None
