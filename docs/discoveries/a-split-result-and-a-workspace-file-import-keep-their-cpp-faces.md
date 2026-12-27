@@ -1,0 +1,5 @@
+A translated C++ macro calling `.size()` on a `std::vector<std::string>` result lowers to `getattr(value, "size")()`, so `ROOT::Split` must return a list subclass with `size()`, `empty()`, `front()`, `back()` and `at()`, not a plain list. `RooWorkspace.Import(string)` is ROOT's `import(const char* fileSpec)` overload: it splits on colons into `filename:wsname:objname` and returns `True` on failure and `False` on success, logging the exact `ERROR:InputArguments` lines for a malformed specification, a missing file, a missing or non-workspace key, or a missing object.
+
+## What else the same ROOT test pins
+
+A workspace copy must re-point its nodes at the new workspace through weakrefs and its generic objects through `ReplaceWS`. Importing a node with `RecycleConflictNodes` still takes in new nodes below a conflicting recycled node, while `RenameVar`/`RenameAllVariables` set both `origName` and `ORIGNAME:<old>`. Older files can carry `TRef` and `TObjArray` bodies that never appear in streamer info, a `RooCategory` with `_types` instead of state names, and a `ModelConfig` v6 with retired `fRefWS`/`fWSName` members.

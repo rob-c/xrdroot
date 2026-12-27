@@ -450,3 +450,15 @@ def test_replacing_a_snapshot_retains_only_the_new_values_and_constness_with_exa
     made.var("mean").setConstant(False)
     assert made.loadSnapshot("fit") is True
     assert (made.var("mean").getVal(), made.var("mean").isConstant()) == (7., True)
+
+
+def test_a_workspace_imports_a_node_from_a_written_file_by_specification(tmp_path):
+    source = small_workspace()
+    path = tmp_path / "import-source.root"
+    assert source.writeToFile(str(path))
+    target = ROOT.RooWorkspace("target", "target")
+    assert target.Import(f"{path}:w:g") is False
+    assert target.pdf("g") is not None
+    assert target.var("x") is not None
+    assert target.Import(f"{path}:w:missing") is True
+    assert target.Import("only:two") is True
