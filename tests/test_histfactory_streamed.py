@@ -306,3 +306,40 @@ def test_roots_own_output_file_reads_without_describing_every_class(name: str) -
     assert [s["fName"] for s in meas["fChannels"][0]["fSamples"]] == [
         "signal", "background1", "background2"]  # fmt: skip
     assert meas["fChannels"][0]["fData"]["fInputFile"] == "./data/example.root"
+
+
+def _read_back_allkinds(tmp_path: Any) -> Any:
+    filename = str(tmp_path / "all.root")
+    handle = TFile.Open(filename, "RECREATE")
+    handle.WriteTObject(allkinds(), "all")
+    handle.Close()
+    found = TFile.Open(filename)
+    try:
+        return found.Get("all")
+    finally:
+        found.Close()
+
+
+def test_a_measurement_read_from_a_file_is_the_engines_measurement(tmp_path: Any) -> None:
+    """``TFile.Get`` hands back the engine's ``Measurement`` with its channel data."""
+    made = _read_back_allkinds(tmp_path)
+    assert isinstance(made, Measurement)
+    assert (made.GetName(), made.GetPOIList()) == ("all", ["mu", "nu"])
+    channel = made.GetChannels().front()
+    assert channel.GetName() == "chA"
+    assert channel.GetSamples().front().GetName() == "sA1"
+    assert channel.GetAdditionalData().front().GetName() == "extra"
+
+
+def test_a_read_measurement_dresses_its_histograms_and_vector_getters(tmp_path: Any) -> None:
+    """Nested histograms answer as pyroot ones, and systematics hang off the sample."""
+    made = _read_back_allkinds(tmp_path)
+    channel = made.GetChannels().front()
+    sample = channel.GetSamples().front()
+    assert sample.GetShapeFactorList().front().GetName() == "sf1"
+    histosys = sample.GetHistoSysList().front()
+    assert histosys.GetHistoLow().GetBinContent(1) == 4.0
+    assert histosys.GetHistoHigh().GetName() == "hs1hi"
+    data = channel.GetData()
+    assert (data.GetName(), data.GetHisto().GetName()) == ("dataA", "dA")
+    assert (data.GetHisto().GetNbinsX(), data.GetHisto().GetBinContent(1)) == (2, 12.0)

@@ -12,7 +12,16 @@ from __future__ import annotations
 from typing import Any
 
 from ...roostats.registry import members
-from . import asdata, inspector, inverterplot, mcmcplot, plots, readback, sdplot  # noqa: F401
+from . import (  # noqa: F401
+    asdata,
+    histfactoryread,
+    inspector,
+    inverterplot,
+    mcmcplot,
+    plots,
+    readback,
+    sdplot,
+)
 
 __all__ = ["RooStats"]
 

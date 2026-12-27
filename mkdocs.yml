@@ -53,6 +53,7 @@ nav:
       - Providers and adapters: components/providers.md
       - Boundary checks: components/boundaries.md
   - Project knowledge:
+      - "A persisted HistFactory measurement reads back as the engine's own": discoveries/a-persisted-histfactory-measurement-reads-back-as-the-engines-own.md
       - "A split result and a workspace file import keep their C++ faces": discoveries/a-split-result-and-a-workspace-file-import-keep-their-cpp-faces.md
       - "A conditional batch likelihood warns on its own topic": discoveries/a-conditional-batch-likelihood-warns-on-its-own-topic.md
       - "A sum's coefficients follow its fixed range": discoveries/a-sums-coefficients-follow-its-fixed-range.md
