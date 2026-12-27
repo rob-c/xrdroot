@@ -374,11 +374,26 @@ def _searched(name: str) -> _typing.Any:
     """A public name the namespace does not hold itself, from wherever else it may be - C++'s
     own first, in PyROOT as in C++: a function the session declared is the one called, at each
     of a data frame's rows, whatever histogram shares its name."""
-    for search in (_declared, globals()["gROOT"].FindObject, _autoloaded, _standard):
+    for search in (
+        _declared,
+        globals()["gROOT"].FindObject,
+        _autoloaded,
+        _standard,
+        _roofit_global,
+    ):
         found = search(name)
         if found is not None:
             return found
     return None
+
+
+def _roofit_global(name: str) -> _typing.Any:
+    """``SharedOffset``: ROOT's global class, which lives with RooFit's wrappers."""
+    if name != "SharedOffset":
+        return None
+    from .roofit.teststatistics import SharedOffset
+
+    return SharedOffset
 
 
 def _declared(name: str) -> _typing.Any:
