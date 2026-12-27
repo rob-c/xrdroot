@@ -11,7 +11,9 @@ import pytest
 import xrdroot.pyroot as ROOT
 from xrdroot.pyroot.core.kahan import KahanSum
 from xrdroot.pyroot.roofit.commands import RooFit
+from xrdroot.pyroot.roofit.multiprocess import Config, MultiProcess
 from xrdroot.pyroot.roofit.teststatistics import (
+    LikelihoodMode,
     LikelihoodWrapper,
     NLLFactory,
     RooAbsL,
@@ -377,3 +379,168 @@ def test_the_wrapper_reports_the_value_the_likelihood_had_at_creation() -> None:
     assert clean.likelihood is True
     assert wrapper.getResult().Sum() == source.value()
     assert isinstance(wrapper.getResult(), KahanSum)
+
+
+def test_multiprocess_config_keeps_workers_and_timing() -> None:
+    workers = Config.getDefaultNWorkers()
+    timing = Config.getTimingAnalysis()
+    try:
+        Config.setDefaultNWorkers(3)
+        assert Config.getDefaultNWorkers() == 3
+        Config.setDefaultNWorkers(0)
+        assert Config.getDefaultNWorkers() == 3
+        Config.setTimingAnalysis(True)
+        assert Config.getTimingAnalysis() is True
+        Config.setTimingAnalysis(False)
+        assert Config.getTimingAnalysis() is False
+        assert MultiProcess.Config is Config
+    finally:
+        Config.setDefaultNWorkers(workers)
+        Config.setTimingAnalysis(timing)
+
+
+def test_multiprocess_config_likelihood_job_starts_automatic() -> None:
+    assert Config.LikelihoodJob.automaticNEventTasks == 0
+    assert Config.LikelihoodJob.automaticNComponentTasks == 0
+    assert Config.LikelihoodJob.defaultNEventTasks == 0
+    assert Config.LikelihoodJob.defaultNComponentTasks == 0
+
+
+def test_a_single_task_multiprocess_wrapper_matches_the_serial_value() -> None:
+    _workspace, pdf, data = _gaussian_data()
+    leaf = buildLikelihood(pdf, data)
+    old_event = Config.LikelihoodJob.defaultNEventTasks
+    old_component = Config.LikelihoodJob.defaultNComponentTasks
+    try:
+        Config.LikelihoodJob.defaultNEventTasks = 0
+        Config.LikelihoodJob.defaultNComponentTasks = 0
+        wrapper = LikelihoodWrapper.create(
+            LikelihoodMode.multiprocess,
+            leaf,
+            WrapperCalculationCleanFlags(),
+            SharedOffset(),
+        )
+        wrapper.evaluate()
+        assert wrapper.getResult().Sum() == leaf.value()
+    finally:
+        Config.LikelihoodJob.defaultNEventTasks = old_event
+        Config.LikelihoodJob.defaultNComponentTasks = old_component
+
+
+def test_a_multiprocess_wrapper_splits_events_like_a_job() -> None:
+    _workspace, pdf, data = _gaussian_data()
+    leaf = buildLikelihood(pdf, data)
+    old_event = Config.LikelihoodJob.defaultNEventTasks
+    old_component = Config.LikelihoodJob.defaultNComponentTasks
+    old_workers = Config.getDefaultNWorkers()
+    try:
+        Config.setDefaultNWorkers(2)
+        Config.LikelihoodJob.defaultNEventTasks = 2
+        Config.LikelihoodJob.defaultNComponentTasks = 1
+        wrapper = LikelihoodWrapper.create(
+            LikelihoodMode.multiprocess,
+            leaf,
+            WrapperCalculationCleanFlags(),
+            SharedOffset(),
+        )
+        wrapper.evaluate()
+        boundary = 25 * 1 // 2 / 25
+        first = leaf.evaluatePartition([0.0, boundary], 0, 0)
+        second = leaf.evaluatePartition([boundary, 1.0], 0, 0)
+        assert wrapper.getResult().Sum() == (first + second).Sum()
+        assert wrapper.getResult().Sum() == pytest.approx(leaf.value(), rel=1e-12)
+    finally:
+        Config.setDefaultNWorkers(old_workers)
+        Config.LikelihoodJob.defaultNEventTasks = old_event
+        Config.LikelihoodJob.defaultNComponentTasks = old_component
+
+
+def test_a_multiprocess_wrapper_splits_a_sum_into_component_tasks() -> None:
+    pdf, data = _unconstrained_simultaneous()
+    built = buildLikelihood(pdf, data)
+    old_event = Config.LikelihoodJob.defaultNEventTasks
+    old_component = Config.LikelihoodJob.defaultNComponentTasks
+    old_workers = Config.getDefaultNWorkers()
+    try:
+        Config.setDefaultNWorkers(2)
+        Config.LikelihoodJob.defaultNEventTasks = 1
+        Config.LikelihoodJob.defaultNComponentTasks = 2
+        wrapper = LikelihoodWrapper.create(
+            LikelihoodMode.multiprocess,
+            built,
+            WrapperCalculationCleanFlags(),
+            SharedOffset(),
+        )
+        wrapper.evaluate()
+        first = built.evaluatePartition([0.0, 1.0], 0, 1)
+        second = built.evaluatePartition([0.0, 1.0], 1, 2)
+        assert wrapper.getResult().Sum() == (first + second).Sum()
+        Config.LikelihoodJob.defaultNComponentTasks = 0
+        automatic = LikelihoodWrapper.create(
+            LikelihoodMode.multiprocess,
+            built,
+            WrapperCalculationCleanFlags(),
+            SharedOffset(),
+        )
+        automatic.evaluate()
+        assert automatic.getResult().Sum() == pytest.approx(built.value(), rel=1e-12)
+    finally:
+        Config.setDefaultNWorkers(old_workers)
+        Config.LikelihoodJob.defaultNEventTasks = old_event
+        Config.LikelihoodJob.defaultNComponentTasks = old_component
+
+
+def test_a_multiprocess_wrapper_evaluates_a_subsidiary_term() -> None:
+    direct, _full, built = _constrained_likelihood()
+    subsidiary = built.GetComponents()[1]
+    wrapper = LikelihoodWrapper.create(
+        LikelihoodMode.multiprocess,
+        subsidiary,
+        WrapperCalculationCleanFlags(),
+        SharedOffset(),
+    )
+    wrapper.evaluate()
+    assert wrapper.getResult().Sum() == pytest.approx(
+        direct._constraint_sum(), rel=1e-12
+    )
+
+
+def test_a_wrapper_refuses_a_bare_abstract_likelihood() -> None:
+    _workspace, pdf, data = _gaussian_data()
+    base = RooAbsL(pdf, data, pdf.createNLL(data))
+    with pytest.raises(TypeError, match="LikelihoodWrapper expects"):
+        LikelihoodWrapper(base, WrapperCalculationCleanFlags(), SharedOffset())
+
+
+def test_a_multiprocess_binned_wrapper_evaluates_the_whole_value() -> None:
+    model, observed = _binned_model()
+    built = buildLikelihood(model, observed)
+    wrapper = LikelihoodWrapper.create(
+        LikelihoodMode.multiprocess,
+        built,
+        WrapperCalculationCleanFlags(),
+        SharedOffset(),
+    )
+    wrapper.evaluate()
+    assert wrapper.getResult().Sum() == pytest.approx(built.value(), rel=1e-12)
+
+
+def test_a_multiprocess_wrapper_with_one_component_task_evaluates_the_sum() -> None:
+    pdf, data = _unconstrained_simultaneous()
+    built = buildLikelihood(pdf, data)
+    old_event = Config.LikelihoodJob.defaultNEventTasks
+    old_component = Config.LikelihoodJob.defaultNComponentTasks
+    try:
+        Config.LikelihoodJob.defaultNEventTasks = 1
+        Config.LikelihoodJob.defaultNComponentTasks = 1
+        wrapper = LikelihoodWrapper.create(
+            LikelihoodMode.multiprocess,
+            built,
+            WrapperCalculationCleanFlags(),
+            SharedOffset(),
+        )
+        wrapper.evaluate()
+        assert wrapper.getResult().Sum() == pytest.approx(built.value(), rel=1e-12)
+    finally:
+        Config.LikelihoodJob.defaultNEventTasks = old_event
+        Config.LikelihoodJob.defaultNComponentTasks = old_component

@@ -2,10 +2,10 @@
 
 ROOT 6.40 puts a second likelihood API beside the legacy one: ``RooAbsL``
 holds a likelihood, ``NLLFactory`` builds it from a density and data, and a
-``LikelihoodWrapper`` evaluates it in a chosen mode. Only the serial mode is
-meaningful without a process pool, but this namespace answers both modes by
-evaluating in this process: the tests compare the value rather than where it
-was computed, and the numbers must be the same whichever wrapper is asked.
+``LikelihoodWrapper`` evaluates it in a chosen mode. The serial mode evaluates
+the whole likelihood; the multiprocess mode performs ROOT's event and component
+task split in this process, starting from the first task's compensated sum as
+ROOT's job does, so the two modes differ only where ROOT's own rounding does.
 
 The component classes split the likelihood the way ROOT's own test-statistics
 classes do: an unbinned density over events, a binned density over bins, a sum
@@ -26,6 +26,7 @@ from ...roofit.fitting.binned import binned_part, binned_terms
 from ...roofit.pdf import RooAbsPdf
 from ...roofit.real import RooAbsReal
 from ..core.kahan import KahanSum
+from .multiprocess import Config
 
 __all__ = [
     "LikelihoodMode",
@@ -666,6 +667,22 @@ def buildLikelihood(pdf: Any, data: Any) -> RooAbsL:
     return NLLFactory(pdf, data).build()
 
 
+def _likelihood_type(likelihood: RooAbsL) -> str:
+    """The wrapper's kind for one concrete likelihood; ROOT rejects any other."""
+    if isinstance(likelihood, RooUnbinnedL):
+        return LikelihoodType.unbinned
+    if isinstance(likelihood, RooBinnedL):
+        return LikelihoodType.binned
+    if isinstance(likelihood, RooSumL):
+        return LikelihoodType.sum
+    if isinstance(likelihood, RooSubsidiaryL):
+        return LikelihoodType.subsidiary
+    raise TypeError(
+        "LikelihoodWrapper expects a RooUnbinnedL, RooBinnedL, RooSumL "
+        "or RooSubsidiaryL likelihood."
+    )
+
+
 class LikelihoodWrapper:
     """Evaluate a :class:`RooAbsL` and keep the compensated sum it last produced."""
 
@@ -674,12 +691,17 @@ class LikelihoodWrapper:
         likelihood: RooAbsL,
         calculation_is_clean: WrapperCalculationCleanFlags,
         offset: SharedOffset,
+        likelihood_mode: Any = LikelihoodMode.serial,
     ) -> None:
         self._likelihood = likelihood
         self._clean = calculation_is_clean
         self._offset = offset
+        self._mode = likelihood_mode
+        self._type = _likelihood_type(likelihood)
         self._result = KahanSum(0.0)
         self._offsetting = False
+        self._n_event_tasks = Config.LikelihoodJob.defaultNEventTasks
+        self._n_component_tasks = Config.LikelihoodJob.defaultNComponentTasks
 
     @staticmethod
     def create(
@@ -688,13 +710,81 @@ class LikelihoodWrapper:
         calculation_is_clean: WrapperCalculationCleanFlags,
         offset: SharedOffset,
     ) -> LikelihoodWrapper:
-        """Make the wrapper for the chosen mode; both modes evaluate in this process."""
-        del likelihood_mode
-        return LikelihoodWrapper(likelihood, calculation_is_clean, offset)
+        """Make the wrapper for the chosen mode in this process."""
+        return LikelihoodWrapper(
+            likelihood, calculation_is_clean, offset, likelihood_mode
+        )
+
+    def _task_counts(self) -> tuple[int, int]:
+        """The effective event and component task counts a new evaluation uses."""
+        events = max(1, int(self._likelihood.getNEvents()))
+        event_tasks = min(self._n_event_tasks or 1, events)
+        component_tasks = self._n_component_tasks
+        if not component_tasks:
+            component_tasks = Config.getDefaultNWorkers()
+        components = max(1, int(self._likelihood.getNComponents()))
+        return event_tasks, min(max(1, int(component_tasks)), components)
+
+    def _event_section(self, event_task: int, event_tasks: int) -> list[float]:
+        """The event-fraction section of one event task, as ROOT's job computes it."""
+        if event_tasks <= 1:
+            return [0.0, 1.0]
+        events = self._likelihood.numDataEntries()
+        first = events * event_task // event_tasks
+        last = events * (event_task + 1) // event_tasks
+        begin = first / events if event_task > 0 else 0.0
+        end = last / events if event_task < event_tasks - 1 else 1.0
+        return [begin, end]
+
+    def _component_bounds(
+        self, component_task: int, component_tasks: int, components: int
+    ) -> tuple[int, int]:
+        """The half-open component range of one component task."""
+        if component_tasks <= 1:
+            return 0, components
+        first = components * component_task // component_tasks
+        if component_task == component_tasks - 1:
+            return first, components
+        return first, components * (component_task + 1) // component_tasks
+
+    def _task_value(
+        self, task: int, event_tasks: int, component_tasks: int
+    ) -> KahanSum:
+        """Evaluate one event-and-component task."""
+        if self._type == LikelihoodType.subsidiary:
+            return self._likelihood.evaluatePartition([0.0, 1.0], 0, 0)
+        event_task = task % event_tasks
+        section = self._event_section(event_task, event_tasks)
+        if self._type in (LikelihoodType.unbinned, LikelihoodType.binned):
+            return self._likelihood.evaluatePartition(section, 0, 0)
+        component_task = task // event_tasks
+        components = self._likelihood.getNComponents()
+        first, last = self._component_bounds(component_task, component_tasks, components)
+        result = KahanSum(0.0)
+        for comp_ix in range(first, last):
+            result += self._likelihood.evaluatePartition(
+                section, comp_ix, comp_ix + 1
+            )
+        return result
+
+    def _evaluate_tasks(self) -> None:
+        """Split into ROOT's tasks, starting the sum from the first task's result."""
+        event_tasks, component_tasks = self._task_counts()
+        results = [
+            self._task_value(task, event_tasks, component_tasks)
+            for task in range(event_tasks * component_tasks)
+        ]
+        result = results[0]
+        for other in results[1:]:
+            result += other
+        self._result = result
 
     def evaluate(self) -> None:
         """Evaluate the likelihood and mark the calculation clean."""
-        self._result = KahanSum(self._likelihood.value())
+        if self._mode == LikelihoodMode.multiprocess:
+            self._evaluate_tasks()
+        else:
+            self._result = KahanSum(self._likelihood.value())
         self._clean.likelihood = True
 
     def getResult(self) -> KahanSum:

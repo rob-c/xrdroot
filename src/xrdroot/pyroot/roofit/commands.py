@@ -14,7 +14,7 @@ from typing import Any
 from ...roofit import hs3, messages
 from ...roofit.cmdargs import RooCmdArg
 from ...roofit.variables import RooConstVar
-from . import batch, teststatistics
+from . import batch, multiprocess, teststatistics
 
 __all__ = ["RooFit", "COMMANDS"]
 
@@ -321,6 +321,8 @@ class _Namespace:
         self.BatchModeDataHelpers = batch.BatchModeDataHelpers
         #: ``RooFit::JSONIO``: the exporters and importers an HS3 document is written through.
         self.JSONIO = hs3.JSONIO
+        #: ``RooFit::MultiProcess``: the multiprocess configuration ROOT's tests set.
+        self.MultiProcess = multiprocess.MultiProcess
         #: ``RooFit::TestStatistics``: the likelihood wrappers a minimiser can drive.
         self.TestStatistics = teststatistics.TestStatistics
         self.NumIntegration = messages.TOPICS["NumericIntegration"]
