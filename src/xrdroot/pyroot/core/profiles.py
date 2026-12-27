@@ -19,7 +19,7 @@ from ...booking import ERROR_OPTIONS
 from ...cppstd.contraction import fmuladd
 from ...errors import UnsupportedFeatureError
 from ...filling import flow_counted, one_bin, one_values
-from ...profile import ERROR_MODES
+from ...profile import ERROR_MODES, Profile
 from .histcore import axis_specs
 from .histops import _histogram
 from .hists import TH1, TH2, TH3, _appearance, _cpp_text, _number, _save_name, _written
@@ -161,6 +161,29 @@ def _per_bin(top: Any, bottom: Any) -> np.ndarray[Any, Any]:
     divisor = np.asarray(bottom, dtype=np.float64)
     return np.divide(np.broadcast_to(top, divisor.shape), divisor,
                      out=np.zeros_like(divisor), where=divisor != 0)  # fmt: skip
+
+
+def _weighted_test_histogram(wrapped: Any) -> Any:
+    """A plain weighted histogram of a profile's means and squared errors for ``Chi2Test``.
+
+    ROOT's ``TProfile::Chi2Test`` hands its bins to ``TH1::Chi2Test``, which reads
+    a profile's mean through ``GetBinContent`` and ``GetBinErrorSqUnchecked`` as
+    the square of ``GetBinError``. The standalone engine's chi-square test
+    compares counts and refuses a profile, so the same numbers are passed on as
+    a weighted histogram: the means as contents and their squared errors as
+    variances, flow bins included.
+    """
+    from ...hist import Histogram
+
+    profile = wrapped._xrd
+    values = profile.values(flow=True)
+    errors = wrapped._errors().reshape(values.shape, order="F")
+    return Histogram.new(
+        profile.name,
+        [axis.edges() for axis in profile.axes],
+        values,
+        variances=errors * errors,
+    )
 
 
 class _Profiled:
@@ -326,6 +349,37 @@ class _Profiled:
 
     def GetErrorOption(self) -> str:
         return str(self._xrd.error_mode)
+
+    def Chi2Test(self, h2: Any, option: str = "WW", res: Any = None) -> float:
+        """``TProfile::Chi2Test``: means weighed by the error on each mean.
+
+        Another profile of the same kind is tested as two weighted histograms
+        with the option forced to ``WW``; either profile in any other error
+        mode is ROOT's error and zero. A plain histogram is allowed when the
+        option contains ``WW``, as ROOT allows it, and with fewer options ROOT
+        refuses with its own error.
+        """
+        other = unwrap(h2)
+        opt = str(option).upper()
+        if isinstance(other, Profile) and other.classname == self._xrd.classname:
+            if self._xrd.error_mode != "" or other.error_mode != "":
+                self.Error("Chi2Test", "Chi2 tests need TProfiles in 'error of mean' mode.")
+                return 0.0
+            opt = (opt + "WW").replace("UU", "WW").replace("UW", "WW")
+        elif "WW" not in opt:
+            self.Error(
+                "Chi2Test",
+                "TProfiles need to be tested with the 'W' option. Either use option 'WW' "
+                "or use histogram.Chi2Test(<profile>, 'UW')",
+            )
+            return 0.0
+        first = _weighted_test_histogram(self)
+        second = _weighted_test_histogram(wrap(other)) if isinstance(other, Profile) else other
+        if res is not None:
+            full = first.chi2_test_full(second, opt)
+            for at, value in enumerate(np.asarray(full.residuals).ravel()):
+                res[at] = float(value)
+        return float(first.chi2_test(second, opt))
 
     def ProjectionX(self, name: str = "_px", option: str = "e") -> Any:
         """``ProjectionX``: a ``TH1D`` of the means - with ``"b"``, the entries - as ROOT's."""
