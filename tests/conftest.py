@@ -425,6 +425,28 @@ def _no_session_declarations():
         after.update(before)
 
 
+def _reset_histogram_buffer() -> None:
+    import sys
+
+    extending = sys.modules.get("xrdroot.extending")
+    if extending is not None:
+        extending.DEFAULT_BUFFER[:] = [1000]
+
+
+@pytest.fixture(autouse=True)
+def _fresh_histogram_buffer():
+    """Each test starts with ROOT's default ``TH1::fgBufferSize`` of a thousand entries.
+
+    ``TH1::SetDefaultBufferSize`` changes a process-wide value, and a macro or test that
+    leaves it at another size must not decide how the next histogram buffers its entries.
+    """
+    _reset_histogram_buffer()
+    try:
+        yield
+    finally:
+        _reset_histogram_buffer()
+
+
 @pytest.fixture(autouse=True)
 def _histograms_in_their_directory():
     """Every test makes its histograms in the current directory, as a session of ROOT's starts.

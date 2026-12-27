@@ -53,6 +53,7 @@ nav:
       - Providers and adapters: components/providers.md
       - Boundary checks: components/boundaries.md
   - Project knowledge:
+      - "A process-wide mutable default must be read from its module at call time": discoveries/a-process-wide-mutable-default-must-be-read-from-its-module-at-call-time.md
       - "ROOT 7 graphics classes carry their C++ layout on the Python class": discoveries/root-7-graphics-classes-carry-their-cxx-layout-on-the-python-class.md
       - "A namespace's functions and a using-inherited constructor are method rows": discoveries/a-namespaces-functions-and-using-constructors-are-method-rows.md
       - "CallFunc wrappers are generated text and a void CallFunc_ExecInt answers zero": discoveries/callfunc-wrappers-are-generated-text-and-void-answers-zero.md

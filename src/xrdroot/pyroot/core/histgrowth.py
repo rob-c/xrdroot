@@ -29,7 +29,7 @@ from typing import Any
 import numpy as np
 
 from ...errors import UnsupportedFeatureError
-from ...extending import DEFAULT_BUFFER, buffer_size
+from ...extending import buffer_size
 from ...limits import AUTO_SIDE, auto_p2_limits, find_good_limits
 from .environ import gEnv
 from .messages import message
@@ -175,6 +175,8 @@ def set_default_buffer(size: Any = 1000) -> None:
     all, which then bin their entries into the axis they were booked with.
     """
     wanted = int(size)
+    from ...extending import DEFAULT_BUFFER
+
     DEFAULT_BUFFER[0] = wanted if wanted > 0 else 0
 
 

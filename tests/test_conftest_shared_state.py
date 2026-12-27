@@ -51,6 +51,30 @@ def test_a_style_a_test_changes_is_put_back() -> None:
     assert style.gStyle.GetFrameFillStyle() == was_fill
 
 
+def test_a_histogram_buffer_size_a_test_sets_is_put_back() -> None:
+    """``TH1::SetDefaultBufferSize`` is process-wide: each test starts at a thousand again."""
+    from xrdroot import extending
+    from xrdroot.pyroot.core import histgrowth
+
+    restored = _conftest("_fresh_histogram_buffer")()
+    next(restored)
+    try:
+        histgrowth.set_default_buffer(400)
+        assert extending.DEFAULT_BUFFER == [400]
+    finally:
+        _finish(restored)
+    assert extending.DEFAULT_BUFFER == [1000]
+
+
+def test_the_histogram_buffer_fixture_ignores_a_process_without_extending(monkeypatch: Any) -> None:
+    import sys
+
+    monkeypatch.setitem(sys.modules, "xrdroot.extending", None)
+    restored = _conftest("_fresh_histogram_buffer")()
+    next(restored)
+    _finish(restored)
+
+
 def test_a_file_a_test_leaves_open_is_closed_and_no_longer_gfile(tmp_path: Path) -> None:
     """An unclosed file is closed, taken out of ``gROOT``'s list and no longer ``gFile``."""
     from xrdroot.pyroot.core import directories

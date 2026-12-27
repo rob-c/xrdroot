@@ -89,6 +89,14 @@ def test_the_default_buffer_size_is_read_back_and_a_bound_of_no_entries_means_no
     assert ROOT.TH1D.GetDefaultBufferSize() == 0
 
 
+def test_setting_the_default_buffer_changes_the_list_extending_holds_now(monkeypatch):
+    """The default is read from ``extending`` at call time, not from an import-time binding."""
+    monkeypatch.setattr(extending, "DEFAULT_BUFFER", [3])
+    ROOT.TH1D.SetDefaultBufferSize(400)
+    assert extending.DEFAULT_BUFFER == [400]
+    assert ROOT.TH1D.GetDefaultBufferSize() == 400
+
+
 def test_a_buffer_of_fewer_than_a_hundred_entries_is_made_a_hundred_of():
     """``SetBuffer`` raises a small size to a hundred, as ROOT's own does: 20 is 201 cells."""
     h = ROOT.TH1D("d", "d", 10, 0.0, -1.0)
