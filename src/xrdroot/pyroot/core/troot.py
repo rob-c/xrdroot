@@ -433,7 +433,8 @@ class TGlobal(TNamed):
         super().__init__(str(name), str(title))
         self._typename = str(typename)
         self._address = address if address is not None else Cell(value, str(typename))
-        self._from_session = False
+        self._from_session: Any = None
+        self._from_variables: Any = None
 
     def GetAddress(self) -> Any:
         """``GetAddress``: where the value is, which a program reads through."""
@@ -475,6 +476,13 @@ def _global_type_name(key: str, value: Any) -> str:
         if ctype:
             return str(ctype)
     return type(value).__name__
+
+
+def _variable_address(name: str, variable: Any) -> Any:
+    """Where a program's global lives: the cell its declaration made, else the variable itself."""
+    module = getattr(variable, "module", None)
+    held = module.get(name) if isinstance(module, dict) else None
+    return held if isinstance(held, Cell) else variable
 
 
 def global_constants(owner: str = "") -> list[TGlobal]:
@@ -685,35 +693,60 @@ class TROOT(TDirectory):
     def GetListOfSpecials(self) -> TList:
         return self._listed("Specials")
 
-    def GetListOfGlobals(self, load: bool = False) -> TList:
-        """``GetListOfGlobals``: the globals the session knows - every enumerator of every
-        enumeration declared outside a namespace.
-
-        The list outlives the call, as ROOT's does, and is filled from the table of
-        enumerations as it is asked for: an enumerator a line or a dictionary declared is a
-        global a program finds by name and reads through its address, and each is added once.
-        A variable declared at the prompt is not in it yet, which is the other half of what
-        ROOT's list holds.
-
-        ``load`` is the autoloading ROOT would do first, which changes nothing here because
-        nothing waits to be read.
-        """
-        made = self._listed("Globals")
-        from ...pycxx.variables import SESSION
+    def _drop_stale_globals(self, made: TList) -> None:
+        """Remove a listed global whose session's or program's variable has gone."""
+        from ...pycxx.variables import SESSION, VARIABLES
 
         for item in list(made):
-            if getattr(item, "_from_session", False) and item.GetName() not in SESSION:
-                made.Remove(item)
-        for found in global_constants():
-            if made.FindObject(found.GetName()) is None:
-                made.Add(found)
+            for attribute, table in (("_from_session", SESSION),
+                                     ("_from_variables", VARIABLES)):
+                origin = getattr(item, attribute, None)
+                if origin is not None and table.get(item.GetName()) is not origin:
+                    made.Remove(item)
+                    break
+
+    def _add_session_globals(self, made: TList) -> None:
+        from ...pycxx.variables import SESSION
+
         for name, variable in SESSION.items():
             if made.FindObject(name) is not None:
                 continue
             made_global = TGlobal(name, "", str(getattr(variable, "ctype", "int")),
                                   address=variable)
-            made_global._from_session = True
+            made_global._from_session = variable
             made.Add(made_global)
+
+    def _add_program_globals(self, made: TList) -> None:
+        from ...pycxx.variables import VARIABLES
+
+        for name, variable in VARIABLES.items():
+            if made.FindObject(name) is not None:
+                continue
+            made_global = TGlobal(name, "", _global_type_name(name, variable),
+                                  address=_variable_address(name, variable))
+            made_global._from_variables = variable
+            made.Add(made_global)
+
+    def GetListOfGlobals(self, load: bool = False) -> TList:
+        """``GetListOfGlobals``: the globals the session knows - every enumerator of every
+        enumeration declared outside a namespace, and the variables the prompt or a program
+        declared.
+
+        The list outlives the call, as ROOT's does, and is filled from the tables as it is
+        asked for: an enumerator or a variable a line, a dictionary or a macro declared is a
+        global a program finds by name and reads through its address, and each is added once.
+        A variable a macro declared is at the cell its declaration made when it took an address.
+
+        ``load`` is the autoloading ROOT would do first, which changes nothing here because
+        nothing waits to be read.
+        """
+        made = self._listed("Globals")
+        self._drop_stale_globals(made)
+        for found in global_constants():
+            if made.FindObject(found.GetName()) is None:
+                made.Add(found)
+        self._add_session_globals(made)
+        self._add_program_globals(made)
         return made
 
     def GetListOfBrowsers(self) -> TList:

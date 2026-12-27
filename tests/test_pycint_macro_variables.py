@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 import xrdroot.pyroot as ROOT
+from pyrootsupport import expect
 from xrdroot import cint
 from xrdroot.pycint.runtime.root import ROOT as HOST
 from xrdroot.pycxx.runtime.cells import Cell
@@ -99,3 +100,42 @@ def test_a_macro_run_against_a_root_of_its_own_shares_no_variable_with_the_sessi
     with HOST.bind(own):
         HOST.alone_n = 5
     assert own.alone_n == 5
+
+
+def test_a_macros_globals_are_read_through_groot_at_the_cells_they_live_in(tmp_path):
+    """``gROOT->GetGlobal`` knows the variables a macro declares, as the interpreter's own
+    globals; the address it gives is the cell the macro took the address of."""
+    (tmp_path / "groot_globals.C").write_text(
+        "int groot_n = 42;\n"
+        "const int groot_const = 13;\n"
+        "int groot_globals() { return 0; }\n"
+        "int sameAddress() {\n"
+        "   int *p = &groot_n;\n"
+        '   int *q = (int*)gROOT->GetGlobal("groot_n")->GetAddress();\n'
+        "   return p - q;\n"
+        "}\n"
+        "int readThroughAddress() {\n"
+        '   return *(int*)gROOT->GetGlobal("groot_n")->GetAddress()\n'
+        '        + *(int*)gROOT->GetGlobal("groot_const")->GetAddress();\n'
+        "}\n"
+    )
+    assert cint.run(str(tmp_path / "groot_globals.C")) == 0
+    found = ROOT.gROOT.GetGlobal("groot_n")
+    expect(
+        (found is ROOT.gROOT.GetListOfGlobals().FindObject("groot_n"), True),
+        (found.GetTypeName(), "int"),
+        (found.GetAddress() is VARIABLES["groot_n"].module["groot_n"], True),
+        (found.GetAddress()[0], 42),
+        (ROOT.gROOT.GetGlobal("groot_const").GetTypeName(), "int"),
+        (ROOT.gROOT.GetGlobal("groot_const").GetAddress()[0], 13),
+    )
+    values = (ROOT.gROOT.ProcessLine("sameAddress();"),
+              ROOT.gROOT.ProcessLine("readThroughAddress();"))
+    assert values == (0, 55)
+    VARIABLES.pop("groot_const")
+    assert ROOT.gROOT.GetListOfGlobals().FindObject("groot_const") is None
+    plain = Cell(3, "int")
+    VARIABLES["groot_plain"] = plain
+    assert ROOT.gROOT.GetGlobal("groot_plain").GetAddress() is plain
+    VARIABLES.pop("groot_plain")
+    assert ROOT.gROOT.GetListOfGlobals().FindObject("groot_plain") is None
