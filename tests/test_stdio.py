@@ -417,7 +417,7 @@ PRINTERS = {
 
 
 @pytest.fixture(scope="module")
-def printing() -> dict[str, Any]:
+def printing() -> Iterator[dict[str, Any]]:
     """Something of each class that prints, and functions of C++ that end their lines two ways."""
     from xrdroot import pyroot as ROOT
 
@@ -442,14 +442,34 @@ def printing() -> dict[str, Any]:
         void sent() { std::cout << "a" << std::flush; }
         void waits() { std::cout << "a\\n"; } void formatted() { printf("a\\n"); }
         void put() { puts("a"); }""")  # fmt: skip
-    return {
-        "ROOT": ROOT, "h": h, "h2": h2, "t": t, "g": g, "mg": mg, "l": full, "n": n,
-        "g2": g2,        "empty": ROOT.TList(), "v": ROOT.TVectorD(2), "m": ROOT.TMatrixD(2, 2),
-        "f1": ROOT.TF1("f1", "x*[0]", 0, 1), "ge": ROOT.TGraphErrors(2, two, two, two, two),
-        "r": h.Fit("pol0", "QS"), "lv": ROOT.TLorentzVector(1, 2, 3, 4), "cut": ROOT.TCut("a", "b"),
-        "ax": h.GetXaxis(), "leg": ROOT.TLegend(0, 0, 1, 1), "d": ROOT.TDatime(2000, 1, 1, 1, 1, 1),
-        "pf": ROOT.TProfile("pf", "pf", 2, 0, 1),
-    }  # fmt: skip
+    pf = ROOT.TProfile("pf", "pf", 2, 0, 1)
+    try:
+        yield {
+            "ROOT": ROOT, "h": h, "h2": h2, "t": t, "g": g, "mg": mg, "l": full, "n": n,
+            "g2": g2,        "empty": ROOT.TList(), "v": ROOT.TVectorD(2), "m": ROOT.TMatrixD(2, 2),
+            "f1": ROOT.TF1("f1", "x*[0]", 0, 1), "ge": ROOT.TGraphErrors(2, two, two, two, two),
+            "r": h.Fit("pol0", "QS"), "lv": ROOT.TLorentzVector(1, 2, 3, 4),
+            "cut": ROOT.TCut("a", "b"), "ax": h.GetXaxis(),
+            "leg": ROOT.TLegend(0, 0, 1, 1), "d": ROOT.TDatime(2000, 1, 1, 1, 1, 1),
+            "pf": pf,
+        }  # fmt: skip
+    finally:
+        for histogram in (h, h2, pf):
+            histogram.SetDirectory(None)
+
+
+def test_the_printing_fixture_takes_its_histograms_out_of_the_directory() -> None:
+    """A module-scoped fixture's histograms must not stay in ``gROOT`` for later modules."""
+    made_iter = printing.__wrapped__()
+    made = next(made_iter)
+    try:
+        assert [made[name].GetDirectory() is not None for name in ("h", "h2", "pf")] == [
+            True, True, True]
+    finally:
+        with pytest.raises(StopIteration):
+            next(made_iter)
+    assert [made[name].GetDirectory() is None for name in ("h", "h2", "pf")] == [
+        True, True, True]
 
 
 @pytest.mark.parametrize(
