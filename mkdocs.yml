@@ -386,6 +386,7 @@ nav:
   - "VectorUtil's axial boosts are the axial boost classes and ostream_iterator writes through assignment": discoveries/vectorutils-axial-boosts-are-the-axial-boost-classes-and-ostream-iterator-writes-through-assignment.md
   - "TStatistic's batch constructor fills each point through Fill": discoveries/tstatistics-batch-constructor-fills-each-point-through-fill.md
   - "GenVector's rotations keep the vector's type and its eta coordinates overflow as C++ does": discoveries/genvectors-rotations-and-eta-coordinates-follow-root-s-types-and-infinities.md
+  - "SMatrix<T, N> with one dimension is a full square matrix": discoveries/smatrix-one-dimension-is-a-square-matrix.md
 
 markdown_extensions:
   - admonition

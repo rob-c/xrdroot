@@ -96,13 +96,14 @@ def test_a_vector_writes_elements_and_windows():
 
 
 def test_a_subscripted_matrix_carries_its_shape_and_representation():
-    sym = SMatrix["double", 3]
+    square = SMatrix["double", 3]
     std = SMatrix["double", 2, 3]
-    assert (sym().kRows, sym().kCols) == (3, 3)
+    assert (square().kRows, square().kCols) == (3, 3)
     assert (std().kRows, std().kCols) == (2, 3)
-    assert sym is SMatrix["double", 3]
-    assert sym is not SMatrix["double", 3, MatRepStd["double", 3, 3]]
-    assert SMatrix["double", 3, MatRepSym["double", 3]] is sym
+    assert square is SMatrix["double", 3]
+    assert square is SMatrix["double", 3, MatRepStd["double", 3, 3]]
+    assert square is not SMatrix["double", 3, MatRepSym["double", 3]]
+    assert not square()._symmetric
     assert repr(MatRepSym["double", 3]) == "MatRepSym(3, 3)"
     assert repr(MatRepStd[float, 3, 4]) == "MatRepStd(3, 4)"
     with pytest.raises(TypeError, match="needs an element type and its dimensions"):
@@ -125,12 +126,15 @@ def test_a_matrix_is_filled_in_row_order_or_by_element():
 
 
 def test_a_symmetric_matrix_mirrors_what_is_set():
-    square = SMatrix["double", 3]()
+    square = SMatrix["double", 3, MatRepSym["double", 3]]()
     square.__setcall__(0, 2, 5)
     square[2, 1] = 7
     assert square(2, 0) == 5.0 and square(1, 2) == 7.0
-    filled = SMatrix["double", 2]([1, 2, 3])
+    filled = SMatrix["double", 2, MatRepSym["double", 2]]([1, 2, 3])
     assert [filled(i, j) for i in range(2) for j in range(2)] == [1.0, 2.0, 2.0, 3.0]
+    plain = SMatrix["double", 2]()
+    plain[0, 1] = 4
+    assert plain(0, 1) == 4.0 and plain(1, 0) == 0.0
 
 
 def test_a_matrix_adds_subtracts_and_scales():
@@ -219,7 +223,7 @@ def test_a_vector_or_matrix_is_built_from_a_pointer_and_a_count():
     assert list(SVector["double", 3](numbers, 3)) == [1.0, 2.0, 3.0]
     assert SMatrix["double", 3, 3](numbers, 9)(2, 2) == 9.0
     # One triangle is all a symmetric matrix is given, so it reads the first six values.
-    assert SMatrix["double", 3](numbers, 6)(2, 2) == 6.0
+    assert SMatrix["double", 3, MatRepSym["double", 3]](numbers, 6)(2, 2) == 6.0
     with pytest.raises(TypeError, match="these two arguments are none of those"):
         SMatrix["double", 2, 2]("abc", "ab")
 
@@ -265,30 +269,35 @@ def test_a_matrix_copies_the_rest_of_a_row_a_column_or_itself():
 
 
 def test_a_symmetric_matrix_is_filled_from_its_upper_triangle_column_by_column():
-    # ROOT's MatRepSym keeps one triangle, so `SMatrix<double,3>(v.begin(), v.end())` reads
-    # v[0..5] column by column and mirrors them; the last three of nine values are not read.
-    from_oracle = SMatrix["double", 3]([1, 2, 3, 4, 5, 6])
+    # ROOT's MatRepSym keeps one triangle, so its range constructor reads v[0..5] column by
+    # column and mirrors them; the last three of nine values are not read.
+    sym = SMatrix["double", 3, MatRepSym["double", 3]]
+    from_oracle = sym([1, 2, 3, 4, 5, 6])
     assert [from_oracle(i, j) for i in range(3) for j in range(3)] == [
         1.0, 2.0, 4.0, 2.0, 3.0, 5.0, 4.0, 5.0, 6.0,
     ]
-    assert SMatrix["double", 3]([1, 2, 3, 4, 5, 6, 7, 8, 9]) == from_oracle
+    assert sym([1, 2, 3, 4, 5, 6, 7, 8, 9]) == from_oracle
+    plain = SMatrix["double", 3]([1, 2, 3, 4, 5, 6, 7, 8, 9])
+    assert [plain(i, j) for i in range(3) for j in range(3)] == [
+        1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0,
+    ]
 
 
 def test_a_symmetric_matrix_hands_over_its_triangles():
-    square = SMatrix["double", 3]([1, 2, 3, 4, 5, 6])
+    square = SMatrix["double", 3, MatRepSym["double", 3]]([1, 2, 3, 4, 5, 6])
     assert list(square.UpperBlock()) == [1.0, 2.0, 4.0, 3.0, 5.0, 6.0]
     assert list(square.LowerBlock()) == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
 
 
 def test_a_range_over_a_symmetric_matrix_is_its_upper_triangle():
-    square = SMatrix["double", 3]([1, 2, 3, 4, 5, 6])
+    square = SMatrix["double", 3, MatRepSym["double", 3]]([1, 2, 3, 4, 5, 6])
     assert list(square.begin()) == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
     assert square.begin() != square.end()
     assert list(SVector["double", 6](square.begin(), square.end())) == [
         1.0, 2.0, 3.0, 4.0, 5.0, 6.0,
     ]
     with pytest.raises(TypeError, match="is built from the 6 values of its upper triangle"):
-        SMatrix["double", 3]([1, 2, 3])
+        SMatrix["double", 3, MatRepSym["double", 3]]([1, 2, 3])
 
 
 def test_the_free_functions_of_a_matrix_are_the_ones_root_has():
@@ -367,7 +376,7 @@ def test_a_product_root_knows_is_symmetric_fills_one_triangle_of_a_symmetric_mat
     from xrdroot.pyroot.linalg.smatrix import AssignSym
 
     product = SMatrix["double", 2, 2](1, 9, 2, 4)  # only the lower triangle is used
-    sym = SMatrix["double", 2]()
+    sym = SMatrix["double", 2, MatRepSym["double", 2]]()
     AssignSym.Evaluate(sym, product)
     assert [sym(i, j) for i in range(2) for j in range(2)] == [1.0, 2.0, 2.0, 4.0]
 

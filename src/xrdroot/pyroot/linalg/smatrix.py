@@ -6,7 +6,7 @@ here makes - once, cached - a subclass carrying the element type and the dimensi
 stored is one flat list of numbers, so the arithmetic is plain Python arithmetic and no NumPy
 dtype decides what ``float`` means for a matrix ROOT would have kept in single precision.
 
-``SMatrix<float, 3>`` with one dimension is ROOT's symmetric matrix, and an explicit
+``SMatrix<float, 3>`` with one dimension is ROOT's full square matrix, and an explicit
 ``MatRepSym``/``MatRepStd`` fourth template argument says which representation, exactly as
 ROOT defaults it.
 
@@ -324,14 +324,14 @@ _REPRESENTATIONS: dict[str, type[_Shape]] = {"MatRepSym": MatRepSym, "MatRepStd"
 
 
 def _declared_shape(dims: list[Any]) -> _Shape:
-    """The shape a subscript's dimensions name: ``[3]`` ROOT's symmetric 3 by 3, ``[2, 3]``
-    a full 2 by 3, and either followed by the ``MatRepSym``/``MatRepStd`` a macro's type gives
-    as its fourth template argument."""
+    """The shape a subscript's dimensions name: ``[3]`` a full 3 by 3, ``[2, 3]`` a full 2 by
+    3, and either followed by the ``MatRepSym``/``MatRepStd`` a macro's type gives as its fourth
+    template argument."""
     sizes, representation = _dimensions_and_representation(dims)
     fitted = _representation(representation, sizes[0], sizes[-1])
     if fitted is not None:
         return fitted
-    return MatRepSym(sizes[0], sizes[-1]) if len(sizes) == 1 else MatRepStd(sizes[0], sizes[-1])
+    return MatRepStd(sizes[0], sizes[-1])
 
 
 def _dimensions_and_representation(dims: list[Any]) -> tuple[list[int], Any]:
@@ -596,7 +596,7 @@ def Dot(one: SVector, two: SVector) -> Any:
 
 class SMatrix:
     """``SMatrix<T, D1, D2, R>``: ``D1`` by ``D2`` numbers, written ``SMatrix['float', 4, 3]``;
-    one dimension gives ROOT's symmetric matrix."""
+    one dimension gives a square matrix, and ``MatRepSym`` makes it symmetric."""
 
     _element: Callable[[Any], Any] = float
     _dims: tuple[int, ...] = (0, 0)
@@ -1063,9 +1063,8 @@ class AssignSym:
         ``MatRepSym`` keeps, and mirror it - the rest of ``rhs`` is not looked at."""
         if not isinstance(lhs, SMatrix) or not lhs._symmetric:
             raise TypeError(
-                "AssignSym::Evaluate takes a symmetric SMatrix, SMatrix<T,N,MatRepSym<T,N>> "
-                "or SMatrix<T,N> of one dimension, as its result; pass a matrix of that shape "
-                "or assign element by element"
+                "AssignSym::Evaluate takes a symmetric SMatrix, SMatrix<T,N,MatRepSym<T,N>>, "
+                "as its result; pass a matrix of that shape or assign element by element"
             )
         for row in range(lhs.kRows):
             for col in range(row + 1):
