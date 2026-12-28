@@ -252,6 +252,8 @@ class _Vector:
     SETTABLE: tuple[str, ...] = ()
     #: How many numbers the vector keeps: 2, 3 or 4, as ROOT's ``Dimension()`` answers.
     DIMENSION = 3
+    #: Whether the template's scalar is ``float``, as ``LorentzVector<...4D<float>>`` is.
+    SINGLE_PRECISION: ClassVar[bool] = False
 
     def __init__(self, *args: Any) -> None:
         if len(args) == 1 and isinstance(args[0], _Vector):
@@ -456,7 +458,7 @@ class LorentzVector(_Vector):
         wanted = str(getattr(system, "__name__", system))
         for made in (PxPyPzEVector, PxPyPzMVector, PtEtaPhiEVector, PtEtaPhiMVector):
             if made.SYSTEM in wanted:
-                return made
+                return _single_precision(made) if "4D<float>" in wanted else made
         raise TypeError(f"ROOT::Math has no four-vector coordinates {wanted!r}")
 
     def SetPxPyPzE(self, px: float, py: float, pz: float, e: float) -> Any:
@@ -512,6 +514,24 @@ class LorentzVector(_Vector):
         p = math.sqrt(_p2(x))
         return 0.5 * math.log((x[3] + p) / (x[3] - p))
 
+    def DeltaR(self, other: Any, useRapidity: bool = False) -> float:
+        """``DeltaR(v[, useRapidity])``: the distance in eta (or rapidity) and phi."""
+        delta = (
+            float(self._get("Rapidity") - other.Rapidity())
+            if useRapidity
+            else float(self._get("Eta") - other.Eta())
+        )
+        dphi = float(self._get("Phi") - other.Phi())
+        if dphi > math.pi or dphi <= -math.pi:
+            if dphi > 0.0:
+                n = int(dphi / (2.0 * math.pi) + 0.5)
+                dphi -= 2.0 * math.pi * n
+            else:
+                n = int(0.5 - dphi / (2.0 * math.pi))
+                dphi += 2.0 * math.pi * n
+        result = math.sqrt(delta * delta + dphi * dphi)
+        return float(np.float32(result)) if self.SINGLE_PRECISION else result
+
 
 #: ``LorentzVector``'s lower-case accessors, kept for the old ``TLorentzVector`` spellings:
 #: each is the capitalised one of its name here.
@@ -533,6 +553,17 @@ def _lower(upper: str) -> Any:
 
 for _name, _upper in LOWER_4D.items():
     setattr(LorentzVector, _name, _lower(_upper))
+
+
+#: The float-scalar classes ``LorentzVector<...4D<float>>`` names, made once each.
+_SINGLE_VECTORS: dict[type, type] = {}
+
+
+def _single_precision(cls: type) -> type:
+    """The class ROOT's ``LorentzVector<...4D<float>>`` names: the same vector, float-valued."""
+    if cls not in _SINGLE_VECTORS:
+        _SINGLE_VECTORS[cls] = type(f"{cls.__name__}F", (cls,), {"SINGLE_PRECISION": True})
+    return _SINGLE_VECTORS[cls]
 
 
 class PxPyPzEVector(LorentzVector):
@@ -957,14 +988,79 @@ for _kind in (DisplacementVector3D, XYZVector, PositionVector3D, XYZPoint, Polar
     _dress(_kind)
 
 
-def _phi_mpi_pi(x: float) -> float:
-    """An angle brought into ``[-pi, pi]``, as ``VectorUtil::Phi_mpi_pi`` brings it."""
-    if abs(x) <= math.pi:
-        return x
-    return x - 2 * math.pi * math.floor((x + math.pi) / (2 * math.pi))
+def _three(v: Any) -> tuple[float, float, float]:
+    """A vector's Cartesian components, in whatever spelling its class gives them."""
+    from .rotations.components import three_of
+
+    return three_of(v)
 
 
-def _boosted(v: LorentzVector, bx: float, by: float, bz: float) -> Any:
+def _made_like(v: Any, components: tuple[float, float, float]) -> Any:
+    """A vector of ``v``'s class with these Cartesian components."""
+    if isinstance(v, _Vector):
+        return v._made(components)
+    return type(v)(*components)
+
+
+def _rotate_by_matrix(v: Any, matrix: Any) -> Any:
+    """``VectorUtil::Rotate(v, rot)``: the matrix's ``(i, j)`` elements applied to ``v``."""
+    x, y, z = _three(v)
+    return _made_like(
+        v,
+        (
+            matrix(0, 0) * x + matrix(0, 1) * y + matrix(0, 2) * z,
+            matrix(1, 0) * x + matrix(1, 1) * y + matrix(1, 2) * z,
+            matrix(2, 0) * x + matrix(2, 1) * y + matrix(2, 2) * z,
+        ),
+    )
+
+
+def _axis_row0(
+    dx: float, dy: float, dz: float, sin_a: float, cos_a: float
+) -> tuple[float, float, float]:
+    one = 1.0 - cos_a
+    return one * dx * dx + cos_a, one * dx * dy - sin_a * dz, one * dx * dz + sin_a * dy
+
+
+def _axis_row1(
+    dx: float, dy: float, dz: float, sin_a: float, cos_a: float
+) -> tuple[float, float, float]:
+    one = 1.0 - cos_a
+    return one * dy * dx + sin_a * dz, one * dy * dy + cos_a, one * dy * dz - sin_a * dx
+
+
+def _axis_row2(
+    dx: float, dy: float, dz: float, sin_a: float, cos_a: float
+) -> tuple[float, float, float]:
+    one = 1.0 - cos_a
+    return one * dz * dx - sin_a * dy, one * dz * dy + sin_a * dx, one * dz * dz + cos_a
+
+
+def _rotate_about_axis(v: Any, alpha: Any, axis: Any) -> Any:
+    """``VectorUtil::Rotate(v, alpha, axis)``: Rodrigues's matrix for that axis and angle."""
+    x, y, z = _three(v)
+    if math.fmod(alpha, 2.0 * math.pi) == 0.0:
+        return _made_like(v, (x, y, z))
+    ax, ay, az = _three(axis)
+    length = math.sqrt(ax * ax + ay * ay + az * az)
+    if length == 0.0:
+        raise ValueError("Axis Vector has zero magnitude")
+    sin_a, cos_a = math.sin(alpha), math.cos(alpha)
+    dx, dy, dz = ax / length, ay / length, az / length
+    row0 = _axis_row0(dx, dy, dz, sin_a, cos_a)
+    row1 = _axis_row1(dx, dy, dz, sin_a, cos_a)
+    row2 = _axis_row2(dx, dy, dz, sin_a, cos_a)
+    return _made_like(
+        v,
+        (
+            row0[0] * x + row0[1] * y + row0[2] * z,
+            row1[0] * x + row1[1] * y + row1[2] * z,
+            row2[0] * x + row2[1] * y + row2[2] * z,
+        ),
+    )
+
+
+def _boosted(v: Any, bx: float, by: float, bz: float) -> Any:
     """``VectorUtil::boost``: ``v`` boosted by the velocity ``b``, as ``TLorentzVector`` is."""
     from .vectors import boosted
 
@@ -976,47 +1072,132 @@ class VectorUtil:
 
     @staticmethod
     def DeltaPhi(v1: Any, v2: Any) -> float:
-        return _phi_mpi_pi(v2.Phi() - v1.Phi())
+        dphi = float(v2.Phi() - v1.Phi())
+        if dphi > math.pi:
+            dphi -= 2.0 * math.pi
+        elif dphi <= -math.pi:
+            dphi += 2.0 * math.pi
+        return dphi
 
     @staticmethod
     def DeltaR2(v1: Any, v2: Any) -> float:
-        return float(VectorUtil.DeltaPhi(v1, v2) ** 2 + (v2.Eta() - v1.Eta()) ** 2)
+        dphi = VectorUtil.DeltaPhi(v1, v2)
+        deta = float(v2.Eta() - v1.Eta())
+        return dphi * dphi + deta * deta
 
     @staticmethod
     def DeltaR(v1: Any, v2: Any) -> float:
         return math.sqrt(VectorUtil.DeltaR2(v1, v2))
 
     @staticmethod
+    def DeltaR2RapidityPhi(v1: Any, v2: Any) -> float:
+        dphi = VectorUtil.DeltaPhi(v1, v2)
+        drap = float(v2.Rapidity() - v1.Rapidity())
+        return dphi * dphi + drap * drap
+
+    @staticmethod
     def DeltaRapidityPhi(v1: Any, v2: Any) -> float:
-        return math.hypot(VectorUtil.DeltaPhi(v1, v2), v2.Rapidity() - v1.Rapidity())
+        return math.sqrt(VectorUtil.DeltaR2RapidityPhi(v1, v2))
 
     @staticmethod
     def CosTheta(v1: Any, v2: Any) -> float:
-        a, b = v1._cartesian()[:3], v2._cartesian()[:3]
-        product = _r3(a) * _r3(b)
-        return (
-            1.0
-            if product <= 0
-            else max(-1.0, min(1.0, sum(p * q for p, q in zip(a, b, strict=False)) / product))
-        )
+        ax, ay, az = _three(v1)
+        bx, by, bz = _three(v2)
+        ptot2 = (ax * ax + ay * ay + az * az) * (bx * bx + by * by + bz * bz)
+        if ptot2 <= 0.0:
+            return 0.0
+        arg = (ax * bx + ay * by + az * bz) / math.sqrt(ptot2)
+        return min(1.0, max(-1.0, arg))
 
     @staticmethod
     def Angle(v1: Any, v2: Any) -> float:
         return math.acos(VectorUtil.CosTheta(v1, v2))
 
     @staticmethod
-    def InvariantMass(v1: Any, v2: Any) -> float:
-        return float((v1 + v2).M())
+    def ProjVector(v: Any, u: Any) -> Any:
+        ux, uy, uz = _three(u)
+        mag_u2 = ux * ux + uy * uy + uz * uz
+        if mag_u2 == 0.0:
+            return _made_like(v, (0.0, 0.0, 0.0))
+        d = float(v.Dot(u)) / mag_u2
+        return _made_like(v, (ux * d, uy * d, uz * d))
+
+    @staticmethod
+    def PerpVector(v: Any, u: Any) -> Any:
+        return v - VectorUtil.ProjVector(v, u)
+
+    @staticmethod
+    def Perp2(v: Any, u: Any) -> float:
+        ux, uy, uz = _three(u)
+        mag_u2 = ux * ux + uy * uy + uz * uz
+        prjvu = float(v.Dot(u))
+        mag_v2 = float(v.Dot(v))
+        return mag_v2 - prjvu * prjvu / mag_u2 if mag_u2 > 0.0 else mag_v2
+
+    @staticmethod
+    def Perp(v: Any, u: Any) -> float:
+        return math.sqrt(VectorUtil.Perp2(v, u))
 
     @staticmethod
     def InvariantMass2(v1: Any, v2: Any) -> float:
-        return float((v1 + v2).M2())
+        ee = float(v1.E() + v2.E())
+        xx = float(v1.X() + v2.X())
+        yy = float(v1.Y() + v2.Y())
+        zz = float(v1.Z() + v2.Z())
+        return ee * ee - xx * xx - yy * yy - zz * zz
+
+    @staticmethod
+    def InvariantMass(v1: Any, v2: Any) -> float:
+        mm2 = VectorUtil.InvariantMass2(v1, v2)
+        return -math.sqrt(-mm2) if mm2 < 0.0 else math.sqrt(mm2)
+
+    @staticmethod
+    def RotateX(v: Any, alpha: float) -> Any:
+        x, y, z = _three(v)
+        if math.fmod(alpha, 2.0 * math.pi) == 0.0:
+            return _made_like(v, (x, y, z))
+        sina, cosa = math.sin(alpha), math.cos(alpha)
+        return _made_like(v, (x, y * cosa - z * sina, z * cosa + y * sina))
+
+    @staticmethod
+    def RotateY(v: Any, alpha: float) -> Any:
+        x, y, z = _three(v)
+        if math.fmod(alpha, 2.0 * math.pi) == 0.0:
+            return _made_like(v, (x, y, z))
+        sina, cosa = math.sin(alpha), math.cos(alpha)
+        return _made_like(v, (x * cosa + z * sina, y, z * cosa - x * sina))
+
+    @staticmethod
+    def RotateZ(v: Any, alpha: float) -> Any:
+        x, y, z = _three(v)
+        if math.fmod(alpha, 2.0 * math.pi) == 0.0:
+            return _made_like(v, (x, y, z))
+        sina, cosa = math.sin(alpha), math.cos(alpha)
+        return _made_like(v, (x * cosa - y * sina, y * cosa + x * sina, z))
+
+    @staticmethod
+    def Rotate(v: Any, alpha: Any, axis: Any = None) -> Any:
+        if axis is None:
+            return _rotate_by_matrix(v, alpha)
+        return _rotate_about_axis(v, alpha, axis)
+
+    @staticmethod
+    def Mult(m: Any, v: Any) -> Any:
+        x, y, z = _three(v)
+        return _made_like(
+            v,
+            (
+                m(0, 0) * x + m(0, 1) * y + m(0, 2) * z,
+                m(1, 0) * x + m(1, 1) * y + m(1, 2) * z,
+                m(2, 0) * x + m(2, 1) * y + m(2, 2) * z,
+            ),
+        )
 
     @staticmethod
     def boost(v: Any, b: Any) -> Any:
         """``boost(v, b)``: ``v`` boosted by the velocity ``b``, a three-vector."""
-        x = b._cartesian()
-        return _boosted(v, x[0], x[1], x[2])
+        x, y, z = _three(b)
+        return _boosted(v, x, y, z)
 
     @staticmethod
     def boostX(v: Any, beta: float) -> Any:
@@ -1032,9 +1213,3 @@ class VectorUtil:
     def boostZ(v: Any, beta: float) -> Any:
         """``boostZ(v, beta)``: ``v`` boosted along z at speed ``beta``."""
         return _boosted(v, 0.0, 0.0, float(beta))
-
-    @staticmethod
-    def Perp(v: Any, u: Any) -> float:
-        a, b = v._cartesian()[:3], u._cartesian()[:3]
-        along = sum(p * q for p, q in zip(a, b, strict=False)) / _r3(b)
-        return math.sqrt(max(_r3(a) ** 2 - along * along, 0.0))

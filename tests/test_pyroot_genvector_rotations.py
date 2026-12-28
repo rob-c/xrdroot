@@ -391,3 +391,18 @@ def test_a_vector_of_genvector_objects_is_the_std_vector_of_them():
     vector.push_back(Math.PxPyPzEVector(1.0, 2.0, 3.0, 4.0))
     assert vector.size() == 1
     assert vector[0].E() == 4
+
+
+def test_a_transform_returns_its_rotation_as_the_named_template_kind():
+    source = Math.RotationZYX(0.1, 0.2, 0.3)
+    transform = Math.Transform3D(source)
+    converted = transform.Rotation["RotationZYX"]()
+    qualified = transform.Rotation["ROOT::Math::RotationZYX"]()
+    assert converted.Phi() == pytest.approx(source.Phi())
+    assert converted.Theta() == pytest.approx(source.Theta())
+    assert converted.Psi() == pytest.approx(source.Psi())
+    assert qualified.Phi() == pytest.approx(source.Phi())
+    with pytest.raises(TypeError, match="does not know the rotation"):
+        transform.Rotation["NotARotation"]()
+    with pytest.raises(TypeError, match="takes a rotation class"):
+        transform.Rotation[3]()

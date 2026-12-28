@@ -8,6 +8,7 @@ from typing import Any
 from pymaths import rotations as by
 
 from ..genvector import DisplacementVector3D, LorentzVector, PositionVector3D, XYZVector
+from ..objects import typed
 from .components import Held, rows_written, three_of
 from .turns import Rotation3D, Turn
 
@@ -218,8 +219,28 @@ class Transform3D(Templated):
         for at, value in enumerate(self._t):
             m[at // 4, at % 4] = value
 
-    def Rotation(self) -> Any:
-        return Rotation3D(*self._parts()[0])
+    @typed
+    def Rotation(self, kind: Any = None) -> Any:
+        """``Rotation()``, or ``Rotation<R>()``: the rotation, in ``Rotation3D`` or the named kind.
+
+        ROOT's template member asks the named rotation class to take this transform's
+        nine matrix numbers; ``Rotation<R>()`` is what a program writes for ``RotationZYX``,
+        ``EulerAngles``, ``AxisAngle`` or ``Quaternion``.
+        """
+        rotation = Rotation3D(*self._parts()[0])
+        if kind is None:
+            return rotation
+        if isinstance(kind, str):
+            from . import turns
+
+            short = kind.rsplit("::", 1)[-1]
+            found = getattr(turns, short, None)
+            if not isinstance(found, type) or not issubclass(found, Turn):
+                raise TypeError(f"Transform3D.Rotation does not know the rotation {kind!r}")
+            kind = found
+        if not isinstance(kind, type) or not issubclass(kind, Turn):
+            raise TypeError(f"Transform3D.Rotation takes a rotation class, not {kind!r}")
+        return kind(rotation)
 
     def Translation(self) -> Any:
         return Translation3D(*self._parts()[1])

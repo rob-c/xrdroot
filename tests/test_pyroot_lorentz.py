@@ -226,6 +226,13 @@ def test_genvectors_add_in_the_left_ones_coordinates():
         (bool(c != "c"), True),
         (bool(M.XYZTVector is M.PxPyPzEVector), True),
         (bool(M.LorentzVector["ROOT::Math::PtEtaPhiM4D<double>"] is M.PtEtaPhiMVector), True),
+        (
+            bool(
+                M.LorentzVector["ROOT::Math::PtEtaPhiM4D<float>"]
+                is M.LorentzVector["PtEtaPhiM4D<float>"]
+            ),
+            True,
+        ),
     )
     with pytest.raises(TypeError, match="no four-vector"):
         M.LorentzVector["Nothing"]
@@ -321,7 +328,7 @@ def test_vector_util_asks_of_two_vectors_at_once():
         (M.VectorUtil.InvariantMass(a, b), pytest.approx((a + b).M())),
         (M.VectorUtil.InvariantMass2(a, b), pytest.approx((a + b).M2())),
         (M.VectorUtil.CosTheta(M.XYZVector(1, 0, 0), M.XYZVector(1, 0, 0)), pytest.approx(1)),
-        (M.VectorUtil.CosTheta(M.XYZVector(), M.XYZVector(1, 0, 0)), 1),
+        (M.VectorUtil.CosTheta(M.XYZVector(), M.XYZVector(1, 0, 0)), 0),
         (
             M.VectorUtil.Angle(M.XYZVector(1, 0, 0), M.XYZVector(0, 1, 0)),
             pytest.approx(math.pi / 2),
@@ -352,3 +359,124 @@ def test_a_four_vector_answers_to_its_lower_case_names_too():
     """df104/df105: ``(p1 + p2).mass()``, ``.theta()`` - LorentzVector's old spellings."""
     v = ROOT.Math.PtEtaPhiEVector(10, 0.5, 0.3, 20)
     assert (v.mass(), v.theta(), v.pt(), v.e(), v.mag2()) == (v.M(), v.Theta(), 10.0, 20.0, v.M2())
+
+
+def test_vector_util_projects_and_measures_names_perpendicular_components():
+    v = M.XYZVector(1.0, 2.0, 3.0)
+    u = M.XYZPoint(1.0, 1.0, 1.0)
+    projection = M.VectorUtil.ProjVector(v, M.XYZVector(3.0, 0.0, 0.0))
+    zero = M.VectorUtil.ProjVector(v, M.XYZVector())
+    expect(
+        (projection.X(), 1.0),
+        (projection.Y(), 0.0),
+        (projection.Z(), 0.0),
+        (zero.X(), 0.0),
+        (zero.Y(), 0.0),
+        (zero.Z(), 0.0),
+        (M.VectorUtil.Perp2(v, u), pytest.approx(2.0)),
+        (M.VectorUtil.Perp2(v, M.XYZVector()), v.Dot(v)),
+        (M.VectorUtil.Perp(v, M.XYZVector(0.0, 2.0, 0.0)), pytest.approx(math.sqrt(10.0))),
+    )
+    perpendicular = M.VectorUtil.PerpVector(v, u)
+    assert (perpendicular.X(), perpendicular.Y(), perpendicular.Z()) == pytest.approx(
+        (-1.0, 0.0, 1.0)
+    )
+
+
+def test_vector_util_measures_rapidity_and_signed_invariant_mass():
+    a, b = M.PtEtaPhiMVector(10, 1.0, 0.1, 0), M.PtEtaPhiMVector(10, -1.0, 3.0, 0)
+    delta_phi = M.VectorUtil.DeltaPhi(a, b)
+    delta_rapidity = b.Rapidity() - a.Rapidity()
+    expect(
+        (
+            M.VectorUtil.DeltaR2RapidityPhi(a, b),
+            pytest.approx(delta_phi * delta_phi + delta_rapidity * delta_rapidity),
+        ),
+        (
+            M.VectorUtil.DeltaRapidityPhi(a, b),
+            pytest.approx(math.sqrt(delta_phi * delta_phi + delta_rapidity * delta_rapidity)),
+        ),
+        (
+            M.VectorUtil.DeltaPhi(M.XYZVector(-1, 0.1, 0), M.XYZVector(-1, -0.1, 0)),
+            pytest.approx(2 * math.atan(0.1)),
+        ),
+        (
+            M.VectorUtil.DeltaPhi(M.XYZVector(-1, -0.1, 0), M.XYZVector(-1, 0.1, 0)),
+            pytest.approx(-2 * math.atan(0.1)),
+        ),
+        (
+            M.VectorUtil.InvariantMass(M.XYZTVector(1, 0, 0, 0), M.XYZTVector(2, 0, 0, 0)),
+            -3.0,
+        ),
+    )
+
+
+def test_vector_util_rotates_about_axes_and_a_matrix():
+    v = M.XYZVector(1.0, 2.0, 3.0)
+    expect(
+        (M.VectorUtil.RotateX(v, 0.0).Y(), 2.0),
+        (M.VectorUtil.RotateY(v, 0.0).Z(), 3.0),
+        (M.VectorUtil.RotateZ(v, 0.0).X(), 1.0),
+        (M.VectorUtil.RotateX(v, 1.0).Y(), pytest.approx(M.RotationX(1.0)(v).Y())),
+        (M.VectorUtil.RotateY(v, 1.0).Z(), pytest.approx(M.RotationY(1.0)(v).Z())),
+        (M.VectorUtil.RotateZ(v, 1.0).X(), pytest.approx(M.RotationZ(1.0)(v).X())),
+    )
+    ag = M.XYZVector(17, -4, -23)
+    axis = M.XYZVector(-23.4, 1.7, -0.3)
+    turned = M.VectorUtil.Rotate(ag, 100.0, axis)
+    assert (turned.X(), turned.Y(), turned.Z()) == pytest.approx(
+        (17.856456, 8.106555, -21.199782), abs=1e-5
+    )
+    assert M.VectorUtil.Rotate(ag, 0.0, axis).X() == 17.0
+    with pytest.raises(ValueError, match="Axis Vector has zero magnitude"):
+        M.VectorUtil.Rotate(v, 1.0, M.XYZVector())
+    rotation = M.Rotation3D(M.RotationZ(0.5))
+    by_matrix = M.VectorUtil.Rotate(v, rotation)
+    assert (by_matrix.X(), by_matrix.Y(), by_matrix.Z()) == pytest.approx(
+        (1.8364336390987788, 1.2757395851765425, 3.0)
+    )
+
+
+def test_vector_util_mult_and_rotation_accept_a_foreign_vector():
+    class Foreign:
+        def __init__(self, x, y, z):
+            self._p = (float(x), float(y), float(z))
+
+        def X(self):
+            return self._p[0]
+
+        def Y(self):
+            return self._p[1]
+
+        def Z(self):
+            return self._p[2]
+
+    turned = M.VectorUtil.RotateX(Foreign(1, 2, 3), 0.0)
+    assert (turned.X(), turned.Y(), turned.Z()) == (1.0, 2.0, 3.0)
+    identity = M.SMatrix["double", 3, 3]([1, 0, 0, 0, 1, 0, 0, 0, 1])
+    multiplied = M.VectorUtil.Mult(identity, M.XYZVector(1, 2, 3))
+    assert (multiplied.X(), multiplied.Y(), multiplied.Z()) == (1.0, 2.0, 3.0)
+
+
+def test_a_lorentz_vector_measures_its_own_delta_r_with_eta_or_rapidity():
+    v1 = M.PtEtaPhiMVector(1.0, 2.0, 3.0, 4.0)
+    v2 = M.PtEtaPhiMVector(5.0, 6.0, 7.0, 8.0)
+    assert v1.DeltaR(v2) == pytest.approx(4.60575, abs=1e-5)
+    assert v1.DeltaR(v2, True) == pytest.approx(
+        math.sqrt((v1.Rapidity() - v2.Rapidity()) ** 2 + (2 * math.pi - 4) ** 2)
+    )
+    near = M.PtEtaPhiMVector(1.0, 0.0, 0.5, 0.0)
+    origin = M.PtEtaPhiMVector(1.0, 0.0, 0.0, 0.0)
+    assert origin.DeltaR(near) == pytest.approx(0.5)
+    backwards = M.PtEtaPhiMVector(1.0, 0.0, -3.5, 0.0)
+    assert origin.DeltaR(backwards) == pytest.approx(2 * math.pi - 3.5)
+    assert backwards.DeltaR(origin) == pytest.approx(2 * math.pi - 3.5)
+
+
+def test_a_float_four_vector_returns_its_delta_r_as_root_s_scalar_does():
+    Float = M.LorentzVector["PtEtaPhiM4D<float>"]
+    v1 = Float(1, 2, 3, 4)
+    v2 = Float(5, 6, 7, 8)
+    assert v1.SINGLE_PRECISION is True
+    assert v1.DeltaR(v2) == 4.60575008392333984
+    assert M.PtEtaPhiMVector(1, 2, 3, 4).SINGLE_PRECISION is False
