@@ -337,6 +337,17 @@ def test_vector_util_asks_of_two_vectors_at_once():
     )
 
 
+def test_vector_util_boosts_along_each_axis_like_the_axial_boost_classes():
+    v = M.XYZTVector(1.0, 2.0, 3.0, 4.0)
+    expect(
+        (M.VectorUtil.boostX(v, 0.5).Px(), pytest.approx(M.BoostX(0.5)(v).Px())),
+        (M.VectorUtil.boostX(v, 0.5).E(), pytest.approx(M.BoostX(0.5)(v).E())),
+        (M.VectorUtil.boostY(v, 0.25).Py(), pytest.approx(M.BoostY(0.25)(v).Py())),
+        (M.VectorUtil.boostZ(v, 0.75).Pz(), pytest.approx(M.BoostZ(0.75)(v).Pz())),
+        (M.VectorUtil.boostZ(v, -0.75).E(), pytest.approx(M.BoostZ(-0.75)(v).E())),
+    )
+
+
 def test_a_four_vector_answers_to_its_lower_case_names_too():
     """df104/df105: ``(p1 + p2).mass()``, ``.theta()`` - LorentzVector's old spellings."""
     v = ROOT.Math.PtEtaPhiEVector(10, 0.5, 0.3, 20)

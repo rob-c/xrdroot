@@ -907,6 +907,21 @@ class VectorUtil:
         return _boosted(v, x[0], x[1], x[2])
 
     @staticmethod
+    def boostX(v: Any, beta: float) -> Any:
+        """``boostX(v, beta)``: ``v`` boosted along x at speed ``beta``."""
+        return _boosted(v, float(beta), 0.0, 0.0)
+
+    @staticmethod
+    def boostY(v: Any, beta: float) -> Any:
+        """``boostY(v, beta)``: ``v`` boosted along y at speed ``beta``."""
+        return _boosted(v, 0.0, float(beta), 0.0)
+
+    @staticmethod
+    def boostZ(v: Any, beta: float) -> Any:
+        """``boostZ(v, beta)``: ``v`` boosted along z at speed ``beta``."""
+        return _boosted(v, 0.0, 0.0, float(beta))
+
+    @staticmethod
     def Perp(v: Any, u: Any) -> float:
         a, b = v._cartesian()[:3], u._cartesian()[:3]
         along = sum(p * q for p, q in zip(a, b, strict=False)) / _r3(b)
