@@ -381,6 +381,7 @@ nav:
   - "Minuit2's negative seed EDM is an error even at print level minus one": discoveries/minuit2s-negative-seed-edm-is-an-error-even-at-print-level-minus-one.md
   - "RooUnitTest compares member records of a reference plot": discoveries/roofit-unittest-compares-member-records-of-a-reference-plot.md
   - "v5 TFormula's string expressions are a separate legacy parser": discoveries/v5-tformulas-string-expressions-are-a-separate-legacy-parser.md
+  - "TMath's Laplacian ends use second-order differences and ModeHalfSample folds only real weights": discoveries/tmaths-ends-use-second-order-differences-and-half-sample-mode-folds-only-real-weights.md
 
 markdown_extensions:
   - admonition

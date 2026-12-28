@@ -351,3 +351,61 @@ def test_a_mean_is_of_the_sum_made_one_number_after_another():
     for value in values:
         total += value
     assert ROOT.TMath.Mean(1000, np.array(values)) == total / 1000
+
+
+def test_normcross_normalises_the_cross_product_and_returns_its_length() -> None:
+    out = [0.0, 0.0, 0.0]
+    length = T.NormCross([1, 2, 3], [4, 5, 6], out)
+    assert length == pytest.approx(math.sqrt(54))
+    assert out == pytest.approx([-3 / math.sqrt(54), 6 / math.sqrt(54), -3 / math.sqrt(54)])
+
+
+def test_normal2plane_points_the_normal_outwards_from_three_points() -> None:
+    normal = [0.0, 0.0, 0.0]
+    returned = T.Normal2Plane([0, 0, 0], [1, 0, 0], [0, 1, 0], normal)
+    assert returned is normal
+    assert normal == pytest.approx([0.0, 0.0, 1.0])
+
+
+def test_isinside_is_the_even_odd_polygon_ray_test() -> None:
+    xs, ys = [0, 0, 2, 2], [0, 2, 2, 0]
+    assert T.IsInside(1.3, 0.5, 4, xs, ys) is True
+    assert T.IsInside(-0.2, 1.7, 4, xs, ys) is False
+    assert T.IsInside(1, 1, 4, xs, ys) is True
+
+
+def test_sortitr_sorts_indices_through_the_containers_iterators() -> None:
+    values = ROOT.std.vector["int"]([3, 1, 2])
+    ascending = ROOT.std.vector["int"]([0, 0, 0])
+    T.SortItr(values.begin(), values.end(), ascending.begin(), False)
+    assert list(ascending) == [1, 2, 0]
+    descending = ROOT.std.vector["int"]([0, 0, 0])
+    T.SortItr(values.begin(), values.end(), descending.begin(), True)
+    assert list(descending) == [0, 2, 1]
+
+
+def test_modehalfsample_handles_the_tiny_samples_and_weights() -> None:
+    assert math.isnan(T.ModeHalfSample(0, []))
+    assert T.ModeHalfSample(1, [7, 8]) == 7.0
+    assert T.ModeHalfSample(2, [1, 2]) == 1.5
+    assert T.ModeHalfSample(2, [-1, 2], [2, 3]) == pytest.approx(0.8)
+
+
+def test_modehalfsample_folds_duplicates_only_when_weights_are_given() -> None:
+    assert T.ModeHalfSample(5, [0, 2, 2, 1, 1]) == 1.0
+    assert T.ModeHalfSample(4, [1, 2, 3, 3.25], [0, 0, 0, 0]) == pytest.approx(3.125)
+    assert T.ModeHalfSample(3, [1, 2, 3], [1, 1, 1]) == 2.0
+    assert T.ModeHalfSample(3, [5, 5, 5], [1, 2, 3]) == 5.0
+    assert T.ModeHalfSample(3, [1, 2, 1], [1, 2, 3]) == pytest.approx(8 / 6)
+    assert T.ModeHalfSample(4, [-1, 2, 3, 5], [2, 3, 1, 6]) == 5.0
+    assert T.ModeHalfSample(5, [-1, 2, 3, 5, -1], [2, 3, 1, 6, 5]) == -1.0
+
+
+def test_modehalfsample_picks_the_closest_half_window() -> None:
+    assert T.ModeHalfSample(3, [1, 2, 2.5]) == pytest.approx(2.25)
+    assert T.ModeHalfSample(3, [1, 1.5, 3]) == pytest.approx(1.25)
+    assert T.ModeHalfSample(4, [1, 2, 3, 3.25]) == pytest.approx(3.125)
+    assert T.ModeHalfSample(5, [0, 10, 11, 30, 60]) == pytest.approx(10.5)
+    assert T.ModeHalfSample(5, [0, 1, 10, 11, 12]) == pytest.approx(11.0)
+    assert T.ModeHalfSample(5, [0, 1, 6, 16, 26]) == pytest.approx(0.5)
+    assert T.ModeHalfSample(6, [0, 1, 2, 3, 4, 5]) == pytest.approx(1.0)

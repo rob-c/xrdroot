@@ -603,6 +603,84 @@ def Median(n: Any, a: Any = None, w: Any = None, work: Any = None) -> float:
     return float(0.5 * (values[order][low] + values[order][high]))
 
 
+def _fold_mode(values: np.ndarray[Any, Any], weights: np.ndarray[Any, Any] | None) -> tuple[
+    list[float], list[float]
+]:
+    """Sort values, merging duplicates only when real weights are given."""
+    if weights is None:
+        ordered = sorted(float(value) for value in values)
+        return ordered, [1.0] * len(ordered)
+    combined: dict[float, float] = {}
+    for value, weight in zip(values, weights, strict=True):
+        combined[float(value)] = combined.get(float(value), 0.0) + float(weight)
+    ordered_values = sorted(combined)
+    return ordered_values, [combined[value] for value in ordered_values]
+
+
+def _half_sample(values: list[float]) -> float:
+    """The sliding half-window search for equal weights, as ROOT's loop does it."""
+    count = len(values)
+    window = 0
+    while count > 3:
+        best = values[window + count - 1] - values[window]
+        half = (count + 1) // 2
+        stop = window + count - half + 1
+        for start in range(window, stop):
+            span = values[start + half - 1] - values[start]
+            if span < best:
+                best = span
+                window = start
+        count = half
+    if count == 3:
+        first, second, third = values[window : window + 3]
+        if third - second < second - first:
+            return (second + third) * 0.5
+        if third - second > second - first:
+            return (first + second) * 0.5
+        return second
+    return (values[window] + values[window + 1]) * 0.5
+
+
+def _mode_small(ordered: list[float], weights: list[float]) -> float:
+    """The folded sample's answer when it has one, two or three distinct positions."""
+    if len(ordered) == 1:
+        return ordered[0]
+    if len(ordered) == 2:
+        return Mean(2, np.asarray(ordered), np.asarray(weights))
+    first, second, third = ordered
+    if third - second < second - first:
+        return Mean(2, np.asarray(ordered[1:]), np.asarray(weights[1:]))
+    if third - second > second - first:
+        return Mean(2, np.asarray(ordered), np.asarray(weights))
+    return second
+
+
+def _mode_folded(ordered: list[float], weights: list[float]) -> float:
+    """Choose the mode once duplicate values have been folded together."""
+    if len(ordered) <= 3:
+        return _mode_small(ordered, weights)
+    if len(set(weights)) > 1:
+        return ordered[int(np.argmax(weights))]
+    return _half_sample(ordered)
+
+
+def ModeHalfSample(n: Any, a: Any, w: Any = None) -> float:
+    """``ModeHalfSample(n, a, w)``: the half-sample mode of a weighted sample."""
+    count = int(n)
+    if count <= 0:
+        return math.nan
+    values = _elements(count, a)
+    if count == 1:
+        return float(values[0])
+    weights = None if w is None else _elements(count, w)
+    if weights is not None and np.all(weights == weights[0]):
+        weights = None
+    if count == 2:
+        return Mean(count, values, weights)
+    ordered, used_weights = _fold_mode(values, weights)
+    return _mode_folded(ordered, used_weights)
+
+
 def KOrdStat(n: Any, a: Any, k: int, work: Any = None) -> float:
     """``KOrdStat``: the ``k``th smallest element, counting from zero."""
     return float(np.sort(_elements(n, a))[int(k)])
@@ -613,6 +691,15 @@ def Sort(n: Any, a: Any, index: Any, down: bool = True) -> None:
     values = _elements(n, a)
     order = np.argsort(-values if down else values, kind="stable")
     store_many(index, order.tolist())
+
+
+def SortItr(begin: Any, end: Any, index: Any, down: bool = True) -> None:
+    """``SortItr(begin, end, index, down)``: ``Sort`` over two iterators of an array."""
+    values = _elements(begin, end)
+    owner, start = _held(index)
+    order = np.argsort(-values if down else values, kind="stable")
+    for at, position in enumerate(order.tolist()):
+        owner[start + at] = position
 
 
 def BinarySearch(n: Any, array: Any, value: float) -> int:
@@ -633,6 +720,36 @@ def Cross(v1: Any, v2: Any, out: Any) -> Any:
     """``Cross(v1, v2, out)``: the cross product, into ``out``."""
     store_many(out, np.cross(np.asarray(v1)[:3], np.asarray(v2)[:3]).tolist())
     return out
+
+
+def NormCross(v1: Any, v2: Any, out: Any) -> float:
+    """``NormCross(v1, v2, out)``: the normalised cross product, into ``out``."""
+    Cross(v1, v2, out)
+    return Normalize(out)
+
+
+def Normal2Plane(p1: Any, p2: Any, p3: Any, normal: Any) -> Any:
+    """``Normal2Plane(p1, p2, p3, normal)``: the unit normal of the plane through three points."""
+    one = np.asarray(p1, dtype=float)[:3]
+    two = np.asarray(p2, dtype=float)[:3]
+    third = np.asarray(p3, dtype=float)[:3]
+    NormCross(two - one, third - one, normal)
+    return normal
+
+
+def IsInside(xp: Any, yp: Any, np_points: int, x: Any, y: Any) -> bool:
+    """``IsInside(x, y, n, xs, ys)``: whether the point is inside the polygon's edges."""
+    count = int(np_points)
+    xs, ys = _elements(count, x), _elements(count, y)
+    px, py = float(xp), float(yp)
+    odd = False
+    j = count - 1
+    for i in range(count):
+        if (ys[i] < py <= ys[j]) or (ys[j] < py <= ys[i]):
+            if xs[i] + (py - ys[i]) / (ys[j] - ys[i]) * (xs[j] - xs[i]) < px:
+                odd = not odd
+        j = i
+    return bool(odd)
 
 
 def Quantiles(
@@ -694,16 +811,17 @@ def Gradient(n: Any, f: Any, h: Any = 1.0) -> Any:
 
 def Laplacian(n: Any, f: Any, h: Any = 1.0) -> Any:
     """``Laplacian(n, f, h)``: the second derivative of samples ``h`` apart - central
-    differences, the ends taken from their three nearest; ``None`` for fewer than three."""
+    differences, with second-order one-sided differences at the ends; ``None`` for fewer
+    than four samples or no spacing."""
     count, step = int(n), float(h)
-    if count < 3 or step == 0:
+    if count < 4 or step == 0:
         return None
     values = np.asarray(list(f)[:count], dtype=np.float64)
     square = step * step
     made = np.empty(count)
-    made[0] = (values[0] - 2 * values[1] + values[2]) / square
+    made[0] = (4 * values[2] + 2 * values[0] - 5 * values[1] - values[3]) / square
     made[1:-1] = (values[2:] - 2 * values[1:-1] + values[:-2]) / square
-    made[-1] = (values[-1] - 2 * values[-2] + values[-3]) / square
+    made[-1] = (2 * values[-1] - 5 * values[-2] + 4 * values[-3] - values[-4]) / square
     return made
 
 

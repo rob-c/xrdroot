@@ -337,6 +337,8 @@ def test_the_derivatives_of_samples_are_central_differences_with_one_sided_ends(
     assert list(ROOT.TMath.Gradient(6, squares, 1.0)) == [1.0, 2.0, 4.0, 6.0, 8.0, 9.0]
     assert list(ROOT.TMath.Laplacian(6, squares, 1.0)) == [2.0] * 6
     assert ROOT.TMath.Gradient(1, squares, 1.0) is None and ROOT.TMath.Laplacian(2, squares) is None
+    assert ROOT.TMath.Laplacian(3, squares) is None and ROOT.TMath.Laplacian(6, squares, 0) is None
+    assert list(ROOT.TMath.Laplacian(4, [0.0, 1.0, 8.0, 27.0], 1.0)) == [0.0, 6.0, 12.0, 18.0]
     assert ROOT.TMath.Gradient(6, squares, 0) is None
 
 
