@@ -85,3 +85,20 @@ def test_the_engine_base_answers_inheritsfrom_as_root_does():
     assert engine.InheritsFrom("TRandomEngine")
     assert engine.InheritsFrom("TObject")
     assert not engine.InheritsFrom("TRandom3")
+
+
+def test_a_count_and_an_array_fill_the_statistic_as_root_s_constructor_does():
+    stat = R.TStatistic("batch", 4, [1.0, 2.0, 3.0, 4.0])
+    assert (stat.GetN(), stat.GetMean(), stat.GetRMS()) == (
+        4,
+        pytest.approx(2.5),
+        pytest.approx(1.2909944487358056),
+    )
+    weighted = R.TStatistic("weighted", 2, [1.0, 3.0], [3.0, 1.0])
+    assert (weighted.GetN(), weighted.GetW(), weighted.GetMean()) == (
+        2,
+        4.0,
+        pytest.approx(1.5),
+    )
+    default = R.TStatistic("default", 2, [2.0, 4.0], None)
+    assert (default.GetN(), default.GetMean()) == (2, 3.0)

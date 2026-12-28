@@ -410,9 +410,11 @@ class TStatistic(TObject):
     #: ``TMath::Limits<Double_t>::Max()``: what the least and the greatest start at.
     LARGEST = 1.7976931348623157e308
 
-    def __init__(self, name: str = "", title: str = "") -> None:
+    def __init__(self, name: str = "", title: Any = "", *values: Any) -> None:
         super().__init__()
-        self.fName, self.fTitle = name, title
+        count = int(title) if isinstance(title, int) and not isinstance(title, bool) else None
+        self.fName = name
+        self.fTitle = "" if count is not None else str(title)
         #: How many fills there were, the sum of the weights, and of their squares.
         self.fN = 0
         self.fW = 0.0
@@ -423,6 +425,15 @@ class TStatistic(TObject):
         #: The least and the greatest sample filled.
         self.fMin = TStatistic.LARGEST
         self.fMax = -TStatistic.LARGEST
+        if count is not None:
+            self._fill_array(count, values)
+
+    def _fill_array(self, count: int, values: tuple[Any, ...]) -> None:
+        """``TStatistic(name, n, values[, weights])``: ROOT's batch constructor."""
+        points = values[0]
+        weights = values[1] if len(values) > 1 else None
+        for at in range(count):
+            self.Fill(points[at], 1.0 if weights is None else weights[at])
 
     def ClassName(self) -> str:
         """A method as every object's is, for what asks any object its class."""
