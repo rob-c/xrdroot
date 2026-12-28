@@ -42,6 +42,7 @@ from .legendres import (  # noqa: F401 - ROOT::Math's Legendre polynomials, by n
     sph_legendre,
 )
 from .lfsr import LFSR  # noqa: F401 - ROOT::Math::LFSR, by name
+from .mathrandom import Random  # noqa: F401 - ROOT::Math::Random<Engine>
 from .mathsmore import *  # noqa: F403 - MathMore: the GSL layer's classes
 from .mathsmore import __all__ as _mathmore
 from .mathstools import (  # noqa: F401 - ROOT::Math's function objects and tools, by name
@@ -642,6 +643,7 @@ __all__ = sorted(
         "QuasiRandomNiederreiter",
         "QuasiRandomSobol",
         "RandomMT",
+        "Random",
         "WrappedFunction",
         "WrappedMultiTF1",
         "RootFinder",

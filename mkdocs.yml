@@ -388,6 +388,7 @@ nav:
   - "GenVector's rotations keep the vector's type and its eta coordinates overflow as C++ does": discoveries/genvectors-rotations-and-eta-coordinates-follow-root-s-types-and-infinities.md
   - "SMatrix<T, N> with one dimension is a full square matrix": discoveries/smatrix-one-dimension-is-a-square-matrix.md
   - "VectorUtil's rotations, Transform3D's template Rotation and LorentzVector's DeltaR": discoveries/genvector-vectorutil-rotations-transform-template-and-delta-r.md
+  - "ROOT::Math::Random is indexed by its engine": discoveries/root-maths-random-is-indexed-by-its-engine.md
 
 markdown_extensions:
   - admonition

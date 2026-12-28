@@ -663,6 +663,11 @@ numbers too: `TRandomMixMax`, `TRandomMixMax17`, `TRandomMixMax256`,
 them from, as in `ROOT.TRandomGen["ROOT::Math::MixMaxEngine<256,4>"]()`.
 `TRandomRanluxpp` is not here.
 
+`ROOT::Math::Random<Engine>` is the same generators behind the MathCore front:
+`ROOT.Math.Random["MersenneTwisterEngine"]()`, `"MixMaxEngine<256, 2>"`, or
+`"GSLRngMT"` gives an engine with ROOT's default seed and the `TRandom`
+distributions, plus `operator()` and `LogNormal(zeta, sigma)`.
+
 ### Events from a density: FOAM
 
 `TFoam` is S. Jadach's self-adapting cellular generator, on the `pyfoam`
