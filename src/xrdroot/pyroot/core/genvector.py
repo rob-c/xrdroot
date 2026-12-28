@@ -53,10 +53,28 @@ __all__ = [
     "DisplacementVector2D",
     "PositionVector2D",
     "VectorUtil",
+    "etaMax",
 ]
 
 #: GenVector's ``etaMax``: what ``Eta`` adds to ``z`` along the beam.
 ETA_MAX = 22756.0
+
+
+class _EtaMax:
+    """``ROOT::Math::etaMax<T>()``: 22756 cast to any scalar, which is exactly 22756."""
+
+    def __call__(self) -> float:
+        return ETA_MAX
+
+    def __getitem__(self, kind: Any) -> _EtaMax:
+        del kind
+        return self
+
+
+#: ROOT::Math's ``etaMax`` function template, called with or without its scalar argument.
+etaMax = _EtaMax()
+#: Where ``CylindricalEta3D`` adjusts ``rho`` to reproduce ``z`` more faithfully.
+ETA_BIG = -0.3 * math.log(2.220446049250313e-16)
 
 Quad = tuple[float, float, float, float]
 
@@ -80,7 +98,23 @@ def _energy(p2: float, m: float) -> float:
 
 
 def _transverse(pt: float, eta: float, phi: float) -> tuple[float, float, float]:
-    return pt * math.cos(phi), pt * math.sin(phi), pt * math.sinh(eta)
+    return pt * math.cos(phi), pt * math.sin(phi), pt * _sinh(eta)
+
+
+def _sinh(eta: float) -> float:
+    """C++'s ``sinh``: an overflow is an infinity, as IEEE arithmetic has it."""
+    try:
+        return math.sinh(eta)
+    except OverflowError:
+        return math.copysign(math.inf, eta)
+
+
+def _cosh(eta: float) -> float:
+    """C++'s ``cosh``: an overflow is an infinity."""
+    try:
+        return math.cosh(eta)
+    except OverflowError:
+        return math.inf
 
 
 def _from_pt_eta_phi_e(c: Quad) -> Quad:
@@ -138,7 +172,8 @@ def _text(values: Any) -> str:
 
 #: The other names each coordinate is asked for by.
 ALIASES = {"Pt": ("Rho", "Perp"), "E": ("T", "e", "t"), "M": ("Mag",),
-           "Px": ("X", "x"), "Py": ("Y", "y"), "Pz": ("Z", "z")}  # fmt: skip
+           "Px": ("X", "x"), "Py": ("Y", "y"), "Pz": ("Z", "z"),
+           "Rho": ("rho", "Perp"), "Eta": ("eta",), "Phi": ("phi",)}  # fmt: skip
 
 
 def _p2(x: Quad) -> float:
@@ -239,6 +274,8 @@ class _Vector:
         at = _own_index(self.NAMES, name)
         if at is not None:
             return float(self._c[at])
+        if self.SYSTEM == "CylindricalEta3D":
+            return float(_ETA_READS[name](self._c))
         return float(self.DERIVED[name](self._cartesian()))
 
     def _set(self, name: str, value: float) -> None:
@@ -613,13 +650,88 @@ def _to_polar(x: Any) -> Any:
     return r, (0.0 if r == 0 else math.atan2(math.hypot(x[0], x[1]), x[2])), _phi(x)
 
 
+def _cylindrical_z(rho: float, eta: float) -> float:
+    """``CylindricalEta3D::Z()``: along the beam the eta itself stands for z."""
+    if rho > 0:
+        return rho * _sinh(eta)
+    if eta == 0:
+        return 0.0
+    return eta - ETA_MAX if eta > 0 else eta + ETA_MAX
+
+
+def _cylindrical_r(rho: float, eta: float) -> float:
+    """``CylindricalEta3D::R()``: along the beam the eta past etaMax is rho's part."""
+    if rho > 0:
+        return rho * _cosh(eta)
+    if eta > ETA_MAX:
+        return eta - ETA_MAX
+    if eta < -ETA_MAX:
+        return -eta - ETA_MAX
+    return 0.0
+
+
+def _eta_x(c: Any) -> float:
+    return float(c[0] * math.cos(c[2]))
+
+
+def _eta_y(c: Any) -> float:
+    return float(c[0] * math.sin(c[2]))
+
+
+def _eta_z(c: Any) -> float:
+    return _cylindrical_z(c[0], c[1])
+
+
+def _eta_r(c: Any) -> float:
+    return _cylindrical_r(c[0], c[1])
+
+
+def _eta_mag2(c: Any) -> float:
+    radius = _cylindrical_r(c[0], c[1])
+    return radius * radius
+
+
+def _eta_perp2(c: Any) -> float:
+    return float(c[0] * c[0])
+
+
+def _eta_theta(c: Any) -> float:
+    rho, eta, _ = c
+    if rho > 0:
+        return math.pi if eta < -700 else 2.0 * math.atan(math.exp(-eta))
+    return 0.0 if eta >= 0 else math.pi
+
+
+#: What GenVector's cylindrical-eta coordinates answer beyond their own coordinates.
+_ETA_READS: dict[str, Callable[[Any], float]] = {
+    "X": _eta_x,
+    "x": _eta_x,
+    "Y": _eta_y,
+    "y": _eta_y,
+    "Z": _eta_z,
+    "z": _eta_z,
+    "R": _eta_r,
+    "r": _eta_r,
+    "Mag": _eta_r,
+    "Mag2": _eta_mag2,
+    "mag2": _eta_mag2,
+    "Perp2": _eta_perp2,
+    "perp2": _eta_perp2,
+    "Theta": _eta_theta,
+    "theta": _eta_theta,
+}
+
+
 def _from_rho_eta_phi(c: Any) -> Any:
-    return _transverse(c[0], c[1], c[2])
+    return _eta_x(c), _eta_y(c), _cylindrical_z(c[0], c[1])
 
 
 def _to_rho_eta_phi(x: Any) -> Any:
     rho = math.hypot(x[0], x[1])
-    return rho, eta_from(rho, x[2]), _phi(x)
+    eta = eta_from(rho, x[2])
+    if abs(eta) > ETA_BIG:
+        rho *= x[2] / _cylindrical_z(rho, eta)
+    return rho, eta, _phi(x)
 
 
 #: Each three-dimensional system: its coordinates' names, to Cartesian, and back.

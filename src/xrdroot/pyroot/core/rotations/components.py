@@ -87,9 +87,11 @@ def three_of(v: Any) -> tuple[float, float, float]:
     if isinstance(v, _Vector):
         x, y, z = v._cartesian()[:3]
         return x, y, z
-    if not hasattr(v, "X"):
-        raise TypeError(f"a {type(v).__name__} is not a vector: it has no X(), Y() and Z()")
-    return float(v.X()), float(v.Y()), float(v.Z())
+    if hasattr(v, "X"):
+        return float(v.X()), float(v.Y()), float(v.Z())
+    if hasattr(v, "x") and hasattr(v, "y") and hasattr(v, "z"):
+        return float(v.x()), float(v.y()), float(v.z())
+    raise TypeError(f"a {type(v).__name__} is not a vector: it has no x(), y() and z()")
 
 
 def rows_written(stream: Any, values: tuple[Any, ...], width: int) -> None:

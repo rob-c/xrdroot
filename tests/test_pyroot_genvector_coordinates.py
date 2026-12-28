@@ -268,3 +268,56 @@ def test_a_projection_already_on_a_class_is_not_replaced():
     assert made.X() == 42
     made.SetX(7.0)
     assert made.kept == 7.0
+
+
+def test_a_cylindrical_eta_vector_answers_root_s_beam_formulas():
+    along = Math.RhoEtaPhiVector(0.0, 1.0, 0.0)
+    assert (along.Z(), along.R(), along.Mag2(), along.Theta()) == (
+        1.0 - 22756.0, 0.0, 0.0, 0.0,
+    )  # fmt: skip
+    down = Math.RhoEtaPhiVector(0.0, -1.0, 0.0)
+    assert (down.Z(), down.R(), down.Mag2(), down.Theta()) == (
+        -1.0 + 22756.0, 0.0, 0.0, math.pi,
+    )  # fmt: skip
+    assert Math.RhoEtaPhiVector(0.0, 0.0, 0.0).z() == 0.0
+    beyond = Math.RhoEtaPhiVector(0.0, 22758.0, 0.0)
+    assert (beyond.Z(), beyond.R(), beyond.Mag2()) == (2.0, 2.0, 4.0)
+    below = Math.RhoEtaPhiVector(0.0, -22759.0, 0.0)
+    assert (below.Z(), below.R()) == (-3.0, 3.0)
+
+
+def test_a_cylindrical_eta_vector_projects_every_coordinate_name():
+    vector = Math.RhoEtaPhiVector(2.0, 0.5, 1.0)
+    assert (vector.X(), vector.x(), vector.Y(), vector.y()) == pytest.approx((
+        2.0 * math.cos(1.0), 2.0 * math.cos(1.0),
+        2.0 * math.sin(1.0), 2.0 * math.sin(1.0),
+    ))
+    assert (vector.Z(), vector.z(), vector.R(), vector.r(), vector.Mag()) == pytest.approx((
+        2.0 * math.sinh(0.5), 2.0 * math.sinh(0.5), 2.0 * math.cosh(0.5),
+        2.0 * math.cosh(0.5), 2.0 * math.cosh(0.5),
+    ))
+    assert (vector.Mag2(), vector.mag2(), vector.Perp2(), vector.perp2()) == pytest.approx(
+        (4.0 * math.cosh(0.5) ** 2, 4.0 * math.cosh(0.5) ** 2, 4.0, 4.0)
+    )
+    assert (vector.Theta(), vector.theta()) == pytest.approx((
+        2.0 * math.atan(math.exp(-0.5)), 2.0 * math.atan(math.exp(-0.5)),
+    ))
+    assert (vector.rho(), vector.eta(), vector.phi()) == pytest.approx((2.0, 0.5, 1.0))
+
+
+def test_a_cylindrical_eta_vector_turns_overflows_into_infinities_and_pi():
+    huge = Math.RhoEtaPhiVector(1.0, 1000.0, 0.0)
+    assert (huge.Z(), huge.R()) == (math.inf, math.inf)
+    assert Math.RhoEtaPhiVector(1.0, -1000.0, 0.0).Theta() == math.pi
+    near = Math.RhoEtaPhiVector(Math.XYZVector(1e-10, 0.0, 1.0))
+    assert near.Z() == pytest.approx(1.0, abs=1e-6)
+    normal = Math.RhoEtaPhiVector(Math.XYZVector(1.0, 2.0, 3.0))
+    assert (normal.Rho(), normal.Eta()) == pytest.approx(
+        (math.sqrt(5.0), math.asinh(3.0 / math.sqrt(5.0)))
+    )
+
+
+def test_eta_max_is_roots_constant_for_either_spelling():
+    assert Math.etaMax() == 22756.0
+    assert Math.etaMax["long double"]() == 22756.0
+    assert Math.etaMax["double"] is Math.etaMax

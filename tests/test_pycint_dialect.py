@@ -53,6 +53,30 @@ def test_roots_typedefs_are_known_in_its_dialect_alone() -> None:
     assert ROOT.typedefs["Long64_t"] == "long long" and not CXX.typedefs
 
 
+def test_a_genvector_members_scalar_and_coordinates_come_from_its_template() -> None:
+    from xrdroot.pycint.dialect import _genvector_members
+    from xrdroot.pycxx.ctype import CType
+
+    coordinate = CType("Cartesian3D", [CType("float")])
+    found = _genvector_members("ROOT::Math::DisplacementVector3D", [coordinate])
+    assert found is not None
+    assert found["CoordinateType"] is coordinate
+    assert found["Scalar"].name == "float"
+
+
+def test_genvector_members_and_rotation_operators_refuse_what_is_not_a_vector() -> None:
+    from xrdroot.pycint.dialect import RIGHT_RESULT_OPERATORS, _genvector_members
+    from xrdroot.pycxx.ctype import CType
+
+    assert _genvector_members("TH1F", []) is None
+    assert _genvector_members("DisplacementVector3D", []) is None
+    assert _genvector_members("DisplacementVector3D", ["not a type"]) is None
+    assert _genvector_members("DisplacementVector3D", [CType("Cartesian3D")]) is None
+    assert _genvector_members("DisplacementVector3D", [CType("Cartesian3D", ["x"])]) is None
+    assert ("Rotation3D", "*") in RIGHT_RESULT_OPERATORS
+    assert ("ROOT::Math::Rotation3D", "*") in RIGHT_RESULT_OPERATORS
+
+
 def test_a_strings_data_is_the_string_in_roots_dialect() -> None:
     python = pycint.translate('void f() { std::string s = "a"; const char *c = s.Data(); }')
     assert "c = s\n" in python

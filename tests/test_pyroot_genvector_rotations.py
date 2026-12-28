@@ -150,6 +150,23 @@ def test_a_rotation_turns_vectors_of_any_kind_and_nothing_else():
     with pytest.raises(TypeError, match="does not turn a XYVector"):
         quarter * Math.XYVector(1.0, 2.0)
 
+    class ForeignVector:
+        def __init__(self, x, y, z):
+            self._p = x, y, z
+
+        def x(self):
+            return self._p[0]
+
+        def y(self):
+            return self._p[1]
+
+        def z(self):
+            return self._p[2]
+
+    turned = quarter * ForeignVector(1.0, 0.0, 5.0)
+    assert isinstance(turned, ForeignVector)
+    assert (turned.x(), turned.y(), turned.z()) == pytest.approx((0.0, 1.0, 5.0))
+
 
 def test_what_is_not_a_rotation_is_no_rotation():
     with pytest.raises(TypeError, match="cannot be made of a Boost"):

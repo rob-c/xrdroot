@@ -488,6 +488,49 @@ RETURNED = {
     },
 }
 
+#: GenVector's coordinate reads answer a double, whichever coordinate system the vector
+#: holds: a template body asks ``v.x()`` and ``v.r()`` as numbers.
+VECTOR_READS = frozenset(
+    """x y z X Y Z r R rho Rho phi Phi theta Theta eta Eta mag Mag mag2 Mag2 perp Perp
+    perp2 Perp2 E e t P p Px Py Pz M Mt Et Pt M2 P2 Et2 Mt2 Rapidity""".split()
+)  # fmt: skip
+for _vector in (
+    "ROOT::Math::DisplacementVector3D",
+    "ROOT::Math::PositionVector3D",
+    "ROOT::Math::LorentzVector",
+    "DisplacementVector3D",
+    "PositionVector3D",
+    "LorentzVector",
+    "XYZVector",
+    "XYZPoint",
+    "XYZVectorF",
+    "XYZPointF",
+    "Polar3DVector",
+    "RhoEtaPhiVector",
+    "RhoZPhiVector",
+    "Polar3DPoint",
+    "RhoEtaPhiPoint",
+    "RhoZPhiPoint",
+    "PxPyPzEVector",
+    "PxPyPzMVector",
+    "PtEtaPhiEVector",
+    "PtEtaPhiMVector",
+    "XYZTVector",
+):
+    for _read in VECTOR_READS:
+        RETURNED[_vector, _read] = "double"
+
+#: GenVector's rotations, boosts and motions multiply a vector into a vector of the
+#: vector's own class; the result of ``r * v`` is the right operand's type.
+ROTATING_CLASSES = frozenset(
+    """Rotation3D RotationX RotationY RotationZ RotationZYX EulerAngles AxisAngle Quaternion
+    LorentzRotation Boost BoostX BoostY BoostZ Transform3D Translation3D""".split()
+)  # fmt: skip
+RIGHT_RESULT_OPERATORS = frozenset(
+    (name, "*")
+    for name in [*ROTATING_CLASSES, *(f"ROOT::Math::{one}" for one in ROTATING_CLASSES)]
+)
+
 #: What a tensor's ``GetData`` points to, by every name a program may use for its class.
 for _tensor in ("RTensor", "Experimental::RTensor", "TMVA::Experimental::RTensor"):
     RETURNED[_tensor, "GetData"] = "T*"
@@ -567,6 +610,20 @@ ASSIGNED = re.compile(
     r"|(?:Transform|Translation|Plane)3D)$",
     re.S,
 )
+
+
+def _genvector_members(name: str, args: list[Any]) -> dict[str, Any] | None:
+    """GenVector's ``Scalar`` and ``CoordinateType``, from the coordinate system it holds."""
+    if name.rsplit("::", 1)[-1] not in (
+        "DisplacementVector3D", "PositionVector3D", "LorentzVector",
+    ):
+        return None
+    if not args or not isinstance(args[0], CType):
+        return None
+    coordinate = args[0]
+    if not coordinate.args or not isinstance(coordinate.args[0], CType):
+        return None
+    return {"CoordinateType": coordinate, "Scalar": coordinate.args[0]}
 
 
 #: The member aliases of TMVA's DNN classes, each the C++ type it stands for as a function of
@@ -909,7 +966,8 @@ ROOT = Dialect(
     member_functions=frozenset({"Info", "Warning", "Error"}),
     member_types=lambda name, args: _container_members(name, args)
     or _rntuple_members(name, args)
-    or _dnn_members(name, args),
+    or _dnn_members(name, args)
+    or _genvector_members(name, args),
     # ``std::string_view(p, n)`` and ``std::string(p, n)`` are the ``n`` characters at a
     # pointer - a page of bytes read back as text - which the runtime's ``text_of`` takes.
     calls={
@@ -936,6 +994,7 @@ ROOT = Dialect(
     },
     numeric_namespaces={"TMath": (TMATH_INTEGERS, TMATH_OVERLOADED)},
     method_returns=RETURNED,
+    right_result_operators=RIGHT_RESULT_OPERATORS,
     template_results={"Take": "RResultPtr<std::vector<T>>", "GetView": "RNTupleView<T>"},
     data_members=DATA_MEMBERS,
     addresses=frozenset({"Calc", "Macro", "ProcessLine", "ProcessLineFast", "ProcessLineSync"}),
