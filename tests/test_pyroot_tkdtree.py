@@ -220,3 +220,31 @@ _DRAWN = np.random.default_rng(7)
 TWO = _DRAWN.normal(0.0, 1.0, (120, 2)).T.reshape(-1)
 ONE = _DRAWN.normal(0.0, 1.0, 60)
 ODD = _DRAWN.normal(0.0, 1.0, (50, 2)).T.reshape(-1)
+
+
+def test_findbin_follows_the_tree_to_the_leaf_and_its_sorted_position() -> None:
+    """``FindBin`` walks the cuts ROOT recorded, then maps a sorted bin back to its new place."""
+    data = spread(120, 2)
+    bins = ROOT.TKDTreeBinning(120, 2, data, 12)
+    for at in (0, 17, 119):
+        point = (float(data[at]), float(data[120 + at]))
+        number = bins.FindBin(point)
+        low, high = bins.GetBinMinEdges(number), bins.GetBinMaxEdges(number)
+        assert low[0] <= point[0] <= high[0] and low[1] <= point[1] <= high[1]
+        center = bins.GetBinCenter(number)
+        assert tuple(center) == tuple((low + high) / 2.0)
+    assert bins.GetTree().GetNNodes() + 1 == bins.GetNBins()
+    bins.SortBinsByDensity(True)
+    for at in (0, 17, 119):
+        point = (float(data[at]), float(data[120 + at]))
+        number = bins.FindBin(point)
+        low, high = bins.GetBinMinEdges(number), bins.GetBinMaxEdges(number)
+        assert low[0] <= point[0] <= high[0] and low[1] <= point[1] <= high[1]
+
+
+def test_findbin_follows_one_dimensional_bins_after_their_edges_are_sorted() -> None:
+    bins = ROOT.TKDTreeBinning(60, 1, ONE, 6)
+    bins.SortOneDimBinEdges(True)
+    point = float(ONE[0])
+    number = bins.FindBin([point])
+    assert bins.GetBinMinEdges(number) <= point <= bins.GetBinMaxEdges(number)

@@ -50,9 +50,12 @@ class TKDTreeBinning(TObject):
         # array - one holding coordinates it is not asked about - is read for that many.
         self._data = given[: self._dim * self._size].reshape(self._dim, self._size).T.copy()
         bucket = _bucket(self._size, self._bins)
-        self._low, self._high = _boxes(self._data, bucket)
+        self._low, self._high, leaves, self._cuts = _boxes(self._data, bucket)
         self._counts = _contents(self._size, bucket, len(self._low))
         self._bins = len(self._counts)
+        self._leaves = {node: at for at, node in enumerate(leaves)}
+        self._positions = list(range(self._bins))
+        self._tree = _BinTree(self._bins - 1)
         self._edges = self._low[:, 0]
         self._sorted_asc: bool | None = None
         self._adjust = bool(adjust)
@@ -81,6 +84,28 @@ class TKDTreeBinning(TObject):
 
     def GetBinMaxEdges(self, number: Any) -> Any:
         return self._high[int(number)]
+
+    def GetBinCenter(self, number: Any) -> Any:
+        """The middle of the bin's box along every dimension."""
+        number = int(number)
+        return (self._low[number] + self._high[number]) / 2.0
+
+    def GetTree(self) -> Any:
+        """The k-d tree whose leaves are these bins, as a macro asks for its node count."""
+        return self._tree
+
+    def FindBin(self, point: Any) -> int:
+        """The bin whose leaf holds ``point``, following the tree's own cuts.
+
+        ROOT sends a point equal to a cut down the right branch, so that branch is taken
+        when the coordinate is not strictly below the cut value.
+        """
+        coordinates = [float(value) for value in point]
+        node = 0
+        while node in self._cuts:
+            axis, cut = self._cuts[node]
+            node = 2 * node + 1 if coordinates[axis] < cut else 2 * node + 2
+        return self._positions[self._leaves[node]]
 
     def GetDataMin(self, axis: Any) -> float:
         """The smallest value the data has along ``axis`` - ROOT's 0-based dimension."""
@@ -175,6 +200,20 @@ class TKDTreeBinning(TObject):
         """Move the bins, their counts and their edges together, as ROOT permutes its three."""
         self._low, self._high, self._counts = (
             self._low[order], self._high[order], self._counts[order])
+        positions = [0] * len(order)
+        for new, old in enumerate(order):
+            positions[int(old)] = new
+        self._positions = positions
+
+
+class _BinTree:
+    """The tree behind a binning, for the node count a macro compares its bins against."""
+
+    def __init__(self, nodes: int) -> None:
+        self._nodes = nodes
+
+    def GetNNodes(self) -> int:
+        return self._nodes
 
 
 def _bucket(size: int, bins: int) -> int:
@@ -240,17 +279,19 @@ def _cut(points: Any, index: Any, left_count: int) -> tuple[int, float, Any, Any
     return axis, float(values[order[left_count]]), halves[:left_count], halves[left_count:]
 
 
-def _boxes(points: Any, bucket: int) -> tuple[Any, Any]:
+def _boxes(points: Any, bucket: int) -> tuple[Any, Any, list[int], dict[int, tuple[int, float]]]:
     """Every leaf's box, in the order ROOT numbers its terminal nodes - which is bin order.
 
     The walk and the arithmetic are ROOT's ``Build``: a node's count and row alone decide
     how its points divide, so the leaves, their sizes and their numbering come out the same
-    as the tree ROOT would have built.
+    as the tree ROOT would have built. The cuts of the internal nodes are kept as well, so a
+    point can later be sent to its leaf without rebuilding the tree.
     """
     size = len(points)
     leaves = _leaf_count(size, bucket)
     row_t0 = _terminal_row(leaves)
     found: dict[int, tuple[Any, Any]] = {}
+    cuts: dict[int, tuple[int, float]] = {}
     stack = [(0, np.arange(size), 0, points.min(axis=0), points.max(axis=0))]
     while stack:
         node, index, row, low, high = stack.pop()
@@ -259,6 +300,7 @@ def _boxes(points: Any, bucket: int) -> tuple[Any, Any]:
             continue
         left = _left_count(len(index), row, bucket, row_t0)
         axis, cut, first, second = _cut(points, index, left)
+        cuts[node] = (axis, cut)
         upper, lower = high.copy(), low.copy()
         upper[axis] = lower[axis] = cut
         stack.append((2 * node + 2, second, row + 1, lower, high))
@@ -266,4 +308,4 @@ def _boxes(points: Any, bucket: int) -> tuple[Any, Any]:
     order = sorted(found)
     low = np.array([found[node][0] for node in order])
     high = np.array([found[node][1] for node in order])
-    return low, high
+    return low, high, order, cuts

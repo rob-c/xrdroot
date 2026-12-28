@@ -382,6 +382,7 @@ nav:
   - "RooUnitTest compares member records of a reference plot": discoveries/roofit-unittest-compares-member-records-of-a-reference-plot.md
   - "v5 TFormula's string expressions are a separate legacy parser": discoveries/v5-tformulas-string-expressions-are-a-separate-legacy-parser.md
   - "TMath's Laplacian ends use second-order differences and ModeHalfSample folds only real weights": discoveries/tmaths-ends-use-second-order-differences-and-half-sample-mode-folds-only-real-weights.md
+  - "TKDTreeBinning's FindBin walks the saved cuts and maps sorted bins back": discoveries/tkdtreebinning-findbin-walks-the-saved-cuts-and-maps-sorted-bins-back.md
 
 markdown_extensions:
   - admonition
